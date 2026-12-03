@@ -5,6 +5,9 @@ from pathlib import Path
 import re
 import secrets
 
+from local_rules import RuleError, require
+import local_shared_instance as shared_instance
+
 
 CONTENT = json.loads(Path(__file__).with_name("lab_campaign.json").read_text(encoding="utf-8"))
 REVISION = CONTENT["revision"]
@@ -15,17 +18,6 @@ INSTANCES = CONTENT["instances"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
-
-
-class RuleError(ValueError):
-    def __init__(self, error, status=409):
-        super().__init__(error)
-        self.status = status
-
-
-def require(condition, error, status=409):
-    if not condition:
-        raise RuleError(error, status)
 
 
 def distance(left, right):
@@ -374,7 +366,8 @@ class Campaign:
 
 
 TARGET_ACTIONS = {
-    "move", "talk", "accept", "turn_in", "travel", "gather", "use_skill", "equip", "use_item", "buy", "sell",
+    "move", "talk", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
+    "equip", "use_item", "buy", "sell",
 }
 NO_TARGET_ACTIONS = {"wait", "respawn"}
 
@@ -433,6 +426,14 @@ def save(database, character_id, campaign):
         database.execute("INSERT OR IGNORE INTO met_guide (character_id) VALUES (?)", (character_id,))
 
 
+def refresh(database, character_id, now):
+    game = load(database, character_id, now)
+    changed = shared_instance.synchronize(database, character_id, game)
+    if game.expire() or changed:
+        save(database, character_id, game)
+    return game
+
+
 def process(database, character_id, now, body):
     key, action, target, skill, expected_version = parse_command(body)
     command = [action, target, skill]
@@ -446,16 +447,23 @@ def process(database, character_id, now, body):
         require(receipt["command"] == command, "request_id_reused")
 
     campaign = load(database, character_id, now)
+    changed = shared_instance.synchronize(database, character_id, campaign)
     expired = campaign.expire()
     if receipt is not None:
-        if expired:
+        if changed or expired:
             save(database, character_id, campaign)
         return json.loads(receipt["response"])
     if expired:
         event = "instance_timeout"
     else:
-        require(expected_version is None or expected_version == campaign.state_version, "stale_world_state")
-        campaign.apply(action, target, skill)
+        current_version = campaign.state_version + int(changed)
+        require(expected_version is None or expected_version == current_version, "stale_world_state")
+        if action == "party_travel":
+            shared_instance.enter(database, character_id, campaign, target)
+        else:
+            campaign.apply(action, target, skill)
+            if action == "use_skill":
+                shared_instance.publish_combat(database, campaign)
         event = action
     save(database, character_id, campaign)
     response = {"event": event, "campaign": campaign.view()}

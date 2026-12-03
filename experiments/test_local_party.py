@@ -1,5 +1,6 @@
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -22,6 +23,7 @@ class PartyTest(unittest.TestCase):
         self.database = directory / "party.sqlite3"
         self.roles = {}
         self.now = 2_000
+        self.sequence = 0
 
     @contextmanager
     def serve(self):
@@ -57,11 +59,71 @@ class PartyTest(unittest.TestCase):
     def party(self, player):
         return self.call(player, "GET", "/world/party")
 
-    def act(self, player, action, target=None, *, status=200):
-        body = {"character_id": self.roles[player], "action": action}
+    def act(self, player, action, target=None, *, status=200, **extra):
+        body = {"character_id": self.roles[player], "action": action, **extra}
         if target is not None:
             body["target"] = target
         return self.call(player, "POST", "/world/party", body, status=status)
+
+    def leave(self, player, party_id, *, status=200):
+        membership = self.party(player)["membership_id"]
+        return self.act(player, "leave", party_id, membership_id=membership, status=status)
+
+    def world(self, player):
+        return self.call(player, "GET", "/world/state")["campaign"]
+
+    def command(self, player, action, target, *, status=200, **extra):
+        self.sequence += 1
+        body = {
+            "character_id": self.roles[player], "action": action, "target": target,
+            "request_id": f"step-{self.sequence}", **extra,
+        }
+        response = self.call(player, "POST", "/world/action", body, status=status)
+        return response["campaign"] if status == 200 else response
+
+    def reach_annex(self, *players):
+        for player in players:
+            self.enter(player)
+            self.command(player, "talk", "lab-guide")
+            for z in range(1, 5):
+                self.command(player, "move", [0, 0, z])
+
+    def join_party(self, leader, invitee):
+        party_id = self.act(leader, "invite", self.roles[invitee])["party"]["id"]
+        invitation = self.party(invitee)["invitations"][0]
+        self.assertEqual(invitation["party_id"], party_id)
+        self.act(invitee, "accept", invitation["id"])
+        return party_id
+
+    def reach_vault(self, player, entry):
+        self.enter(player)
+        self.command(player, "talk", "lab-guide")
+        self.command(player, "accept", "field-study")
+        for x in range(1, 5):
+            self.command(player, "move", [x, 0, 0])
+        self.command(player, "travel", "field-path")
+        self.command(player, "move", [1, 0, 0])
+        self.command(player, "gather", "reed-bank")
+        self.command(player, "move", [2, 0, 0])
+        self.command(player, "use_skill", "field-mote", skill="spark")
+        self.command(player, "move", [3, 0, 0])
+        self.command(player, "use_skill", "field-mote", skill="strike")
+        for x in range(2, -1, -1):
+            self.command(player, "move", [x, 0, 0])
+        self.command(player, "travel", "entry-path")
+        for x in (3, 2):
+            self.command(player, "move", [x, 0, 0])
+        self.command(player, "turn_in", "field-study")
+        self.command(player, "accept", "vault-trial")
+        if entry == "study-gate":
+            for x, z in ((1, 0), (0, 0), (0, 1), (0, 2)):
+                self.command(player, "move", [x, 0, z])
+        else:
+            for x in (3, 4):
+                self.command(player, "move", [x, 0, 0])
+            self.command(player, "travel", "field-path")
+            for x in range(1, 7):
+                self.command(player, "move", [x, 0, 0])
 
     def test_invite_decline_join_transfer_and_expire_after_restart(self):
         with self.serve():
@@ -91,17 +153,18 @@ class PartyTest(unittest.TestCase):
             for name in ACCOUNTS:
                 self.enter(name)
             self.assertEqual(self.party("west")["party"], joined)
-            self.assertIsNone(self.act("north", "leave", party_id)["party"])
+            self.act("north", "leave", party_id, status=400)
+            self.assertIsNone(self.leave("north", party_id)["party"])
             self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
             self.act("west", "invite", self.roles["south"])
             invite = self.party("south")["invitations"][0]
             self.now = invite["expires_at"]
             self.assertEqual(self.party("south")["invitations"], [])
             self.act("south", "accept", invite["id"], status=409)
-            self.assertIsNone(self.act("west", "leave", party_id)["party"])
+            self.assertIsNone(self.leave("west", party_id)["party"])
             new_party = self.act("west", "invite", self.roles["south"])["party"]
             self.assertNotEqual(new_party["id"], party_id)
-            self.act("west", "leave", party_id, status=409)
+            self.leave("west", party_id, status=409)
             self.act("south", "accept", invite["id"], status=409)
             self.assertIsNone(self.party("south")["party"])
 
@@ -144,3 +207,183 @@ class PartyTest(unittest.TestCase):
             }, status=409)
             self.assertEqual(self.party("north"), {"party": None, "invitations": []})
             self.assertEqual(self.party("west"), {"party": None, "invitations": []})
+
+    def test_party_shares_dungeon_outcome_and_has_independent_return_points_after_restart(self):
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            party_id = self.join_party("north", "west")
+            for player, error in (("west", "leader_required"), ("south", "party_required")):
+                self.assertEqual(
+                    self.command(player, "party_travel", "annex-gate", status=409)["error"], error,
+                )
+            north = self.command("north", "party_travel", "annex-gate")
+            west = self.command("west", "party_travel", "annex-gate")
+            south = self.command("south", "travel", "annex-gate")
+            shared_id = north["instance"]["id"]
+            self.assertEqual(west["instance"]["id"], shared_id)
+            self.assertEqual(north["instance"]["deadline"], west["instance"]["deadline"])
+            self.assertNotEqual(south["instance"]["id"], shared_id)
+
+        with self.serve():
+            for player in ACCOUNTS:
+                self.assertEqual(self.enter(player)["campaign"]["scene"], "lab-annex")
+            self.assertEqual(self.world("north")["instance"]["id"], shared_id)
+            self.assertEqual(self.world("west")["instance"]["id"], shared_id)
+            self.command("north", "move", [1, 0, 0])
+            before = self.command("west", "move", [1, 0, 0])
+            victory = self.command("north", "use_skill", "annex-guard", skill="strike")
+            self.assertEqual(victory["instance"]["status"], "cleared")
+            self.assertEqual(victory["xp"], 1)
+            denied = self.command(
+                "west", "use_skill", "annex-guard", skill="strike", state_version=before["state_version"],
+                status=409,
+            )
+            self.assertEqual(denied["error"], "stale_world_state")
+            peer = self.world("west")
+            self.assertEqual(peer["instance"]["status"], "cleared")
+            self.assertEqual(peer["monsters"], [])
+            self.assertEqual(peer["xp"], 0)
+            self.assertEqual(len(self.world("south")["monsters"]), 1)
+
+            self.leave("north", party_id)
+            leaving = self.world("north")
+            self.assertEqual((leaving["scene"], leaving["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual(leaving["last_instance"], {"id": shared_id, "status": "cleared"})
+            self.assertEqual(self.world("west")["instance"]["id"], shared_id)
+            self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
+            returned = self.command("west", "travel", "annex-exit")
+            self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual(returned["last_instance"], leaving["last_instance"])
+
+    def test_party_timeout_moves_each_role_back_without_reusing_the_instance(self):
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            instance = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.command("west", "party_travel", "annex-gate")
+            self.command("north", "move", [1, 0, 0])
+            self.now = instance["deadline"]
+            last_hit = self.command("north", "use_skill", "annex-guard", skill="strike")
+            self.assertEqual(last_hit["xp"], 0)
+            for player in ("north", "west"):
+                returned = self.world(player)
+                self.assertIsNone(returned["instance"])
+                self.assertEqual(returned["last_instance"], {"id": instance["id"], "status": "timeout"})
+                self.assertEqual(returned["position"], [0, 0, 5])
+            next_instance = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertNotEqual(instance["id"], next_instance["id"])
+            self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"]["id"], next_instance["id"])
+
+    def test_concurrent_final_hits_award_one_kill(self):
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            bodies = {}
+            for player in ("north", "west"):
+                self.command(player, "party_travel", "annex-gate")
+                moved = self.command(player, "move", [1, 0, 0])
+                bodies[player] = {
+                    "character_id": self.roles[player], "action": "use_skill", "target": "annex-guard",
+                    "skill": "strike", "request_id": "final-hit", "state_version": moved["state_version"],
+                }
+            outcomes = together(*(
+                lambda player=player: request(self.port, "POST", "/world/action", self.tokens[player], bodies[player])
+                for player in ("north", "west")
+            ))
+            self.assertEqual(sorted(status for status, _ in outcomes), [200, 409])
+            self.assertIn((409, {"error": "stale_world_state"}), outcomes)
+            north, west = [self.world(player) for player in ("north", "west")]
+            self.assertEqual(north["last_instance"], west["last_instance"])
+            self.assertEqual(north["last_instance"]["status"], "cleared")
+            self.assertEqual(north["xp"] + west["xp"], 1)
+
+    def test_replayed_leave_cannot_remove_a_character_who_rejoined_the_same_party(self):
+        with self.serve():
+            self.reach_annex("north", "west")
+            party_id = self.join_party("north", "west")
+            first = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.command("west", "party_travel", "annex-gate")
+            membership = self.party("west")["membership_id"]
+            request_body = {
+                "character_id": self.roles["west"], "action": "leave", "target": party_id, "membership_id": membership,
+            }
+            self.call("west", "POST", "/world/party", request_body)
+            self.now = first["deadline"]
+            self.world("north")
+            self.assertEqual(self.join_party("north", "west"), party_id)
+            self.assertNotEqual(self.party("west")["membership_id"], membership)
+            self.command("north", "party_travel", "annex-gate")
+            newer = self.command("west", "party_travel", "annex-gate")["instance"]
+            self.assertNotEqual(first["id"], newer["id"])
+            self.call("west", "POST", "/world/party", request_body, status=409)
+            self.assertEqual(self.world("west")["instance"]["id"], newer["id"])
+
+    def test_existing_party_members_are_assigned_membership_ids_on_upgrade(self):
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            party_id = self.join_party("north", "west")
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute("DROP INDEX memberships_by_id")
+            database.execute("ALTER TABLE party_members DROP COLUMN membership_id")
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            north = self.party("north")
+            west = self.party("west")
+            self.assertEqual(north["party"], west["party"])
+            self.assertNotEqual(north["membership_id"], west["membership_id"])
+            self.assertIsNone(self.leave("west", party_id)["party"])
+            self.assertEqual(self.party("north")["party"]["id"], party_id)
+
+    def test_defeated_member_can_respawn_without_ending_the_shared_dungeon(self):
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            shared_id = self.command("north", "party_travel", "annex-gate")["instance"]["id"]
+            self.command("west", "party_travel", "annex-gate")
+            start = self.command("north", "move", [1, 0, 0])
+            for _ in range(start["health"]):
+                defeated = self.command("north", "wait", None)
+            self.assertEqual(defeated["health"], 0)
+            self.assertEqual(defeated["instance"]["status"], "defeated")
+            self.assertEqual(self.world("west")["instance"]["status"], "active")
+            respawned = self.command("north", "respawn", None)
+            self.assertEqual((respawned["scene"], respawned["position"]), ("lab-entry", [0, 0, 0]))
+            self.assertEqual(respawned["last_instance"], {"id": shared_id, "status": "defeated"})
+            self.command("west", "move", [1, 0, 0])
+            victory = self.command("west", "use_skill", "annex-guard", skill="strike")
+            self.assertEqual(victory["last_instance"], {"id": shared_id, "status": "cleared"})
+
+    def test_vault_shares_damage_phase_and_objective_across_two_entrances(self):
+        with self.serve():
+            self.reach_vault("north", "study-gate")
+            self.reach_vault("west", "vault-gate")
+            self.join_party("north", "west")
+            opened = self.command("north", "party_travel", "study-gate")["instance"]
+            self.assertEqual(self.command("west", "party_travel", "vault-gate")["instance"]["id"], opened["id"])
+            for player in ("north", "west"):
+                for x in (1, 2, 3):
+                    self.command(player, "move", [x, 0, 0])
+                self.command(player, "move", [4, 0, 0], status=409)
+
+            injured = self.command("north", "use_skill", "vault-sentinel", skill="strike")
+            self.assertEqual(injured["monsters"][0]["health"], 2)
+            self.assertEqual(self.world("west")["monsters"], injured["monsters"])
+            self.command("west", "use_skill", "vault-sentinel", skill="strike")
+            self.assertEqual(self.world("north")["instance"]["phase"], "warden")
+            for player in ("north", "west"):
+                self.command(player, "move", [4, 0, 0])
+            self.command("north", "use_skill", "vault-keeper", skill="strike")
+            self.command("north", "use_skill", "vault-keeper", skill="strike")
+            self.command("west", "use_skill", "vault-keeper", skill="strike")
+            for player, scene, coords in (
+                ("north", "lab-entry", [0, 0, 3]), ("west", "lab-field", [6, 0, 0]),
+            ):
+                restored = self.world(player)
+                self.assertEqual(restored["quests"]["vault-trial"]["progress"], [1])
+                self.assertEqual(restored["instance"]["status"], "cleared")
+                for x in (3, 2, 1, 0):
+                    self.command(player, "move", [x, 0, 0])
+                returned = self.command(player, "travel", "vault-exit")
+                self.assertEqual((returned["scene"], returned["position"]), (scene, coords))

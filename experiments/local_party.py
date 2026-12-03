@@ -1,6 +1,9 @@
 """Persist invitations and membership for the local campaign."""
 
-from local_campaign import require
+import re
+import secrets
+
+from local_rules import require
 
 
 INVITE_SECONDS = 300
@@ -14,7 +17,8 @@ def initialize(database):
         );
         CREATE TABLE IF NOT EXISTS party_members (
             character_id INTEGER PRIMARY KEY REFERENCES characters (id),
-            party_id INTEGER NOT NULL REFERENCES parties (id) ON DELETE CASCADE
+            party_id INTEGER NOT NULL REFERENCES parties (id) ON DELETE CASCADE,
+            membership_id TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS members_by_party ON party_members (party_id, character_id);
         CREATE TABLE IF NOT EXISTS party_invites (
@@ -25,11 +29,18 @@ def initialize(database):
             UNIQUE (invitee_id, party_id)
         );
     """)
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in database.execute("PRAGMA table_info(party_members)")}
+        if "membership_id" not in columns:
+            database.execute("ALTER TABLE party_members ADD COLUMN membership_id TEXT NOT NULL DEFAULT ''")
+            database.execute("UPDATE party_members SET membership_id = lower(hex(randomblob(16)))")
+        database.execute("CREATE UNIQUE INDEX IF NOT EXISTS memberships_by_id ON party_members (membership_id)")
 
 
 def party_for(database, character_id):
     return database.execute("""
-        SELECT parties.id, parties.leader_id
+        SELECT parties.id, parties.leader_id, party_members.membership_id
         FROM party_members JOIN parties ON parties.id = party_members.party_id
         WHERE party_members.character_id = ?
     """, (character_id,)).fetchone()
@@ -45,15 +56,24 @@ def members(database, party_id):
 
 def snapshot(database, character_id, now):
     party = party_for(database, character_id)
-    if party is not None:
-        party = {**dict(party), "members": [dict(row) for row in members(database, party["id"])]}
     invitations = database.execute("""
         SELECT party_invites.id, party_invites.party_id, parties.leader_id, party_invites.expires_at
         FROM party_invites JOIN parties ON parties.id = party_invites.party_id
         WHERE party_invites.invitee_id = ? AND party_invites.expires_at > ?
         ORDER BY party_invites.id
     """, (character_id, now))
-    return {"party": party, "invitations": [dict(row) for row in invitations]}
+    result = {"party": None, "invitations": [dict(row) for row in invitations]}
+    if party is not None:
+        party = dict(party)
+        result["membership_id"] = party.pop("membership_id")
+        result["party"] = {**party, "members": [dict(row) for row in members(database, party["id"])]}
+    return result
+
+
+def join(database, character_id, party_id):
+    database.execute("""
+        INSERT INTO party_members (character_id, party_id, membership_id) VALUES (?, ?, ?)
+    """, (character_id, party_id, secrets.token_hex(16)))
 
 
 def invite(database, inviter_id, invitee_id, now):
@@ -64,7 +84,7 @@ def invite(database, inviter_id, invitee_id, now):
     party = party_for(database, inviter_id)
     if party is None:
         party_id = database.execute("INSERT INTO parties (leader_id) VALUES (?)", (inviter_id,)).lastrowid
-        database.execute("INSERT INTO party_members VALUES (?, ?)", (inviter_id, party_id))
+        join(database, inviter_id, party_id)
         database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (inviter_id,))
     else:
         require(party["leader_id"] == inviter_id, "leader_required")
@@ -83,15 +103,18 @@ def respond(database, player_id, invite_id, now, accept):
     require(invitation is not None, "invitation_not_pending")
     if accept:
         require(party_for(database, player_id) is None, "already_in_party")
-        database.execute("INSERT INTO party_members VALUES (?, ?)", (player_id, invitation["party_id"]))
+        join(database, player_id, invitation["party_id"])
         database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (player_id,))
     else:
         database.execute("DELETE FROM party_invites WHERE id = ?", (invite_id,))
 
 
-def leave(database, character_id, party_id):
+def leave(database, character_id, party_id, membership_id):
+    require(isinstance(membership_id, str) and re.fullmatch(r"[a-f0-9]{32}", membership_id),
+            "invalid_membership_id", 400)
     party = party_for(database, character_id)
-    require(party is not None and party["id"] == party_id, "party_changed")
+    require(party is not None and party["id"] == party_id and party["membership_id"] == membership_id,
+            "party_changed")
     database.execute("DELETE FROM party_members WHERE character_id = ?", (character_id,))
     if party["leader_id"] == character_id:
         remaining = members(database, party_id)
@@ -109,6 +132,6 @@ def apply(database, character_id, body, now):
     if action == "invite":
         invite(database, character_id, target, now)
     elif action == "leave":
-        leave(database, character_id, target)
+        leave(database, character_id, target, body.get("membership_id"))
     else:
         respond(database, character_id, target, now, accept=action == "accept")

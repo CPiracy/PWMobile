@@ -18,6 +18,7 @@ from unicodedata import normalize
 
 import local_campaign as campaign
 import local_party as party
+import local_shared_instance as shared_instance
 
 
 LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT")
@@ -334,21 +335,24 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def party_state(self, account, body=None):
         character_id = account.character_id
-        now = int(self.server.clock())
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
+            now = int(self.server.clock())
             self.owned_character(database, account, character_id)
             if body is not None:
+                leaving = body.get("action") == "leave"
+                if leaving:
+                    campaign.refresh(database, character_id, now)
                 party.apply(database, character_id, body, now)
+                if leaving:
+                    campaign.refresh(database, character_id, now)
             return party.snapshot(database, character_id, now)
 
     def read_campaign(self, account, character_id):
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             character = self.owned_character(database, account, character_id)
-            game = campaign.load(database, character_id, int(self.server.clock()))
-            if game.expire():
-                campaign.save(database, character_id, game)
+            game = campaign.refresh(database, character_id, int(self.server.clock()))
         return character, game
 
     def interact(self, account, character_id, npc_id):
@@ -391,6 +395,7 @@ class LocalWorldServer(ThreadingHTTPServer):
                 raise ValueError("Set PWM_LAB_ACCESS_KEY, --accounts-file, or --allow-registration")
             campaign.initialize(database)
             party.initialize(database)
+            shared_instance.initialize(database)
         super().__init__(("127.0.0.1", port), WorldHandler)
 
     def initialize_schema(self, database):

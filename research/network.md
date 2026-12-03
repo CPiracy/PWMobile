@@ -62,7 +62,9 @@
 
 В `GC_LOGIN_RET.Serialize` по `0x40C77C0` поле 1 содержит `result`. Поля 6–10 содержат соответственно `roleguidlist`, `rolenamelist`, `roleprofessionlist`, `rolelevellist` и `rolesexlist`. GUID записывается непакованным `uint64`, имя строкой, профессия, уровень и пол целочисленными varint. В `OnUserLogin` цикл ограничен длиной `roleguidlist` по `0x3C15B54`. Другие списки, в том числе списки внешности, читаются по тому же индексу. Полный минимальный ответ для отображения роли требует клиентской проверки.
 
-Контрольные точки локального прогона включают вызов игрового callback, показ тестовой роли или штатное создание, совпадение GUID выбранного персонажа и назначенного экземпляра сцены, появление управляемого объекта и действие в сцене. Эти ветки подтверждены статически. На официальном Global наблюдались создание роли и вход в мир. Локальный релизный клиент пока дошёл до конфигурации WPSDK после HTTPS-загрузки списка миров. [Официальный прогон](global-runtime.md#контроль-игрового-соединения), [локальный HTTPS-прогон](global-https-and-gameplay-data.md#подключение-релизного-global).
+В изолированной тестовой копии Global измерен обмен `GC_SESSION` → `CG_LOGIN` → `GC_LOGIN_RET`. Затем интерфейс создания отправил `CG_CREATE_ROLE`, после чего клиент обработал `GC_CREATE_ROLE_RET`. Сервер прочитал имя и ID из SQLite под сессией того же локального аккаунта. Назначение экземпляра сцены, появление управляемого объекта и движение остаются открытыми задачами локальной проверки. [Штатный вход в Etherblade](global-runtime.md#контроль-игрового-соединения), [локальный контроль](client-entry.md#тестовый-запуск-без-ответа-wpsdk).
+
+В Global 1.799.0 `NetworkLogic.SendPacket` по `0x4DC9B60` записывает длину, ID, порядковый номер, CRC32 и тело. Для `CG_LOGIN` подтверждены 14-байтный заголовок, CRC32 по байтам тела и строка `accountname` в поле 6. Приветствие и ответ входа от сервера пришли с шестибайтным заголовком и обычным protobuf. В этом же опыте тело `CG_CREATE_ROLE` прочитано после XOR с десятичной ASCII-строкой поля `session` из нашего `GC_SESSION`. Для `GC_CREATE_ROLE_RET` то же преобразование сработало в обратном направлении. Ветки можно сверить по `IsCryptoPacket` на `0x4DC9E9C` и `_Xor` на `0x5A4AE2C`.
 
 Для повторной сверки использовать ARM64 ELF и соответствующий дамп Global 17990.
 
@@ -78,6 +80,7 @@ python experiments/trace_il2cpp_arm64.py libil2cpp.so dump.cs \
 | Сообщение | RVA сериализатора | Выбранные поля по номерам |
 |---|---|---|
 | `GC_SESSION` 10001 | `0x45FD2D8` | `1 session`, `2 realworldid`, `3 isNostalgicSvr`, `4 ansi_time`, все `varint` |
+| `CG_LOGIN` 10002 | `0x40C0CA0` | `6 accountname` и `7 token` как строки UTF-8. Локальный тестовый идентификатор получен в поле 6 |
 | `CG_CREATE_ROLE` 10004 | `0x40E4614` | `1 name` UTF-8. `2 sex`, `3 profession`, `4 defaulthairvisual`, `5 defaultfacevisual`, `6 defaultbodyvisual` как `varint` |
 | `GC_CREATE_ROLE_RET` 10005 | `0x40E5994` | `1 createresult`, `2 name` UTF-8, `3 sex`, `4 profession`, `5 guid`, `6 hairvisual`, `7 facevisual`, `8 bodyvisual`. Целые как `varint`, GUID типа `uint64` |
 | `GC_ENTER_SCENE` 10954 | `0x40EA35C` | `1 sceneclass`, `2 sceneinst`, `3 sceneinstcount`, `4 sceneactivation` (повторяемое непакованное), `5 mainplayerserverid` как `varint`. `6 posX`, `7 posY`, `8 posZ` как `float32` |

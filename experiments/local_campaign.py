@@ -11,7 +11,7 @@ REVISION = CONTENT["revision"]
 GUIDE_ID = "lab-guide"
 INTRO_QUEST_ID = "lab-meet-guide"
 ENTRY_SCENE = "lab-entry"
-VAULT = CONTENT["vault"]
+INSTANCES = CONTENT["instances"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -34,6 +34,14 @@ def distance(left, right):
 
 def world_position(position):
     return [position[0], 0, position[1]]
+
+
+def require_position(scene, position, entry_limit=None):
+    x, z = position
+    width, length = scene["size"]
+    if entry_limit is not None:
+        width = min(width, entry_limit + 1)
+    require(0 <= x < width and 0 <= z < length and position not in scene["walls"], "blocked_position")
 
 
 class Campaign:
@@ -128,16 +136,16 @@ class Campaign:
         self.record("talk", target)
 
     def entry_limit(self):
+        limit = self.scene["size"][0] - 1
         instance = self.data["instance"]
         if instance and instance["phase"] == "entry":
-            return VAULT["entry_limit"]
-        return self.scene["size"][0] - 1
+            return min(limit, INSTANCES[self.data["scene"]].get("entry_limit", limit))
+        return limit
 
     def move(self, target):
         x, _, z = target
         position = [x, z]
-        require(0 <= x <= self.entry_limit() and 0 <= z < self.scene["size"][1]
-                and position not in self.scene["walls"], "blocked_position")
+        require_position(self.scene, position, self.entry_limit())
         self.reach(position, 1, "step_too_far")
         self.data["position"] = position
 
@@ -147,15 +155,32 @@ class Campaign:
         self.reach(portal["at"], 1, "portal_out_of_range")
         require("quest" not in portal or self.quest_status(portal["quest"]) in {"active", "complete"},
                 "portal_locked")
-        if self.data["instance"]:
-            self.leave_instance("abandoned")
-        if portal["scene"] == VAULT["scene"]:
+        if portal.get("return_to_entry"):
+            require(self.data["instance"] is not None, "not_in_instance")
+            self.return_from_instance("abandoned")
+            return
+
+        destination = portal["scene"]
+        position = portal["arrival"]
+        if destination == self.data["scene"]:
+            require_position(self.scene, position, self.entry_limit())
+            self.data["position"] = position
+            return
+
+        require(self.data["instance"] is None, "use_instance_exit")
+        rules = INSTANCES.get(destination)
+        limit = rules.get("entry_limit") if rules and "sentinel" in rules else None
+        require_position(CONTENT["scenes"][destination], position, limit)
+        if rules:
             self.data["instance"] = {
-                "id": secrets.token_hex(8), "phase": "entry", "status": "active",
-                "deadline": self.now + VAULT["seconds"],
+                "id": secrets.token_hex(8),
+                "phase": "entry" if "sentinel" in rules else "warden",
+                "status": "active",
+                "deadline": self.now + rules["seconds"],
+                "return_to": {"scene": self.data["scene"], "position": portal["at"]},
             }
-        self.arrive(portal["scene"], portal["arrival"])
-        self.record("visit", portal["scene"])
+        self.arrive(destination, position)
+        self.record("visit", destination)
 
     def finish_instance(self, status):
         instance = self.data["instance"]
@@ -167,11 +192,24 @@ class Campaign:
         self.finish_instance(status)
         self.data["instance"] = None
 
+    def instance_return_point(self):
+        instance = self.data["instance"]
+        if "return_to" in instance:
+            return instance["return_to"]
+        return INSTANCES[self.data["scene"]]["legacy_return"]
+
+    def return_from_instance(self, status):
+        point = self.instance_return_point()
+        destination, position = point["scene"], point["position"]
+        require_position(CONTENT["scenes"][destination], position)
+        self.leave_instance(status)
+        self.arrive(destination, position)
+        self.record("visit", destination)
+
     def expire(self):
         instance = self.data["instance"]
         if instance and instance["status"] == "active" and self.now >= instance["deadline"]:
-            self.leave_instance("timeout")
-            self.arrive(VAULT["return_scene"], VAULT["return_position"])
+            self.return_from_instance("timeout")
             return True
         return False
 
@@ -223,11 +261,16 @@ class Campaign:
         if "item" in monster:
             self.change_item(monster["item"], 1)
         self.record("defeat", target)
-        if target == VAULT["sentinel"]:
-            self.data["instance"]["phase"] = "warden"
-        if target == VAULT["warden"]:
+        instance = self.data["instance"]
+        if instance is None:
+            return
+        scene = self.data["scene"]
+        rules = INSTANCES[scene]
+        if target == rules.get("sentinel"):
+            instance["phase"] = "warden"
+        elif target == rules["warden"]:
             self.finish_instance("cleared")
-            self.record("finish", VAULT["scene"])
+            self.record("finish", scene)
 
     def hit(self, damage):
         self.data["health"] = max(0, self.data["health"] - damage)
@@ -288,9 +331,19 @@ class Campaign:
         else:
             getattr(self, action)(target)
 
+    def instance_view(self):
+        instance = self.data["instance"]
+        if instance is None:
+            return None
+        point = self.instance_return_point()
+        return {
+            **instance,
+            "return_to": {"scene": point["scene"], "position": world_position(point["position"])},
+            "remaining": max(0, instance["deadline"] - self.now),
+        }
+
     def view(self):
         scene = self.scene
-        instance = self.data["instance"]
         return {
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "quests", "last_instance",
@@ -311,7 +364,7 @@ class Campaign:
             "portals": [
                 {"id": name, "position": world_position(portal["at"])} for name, portal in scene["portals"].items()
             ],
-            "instance": {**instance, "remaining": max(0, instance["deadline"] - self.now)} if instance else None,
+            "instance": self.instance_view(),
         }
 
 

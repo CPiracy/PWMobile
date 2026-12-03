@@ -1,4 +1,5 @@
 from contextlib import closing, contextmanager
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -26,6 +27,9 @@ class CampaignTest(unittest.TestCase):
             thread = Thread(target=server.serve_forever)
             thread.start()
             try:
+                status, manifest = request(self.port, "GET", "/bootstrap")
+                self.assertEqual(status, 200)
+                self.revision = manifest["resource_revision"]
                 status, session = request(self.port, "POST", "/session", TEST_KEY)
                 self.assertEqual(status, 201)
                 self.token = session["token"]
@@ -43,7 +47,7 @@ class CampaignTest(unittest.TestCase):
         self.character = character
         status, entry = request(
             self.port, "POST", "/world/enter", self.token,
-            {"character_id": character, "locale": locale, "resource_revision": "lab-2"},
+            {"character_id": character, "locale": locale, "resource_revision": self.revision},
         )
         self.assertEqual(status, 200, entry)
         self.assertEqual(entry["locale"], locale)
@@ -166,13 +170,13 @@ class CampaignTest(unittest.TestCase):
         with self.serve():
             avatar = self.create("Scout")
             status, bootstrap = request(self.port, "GET", "/bootstrap")
-            self.assertEqual((status, bootstrap["resource_revision"]), (200, "lab-2"))
+            self.assertEqual((status, bootstrap["resource_revision"]), (200, "lab-3"))
             status, catalog = request(self.port, "GET", "/world/catalog")
-            self.assertEqual((status, catalog["revision"]), (200, "lab-2"))
+            self.assertEqual((status, catalog["revision"]), (200, "lab-3"))
             self.assertIn("lab-vault", catalog["scenes"])
             status, _ = request(
                 self.port, "POST", "/world/enter", self.token,
-                {"character_id": avatar, "locale": "EN", "resource_revision": "old"},
+                {"character_id": avatar, "locale": "EN", "resource_revision": "lab-2"},
             )
             self.assertEqual(status, 409)
             self.enter(avatar)
@@ -291,3 +295,131 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(other)["position"], [0, 0, 0])
             self.command("move", [0, 0, 1], key="same")
             self.assertEqual(self.enter(avatar)["position"], first["position"])
+
+    def test_teleport_keeps_objects_in_the_same_scene(self):
+        with self.serve():
+            avatar = self.create("Field Surveyor")
+            self.enter(avatar)
+            self.command("travel", "field-path", status=409)
+            self.walk(1, 2, 3, 4)
+            state = self.command("travel", "field-path")
+            self.assertEqual((state["scene"], state["position"]), ("lab-field", [0, 0, 0]))
+
+            self.walk(1)
+            self.command("gather", "reed-bank")
+            self.walk(2)
+            before = self.command("use_skill", "field-mote", skill="spark")
+            shifted = self.command("travel", "field-shift", key="shift-once")
+            self.assertEqual((shifted["scene"], shifted["position"]), ("lab-field", [4, 0, 2]))
+            self.assertEqual(shifted["monsters"], before["monsters"])
+            self.assertEqual(shifted["nodes"], before["nodes"])
+            self.assertFalse(shifted["nodes"][0]["available"])
+            self.assertEqual(self.command("travel", "field-shift", key="shift-once"), shifted)
+            returned = self.command("travel", "field-recall")
+            self.assertEqual(returned["position"], [1, 0, 0])
+            self.assertEqual(returned["monsters"], before["monsters"])
+            self.assertEqual(self.command("travel", "field-shift", key="shift-once"), shifted)
+            self.assertEqual(self.enter(avatar)["position"], returned["position"])
+            state = self.command("travel", "entry-path")
+            self.assertEqual((state["scene"], state["position"]), ("lab-entry", [4, 0, 0]))
+
+    def test_instance_teleport_and_exit_use_the_selected_entrance(self):
+        with self.serve():
+            avatar = self.create("Vault Surveyor")
+            self.enter(avatar)
+            self.finish_field()
+            self.command("accept", "vault-trial")
+            self.walk(1, 0)
+            for z in (1, 2):
+                self.command("move", [0, 0, z])
+            state = self.command("travel", "study-gate")
+            instance = state["instance"]
+            self.assertEqual((state["scene"], state["position"]), ("lab-vault", [0, 0, 0]))
+            self.assertEqual(instance["return_to"], {"scene": "lab-entry", "position": [0, 0, 3]})
+            self.assertEqual(self.command("travel", "vault-lift", status=409)["error"], "blocked_position")
+
+            self.walk(1, 2)
+            self.command("use_skill", "vault-sentinel", skill="strike")
+            self.walk(1, 0)
+            lifted = self.command("travel", "vault-lift")
+            self.assertEqual(lifted["position"], [4, 0, 0])
+            self.assertEqual(lifted["instance"]["id"], instance["id"])
+            damaged = self.command("use_skill", "vault-keeper", skill="strike")
+            state = self.command("travel", "vault-descent")
+            self.assertEqual(state["monsters"], damaged["monsters"])
+            self.assertEqual(state["instance"]["phase"], "warden")
+            self.assertEqual(state["instance"]["deadline"], instance["deadline"])
+
+        self.now += 5
+        with self.serve():
+            restored = self.enter(avatar, "ES")
+            self.assertEqual(restored["position"], [0, 0, 0])
+            self.assertEqual(restored["instance"]["id"], instance["id"])
+            self.assertEqual(restored["instance"]["remaining"], instance["remaining"] - 5)
+            self.assertEqual(restored["monsters"], damaged["monsters"])
+            self.command("travel", "vault-lift")
+            self.command("use_skill", "vault-keeper", skill="strike")
+            self.command("travel", "vault-descent")
+            exit_state = self.command("travel", "vault-exit", key="return-once")
+            self.assertEqual((exit_state["scene"], exit_state["position"]), ("lab-entry", [0, 0, 3]))
+            self.assertIsNone(exit_state["instance"])
+            self.assertEqual(exit_state["last_instance"], {"id": instance["id"], "status": "cleared"})
+            self.assertEqual(self.command("travel", "vault-exit", key="return-once"), exit_state)
+
+    def test_annex_exit_timeout_and_reentry(self):
+        with self.serve():
+            avatar = self.create("Annex Visitor")
+            self.enter(avatar)
+            for z in (1, 2, 3, 4):
+                self.command("move", [0, 0, z])
+            self.assertEqual(self.command("travel", "annex-gate", status=409)["error"], "portal_locked")
+            for z in (3, 2, 1, 0):
+                self.command("move", [0, 0, z])
+            self.command("talk", "lab-guide")
+            for z in (1, 2, 3, 4):
+                self.command("move", [0, 0, z])
+            entered = self.command("travel", "annex-gate")
+            first = entered["instance"]
+            self.assertEqual(entered["scene"], "lab-annex")
+            self.assertEqual(first["phase"], "warden")
+            self.assertEqual(first["remaining"], 35)
+            self.assertEqual(first["return_to"], {"scene": "lab-entry", "position": [0, 0, 5]})
+            left = self.command("travel", "annex-exit", key="leave-first-instance")
+            self.assertEqual((left["scene"], left["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertEqual(left["last_instance"], {"id": first["id"], "status": "abandoned"})
+            second = self.command("travel", "annex-gate")["instance"]
+            self.assertNotEqual(second["id"], first["id"])
+            self.assertEqual(self.command("travel", "annex-exit", key="leave-first-instance"), left)
+            self.assertEqual(self.enter(avatar)["instance"]["id"], second["id"])
+
+        self.now += 35
+        with self.serve():
+            expired = self.enter(avatar)
+            self.assertEqual((expired["scene"], expired["position"]), ("lab-entry", [0, 0, 5]))
+            self.assertIsNone(expired["instance"])
+            self.assertEqual(expired["last_instance"], {"id": second["id"], "status": "timeout"})
+            third = self.command("travel", "annex-gate")["instance"]
+            self.assertNotIn(third["id"], {first["id"], second["id"]})
+            self.walk(1)
+            cleared = self.command("use_skill", "annex-guard", skill="strike")
+            self.assertEqual(cleared["last_instance"], {"id": third["id"], "status": "cleared"})
+            returned = self.command("travel", "annex-exit")
+            self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
+
+    def test_existing_instance_without_a_saved_entrance_uses_the_old_exit(self):
+        with self.serve():
+            avatar = self.create("Earlier Save")
+            self.enter(avatar)
+            self.finish_field()
+            previous = self.reach_vault()["instance"]
+            self.assertIn("return_to", previous)
+        with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
+            row = database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (avatar,)).fetchone()
+            state = json.loads(row[0])
+            del state["instance"]["return_to"]
+            database.execute("UPDATE campaign_state SET state = ? WHERE character_id = ?", (json.dumps(state), avatar))
+        with self.serve():
+            restored = self.enter(avatar)
+            self.assertEqual(restored["instance"]["id"], previous["id"])
+            returned = self.command("travel", "vault-exit")
+            self.assertEqual((returned["scene"], returned["position"]), ("lab-field", [6, 0, 0]))

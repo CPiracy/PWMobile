@@ -1,11 +1,15 @@
 {
-  "revision": "lab-2",
+  "revision": "lab-3",
   "scenes": {
     "lab-entry": {
       "size": [8, 6],
       "walls": [[1, 1]],
       "npcs": {"lab-guide": [2, 0]},
-      "portals": {"field-path": {"at": [4, 0], "scene": "lab-field", "arrival": [0, 0]}}
+      "portals": {
+        "field-path": {"at": [4, 0], "scene": "lab-field", "arrival": [0, 0]},
+        "study-gate": {"at": [0, 3], "scene": "lab-vault", "arrival": [0, 0], "quest": "vault-trial"},
+        "annex-gate": {"at": [0, 5], "scene": "lab-annex", "arrival": [0, 0], "quest": "lab-meet-guide"}
+      }
     },
     "lab-field": {
       "size": [9, 6],
@@ -15,6 +19,8 @@
       "monsters": {"field-mote": {"at": [4, 0], "health": 6, "damage": 2, "xp": 3, "item": "fiber"}},
       "portals": {
         "entry-path": {"at": [0, 0], "scene": "lab-entry", "arrival": [4, 0]},
+        "field-shift": {"at": [1, 0], "scene": "lab-field", "arrival": [4, 2]},
+        "field-recall": {"at": [4, 2], "scene": "lab-field", "arrival": [1, 0]},
         "vault-gate": {"at": [6, 0], "scene": "lab-vault", "arrival": [0, 0], "quest": "vault-trial"}
       }
     },
@@ -25,7 +31,17 @@
         "vault-sentinel": {"at": [3, 0], "health": 5, "damage": 2, "xp": 2, "phase": "entry"},
         "vault-keeper": {"at": [5, 0], "health": 9, "damage": 3, "xp": 6, "item": "vault-shard", "phase": "warden"}
       },
-      "portals": {"vault-exit": {"at": [0, 0], "scene": "lab-field", "arrival": [6, 0]}}
+      "portals": {
+        "vault-exit": {"at": [0, 0], "return_to_entry": true},
+        "vault-lift": {"at": [0, 0], "scene": "lab-vault", "arrival": [4, 0]},
+        "vault-descent": {"at": [4, 0], "scene": "lab-vault", "arrival": [0, 0]}
+      }
+    },
+    "lab-annex": {
+      "size": [5, 4],
+      "walls": [],
+      "monsters": {"annex-guard": {"at": [2, 0], "health": 3, "damage": 1, "xp": 1, "phase": "warden"}},
+      "portals": {"annex-exit": {"at": [0, 0], "return_to_entry": true}}
     }
   },
   "quests": {
@@ -60,13 +76,14 @@
     "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},
     "spark": {"damage": 4, "range": 2, "energy": 2, "cooldown": 3}
   },
-  "vault": {
-    "scene": "lab-vault",
-    "seconds": 60,
-    "entry_limit": 3,
-    "sentinel": "vault-sentinel",
-    "warden": "vault-keeper",
-    "return_scene": "lab-field",
-    "return_position": [6, 0]
+  "instances": {
+    "lab-vault": {
+      "seconds": 60,
+      "entry_limit": 3,
+      "sentinel": "vault-sentinel",
+      "warden": "vault-keeper",
+      "legacy_return": {"scene": "lab-field", "position": [6, 0]}
+    },
+    "lab-annex": {"seconds": 35, "warden": "annex-guard"}
   }
 }

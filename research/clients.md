@@ -45,9 +45,25 @@
 | `assets/ResData/common/deps.data`, байт | 788 166 369 | 823 085 398 | 834 557 604 |
 | `assets/ResData/common/logindepstexture.data`, байт | 303 865 245 | 309 602 146 | 484 901 734 |
 
-Оба файла `ResData/common` во всех трёх сборках начинаются с `UnityFS` и имеют версию заголовка 8. Отдельных OBB в APK нет. INFIPLAY описывает загрузку внутренних файлов перед входом. Perfect World Games подтверждает догрузку resource packs для Android Global, а официальный аккаунт CN описывал загрузку ресурсов после запуска. Для скачанных версий полный кэш после первого запуска и размеры дополнительных пакетов не проверены. Отдельная публичная раздача кэша в проверенных каналах не найдена. [Инструкция INFIPLAY](https://infiplay.com/forum/thread/view?id=4606), [ответ разработчика в Google Play](https://play.google.com/store/apps/details/Perfect_World_Mobile?hl=tr&id=com.pwrd.pwm), [инструкция CN](https://game.xiaomi.com/viewpoint/1138058291_1635340042282_11).
+Оба файла `ResData/common` во всех трёх сборках начинаются с `UnityFS` и имеют версию заголовка 8. Отдельных OBB в APK нет. INFIPLAY и Perfect World Games описывают докачку в Android-клиенте перед входом. Для CN опубликованы инструкции по загрузке ресурсов после запуска. [Инструкция INFIPLAY](https://infiplay.com/forum/thread/view?id=4606), [ответ разработчика в Google Play](https://play.google.com/store/apps/details/Perfect_World_Mobile?hl=tr&id=com.pwrd.pwm), [инструкция CN](https://game.xiaomi.com/viewpoint/1138058291_1635340042282_11).
 
-При подготовке локального Android-стенда зафиксировать перечень установленных компонентов через `adb shell pm path <package>` и доступные для чтения данные после штатной догрузки. Снять SHA-256 и размер по каждому артефакту, сверить версии файлов и проверить холодный старт. [APK Expansion Files](https://developer.android.com/google/play/expansion-files), [Play Asset Delivery](https://developer.android.com/guide/playcore/asset-delivery).
+### Проверка штатной докачки от 3 декабря 2026 года
+
+Клиенты запускались на отдельном Android 14 Google APIs в WSL с KVM. Архитектура гостя x86_64, код ARM64 выполнялся через `libndk_translation`. Для RU и Global штатный загрузчик выбрал ASTC и завершил обязательную докачку до окна входа.
+
+| Сборка | Ревизия в APK → ревизия после докачки | Экспортировано из `ResData` | Источник |
+|---|---|---|---|
+| RU 1.781.3 / INFIPLAY | 3500 → 3561 | 113 файлов, 106 552 167 байт | [Манифест RU](https://cdn-pwm.infiplay.com/1781/res_zs/res/Android/ASTC/UpdateResPackage/Update.info) |
+| Global 1.799.0 / AppGallery | 3700 → 3715 | 65 файлов, 77 826 811 байт | [Манифест Global](https://patch.playperfectworld.com/1799/res_zs/res/Android/ASTC/UpdateResPackage/Update.info) |
+| CN 1.818.0 / Tencent | Отдельный загрузчик Dolphin/Puffer | На Android 14 и 16 процесс завершился до докачки, ресурсный кэш не получен | [Tencent MyApp](https://sj.qq.com/appdetail/com.tencent.wmsj) |
+
+После принятия условий Tencent в тестовом профиле CN 1.818.0 вышел на `com.tencent.wmsj/.MyUnityPlayerActivity`. На двух образах Google APIs x86_64 (Android 14 и 16) `adb logcat -b crash` фиксирует `SIGABRT` с сообщением `Guest call didn't restore sp` в `libndk_translation.so`. Отдельный образ Android 8.1 ARM64 на этом x86_64-хосте остановился до загрузки Android с `QEMU2 emulator does not support arm64 CPU architecture`. Следующая проверка CN требует тестового устройства Android на ARM64 с доступом по ADB.
+
+На Android 16 в каталоге `files/il2cpp/Metadata` появился `global-metadata.dat` размером 37 152 224 байта. Его SHA-256 `AA31E3C079BF916CB4B800E0D95E4DBC3BB7053AF074A713319465F753831C46` совпал с `assets/bin/Data/Managed/Metadata/global-metadata.dat` из APK. Для анализа IL2CPP этот файл уже доступен в исходном APK.
+
+Каждый экспортированный файл из ResData совпал по размеру и MD5 с записью CDN. В публичном манифесте Global 2 292 записи, в том числе несколько локалей. В локальном `VersionData/Update.info` сохранены выбранные приложением 65 записей, а ресурсы лежат в `ResData/EN` и `ResData/IFix`. У двух выгрузок один общий путь, `ResData/IFix/Assembly-CSharp.patch.bytes`, с разными MD5.
+
+Экспортированные наборы лежат в `C:\Users\admin\Documents\Codex\2026-12-03\new-chat\work\mobile-caches`. Каждый набор включает снятые через `adb pull` каталоги `ResData` и `VersionData` из `/sdcard/Android/data/<package>/files`, а также копии публичных манифестов. При повторении сверять пакет, версию APK и профиль текстур.
 
 ## Windows / Steam
 

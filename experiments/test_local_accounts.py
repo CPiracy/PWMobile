@@ -39,8 +39,11 @@ class LocalAccountTest(unittest.TestCase):
         self.database = self.directory / "accounts.sqlite3"
 
     @contextmanager
-    def serve(self, database=None):
-        with LocalWorldServer(database or self.database, accounts=ACCOUNTS, port=self.endpoint_port) as server:
+    def serve(self, database=None, *, accounts=ACCOUNTS, allow_registration=False):
+        with LocalWorldServer(
+            database or self.database, accounts=accounts, port=self.endpoint_port,
+            allow_registration=allow_registration,
+        ) as server:
             server.clock = lambda: 5_000
             self.port = server.server_port
             thread = Thread(target=server.serve_forever)
@@ -82,6 +85,11 @@ class LocalAccountTest(unittest.TestCase):
         self.assertEqual(session["account_id"], account_id)
         return session["token"]
 
+    def login_registered(self, credentials):
+        session = self.call("POST", "/session", body=credentials, status=201)
+        self.assertEqual(session["account_id"], credentials["account_id"])
+        return session["token"]
+
     def sign_in_both(self):
         return together(lambda: self.login(TEST_KEY, "local"), lambda: self.login(OTHER_KEY, "second"))
 
@@ -102,6 +110,68 @@ class LocalAccountTest(unittest.TestCase):
         for z in range(1, 5):
             self.action(token, character, f"step-{z}", "move", [0, 0, z])
         return self.action(token, character, "gate", "travel", "annex-gate")["campaign"]
+
+    def test_registered_accounts_can_create_roles_and_return_after_restart(self):
+        first = {"account_id": "explorer", "password": "winter-at-the-harbor"}
+        second = {"account_id": "cartographer", "password": "winter-at-the-harbor"}
+        with self.serve(accounts=None, allow_registration=True):
+            for credentials in (first, second):
+                result = self.call("POST", "/accounts", body=credentials, status=201)
+                self.assertEqual(result, {"account_id": credentials["account_id"]})
+            self.call("POST", "/session", body={**first, "password": "the-wrong-password"}, status=401)
+            token = self.login_registered(first)
+            other_token = self.login_registered(second)
+            role = self.create(token, "Explorer")
+            self.assertEqual(self.call("GET", "/characters", other_token), {"characters": []})
+            self.enter(other_token, role, status=404)
+            self.assertEqual(self.enter(token, role)["scene"], "lab-entry")
+            move = self.action(token, role, "first-step", "move", [1, 0, 0])
+            self.assertEqual(move["campaign"]["position"], [1, 0, 0])
+        with closing(sqlite3.connect(self.database)) as database:
+            hashes = database.execute("SELECT salt, password_hash FROM registered_accounts").fetchall()
+        self.assertEqual(len(hashes), 2)
+        self.assertEqual(len({salt for salt, _ in hashes}), 2)
+        self.assertEqual(len({digest for _, digest in hashes}), 2)
+        self.assertTrue(all(len(digest) == 32 for _, digest in hashes))
+        self.assertNotIn(first["password"].encode(), self.database.read_bytes())
+        with self.serve(accounts=None):
+            self.call("POST", "/accounts", body=first, status=404)
+            self.call("GET", "/characters", token, status=401)
+            token = self.login_registered(first)
+            self.assertEqual(self.call("GET", "/characters", token), {"characters": [role]})
+            self.assertEqual(self.enter(token, role)["campaign"]["position"], [1, 0, 0])
+        with self.assertRaisesRegex(ValueError, "registered account id"):
+            LocalWorldServer(self.database, accounts={"explorer": TEST_KEY}, port=0)
+
+    def test_registration_reserves_existing_character_owners_and_configured_ids(self):
+        def credentials(account_id, password="the-user-password"):
+            return {"account_id": account_id, "password": password}
+
+        with self.serve():
+            self.call("POST", "/accounts", body=credentials("new-user"), status=404)
+            self.create(self.login(OTHER_KEY, "second"), "Existing owner")
+        with self.serve(accounts={"first": TEST_KEY}, allow_registration=True):
+            for account_id in ("local", "first", "second"):
+                with self.subTest(account_id=account_id):
+                    self.call("POST", "/accounts", body=credentials(account_id), status=409)
+            for invalid in (credentials("with.dot"), credentials("new-user", "short")):
+                self.call("POST", "/accounts", body=invalid, status=400)
+            self.login(TEST_KEY, "first")
+
+    def test_duplicate_registration_cannot_change_existing_credentials(self):
+        left = {"account_id": "new-user", "password": "the-first-password"}
+        right = {**left, "password": "the-second-password"}
+        with self.serve(allow_registration=True):
+            outcomes = together(
+                lambda: request(self.port, "POST", "/accounts", body=left),
+                lambda: request(self.port, "POST", "/accounts", body=right),
+            )
+            self.assertEqual(sorted(status for status, _ in outcomes), [201, 409])
+            for credentials, (status, _) in zip((left, right), outcomes):
+                if status == 201:
+                    self.login_registered(credentials)
+                else:
+                    self.call("POST", "/session", body=credentials, status=401)
 
     def test_two_accounts_are_isolated_and_reauthentication_is_scoped(self):
         with self.serve():

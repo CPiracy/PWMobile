@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import closing, contextmanager
+from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -24,10 +25,11 @@ BODY_LIMIT = 4096
 DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
+PASSWORD_HASH_ITERATIONS = 600_000
 
 
 class LocalAccount:
-    def __init__(self, account_id, access_key):
+    def __init__(self, account_id, access_key=None):
         self.id = account_id
         self.access_key = access_key
         self.lock = Lock()
@@ -68,6 +70,19 @@ def read_account_file(path):
     return credentials
 
 
+def password_credentials(body):
+    account_id, password = body.get("account_id"), body.get("password")
+    if not isinstance(account_id, str) or not ACCOUNT_ID.fullmatch(account_id):
+        return None
+    if not isinstance(password, str) or not 12 <= len(password) <= 128 or not password.isprintable():
+        return None
+    return account_id, password
+
+
+def password_hash(password, salt):
+    return pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_HASH_ITERATIONS)
+
+
 class WorldHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -92,7 +107,7 @@ class WorldHandler(BaseHTTPRequestHandler):
     def account_session(self):
         token = self.bearer()
         account_id, separator, _ = token.partition(".")
-        account = self.server.accounts.get(account_id) if separator else None
+        account = self.server.account_for_session(account_id) if separator else None
         if account is not None:
             with account.lock:
                 if account.token and monotonic() < account.deadline and secrets.compare_digest(token, account.token):
@@ -152,18 +167,55 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         self.reply(200, {"characters": characters})
 
-    def open_session(self):
-        key = self.bearer()
-        account = next((profile for profile in self.server.accounts.values()
-                        if secrets.compare_digest(key, profile.access_key)), None)
+    def account_from_password(self):
+        body = self.read_body()
+        if body is None:
+            return None
+        credentials = password_credentials(body)
+        try:
+            account = self.server.authenticate_password(*credentials) if credentials else None
+        except sqlite3.Error:
+            self.reply(503, {"error": "storage_unavailable"})
+            return None
         if account is None:
-            self.reply(401, {"error": "invalid_access_key"})
+            self.reply(401, {"error": "invalid_credentials"})
+        return account
+
+    def open_session(self):
+        if "Authorization" not in self.headers and self.headers.get_content_type() == "application/json":
+            account = self.account_from_password()
+        else:
+            key = self.bearer()
+            account = next((profile for profile in self.server.configured_accounts.values()
+                            if secrets.compare_digest(key, profile.access_key)), None)
+            if account is None:
+                self.reply(401, {"error": "invalid_access_key"})
+        if account is None:
             return
         with account.lock:
             account.token = f"{account.id}.{secrets.token_urlsafe(32)}"
             account.deadline = monotonic() + SESSION_SECONDS
             account.character_id = None
             self.reply(201, {"account_id": account.id, "token": account.token, "expires_in": SESSION_SECONDS})
+
+    def register_account(self):
+        body = self.read_body()
+        if body is None:
+            return
+        credentials = password_credentials(body)
+        if credentials is None:
+            self.reply(400, {"error": "invalid_account_credentials"})
+            return
+        account_id, password = credentials
+        try:
+            created = self.server.create_account(account_id, password)
+        except sqlite3.Error:
+            self.reply(503, {"error": "storage_unavailable"})
+            return
+        if not created:
+            self.reply(409, {"error": "account_id_in_use"})
+            return
+        self.reply(201, {"account_id": account_id})
 
     def do_DELETE(self):
         if self.path != "/session":
@@ -177,6 +229,9 @@ class WorldHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/session":
             self.open_session()
+            return
+        if self.path == "/accounts" and self.server.allow_registration:
+            self.register_account()
             return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action"}:
             self.reply(404, {"error": "unknown_route"})
@@ -278,18 +333,27 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 
 class LocalWorldServer(ThreadingHTTPServer):
-    def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None):
+    def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False):
         self.state = state
-        self.access_key = access_key
-        self.accounts = account_profiles(access_key, accounts)
+        self.allow_registration = allow_registration
+        self.configured_accounts = (
+            account_profiles(access_key, accounts) if access_key is not None or accounts is not None else {}
+        )
+        self.accounts = self.configured_accounts.copy()
+        self.accounts_lock = Lock()
         self.tls = tls
         self.clock = time
         with closing(self.connect()) as database:
-            self.initialize_characters(database)
+            self.initialize_schema(database)
+            registered = {row["id"] for row in database.execute("SELECT id FROM registered_accounts")}
+            if registered.intersection(self.configured_accounts):
+                raise ValueError("An access-key account uses a registered account id")
+            if not (registered or self.configured_accounts or allow_registration):
+                raise ValueError("Set PWM_LAB_ACCESS_KEY, --accounts-file, or --allow-registration")
             campaign.initialize(database)
         super().__init__(("127.0.0.1", port), WorldHandler)
 
-    def initialize_characters(self, database):
+    def initialize_schema(self, database):
         with database:
             database.execute("BEGIN IMMEDIATE")
             database.execute("""
@@ -309,6 +373,45 @@ class LocalWorldServer(ThreadingHTTPServer):
                     character_id INTEGER PRIMARY KEY REFERENCES characters (id)
                 )
             """)
+            database.execute("""
+                CREATE TABLE IF NOT EXISTS registered_accounts (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    salt BLOB NOT NULL,
+                    password_hash BLOB NOT NULL
+                )
+            """)
+
+    def create_account(self, account_id, password):
+        if account_id == DEFAULT_ACCOUNT or account_id in self.configured_accounts:
+            return False
+        salt = secrets.token_bytes(16)
+        digest = password_hash(password, salt)
+        with closing(self.connect()) as database:
+            result = database.execute("""
+                INSERT INTO registered_accounts (id, salt, password_hash)
+                SELECT ?, ?, ?
+                WHERE NOT EXISTS (SELECT 1 FROM characters WHERE account_id = ?)
+                ON CONFLICT(id) DO NOTHING
+            """, (account_id, salt, digest, account_id))
+            return result.rowcount == 1
+
+    def authenticate_password(self, account_id, password):
+        with closing(self.connect()) as database:
+            row = database.execute(
+                "SELECT salt, password_hash FROM registered_accounts WHERE id = ?", (account_id,),
+            ).fetchone()
+        if row is None or not secrets.compare_digest(password_hash(password, row["salt"]), row["password_hash"]):
+            return None
+        with self.accounts_lock:
+            account = self.accounts.get(account_id)
+            if account is None:
+                account = LocalAccount(account_id)
+                self.accounts[account_id] = account
+            return account
+
+    def account_for_session(self, account_id):
+        with self.accounts_lock:
+            return self.accounts.get(account_id)
 
     def connect(self):
         database = sqlite3.connect(self.state, timeout=1, isolation_level=None)
@@ -337,6 +440,7 @@ def main():
     parser.add_argument("--state", required=True, type=Path, help="SQLite database file")
     parser.add_argument("--port", type=int, default=8060, help="loopback TCP port")
     parser.add_argument("--accounts-file", type=Path, help="JSON file with local account ids and keys")
+    parser.add_argument("--allow-registration", action="store_true", help="accept new local password-based accounts")
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
     args = parser.parse_args()
@@ -352,6 +456,7 @@ def main():
         accounts = read_account_file(args.accounts_file) if args.accounts_file else None
         server = LocalWorldServer(
             args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
+            allow_registration=args.allow_registration,
         )
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))

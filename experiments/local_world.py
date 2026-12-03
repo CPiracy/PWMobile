@@ -17,6 +17,7 @@ from time import monotonic, time
 from unicodedata import normalize
 
 import local_campaign as campaign
+import local_party as party
 
 
 LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT")
@@ -148,7 +149,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             })
         elif self.path == "/world/catalog":
             self.reply(200, campaign.CONTENT)
-        elif self.path in {"/characters", "/world/state"}:
+        elif self.path in {"/characters", "/world/state", "/world/party"}:
             with self.account_session() as account:
                 if account is None:
                     return
@@ -237,7 +238,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path == "/accounts" and self.server.allow_registration:
             self.register_account()
             return
-        if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action"}:
+        if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
             self.reply(404, {"error": "unknown_route"})
             return
         with self.account_session() as account:
@@ -258,6 +259,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(409, {"error": "enter_world_first"})
             elif self.path == "/world/interact":
                 self.interact(account, character_id, body.get("npc_id"))
+            elif self.path == "/world/party":
+                self.reply(200, self.party_state(account, body))
             else:
                 self.world_action(account, character_id, body)
         except campaign.RuleError as error:
@@ -316,14 +319,28 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(409, {"error": "enter_world_first"})
             return
         try:
-            _, game = self.read_campaign(account, account.character_id)
+            if self.path == "/world/party":
+                result = self.party_state(account)
+            else:
+                _, game = self.read_campaign(account, account.character_id)
+                result = {"campaign": game.view()}
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
             return
         except sqlite3.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
-        self.reply(200, {"campaign": game.view()})
+        self.reply(200, result)
+
+    def party_state(self, account, body=None):
+        character_id = account.character_id
+        now = int(self.server.clock())
+        with closing(self.server.connect()) as database, database:
+            database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
+            self.owned_character(database, account, character_id)
+            if body is not None:
+                party.apply(database, character_id, body, now)
+            return party.snapshot(database, character_id, now)
 
     def read_campaign(self, account, character_id):
         with closing(self.server.connect()) as database, database:
@@ -373,6 +390,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             if not (registered or self.configured_accounts or allow_registration):
                 raise ValueError("Set PWM_LAB_ACCESS_KEY, --accounts-file, or --allow-registration")
             campaign.initialize(database)
+            party.initialize(database)
         super().__init__(("127.0.0.1", port), WorldHandler)
 
     def initialize_schema(self, database):

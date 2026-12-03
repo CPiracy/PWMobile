@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Audit quest references in the APK tables and saved localized overlays."""
+
+import argparse
+from collections import defaultdict
+import hashlib
+import json
+from pathlib import Path
+import re
+import zipfile
+
+import UnityPy
+
+from probe_resources import cache_table, decoded_table, object_header, schema_fields
+
+
+PLACEMENT_FIELDS = ("AceptNpcDataID", "AceptNpcSceneID", "ComitNpcDataID", "ComitNpcSceneID",
+                    "TarNpcDataID", "TarNpcSceneID")
+MISSION_FIELDS = ("MisType", "LimitID", "BonusID", "EventTriggerID", "ScriptID")
+
+
+def numeric(value):
+    if isinstance(value, int):
+        return value
+    return int(value) if isinstance(value, str) and re.fullmatch(r"-?\d+", value) else 0
+
+
+def positive(values):
+    return {parsed for value in values if (parsed := numeric(value)) > 0}
+
+
+def base_rows(archive, schema, variant, cn_layout):
+    if not cn_layout:
+        return decoded_table(archive, schema, "MisBase", variant)[0]
+    reader, ids, metadata = object_header(archive, "MisBase", variant)
+    fields = schema_fields(schema, "MisBase")
+    if ([kind for kind, _ in fields[:15]] != ["int"] * 15
+            or any(kind != "int[]" for kind, _ in fields[15:])):
+        raise ValueError("CN layout expects the observed Global field order")
+    result = {}
+    for row_id in ids:
+        row = {name: reader.read_int() for _, name in fields[:15]}
+        if row["m_Id"] != row_id:
+            raise ValueError("CN MisBase entry disagrees with its ID index")
+        reader.read_int()
+        row.update({name: reader.read_int_array() for _, name in fields[15:]})
+        result[row_id] = row
+    if len(result) != len(ids) or reader.Position != metadata["bytes"]:
+        raise ValueError("CN MisBase is not fully decoded")
+    return result
+
+
+def dictionary_placements(archive, schema, variant):
+    reader, ids, metadata = object_header(archive, "MisDictionary", variant)
+    fields = schema_fields(schema, "MisDictionary")
+    readers = {"sbyte": reader.read_byte, "short": reader.read_short, "int": reader.read_int,
+               "float": reader.read_float, "string": reader.read_aligned_string}
+    rows = {}
+    for row_id in ids:
+        row = {}
+        for kind, name in fields:
+            base_kind = kind.removesuffix("[]")
+            read = readers[base_kind]
+            if kind.endswith("[]"):
+                length = reader.read_int()
+                if not 0 <= length <= metadata["bytes"] - reader.Position:
+                    raise ValueError("Invalid count in MisDictionary")
+                value = [read() for _ in range(length)]
+            else:
+                value = read()
+            if base_kind in ("sbyte", "short"):
+                reader.align_stream()
+            if name == "m_Id" and value != row_id:
+                raise ValueError("MisDictionary ID disagrees with the entry index")
+            if (field := name.removeprefix("m_")) in PLACEMENT_FIELDS:
+                row[field] = value
+        rows[row_id] = row
+    if len(rows) != len(ids) or reader.Position != metadata["bytes"]:
+        raise ValueError("MisDictionary is not fully decoded")
+    return rows
+
+
+def normalize_base(row):
+    fields = {name.removeprefix("m_"): value for name, value in row.items()}
+    next_values = []
+    for name, value in fields.items():
+        if re.fullmatch(r"Next(?:[A-Za-z]*)MisID\d*", name):
+            next_values.extend(value if isinstance(value, (tuple, list)) else (value,))
+    return {**{field: numeric(fields.get(field)) for field in MISSION_FIELDS},
+            "next": positive(next_values)}
+
+
+def normalize_placements(row):
+    result = {}
+    for field in PLACEMENT_FIELDS:
+        if field in row:
+            result[field] = numeric(row[field])
+        else:
+            result[field] = tuple(numeric(value) for name, value in row.items()
+                                  if name.startswith(field) and name.removeprefix(field).isdigit())
+    return result
+
+
+def snapshot(archive, schema, variant, cn_layout, overlay=None):
+    def ids(name):
+        return set(object_header(archive, name, variant)[1])
+
+    mission_rows = base_rows(archive, schema, variant, cn_layout)
+    npc_ids, scene_ids = ids("NpcAttr"), ids("SceneClass")
+    read_tables = ("MisLimit", "MisEventTrigger", "MisBehavior")
+    table_rows = {name: decoded_table(archive, schema, name, variant)[0] for name in read_tables}
+    limit_rows, triggers, behaviors = (table_rows[name] for name in read_tables)
+    placements = dictionary_placements(archive, schema, variant)
+    if overlay:
+        def overlay_rows(name):
+            path = overlay / f"{name}_{variant}.txt"
+            return cache_table(path)[0] if path.is_file() else None
+
+        localized = overlay_rows("MisBase")
+        if localized is not None:
+            mission_rows = localized
+        localized = overlay_rows("MisDictionary")
+        if localized is not None:
+            placements = {row_id: normalize_placements(row) for row_id, row in localized.items()}
+        localized = overlay_rows("NpcAttr")
+        if localized is not None:
+            npc_ids = set(localized)
+        localized = overlay_rows("SceneClass")
+        if localized is not None:
+            scene_ids = set(localized)
+
+    result = {"missions": {row_id: normalize_base(row) for row_id, row in mission_rows.items()},
+              "dictionary": placements,
+              "limits": limit_rows, "bonuses": ids("MisBonus"), "triggers": triggers,
+              "behaviors": behaviors, "cutscene": ids("Cutscene"), "story": ids("StoryPlay"),
+              "npc": npc_ids, "scene": scene_ids}
+    return result
+
+
+def audit(tables, main_only):
+    missions = tables["missions"]
+    edges = defaultdict(set)
+    types = defaultdict(set)
+    scripts = set()
+    counted = 0
+    for mission, row in missions.items():
+        if main_only and row["MisType"] != 2:
+            continue
+        counted += 1
+        edges["dictionary"].add((mission, mission))
+        if row["ScriptID"] > 0:
+            scripts.add((mission, row["ScriptID"]))
+        for field, target in (("LimitID", "limits"), ("BonusID", "bonuses"), ("EventTriggerID", "triggers")):
+            if row[field] > 0:
+                edges[target].add((mission, row[field]))
+        edges["next"].update((mission, value) for value in row["next"])
+        for name, values in tables["limits"].get(row["LimitID"], {}).items():
+            if name.startswith("m_PreMisID"):
+                refs = {(mission, value) for value in positive(values)}
+                edges["prerequisite"].update(refs)
+                edges[f"prerequisite_{name.removeprefix('m_PreMisID').lower()}"].update(refs)
+        trigger = tables["triggers"].get(row["EventTriggerID"], {})
+        for behavior in positive(trigger.get("m_BehaviorID", ())):
+            edges["behaviors"].add((mission, behavior))
+            record = tables["behaviors"].get(behavior)
+            if record and record["m_Param"]:
+                kind = record["m_Type"]
+                value = record["m_Param"][0]
+                types[kind].add((mission, behavior, value))
+                if kind in (1, 2) and value > 0:
+                    edges[{1: "cutscene", 2: "story"}[kind]].add((mission, value))
+        location = tables["dictionary"].get(mission, {})
+        for field, value in location.items():
+            category = "scene" if field.endswith("SceneID") else "npc"
+            values = value if isinstance(value, (list, tuple)) else (value,)
+            edges[category].update((mission, item) for item in positive(values))
+    result = {}
+    for kind, links in sorted(edges.items()):
+        ids = missions if kind == "next" or kind.startswith("prerequisite") else tables[kind]
+        missing = sorted((source, target) for source, target in links if target not in ids)
+        result[kind] = {"references": len(links), "missing": len(missing),
+                        "missing_missions": len({source for source, _ in missing}), "examples": missing[:12]}
+    canonical = [sorted((name, sorted(links)) for name, links in edges.items()),
+                 sorted((kind, sorted(values)) for kind, values in types.items()), sorted(scripts)]
+    digest = hashlib.sha256(json.dumps(canonical, separators=(",", ":")).encode()).hexdigest()
+    return {"missions": counted, "reference_sha256": digest,
+            "positive_script_ids_in_overlay": len(scripts), "links": result,
+            "quest_behaviors": {kind: len(values) for kind, values in sorted(types.items())},
+            "instance_entry_examples": sorted(types[100])[:12]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("schema", type=Path, help="IL2CPP dump with table fields for this edition")
+    parser.add_argument("--cn-layout", action="store_true", help="read the additional CN 1.818.0 MisBase field")
+    parser.add_argument("--overlay", type=Path, action="append", default=[], help="directory of verified Update TSV files")
+    args = parser.parse_args()
+    schema = args.schema.read_text(encoding="utf-8-sig")
+    with zipfile.ZipFile(args.apk) as apk:
+        archive = UnityPy.load(apk.read("assets/ResData/common/table.data"))
+    cases = [("APK JD", "JD", None), ("APK HJ", "HJ", None)]
+    cases.extend((str(path), "JD", path) for path in args.overlay)
+    result = {}
+    for name, variant, overlay in cases:
+        tables = snapshot(archive, schema, variant, args.cn_layout, overlay)
+        result[name] = {"all": audit(tables, False), "main": audit(tables, True)}
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

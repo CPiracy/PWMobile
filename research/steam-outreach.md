@@ -1,6 +1,6 @@
 # Кому написать о Steam-версии Perfect World Mobile
 
-Ищем файлы Windows-версии Steam (App `2715240`) для исследования совместимости с локальным сервером. Для первого анализа достаточно `Assembly-CSharp.dll`. Если игроку удобнее поделиться папкой целиком, подойдёт ZIP с `Build/PerfectWorld_Data/Managed/`. [Список файлов депо](https://steamdb.info/depot/2715241/).
+Ищем полный Windows-клиент Steam (App `2715240`) для исследования совместимости с локальным сервером. Предпочтителен сохранившийся оригинальный пакет или резервная копия Steam. Подойдёт ZIP или 7z со всей папкой установки, включая исполняемые файлы и игровые данные. [Список файлов депо](https://steamdb.info/depot/2715241/).
 
 | Игрок | Что известно | Куда написать |
 |---|---|---|
@@ -13,22 +13,22 @@
 
 > Oi, uemmega! Vi sua captura de tela de Perfect World Mobile aqui na Steam. Você ainda tem a versão para Windows instalada pela Steam ou guardou uma cópia?
 >
-> Estou estudando a compatibilidade do cliente com um servidor local. Se puder compartilhar algum arquivo, o Assembly-CSharp.dll da pasta Build/PerfectWorld_Data/Managed já basta para começar. Um ZIP dessa pasta também ajuda. Obrigado!
+> Estou estudando a compatibilidade do cliente com um servidor local. Se puder compartilhar a versão completa, de preferência o pacote original ou um backup da Steam, seria de grande ajuda. Um ZIP ou 7z da pasta de instalação inteira também serve. Obrigado!
 
 ## 金木研 · португальский
 
-> Oi! Vi seu tópico sobre compras no Perfect World Mobile. Você jogava a versão para Windows pela Steam? Se ainda tiver o jogo instalado ou guardado, poderia me ajudar com um arquivo?
+> Oi! Vi seu tópico sobre compras no Perfect World Mobile. Você jogava a versão para Windows pela Steam? Se ainda tiver essa versão instalada ou guardada, você poderia compartilhar o jogo completo?
 >
-> Estou pesquisando a compatibilidade do cliente com um servidor local. Para começar, já serve o Assembly-CSharp.dll da pasta Build/PerfectWorld_Data/Managed. Se for mais fácil, pode ser um ZIP da pasta. Obrigado!
+> Estou pesquisando a compatibilidade do cliente com um servidor local. Se você tiver o pacote original ou um backup da Steam, melhor ainda. Um ZIP ou 7z com toda a pasta de instalação também serve. Obrigado!
 
 ## IKKI · португальский
 
 > Oi, IKKI! Encontrei seu tópico sobre o erro de carregamento aos 95% no Perfect World Mobile. Você ainda tem a versão para Windows instalada pela Steam ou uma cópia dos arquivos?
 >
-> Estou estudando a compatibilidade do cliente com um servidor local. Se puder compartilhar, o Assembly-CSharp.dll da pasta Build/PerfectWorld_Data/Managed já me ajuda bastante. Um ZIP dessa pasta também serve. Obrigado!
+> Estou estudando a compatibilidade do cliente com um servidor local. Você poderia compartilhar o jogo completo? O pacote original ou um backup da Steam seria ideal. Se for mais fácil, um ZIP ou 7z com toda a pasta de instalação também serve. Obrigado!
 
 ## Madkat · английский
 
 > Hi Madkat! I saw your post about NPCs and quests in Perfect World Mobile on PC. Did you play through Steam, and do you still have that Windows version installed or backed up?
 >
-> I'm looking into whether the Steam client can work with a local server. If you're able to share any files, Assembly-CSharp.dll from Build/PerfectWorld_Data/Managed is enough to get started. A ZIP of that folder would also help. Thanks!
+> I'm looking into whether the Steam client can work with a local server. Would you be willing to share the complete game? Ideally, I'd use the original Steam package or a Steam backup. A ZIP or 7z of the entire installation folder would also work. Thanks!

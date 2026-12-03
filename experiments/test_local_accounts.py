@@ -9,9 +9,10 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from local_world import LocalWorldServer, read_account_file
+from local_world import LocalWorldServer, SESSION_SECONDS, read_account_file
 from test_local_world import TEST_KEY, request
 
 
@@ -201,6 +202,33 @@ class LocalAccountTest(unittest.TestCase):
             self.call("GET", "/characters", second, status=401)
             moved = self.action(next_first, left, "after-other-logout", "move", [2, 0, 0])
             self.assertEqual(moved["campaign"]["position"], [2, 0, 0])
+
+    def test_expired_session_cannot_read_or_change_world_and_other_session_survives(self):
+        clock = 100
+        with self.serve(), patch("local_world.monotonic", lambda: clock):
+            first = self.login(TEST_KEY, "local")
+            left = self.create(first, "North")
+            self.call("GET", "/world/state", first, status=409)
+            self.enter(first, left)
+            first_move = self.action(first, left, "north", "move", [1, 0, 0])["campaign"]
+            self.assertEqual(self.call("GET", "/world/state", first)["campaign"], first_move)
+
+            clock += 10
+            second = self.login(OTHER_KEY, "second")
+            right = self.create(second, "South")
+            self.enter(second, right)
+
+            clock = 100 + SESSION_SECONDS - 1
+            self.call("GET", "/world/state", first)
+            clock += 1
+            self.call("GET", "/world/state", first, status=401)
+            self.action(first, left, "expired", "move", [2, 0, 0], status=401)
+            self.action(second, right, "south", "move", [0, 0, 1])
+            self.assertEqual(self.call("GET", "/world/state", second)["campaign"]["position"], [0, 0, 1])
+
+            renewed = self.login(TEST_KEY, "local")
+            self.call("GET", "/world/state", renewed, status=409)
+            self.assertEqual(self.enter(renewed, left)["campaign"], first_move)
 
     def test_two_instances_and_sqlite_backup_restore_for_both_accounts(self):
         backup = self.directory / "backup.sqlite3"

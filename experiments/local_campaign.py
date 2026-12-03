@@ -70,6 +70,10 @@ class Campaign:
     def max_health(self):
         return BASE_HEALTH + 2 * (self.level - 1)
 
+    @property
+    def state_version(self):
+        return self.data.get("state_version", 0)
+
     def arrive(self, scene, position):
         self.data["scene"] = scene
         self.data["position"] = position
@@ -348,6 +352,7 @@ class Campaign:
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "quests", "last_instance",
             )},
+            "state_version": self.state_version,
             "position": world_position(self.data["position"]),
             "level": self.level,
             "max_health": self.max_health,
@@ -377,7 +382,10 @@ NO_TARGET_ACTIONS = {"wait", "respawn"}
 def parse_command(body):
     action, target, skill = body.get("action"), body.get("target"), body.get("skill")
     key = body.get("request_id")
+    expected_version = body.get("state_version")
     require(isinstance(key, str) and ID_PATTERN.fullmatch(key), "invalid_request_id", 400)
+    if "state_version" in body:
+        require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
     require(isinstance(action, str) and action in TARGET_ACTIONS | NO_TARGET_ACTIONS, "unknown_action", 400)
     if action == "move":
         require(isinstance(target, list) and len(target) == 3 and all(type(value) is int for value in target)
@@ -390,7 +398,7 @@ def parse_command(body):
         require(isinstance(skill, str) and ID_PATTERN.fullmatch(skill), "invalid_skill", 400)
     else:
         require(skill is None, "unexpected_skill", 400)
-    return key, action, target, skill
+    return key, action, target, skill, expected_version
 
 
 def initialize(database):
@@ -416,6 +424,7 @@ def load(database, character_id, now):
 
 
 def save(database, character_id, campaign):
+    campaign.data["state_version"] = campaign.state_version + 1
     database.execute("""
         INSERT INTO campaign_state (character_id, state) VALUES (?, ?)
         ON CONFLICT (character_id) DO UPDATE SET state = excluded.state
@@ -425,23 +434,31 @@ def save(database, character_id, campaign):
 
 
 def process(database, character_id, now, body):
-    key, action, target, skill = parse_command(body)
-    command = json.dumps([action, target, skill])
+    key, action, target, skill, expected_version = parse_command(body)
+    command = [action, target, skill]
+    if expected_version is not None:
+        command.append(expected_version)
+    command = json.dumps(command)
     receipt = database.execute("""
         SELECT command, response FROM campaign_requests WHERE character_id = ? AND request_id = ?
     """, (character_id, key)).fetchone()
     if receipt is not None:
         require(receipt["command"] == command, "request_id_reused")
-        return json.loads(receipt["response"])
 
     campaign = load(database, character_id, now)
-    if campaign.expire():
+    expired = campaign.expire()
+    if receipt is not None:
+        if expired:
+            save(database, character_id, campaign)
+        return json.loads(receipt["response"])
+    if expired:
         event = "instance_timeout"
     else:
+        require(expected_version is None or expected_version == campaign.state_version, "stale_world_state")
         campaign.apply(action, target, skill)
         event = action
-    response = {"event": event, "campaign": campaign.view()}
     save(database, character_id, campaign)
+    response = {"event": event, "campaign": campaign.view()}
     database.execute("""
         INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
     """, (character_id, key, command, json.dumps(response)))

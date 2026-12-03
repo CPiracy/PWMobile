@@ -406,6 +406,54 @@ class CampaignTest(unittest.TestCase):
             returned = self.command("travel", "annex-exit")
             self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
 
+    def test_replaying_entry_at_deadline_persists_timeout_and_rejects_delayed_exit(self):
+        with self.serve():
+            avatar = self.create("Returning Explorer")
+            self.enter(avatar)
+            self.command("talk", "lab-guide")
+            for z in range(1, 5):
+                self.command("move", [0, 0, z])
+            entered = self.command("travel", "annex-gate", key="old-entry")
+            first = entered["instance"]
+            self.now = first["deadline"]
+
+            repeated = self.command("travel", "annex-gate", key="old-entry")
+            self.assertEqual(repeated, entered)
+            with closing(sqlite3.connect(self.database)) as database:
+                row = database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (avatar,)).fetchone()
+                state = json.loads(row[0])
+            self.assertIsNone(state["instance"])
+            self.assertEqual(state["last_instance"], {"id": first["id"], "status": "timeout"})
+
+            status, state = request(self.port, "GET", "/world/state", self.token)
+            self.assertEqual(status, 200, state)
+            current = state["campaign"]
+            self.assertEqual(current["scene"], "lab-entry")
+            self.assertGreater(current["state_version"], entered["state_version"])
+            newer = self.command("travel", "annex-gate", state_version=current["state_version"])
+            self.assertNotEqual(newer["instance"]["id"], first["id"])
+
+            delayed = self.command(
+                "travel", "annex-exit", key="delayed-exit", state_version=entered["state_version"], status=409,
+            )
+            self.assertEqual(delayed["error"], "stale_world_state")
+            status, state = request(self.port, "GET", "/world/state", self.token)
+            self.assertEqual(status, 200, state)
+            self.assertEqual(state["campaign"], newer)
+            for version in (None, True, -1, 2**63, [], "1"):
+                with self.subTest(version=version):
+                    self.assertEqual(
+                        self.command("travel", "annex-exit", state_version=version, status=400)["error"],
+                        "invalid_state_version",
+                    )
+
+        with self.serve():
+            restored = self.enter(avatar)
+            self.assertEqual(restored, newer)
+            left = self.command("travel", "annex-exit", key="delayed-exit", state_version=newer["state_version"])
+            self.assertEqual(left["last_instance"], {"id": newer["instance"]["id"], "status": "abandoned"})
+            self.assertEqual(left["state_version"], newer["state_version"] + 1)
+
     def test_existing_instance_without_a_saved_entrance_uses_the_old_exit(self):
         with self.serve():
             avatar = self.create("Earlier Save")
@@ -417,9 +465,12 @@ class CampaignTest(unittest.TestCase):
             row = database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (avatar,)).fetchone()
             state = json.loads(row[0])
             del state["instance"]["return_to"]
+            del state["state_version"]
             database.execute("UPDATE campaign_state SET state = ? WHERE character_id = ?", (json.dumps(state), avatar))
         with self.serve():
             restored = self.enter(avatar)
+            self.assertEqual(restored["state_version"], 0)
             self.assertEqual(restored["instance"]["id"], previous["id"])
             returned = self.command("travel", "vault-exit")
+            self.assertEqual(returned["state_version"], 1)
             self.assertEqual((returned["scene"], returned["position"]), ("lab-field", [6, 0, 0]))

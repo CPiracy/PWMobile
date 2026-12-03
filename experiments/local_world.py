@@ -148,10 +148,14 @@ class WorldHandler(BaseHTTPRequestHandler):
             })
         elif self.path == "/world/catalog":
             self.reply(200, campaign.CONTENT)
-        elif self.path == "/characters":
+        elif self.path in {"/characters", "/world/state"}:
             with self.account_session() as account:
-                if account is not None:
+                if account is None:
+                    return
+                if self.path == "/characters":
                     self.list_characters(account)
+                else:
+                    self.current_world(account)
         else:
             self.reply(404, {"error": "unknown_route"})
 
@@ -293,13 +297,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         if revision is not None and revision != campaign.REVISION:
             self.reply(409, {"error": "resource_revision_mismatch", "resource_revision": campaign.REVISION})
             return
-        with closing(self.server.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            character = self.owned_character(database, account, character_id)
-            game = campaign.load(database, character_id, int(self.server.clock()))
-            if game.expire():
-                campaign.save(database, character_id, game)
-            view = game.view()
+        character, game = self.read_campaign(account, character_id)
+        view = game.view()
         account.character_id = character_id
         self.reply(200, {
             "character": dict(character),
@@ -311,6 +310,29 @@ class WorldHandler(BaseHTTPRequestHandler):
             "quest": {"id": campaign.INTRO_QUEST_ID, "complete": game.guided},
             "campaign": view,
         })
+
+    def current_world(self, account):
+        if account.character_id is None:
+            self.reply(409, {"error": "enter_world_first"})
+            return
+        try:
+            _, game = self.read_campaign(account, account.character_id)
+        except campaign.RuleError as error:
+            self.reply(error.status, {"error": str(error)})
+            return
+        except sqlite3.Error:
+            self.reply(503, {"error": "storage_unavailable"})
+            return
+        self.reply(200, {"campaign": game.view()})
+
+    def read_campaign(self, account, character_id):
+        with closing(self.server.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            character = self.owned_character(database, account, character_id)
+            game = campaign.load(database, character_id, int(self.server.clock()))
+            if game.expire():
+                campaign.save(database, character_id, game)
+        return character, game
 
     def interact(self, account, character_id, npc_id):
         if npc_id != campaign.GUIDE_ID:

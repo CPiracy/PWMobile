@@ -1,6 +1,6 @@
 # Проверка ресурсов при запуске CN 1.818.0
 
-Клиент начинает проверку Dolphin до окна входа QQ или WeChat. В исходном APK флаг `isEnableUpdate=1`. Переход к окну входа зависит от результата проверки и предзагрузки. Получение индекса или кэша до входа пока не наблюдалось. [Официальный APK Tencent](https://sj.qq.com/appdetail/com.tencent.wmsj), [прогоны клиента](clients.md#проверка-штатной-докачки-от-3-декабря-2026-года).
+В исходном APK включён `isEnableUpdate=1`. На физическом ARM64 Android штатный клиент применил обновление Dolphin до `1.818.0.75` и инициализировал Puffer до входа через QQ или WeChat. [Официальный APK Tencent](https://sj.qq.com/appdetail/com.tencent.wmsj), [прогоны клиента](clients.md#проверка-штатной-докачки-от-3-декабря-2026-года).
 
 ## Порядок запуска
 
@@ -19,13 +19,28 @@
 
 ## Когда запускается Puffer
 
-`PufferUpdateController.Awake` вызывает `Init` по `0x430b554`. При успешной инициализации `OnInitReturn` вызывает `InitFileList` по `0x430c2a0`, где клиент сверяет список с `Tab_PufferFilesSetting`. Вызовы `TryStartDownLoad` найдены в `ServerChooseWindow.LoginResult` по `0x3bd547c`, в `RoleChooseWindow.OnEnable` по `0x3bbe07c` и после некоторых результатов `DolphinSubResUpdateController` по `0x43038a4` и `0x4304da4`. При проверке шести встроенных сцен, их `sharedassets*.assets` и 16 префабов входа не найден прямой экземпляр этого `PufferUpdateController`. Время первого получения Puffer-индекса и состав ресурсов до входа остаются открытыми. [Tencent Puffer](https://intl.gcloud.tencent.com/pages/products/puffer.html).
+`PufferUpdateController.Awake` вызывает `Init` по `0x430b554`. При успешной инициализации `OnInitReturn` вызывает `InitFileList` по `0x430c2a0`, где клиент сверяет список с `Tab_PufferFilesSetting`. Вызовы `TryStartDownLoad` найдены в `ServerChooseWindow.LoginResult` по `0x3bd547c`, в `RoleChooseWindow.OnEnable` по `0x3bbe07c` и после некоторых результатов `DolphinSubResUpdateController` по `0x43038a4` и `0x4304da4`. При проверке шести встроенных сцен, их `sharedassets*.assets` и 16 префабов входа прямой экземпляр этого `PufferUpdateController` не найден. [Tencent Puffer](https://intl.gcloud.tencent.com/pages/products/puffer.html).
+
+## Запуск на физическом телефоне
+
+3 декабря 2026 года оригинальный `com.tencent.wmsj` 1.818.0 (18180) установлен через ADB на Samsung SM-S908B с Android 16 и ARM64. После экранов согласия Android и Unity клиент выбрал ASTC, канал Dolphin `1432`, и подключился по доступному Wi‑Fi без отдельного китайского прокси. Снимок сделан на экране входа QQ или WeChat без входа в аккаунт.
+
+| Наблюдение | Проверка |
+|---|---|
+| Dolphin обновил ресурсы до `1.818.0.75` | `ResVersion.txt`, версия на экране входа, размеры и MD5 двух CDN-объектов из `filelist.json` |
+| Все 239 записей `Update.info` есть в `ResData` | Размер и MD5 совпали для 70 727 246 байт. Дополнительно выгружен `ResData/model/pbrmodel/model` размером 918 байт, отсутствующий в `Update.info`. |
+| Puffer инициализировался до входа | `LoginController.Awake`, `DoInitActionSuccess` с сообщением `Puffer init success` и создание `puffer_res.eifs` размером 7 826 609 байт |
+| Загрузку тел Puffer на экране входа не наблюдали | `puffer_temp` пуст, `PufUpdate.info` отсутствует, расчётная карта загрузки в EIFS нулевая. |
+
+В `puffer_res.eifs` первые 504 байта подтверждаются MD5 в 40-байтовом футере. По смещению 504 начинается `nifs`. Оба заголовка согласуются с виртуальным размером 3 752 269 999 байт, блоком 16 384 байта и длиной карты 228 783 байта. Диапазон `[7597786, 7826569)` перед футером целиком нулевой. Это служебное состояние контейнера. В снимке и в списке Dolphin адрес загрузки тела Puffer не подтверждён. [Схема EIFS Tencent, слайд 21](https://mc.qcloudimg.com/static/pdf/ec3708549385da26dc4af6acb3306a14/docfile.pdf#page=21).
+
+При следующем прогоне нужно пройти штатный вход, проверить начало загрузки при выборе сервера и персонажа, сохранить `PufUpdate.info`, карту загрузки и фактически полученные ресурсы. Затем можно сверить полный каталог загрузки с оставшимися путями Unity, включая сцены и зависимости. Успешный запуск до экрана входа подтверждает доступ к Dolphin и инициализации Puffer с этого подключения. Вход и выдача тел Puffer ещё не проверены.
 
 ## Контроль нативного ARM64-окружения
 
 На хосте x86_64 проверены образы AOSP ARM64 в Android Emulator 37.3.10 с программной эмуляцией TCG. Android 12 r03 с добавленной SD-картой переставал загружаться на поиске `/dev/block/by-name/super`. После удаления SD-карты системные разделы монтировались. Дальше служба `keystore2` завершалась с `SIGSEGV` как на Cortex-A57, так и на `max`. В последнем прогоне верхний кадр `PureSoftRemoteProvisioningContext::GenerateBcc`, `libpuresoftkeymasterdevice.so+0xc438`. Это сбой Android до установки APK. [Как эмулятор определяет загрузочный диск](https://android.googlesource.com/platform/external/qemu/+/refs/heads/emu-master-dev/android/emu/avd/src/android/avd/info.c).
 
-Android 11 r02 без SD-карты дошёл до подготовки `/data` и запуска системных служб. При повторном холодном старте с этим диском `zygote` дважды завершился с `SIGSEGV`. ADB оставался `offline`, контроль `sys.boot_completed=1` не получен. Пакет CN в этом профиле не запускался. Для наблюдения Dolphin подходит нативный ARM64-смартфон с чистым профилем. Сразу после согласия нужно проверить, началась ли загрузка до ввода QQ или WeChat. Потребность в китайском IP остаётся открытой до проверки сетевого ответа Dolphin на рабочем устройстве. [Подключение Android по ADB](https://developer.android.com/studio/run/device/).
+Android 11 r02 без SD-карты дошёл до подготовки `/data` и запуска системных служб. При повторном холодном старте с этим диском `zygote` дважды завершился с `SIGSEGV`. ADB оставался `offline`, контроль `sys.boot_completed=1` не получен. Пакет CN в этом профиле не запускался. [Подключение Android по ADB](https://developer.android.com/studio/run/device/).
 
 ## Воспроизведение
 

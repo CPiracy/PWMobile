@@ -38,7 +38,16 @@
 | Dolphin | `download.1.919937361.cs.gcloud.qq.com` | 1432, 1701 |
 | Puffer | `puffer.5.919937361.cs.gcloud.qq.com` | 2178 |
 
-Штатные селекторы `GetDolphinUpdateUrl` и `GetPufferUpdateUrl` находятся в `classes2.dex` по `0x2D925C` и `0x2D9368`. Начальное значение `assets/VersionData/ResVersion.txt` равно `0`. `libgcloud.so` описывает URL, размер и MD5 в структуре ответа Puffer. Публичный каталог кэша не подтверждён. HTTPS к обоим хостам с текущего подключения не установился. Отдельный CDN отдал служебный `ServerCloseTip.txt` размером 56 байт. Он сохранён рядом с CN APK. [Dolphin](https://intl.gcloud.tencent.com/pages/products/dolphin.html), [Puffer](https://intl.gcloud.tencent.com/pages/products/puffer.html), [Файл CDN](http://wmydsy-ws.wmupd.com/wmydserverlist/serverlist/ServerCloseTip.txt).
+Штатные селекторы `GetDolphinUpdateUrl` и `GetPufferUpdateUrl` находятся в `classes2.dex` по `0x2D925C` и `0x2D9368`. Начальное значение `assets/VersionData/ResVersion.txt` равно `0`. `libgcloud.so` описывает URL, размер и MD5 в структуре ответа Puffer. Отдельный CDN отдал служебный `ServerCloseTip.txt` размером 56 байт. [Dolphin](https://intl.gcloud.tencent.com/pages/products/dolphin.html), [Puffer](https://intl.gcloud.tencent.com/pages/products/puffer.html), [Файл CDN](http://wmydsy-ws.wmupd.com/wmydserverlist/serverlist/ServerCloseTip.txt).
+
+Штатный запуск на ARM64 Android 16 получил обновление Dolphin `1.818.0.75` по каналу ASTC `1432` до входа. Снимок лежит рядом с APK в `Ресурсы CDN/Android ASTC 1.818.0.75`. Для 246 файлов выгрузки подтверждено совпадение SHA-256 между телефоном и ПК. Размер и MD5 всех 239 записей `Update.info` подтверждены. [Прогон на телефоне](cn-startup.md#запуск-на-физическом-телефоне).
+
+| Объект `filelist.json` | Размер | MD5 |
+|---|---:|---|
+| `919937361_1432_1.818.0.75_20261202172040_1390412874_cures.ifs` | 59 814 463 | `029c700bd5fa409173375c2ee8d7b39b` |
+| `919937361_1432_1.818.0.75_20261202172040_1390412874_cures.ifs.cures` | 172 185 | `963098452b515c4702377defdaac219f` |
+
+Оба объекта загружены по опубликованным HTTPS-адресам `bkurl` и `bkcurl` на `down.qq.com` и сверены по размеру и MD5. Оригиналы сохранены в `Dolphin-CDN`. Puffer оставил служебный `puffer_res.eifs` с пустой картой загрузки. В `Update.info` этого обновления нет путей `scene/block`, `scene/single` и `common`, которых не хватает в APK.
 
 Совпадение Unity `AssetBundleHash` не удостоверяет содержимое файла. Из 1 275 отсутствующих путей у девяти пакетов `empty_*.data` тот же Unity-хэш в CN, RU и Global, а CDN RU и Global для каждого из этих девяти указывает разные размер и MD5. Семь CN-путей отсутствуют в обоих других изданиях, включая `scene/block/cj_3jie_yy_deps.data`.
 
@@ -60,4 +69,20 @@
 
 ```sh
 python experiments/verify_cdn_cache.py '/path/to/Ресурсы CDN ASTC'
+```
+
+Для выгрузки CN тот же проверяющий можно вызвать для одного каталога `Update.info`.
+
+```sh
+python - '/path/to/Android ASTC 1.818.0.75' <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from experiments.verify_cdn_cache import check_catalog
+
+report = check_catalog(Path(sys.argv[1]).resolve(strict=True), "Update.info")
+print(json.dumps(report, indent=2, ensure_ascii=False))
+raise SystemExit(bool(report["errors"]))
+PY
 ```

@@ -49,29 +49,29 @@
 
 ### Проверка штатной докачки от 3 декабря 2026 года
 
-Клиенты запускались на отдельном Android 14 Google APIs в WSL с KVM. Архитектура гостя x86_64, код ARM64 выполнялся через `libndk_translation`. Для RU и Global штатный загрузчик выбрал ASTC и завершил обязательную докачку до окна входа.
+RU и Global запускались на отдельном Android 14 Google APIs в WSL с KVM. Архитектура гостя x86_64, код ARM64 выполнялся через `libndk_translation`. Для RU и Global штатный загрузчик выбрал ASTC и завершил обязательную докачку до окна входа. CN прошёл этот этап на физическом ARM64 Android 16.
 
 | Сборка | Ревизия в APK → ревизия после докачки | Экспортировано из `ResData` | Источник |
 |---|---|---|---|
 | RU 1.781.3 / INFIPLAY | 3500 → 3561 | 113 файлов, 106 552 167 байт | [Манифест RU](https://cdn-pwm.infiplay.com/1781/res_zs/res/Android/ASTC/UpdateResPackage/Update.info) |
 | Global 1.799.0 / AppGallery | 3700 → 3715 | 65 файлов, 77 826 811 байт | [Манифест Global](https://patch.playperfectworld.com/1799/res_zs/res/Android/ASTC/UpdateResPackage/Update.info) |
-| CN 1.818.0 / Tencent | Отдельный загрузчик Dolphin/Puffer | Сбой до докачки на x86_64 Android 14/16 и ARM64 Android 8.1 | [Tencent MyApp](https://sj.qq.com/appdetail/com.tencent.wmsj) |
+| CN 1.818.0 / Tencent | 0 → 1.818.0.75 (Dolphin, ASTC) | 240 файлов, 70 728 164 байта. Из них 239 сверены с `Update.info`. | [Прогон на Samsung](cn-startup.md#запуск-на-физическом-телефоне) |
 
 После принятия условий Tencent в тестовом профиле CN 1.818.0 вышел на `com.tencent.wmsj/.MyUnityPlayerActivity`. На двух образах Google APIs x86_64 (Android 14 и 16) `adb logcat -b crash` фиксирует `SIGABRT` с сообщением `Guest call didn't restore sp` в `libndk_translation.so`.
 
 Android 8.1 ARM64 на том же x86_64-хосте загрузился при прямом запуске штатного `qemu-system-aarch64-headless` из Google Emulator 37.3.10 с `-accel off -qemu -machine type=virt,accel=tcg`. В госте `uname -m` вернул `aarch64`, а `ro.dalvik.vm.native.bridge` — `0`. При потоковой установке через ADB за несколько минут считалось около 43 МБ из 1 958 436 007 байт. Для локальной установки тот же APK записали на виртуальную SD-карту и сверили SHA-256. Образ Android 14 ARM64 r14 в этом же режиме аварийно перезапускается после `Run /init as init process`, код `0x0000000b`.
 
-Пакет 1.818.0 (18180) установился на Android 8.1 ARM64 через `pm install -S` с SD-карты, смонтированной только для чтения. После касания кнопки согласия `logcat` зафиксировал переход от `com.tencent.wmsj/.PrivacyActivity` к `com.tencent.wmsj/.MyUnityPlayerActivity`, затем `SIGSEGV` (`SEGV_MAPERR`) в `libunity.so`, кадр `#00 pc 0x97bdc0`. Каталог внешних файлов клиента оставался пустым. Для следующего прогона нужен тестовый ARM64 Android с доступом по ADB.
+Пакет 1.818.0 (18180) установился на Android 8.1 ARM64 через `pm install -S` с SD-карты, смонтированной только для чтения. После касания кнопки согласия `logcat` зафиксировал переход от `com.tencent.wmsj/.PrivacyActivity` к `com.tencent.wmsj/.MyUnityPlayerActivity`, затем `SIGSEGV` (`SEGV_MAPERR`) в `libunity.so`, кадр `#00 pc 0x97bdc0`. Каталог внешних файлов клиента оставался пустым.
 
 В шапке темы о CN-клиенте указаны QQ и WeChat для входа в игру. В строках `AndroidManifest.xml` версии 1.818.0 обнаружены `com.tencent.wmsj.wxapi.WXEntryActivity`, `com.tencent.mobileqq` и `com.tencent.tauth.AuthActivity`. [Тема 4PDA](https://4pda.to/forum/index.php?showtopic=913476&st=420).
 
-Для `download.1.919937361.cs.gcloud.qq.com` и `puffer.5.919937361.cs.gcloud.qq.com` из `resources.arsc` системный DNS и Google Public DNS вернули одни и те же два IP. На обоих IP с текущего подключения истекло ожидание TCP на порту 443. На порту 80 TCP-соединение установилось, HTTP-заголовки в ответ на `HEAD /` для первого хоста не пришли. Региональное ограничение остаётся гипотезой.
+Для `download.1.919937361.cs.gcloud.qq.com` и `puffer.5.919937361.cs.gcloud.qq.com` из `resources.arsc` системный DNS и Google Public DNS вернули одни и те же два IP. В ручной проверке на Windows истекло ожидание TCP на порту 443. На порту 80 TCP-соединение установилось, HTTP-заголовки в ответ на `HEAD /` для первого хоста не пришли. Штатные запросы Dolphin и инициализация Puffer с телефона по Wi‑Fi прошли без отдельного китайского прокси.
 
 На Android 16 в каталоге `files/il2cpp/Metadata` появился `global-metadata.dat` размером 37 152 224 байта. Его SHA-256 `AA31E3C079BF916CB4B800E0D95E4DBC3BB7053AF074A713319465F753831C46` совпал с `assets/bin/Data/Managed/Metadata/global-metadata.dat` из APK. Для анализа IL2CPP этот файл уже доступен в исходном APK.
 
 Каждый экспортированный файл из ResData совпал по размеру и MD5 с записью CDN. В публичном манифесте Global 2 292 записи, в том числе несколько локалей. В локальном `VersionData/Update.info` сохранены выбранные приложением 65 записей, а ресурсы лежат в `ResData/EN` и `ResData/IFix`. У двух выгрузок один общий путь, `ResData/IFix/Assembly-CSharp.patch.bytes`, с разными MD5.
 
-Экспортированные наборы лежат в `C:\Users\admin\Documents\Codex\2026-12-03\new-chat\work\mobile-caches`. Каждый набор включает снятые через `adb pull` каталоги `ResData` и `VersionData` из `/sdcard/Android/data/<package>/files`, а также копии публичных манифестов. При повторении сверять пакет, версию APK и профиль текстур.
+Первичные выгрузки RU и Global лежат в `work/mobile-caches`. Каждый набор включает снятые через `adb pull` каталоги `ResData` и `VersionData` из `/sdcard/Android/data/<package>/files`, а также копии публичных манифестов. Снимок CN сохранён рядом с соответствующим APK вместе с файлами Dolphin CDN и служебным EIFS. При повторении сверять пакет, версию APK и профиль текстур. [Состав клиентских CDN-снимков](cdn-resources.md).
 
 ## Windows / Steam
 

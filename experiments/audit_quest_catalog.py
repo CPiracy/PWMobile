@@ -2,7 +2,7 @@
 """Audit quest references in the APK tables and saved localized overlays."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
@@ -16,7 +16,8 @@ from probe_resources import cache_table, decoded_table, object_header, schema_fi
 
 PLACEMENT_FIELDS = ("AceptNpcDataID", "AceptNpcSceneID", "ComitNpcDataID", "ComitNpcSceneID",
                     "TarNpcDataID", "TarNpcSceneID")
-MISSION_FIELDS = ("MisType", "LimitID", "BonusID", "EventTriggerID", "ScriptID")
+MISSION_FIELDS = ("MisType", "LimitID", "BonusID", "EventTriggerID", "ScriptID", "IsClientMis", "LogicType")
+OBSERVED_CLIENT_EVENTS = {1, 2, 3, 4, 5, 6, 7, 9, 12, 13}
 
 
 def numeric(value):
@@ -30,6 +31,7 @@ def positive(values):
 
 
 def base_rows(archive, schema, variant, cn_layout):
+    """Decode MisBase, accounting for the additional CN TravellerId field."""
     if not cn_layout:
         return decoded_table(archive, schema, "MisBase", variant)[0]
     reader, ids, metadata = object_header(archive, "MisBase", variant)
@@ -130,6 +132,7 @@ def snapshot(archive, schema, variant, cn_layout, overlay=None):
             scene_ids = set(localized)
 
     result = {"missions": {row_id: normalize_base(row) for row_id, row in mission_rows.items()},
+              "published_script_id_field": any("ScriptID" in row for row in mission_rows.values()),
               "dictionary": placements,
               "limits": limit_rows, "bonuses": ids("MisBonus"), "triggers": triggers,
               "behaviors": behaviors, "cutscene": ids("Cutscene"), "story": ids("StoryPlay"),
@@ -142,6 +145,13 @@ def audit(tables, main_only):
     edges = defaultdict(set)
     types = defaultdict(set)
     scripts = set()
+    missing_trigger_ids = set()
+    missing_trigger_by_client_flag = Counter()
+    missing_trigger_by_logic_type = Counter()
+    missing_trigger_with_script = []
+    client_slots = Counter()
+    outside_client_dispatch = Counter()
+    unresolved_client_slots = []
     counted = 0
     for mission, row in missions.items():
         if main_only and row["MisType"] != 2:
@@ -160,6 +170,29 @@ def audit(tables, main_only):
                 edges["prerequisite"].update(refs)
                 edges[f"prerequisite_{name.removeprefix('m_PreMisID').lower()}"].update(refs)
         trigger = tables["triggers"].get(row["EventTriggerID"], {})
+        if row["EventTriggerID"] > 0 and not trigger:
+            missing_trigger_ids.add(row["EventTriggerID"])
+            missing_trigger_by_client_flag[row["IsClientMis"]] += 1
+            missing_trigger_by_logic_type[row["LogicType"]] += 1
+            if row["ScriptID"] > 0:
+                missing_trigger_with_script.append((mission, row["EventTriggerID"], row["ScriptID"]))
+        for event, behavior in zip(trigger.get("m_EventType", ()), trigger.get("m_BehaviorID", ())):
+            if event not in OBSERVED_CLIENT_EVENTS or behavior <= 0:
+                continue
+            record = tables["behaviors"].get(behavior)
+            if record is None:
+                unresolved_client_slots.append((mission, event, behavior, "behavior", behavior))
+                continue
+            kind = record["m_Type"]
+            if not 1 <= kind <= 12:
+                outside_client_dispatch[kind] += 1
+                continue
+            client_slots[kind] += 1
+            if kind in (1, 2):
+                family = "cutscene" if kind == 1 else "story"
+                target = next(iter(record["m_Param"]), None)
+                if target not in tables[family]:
+                    unresolved_client_slots.append((mission, event, behavior, family, target))
         for behavior in positive(trigger.get("m_BehaviorID", ())):
             edges["behaviors"].add((mission, behavior))
             record = tables["behaviors"].get(behavior)
@@ -185,6 +218,17 @@ def audit(tables, main_only):
     digest = hashlib.sha256(json.dumps(canonical, separators=(",", ":")).encode()).hexdigest()
     return {"missions": counted, "reference_sha256": digest,
             "positive_script_ids_in_overlay": len(scripts), "links": result,
+            "published_script_id_field": tables["published_script_id_field"],
+            "client_event_audit": {
+                "missing_trigger_targets": len(missing_trigger_ids),
+                "missing_trigger_quests_by_is_client_mis": dict(sorted(missing_trigger_by_client_flag.items())),
+                "missing_trigger_quests_by_logic_type": dict(sorted(missing_trigger_by_logic_type.items())),
+                "missing_trigger_with_published_script_id": sorted(missing_trigger_with_script)
+                if tables["published_script_id_field"] else None,
+                "slots_by_client_behavior_type_on_observed_event_codes": dict(sorted(client_slots.items())),
+                "slots_outside_client_dispatch_on_observed_event_codes": dict(sorted(outside_client_dispatch.items())),
+                "unresolved_slots_on_observed_event_codes": sorted(unresolved_client_slots),
+            },
             "quest_behaviors": {kind: len(values) for kind, values in sorted(types.items())},
             "instance_entry_examples": sorted(types[100])[:12]}
 
@@ -193,7 +237,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("schema", type=Path, help="IL2CPP dump with table fields for this edition")
-    parser.add_argument("--cn-layout", action="store_true", help="read the additional CN 1.818.0 MisBase field")
+    parser.add_argument("--cn-layout", action="store_true", help="read the additional CN 1.818.0 TravellerId field")
     parser.add_argument("--overlay", type=Path, action="append", default=[], help="directory of verified Update TSV files")
     args = parser.parse_args()
     schema = args.schema.read_text(encoding="utf-8-sig")

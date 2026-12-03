@@ -140,6 +140,52 @@ def snapshot(archive, schema, variant, cn_layout, overlay=None):
     return result
 
 
+def reachable(starts, neighbours):
+    seen = set(starts)
+    remaining = list(seen)
+    while remaining:
+        unseen = neighbours[remaining.pop()] - seen
+        seen.update(unseen)
+        remaining.extend(unseen)
+    return seen
+
+
+def describe_next_graph(selected, existing, links):
+    incoming = {mission: set() for mission in selected}
+    outgoing = {mission: set() for mission in selected}
+    outside = missing = 0
+    for source, target in links:
+        if target in selected:
+            outgoing[source].add(target)
+            incoming[target].add(source)
+        elif target in existing:
+            outside += 1
+        else:
+            missing += 1
+
+    roots = {mission for mission, predecessors in incoming.items() if not predecessors}
+    connected = {mission: incoming[mission] | outgoing[mission] for mission in selected}
+    uncounted = set(selected)
+    components = largest = 0
+    while uncounted:
+        group = reachable([next(iter(uncounted))], connected)
+        uncounted.difference_update(group)
+        components += 1
+        largest = max(largest, len(group))
+    return {
+        "internal_links": sum(map(len, outgoing.values())),
+        "existing_targets_outside_scope": outside,
+        "missing_targets": missing,
+        "branches": sum(len(values) > 1 for values in outgoing.values()),
+        "merges": sum(len(values) > 1 for values in incoming.values()),
+        "without_incoming": len(roots),
+        "without_outgoing": sum(not values for values in outgoing.values()),
+        "weak_components": components,
+        "largest_component": largest,
+        "not_reached_from_roots": len(selected) - len(reachable(roots, outgoing)),
+    }
+
+
 def audit(tables, main_only):
     missions = tables["missions"]
     edges = defaultdict(set)
@@ -152,11 +198,11 @@ def audit(tables, main_only):
     client_slots = Counter()
     outside_client_dispatch = Counter()
     unresolved_client_slots = []
-    counted = 0
+    selected = set()
     for mission, row in missions.items():
         if main_only and row["MisType"] != 2:
             continue
-        counted += 1
+        selected.add(mission)
         edges["dictionary"].add((mission, mission))
         if row["ScriptID"] > 0:
             scripts.add((mission, row["ScriptID"]))
@@ -216,7 +262,8 @@ def audit(tables, main_only):
     canonical = [sorted((name, sorted(links)) for name, links in edges.items()),
                  sorted((kind, sorted(values)) for kind, values in types.items()), sorted(scripts)]
     digest = hashlib.sha256(json.dumps(canonical, separators=(",", ":")).encode()).hexdigest()
-    return {"missions": counted, "reference_sha256": digest,
+    return {"missions": len(selected), "reference_sha256": digest,
+            "next_graph": describe_next_graph(selected, missions, edges.get("next", ())),
             "positive_script_ids_in_overlay": len(scripts), "links": result,
             "published_script_id_field": tables["published_script_id_field"],
             "client_event_audit": {

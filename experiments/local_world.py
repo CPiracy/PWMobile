@@ -11,15 +11,15 @@ import re
 import secrets
 import sqlite3
 import ssl
-from time import monotonic
+from time import monotonic, time
 from unicodedata import normalize
+
+import local_campaign as campaign
 
 
 LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT")
 SESSION_SECONDS = 3600
 BODY_LIMIT = 4096
-GUIDE_ID = "lab-guide"
-INTRO_QUEST_ID = "lab-meet-guide"
 
 
 class WorldHandler(BaseHTTPRequestHandler):
@@ -77,7 +77,11 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/bootstrap":
-            self.reply(200, {"api_version": 1, "locales": LOCALES, "world": "lab"})
+            self.reply(200, {
+                "api_version": 1, "locales": LOCALES, "world": "lab", "resource_revision": campaign.REVISION,
+            })
+        elif self.path == "/world/catalog":
+            self.reply(200, campaign.CONTENT)
         elif self.path == "/characters":
             if not self.require_session():
                 return
@@ -102,7 +106,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.server.active_character_id = None
             self.reply(201, {"token": self.server.session, "expires_in": SESSION_SECONDS})
             return
-        if self.path not in {"/characters", "/world/enter", "/world/interact"}:
+        if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action"}:
             self.reply(404, {"error": "unknown_route"})
             return
         if not self.require_session():
@@ -118,9 +122,15 @@ class WorldHandler(BaseHTTPRequestHandler):
             if type(character_id) is not int or not 0 < character_id < 2**63:
                 self.reply(400, {"error": "invalid_character_id"})
             elif self.path == "/world/enter":
-                self.enter_world(character_id, body.get("locale"))
-            else:
+                self.enter_world(character_id, body.get("locale"), body.get("resource_revision"))
+            elif self.server.active_character_id != character_id:
+                self.reply(409, {"error": "enter_world_first"})
+            elif self.path == "/world/interact":
                 self.interact(character_id, body.get("npc_id"))
+            else:
+                self.world_action(character_id, body)
+        except campaign.RuleError as error:
+            self.reply(error.status, {"error": str(error)})
         except sqlite3.Error:
             self.reply(503, {"error": "storage_unavailable"})
 
@@ -141,44 +151,52 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
         self.reply(201, {"id": cursor.lastrowid, "name": name})
 
-    def enter_world(self, character_id, locale):
+    def enter_world(self, character_id, locale, revision):
         if locale not in LOCALES:
             self.reply(400, {"error": "unsupported_locale"})
             return
-        with closing(self.server.connect()) as database:
-            character = database.execute(
-                """
-                SELECT id, name, EXISTS (
-                    SELECT 1 FROM met_guide WHERE character_id = characters.id
-                ) AS met_guide
-                FROM characters WHERE id = ?
-                """,
-                (character_id,),
-            ).fetchone()
-        if character is None:
-            self.reply(404, {"error": "character_not_found"})
+        if revision is not None and revision != campaign.REVISION:
+            self.reply(409, {"error": "resource_revision_mismatch", "resource_revision": campaign.REVISION})
             return
+        with closing(self.server.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            character = database.execute(
+                "SELECT id, name FROM characters WHERE id = ?", (character_id,),
+            ).fetchone()
+            if character is None:
+                raise campaign.RuleError("character_not_found", 404)
+            game = campaign.load(database, character_id, int(self.server.clock()))
+            if game.expire():
+                campaign.save(database, character_id, game)
+            view = game.view()
         self.server.active_character_id = character_id
         self.reply(200, {
-            "character": {"id": character["id"], "name": character["name"]},
+            "character": dict(character),
             "locale": locale,
             "world": "lab",
-            "scene": "lab-entry",
-            "spawn": [0, 0, 0],
-            "npcs": [{"id": GUIDE_ID, "position": [2, 0, 0]}],
-            "quest": {"id": INTRO_QUEST_ID, "complete": bool(character["met_guide"])},
+            "scene": view["scene"],
+            "spawn": view["position"],
+            "npcs": view["npcs"],
+            "quest": {"id": campaign.INTRO_QUEST_ID, "complete": game.guided},
+            "campaign": view,
         })
 
     def interact(self, character_id, npc_id):
-        if self.server.active_character_id != character_id:
-            self.reply(409, {"error": "enter_world_first"})
-            return
-        if npc_id != GUIDE_ID:
+        if npc_id != campaign.GUIDE_ID:
             self.reply(404, {"error": "npc_not_found"})
             return
-        with closing(self.server.connect()) as database:
-            database.execute("INSERT OR IGNORE INTO met_guide (character_id) VALUES (?)", (character_id,))
-        self.reply(200, {"quest": {"id": INTRO_QUEST_ID, "complete": True}})
+        with closing(self.server.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            game = campaign.load(database, character_id, int(self.server.clock()))
+            game.apply("talk", npc_id, None)
+            campaign.save(database, character_id, game)
+        self.reply(200, {"quest": {"id": campaign.INTRO_QUEST_ID, "complete": True}})
+
+    def world_action(self, character_id, body):
+        with closing(self.server.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            result = campaign.process(database, character_id, int(self.server.clock()), body)
+        self.reply(200, result)
 
 
 class LocalWorldServer(HTTPServer):
@@ -191,6 +209,7 @@ class LocalWorldServer(HTTPServer):
         self.session = ""
         self.session_deadline = 0
         self.active_character_id = None
+        self.clock = time
         with closing(self.connect()) as database:
             database.execute("""
                 CREATE TABLE IF NOT EXISTS characters (
@@ -204,6 +223,7 @@ class LocalWorldServer(HTTPServer):
                     character_id INTEGER PRIMARY KEY REFERENCES characters (id)
                 )
             """)
+            campaign.initialize(database)
         super().__init__(("127.0.0.1", port), WorldHandler)
 
     def connect(self):

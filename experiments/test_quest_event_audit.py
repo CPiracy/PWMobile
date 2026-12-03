@@ -4,6 +4,32 @@ from audit_quest_catalog import audit, normalize_base
 
 
 class QuestEventAuditTest(unittest.TestCase):
+    def test_summarizes_branches_cycles_and_outside_links(self):
+        successors = {1: [2, 3, 7, 99], 2: [4], 3: [4], 4: [], 5: [6], 6: [5], 7: []}
+        tables = {
+            "missions": {
+                mission: normalize_base({"MisType": 2 if mission != 7 else 1, "NextMisID": targets})
+                for mission, targets in successors.items()
+            },
+            "dictionary": {mission: {} for mission in successors},
+            "triggers": {},
+            "limits": {},
+            "published_script_id_field": False,
+        }
+        shape = audit(tables, main_only=True)["next_graph"]
+        self.assertEqual(shape, {
+            "internal_links": 6,
+            "existing_targets_outside_scope": 1,
+            "missing_targets": 1,
+            "branches": 1,
+            "merges": 1,
+            "without_incoming": 1,
+            "without_outgoing": 1,
+            "weak_components": 2,
+            "largest_component": 4,
+            "not_reached_from_roots": 2,
+        })
+
     def test_counts_missing_triggers_by_quest_and_by_target(self):
         tables = {
             "missions": {

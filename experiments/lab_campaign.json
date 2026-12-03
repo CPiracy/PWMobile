@@ -1,0 +1,72 @@
+{
+  "revision": "lab-2",
+  "scenes": {
+    "lab-entry": {
+      "size": [8, 6],
+      "walls": [[1, 1]],
+      "npcs": {"lab-guide": [2, 0]},
+      "portals": {"field-path": {"at": [4, 0], "scene": "lab-field", "arrival": [0, 0]}}
+    },
+    "lab-field": {
+      "size": [9, 6],
+      "walls": [[3, 1]],
+      "npcs": {"field-merchant": [0, 1]},
+      "nodes": {"reed-bank": {"at": [2, 0], "item": "reed"}},
+      "monsters": {"field-mote": {"at": [4, 0], "health": 6, "damage": 2, "xp": 3, "item": "fiber"}},
+      "portals": {
+        "entry-path": {"at": [0, 0], "scene": "lab-entry", "arrival": [4, 0]},
+        "vault-gate": {"at": [6, 0], "scene": "lab-vault", "arrival": [0, 0], "quest": "vault-trial"}
+      }
+    },
+    "lab-vault": {
+      "size": [8, 4],
+      "walls": [],
+      "monsters": {
+        "vault-sentinel": {"at": [3, 0], "health": 5, "damage": 2, "xp": 2, "phase": "entry"},
+        "vault-keeper": {"at": [5, 0], "health": 9, "damage": 3, "xp": 6, "item": "vault-shard", "phase": "warden"}
+      },
+      "portals": {"vault-exit": {"at": [0, 0], "scene": "lab-field", "arrival": [6, 0]}}
+    }
+  },
+  "quests": {
+    "field-study": {
+      "npc": "lab-guide",
+      "requires": ["lab-meet-guide"],
+      "goals": [["gather", "reed-bank", 1], ["defeat", "field-mote", 1]],
+      "reward": {"xp": 10, "coins": 4, "items": {"copper-tool": 1}}
+    },
+    "field-log": {
+      "npc": "lab-guide",
+      "requires": ["lab-meet-guide"],
+      "goals": [["visit", "lab-field", 1]],
+      "delivery": {"reed": 1},
+      "reward": {"xp": 2, "coins": 1, "items": {"tonic": 1}}
+    },
+    "vault-trial": {
+      "npc": "lab-guide",
+      "requires": ["field-study"],
+      "goals": [["finish", "lab-vault", 1]],
+      "reward": {"xp": 12, "coins": 8, "items": {"tonic": 1}}
+    }
+  },
+  "items": {
+    "tonic": {"heal": 5, "buy": 3, "sell": 1},
+    "copper-tool": {"power": 2},
+    "reed": {"sell": 1},
+    "fiber": {"sell": 2},
+    "vault-shard": {"sell": 3}
+  },
+  "skills": {
+    "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},
+    "spark": {"damage": 4, "range": 2, "energy": 2, "cooldown": 3}
+  },
+  "vault": {
+    "scene": "lab-vault",
+    "seconds": 60,
+    "entry_limit": 3,
+    "sentinel": "vault-sentinel",
+    "warden": "vault-keeper",
+    "return_scene": "lab-field",
+    "return_position": [6, 0]
+  }
+}

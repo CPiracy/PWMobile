@@ -90,3 +90,11 @@ for instruction in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm(data, start):
 ```
 
 SteamCMD 1794537082 установил сессию Steam Public. Получены код 7 и `Depot download failed : missing license for depot (No subscription)`. Для проверки метаданных использована команда `+login anonymous +app_info_print 2715240 +package_info_print 971927 +quit`. [Результаты и издательский контакт](../research/clients.md#windows--steam).
+
+## Опыт 04. Состав ресурсов для одной сюжетной сцены
+
+В отдельном Python-окружении с UnityPy 1.25.2 запустить `probe_resources.py` с каталогом, где находятся APK, предвходовые кэши и дампы типов из опыта 01. `inspect_scene_sample.py` сверяет выбранные файлы с официальным `SubUpdate.info`, инвентаризирует объекты Unity и собирает рекурсивный список зависимостей сцены по APK. Вывод содержит метаданные и хэши. [Команды, проверенный квест и наблюдения по карте](../research/world-data.md).
+
+## Опыт 05. Подключение оригинального APK в изолированной сети
+
+`local_endpoints.py` поднимает на loopback DNS, тестовый HTTP/TLS и пассивный TCP listener на 3341. Использовался отдельный Android Emulator с KVM внутри пространства имён без внешнего маршрута. Релей к одному публичному CDN применялся отдельным контрольным прогоном. [Настройка стенда и результаты](../research/local-lab.md).

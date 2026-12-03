@@ -64,7 +64,7 @@ class LocalWorldTest(unittest.TestCase):
         self.assertNotEqual(token, TEST_KEY)
         return token
 
-    def test_enters_world_and_retains_character_after_restart(self):
+    def test_enters_world_and_retains_character_and_quest_after_restart(self):
         with self.serve() as port:
             status, bootstrap = request(port, "GET", "/bootstrap")
             self.assertEqual(status, 200)
@@ -84,6 +84,13 @@ class LocalWorldTest(unittest.TestCase):
             self.assertEqual(entry["world"], "lab")
             self.assertEqual(entry.get("scene"), "lab-entry")
             self.assertEqual(entry.get("spawn"), [0, 0, 0])
+            self.assertEqual(entry.get("npcs"), [{"id": "lab-guide", "position": [2, 0, 0]}])
+            self.assertEqual(entry.get("quest"), {"id": "lab-meet-guide", "complete": False})
+            interaction = {"character_id": character["id"], "npc_id": "lab-guide"}
+            complete = {"quest": {"id": "lab-meet-guide", "complete": True}}
+            for attempt in range(2):
+                with self.subTest(attempt=attempt):
+                    self.assertEqual(request(port, "POST", "/world/interact", token, interaction), (200, complete))
 
         with self.serve() as port:
             self.assertEqual(request(port, "GET", "/characters", token)[0], 401)
@@ -93,6 +100,41 @@ class LocalWorldTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(entry["character"], character)
             self.assertEqual(entry["locale"], "EN")
+            self.assertEqual(entry.get("quest"), complete["quest"])
+            status, other = request(port, "POST", "/characters", token, {"name": "Second"})
+            self.assertEqual(status, 201)
+            status, entry = request(port, "POST", "/world/enter", token, {"character_id": other["id"], "locale": "EN"})
+            self.assertEqual(status, 200)
+            self.assertFalse(entry["quest"]["complete"])
+
+    def test_interaction_requires_current_character_and_recognized_npc(self):
+        with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
+            database.execute("""
+                CREATE TABLE characters (
+                    id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE
+                )
+            """)
+            database.execute("INSERT INTO characters VALUES (7, 'Existing', 'existing')")
+
+        with self.serve() as port:
+            token = self.login(port)
+            route = "/world/interact"
+            interaction = {"character_id": 7, "npc_id": "lab-guide"}
+            self.assertEqual(request(port, "POST", route, None, interaction)[0], 401)
+            self.assertEqual(request(port, "POST", route, token, interaction)[0], 409)
+            status, entry = request(port, "POST", "/world/enter", token, {"character_id": 7, "locale": "EN"})
+            self.assertEqual(status, 200)
+            self.assertEqual(entry["character"], {"id": 7, "name": "Existing"})
+            self.assertFalse(entry["quest"]["complete"])
+
+            cases = ((7, "unknown", 404), (8, "lab-guide", 409), (True, "lab-guide", 400))
+            for character_id, npc_id, expected in cases:
+                with self.subTest(character_id=character_id, npc_id=npc_id):
+                    target = {"character_id": character_id, "npc_id": npc_id}
+                    self.assertEqual(request(port, "POST", route, token, target)[0], expected)
+            new_token = self.login(port)
+            self.assertEqual(request(port, "POST", route, token, interaction)[0], 401)
+            self.assertEqual(request(port, "POST", route, new_token, interaction)[0], 409)
 
     def test_rejects_bad_credentials_and_replaced_session(self):
         with self.serve() as port:
@@ -114,7 +156,6 @@ class LocalWorldTest(unittest.TestCase):
             cases = (
                 ("/characters", {"name": "fIRST"}, 409),
                 ("/characters", {"name": ""}, 400),
-                ("/characters", {"name": "x" * 5000}, 413),
                 ("/world/enter", {"character_id": True, "locale": "EN"}, 400),
                 ("/world/enter", {"character_id": 2**64, "locale": "EN"}, 400),
                 ("/world/enter", {"character_id": character["id"], "locale": "ZZ"}, 400),
@@ -124,6 +165,20 @@ class LocalWorldTest(unittest.TestCase):
                 with self.subTest(path=path, expected=expected):
                     self.assertEqual(request(port, "POST", path, token, body)[0], expected)
             self.assertEqual(request(port, "GET", "/characters", token), (200, {"characters": [character]}))
+
+    def test_rejects_oversized_content_length_before_reading_body(self):
+        with self.serve() as port:
+            token = self.login(port)
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Content-Length": "4097",
+            }
+            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+                connection.request("POST", "/characters", headers=headers)
+                response = connection.getresponse()
+                self.assertEqual(response.status, 413)
+                self.assertEqual(json.loads(response.read()), {"error": "request_too_large"})
 
     def test_parser_rejects_incomplete_body(self):
         handler = object.__new__(WorldHandler)

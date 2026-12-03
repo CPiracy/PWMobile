@@ -1,13 +1,13 @@
 # Динамически используемые ресурсы Android
 
-Проверены Global 1.799.0, RU 1.781.3 и CN 1.818.0. Сопоставлены имена файлов и зависимости из `assets/ResData/ResData`, таблицы из `assets/ResData/common/table.data`, пути в установочных APK и официальные индексы RU и Global. Вызываемые методы RU и Global проверены в ARM64 IL2CPP коде. Для CN проверены DEX, нативный SDK, доступные строки метаданных и встроенные таблицы. [Загруженные пакеты](cdn-resources.md).
+Проверены Global 1.799.0, RU 1.781.3 и CN 1.818.0. Сопоставлены имена файлов и зависимости из `assets/ResData/ResData`, таблицы из `assets/ResData/common/table.data`, пути в установочных APK и три индекса обновления каждого издания. Вызываемые методы RU и Global проверены в ARM64 IL2CPP коде. У CN исследованы DEX, нативный SDK и встроенные таблицы, а его индексы получены при штатном запуске на физическом Android. [Загруженные пакеты](cdn-resources.md).
 
 | Проверка | RU | Global | CN |
 |---|---:|---:|---:|
-| Имена Unity, покрытые APK и доступными индексами | 32 996 / 32 996 | 33 366 / 33 366 | 32 039 / 33 314 |
+| Имена Unity, покрытые APK и доступными индексами | 32 996 / 32 996 | 33 366 / 33 366 | 33 314 / 33 314 |
 | Ссылки Unity на зависимости | 87 129 | 90 851 | 66 715 |
-| Уникальные цели зависимостей без локального источника | 0 | 0 | 33 |
-| Файлы из JD и HJ `PufferFilesSetting`, включая `.poles` | 366 из 366 | 376 из 376 | 0 из 382 |
+| Уникальные цели зависимостей без источника в APK или индексах | 0 | 0 | 0 |
+| Файлы из JD и HJ `PufferFilesSetting`, включая `.poles` | 366 из 366 | 376 из 376 | 382 из 382 |
 | Именованные ролики `Cutscene` в базовом APK, JD / HJ | 397 / 397 | 407 / 403 | 414 / 414 |
 
 Пути Puffer сверены после удаления служебного префикса `ResData/sub_ResData/`. У RU 281 бандл относится к `PufUpdate.info` и 85 файлов `.poles` к `SubUpdate.info`. У Global разбивка 286 и 90. Служебная строка `PufUpdate.info` есть в обеих табличных разновидностях всех трёх клиентов и учитывается отдельно от файлов ресурсов.
@@ -67,19 +67,19 @@
 
 ## CN
 
-У CN 1 275 Unity-пакетов отсутствуют в APK. В их числе 1 262 бандла карт и 13 общих бандлов. Обе таблицы Puffer перечисляют 195 блоков, 91 одиночную сцену, 93 файла `.poles` и три общих бандла. 289 из них точно совпадают с отсутствующими именами Unity. Для остальных 986 в этой таблице источника нет.
+У CN 1 275 Unity-пакетов отсутствуют в APK. В их числе 1 262 бандла карт и 13 общих бандлов. `SubUpdate.info` даёт 986 отсутствующих путей, `PufUpdate.info` даёт 289. Обе таблицы Puffer перечисляют 195 блоков, 91 одиночную сцену, 93 файла `.poles` и три общих бандла. Все 382 указаны в штатном индексе Puffer. Среди 66 715 ссылок Unity на зависимости нет неизвестных ID или непокрытых целей. [Выгрузка и контрольные суммы CN](cdn-resources.md#cn-18180).
 
 Для `SceneResource[12]` имя `Fb_fushuangcheng_Single` связано с записью Puffer 21, а навигация с записью 99. Для `SceneResource[109]` бандл Puffer 360 и навигация 361 соответствуют `fb_3vs3_Single`. В CN APK есть базовые таблицы `MisBase` (3 707 строк JD), `MisDialog` (15 975) и `CopyScene` (703). В строке CN `MisBase` перед массивами находится дополнительное поле `int32 m_TravellerId`. Проверены все ID и точный конец объектов в JD и HJ. Те же отсутствующие `MisEventTrigger[7515]`, `MisEventTrigger[7516]`, `Cutscene[226]` и `MisBehavior[740]` воспроизводятся в CN. [Проверка поля и разбор квестовых веток](quest-runtime.md).
 
-В `classes2.dex` цепочка `GetDolphinUpdateUrl` (`0x2D925C`) и `GetPufferUpdateUrl` (`0x2D9368`) связывает загрузчики с рабочими Tencent GCloud хостами и каналами. В `libgcloud.so` есть `PufferManagerDownloadFile` (`0x41E940`), `DownloadBatchDir` (`0x41EB50`) и `DownloadBatchList` (`0x41EBDC`). Код SDK и таблицы подтверждают потребность в докачке. URL отдельных CN файлов и полный результат штатного обновления пока не получены. [Dolphin](https://intl.gcloud.tencent.com/pages/products/dolphin.html), [Puffer](https://intl.gcloud.tencent.com/pages/products/puffer.html).
+В `classes2.dex` цепочка `GetDolphinUpdateUrl` (`0x2D925C`) и `GetPufferUpdateUrl` (`0x2D9368`) связывает загрузчики с рабочими Tencent GCloud хостами и каналами. В `libgcloud.so` есть `PufferManagerDownloadFile` (`0x41E940`), `DownloadBatchDir` (`0x41EB50`) и `DownloadBatchList` (`0x41EBDC`). После штатного входа клиент загрузил архив Dolphin 1701 и пакет Puffer. [Загрузка после входа](cn-startup.md#после-входа-через-wechat), [Dolphin](https://intl.gcloud.tencent.com/pages/products/dolphin.html), [Puffer](https://intl.gcloud.tencent.com/pages/products/puffer.html).
 
 ## Как повторить сверку
 
-В окружении с UnityPy 1.25.2 передать исходный APK и каталог с его индексами. Для CN запустить с одним APK. Скрипт проверяет ID и полное потребление обеих таблиц Puffer. В отчёте отдельно видны ссылки Unity и имена из Puffer, которые не нашли источник.
+В окружении с UnityPy 1.25.2 передать исходный APK и каталог с его индексами. Для CN использовать временный каталог, в котором `Update.info` из корня снимка лежит в `UpdateResPackage`, а `SubUpdate.info` и `PufUpdate.info` лежат в `SubResPackage` и `PufResPackage`. Скрипт проверяет ID и полное потребление обеих таблиц Puffer. В отчёте отдельно видны ссылки Unity и имена из Puffer, которые не нашли источник.
 
 ```sh
 python experiments/inspect_bundle_coverage.py /path/to/Global.apk --cdn '/path/to/Ресурсы CDN ASTC'
-python experiments/inspect_bundle_coverage.py /path/to/CN.apk
+python experiments/inspect_bundle_coverage.py /path/to/CN.apk --cdn /path/to/cn-index-layout
 ```
 
-Следующая проверка по сценарию игры должна зафиксировать все обращения в чистой сессии, в которой есть переход между блоками, сюжетный ролик и вход в подземелье из Puf. Проверка RU/Global использовала исходный ARM64 код, указанные версии таблиц и опубликованные файлы. У CN требуется штатный запуск для получения каталогов доставки.
+Сопоставление индексов проверяет доступность пакетов и их зависимостей. Использование ресурсов при прохождении проверяется в чистой игровой сессии с переходами между блоками, сюжетными роликами и входом в подземелья из Puffer.

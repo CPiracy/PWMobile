@@ -12,6 +12,7 @@
 - [Матрица приёмки self-hosted Global и проверка двух аккаунтов](self-hosted-acceptance.md)
 - [Штатный выбор языков Global](global-locales.md)
 - [Чистый запуск лабораторной сборки Global с локальным CDN](global-local-bootstrap.md)
+- [HTTPS Global и происхождение игровых параметров](global-https-and-gameplay-data.md)
 - [Сверка сценариев с классическим PW 1.7.2, 1.7.6 и клиентом 4311](classic-scenario-crosscheck.md)
 - [Штатный выбор мира и контрольные запуски RU и Global](client-entry.md)
 - [Данные для сюжетного сервера и проверенная цепочка](world-data.md)

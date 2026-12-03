@@ -1,0 +1,92 @@
+# Воспроизводимые проверки клиентов
+
+## Инструменты
+
+| Инструмент | Для чего использовать | Статус |
+|---|---|---|
+| [Il2CppDumper v6.7.46](https://github.com/Perfare/Il2CppDumper/releases/tag/v6.7.46) | Восстановление типов, полей, методов, RVA и карты символов из пары ELF и metadata | Проверен на четырёх RU/Global APK. `dump.cs` содержит декларации и адреса. С CN текущий инструмент остановился на проверке заголовка |
+| [Cpp2IL 2022.1.0-pre-release.21](https://github.com/SamboyCoding/Cpp2IL/releases/tag/2022.1.0-pre-release.21) | Альтернативный анализ IL2CPP и восстановление приближённого IL для подходящих методов | Исходник предварительного релиза принимает metadata 23 и 24. [2022.0.7](https://github.com/SamboyCoding/Cpp2IL/blob/2022.0.7/LibCpp2IL/Metadata/Il2CppMetadata.cs) исключает 23. Поддержку тел методов на этих APK ещё предстоит проверить. [Проверка версии в предварительном релизе](https://github.com/SamboyCoding/Cpp2IL/blob/12c8b44/LibCpp2IL/Metadata/Il2CppMetadata.cs) |
+| [Il2CppInspector 2021.1](https://github.com/djkaty/Il2CppInspector/releases/tag/2021.1), [Il2CppInspectorRedux 2026.2](https://github.com/LukeFZ/Il2CppInspectorRedux/releases/tag/2026.2) | Вторая карта типов и адресов, импорт в дизассемблер | Матрица заявляет Unity 5.6 и 2017.4 для metadata 23/24. Redux — поддерживаемый форк. Запуски на PWM пока не проверены. [Матрица](https://github.com/LukeFZ/Il2CppInspectorRedux#version-support) |
+| [Ghidra 12.2](https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md) | Проверка тел нативных методов, ветвлений и ввода-вывода по адресу | Для этой версии нужен JDK 25 x64. Подсказки IL2CPP связывают имена методов с машинным кодом. Запуск Ghidra здесь не выполнялся |
+| [Capstone 5.0.9](https://pypi.org/project/capstone/5.0.9/) | Точечное дизассемблирование ARM и AArch64 по адресу из дампа | Проверен на старых RU и Global. В результате получены подтверждения TCP и фрейминга по обеим сборкам |
+| [JADX](https://github.com/skylot/jadx) | Исследование Java-обвязки, первого запуска и SDK в DEX | В старых APK по три DEX. Сетевой код IL2CPP проверяется отдельно |
+| [AssetRipper](https://github.com/AssetRipper/AssetRipper) | Инвентаризация Unity serialized assets и AssetBundles | Диапазон версий включает оба локальных APK. Полноту и пользовательский контейнер кэша предстоит проверить |
+| [ILSpy / ilspycmd](https://github.com/icsharpcode/ILSpy) | Чтение управляемых сборок Steam при получении доступа | По манифесту подходит Mono-компоновке. Для сравнения проверить клиентские DLL, IFix и наличие тел нужных методов |
+| [apksigner](https://developer.android.com/tools/apksigner), [apkanalyzer](https://developer.android.com/tools/apkanalyzer) | Сравнить отпечатки сертификатов, прочитать `versionName`, `versionCode` и манифест | Сопоставлять по конкретному источнику, сборке и ABI. Сертификаты разных каналов могут различаться |
+
+## Опыт 01. Карта типов и методов из Android APK
+
+Запуск с PowerShell 7.4+ и официальным Windows-архивом `Il2CppDumper` v6.7.46. SHA-256 использованного `Il2CppDumper-win-v6.7.46.zip` — `F5FC60DFC5C034C1FF3FC651514416EBD47658A63493207734537FD25FA2DEA2`.
+
+1. Распаковать инструмент в рабочий каталог. В его `config.json` задать `RequireAnyKey=false`, `GenerateDummyDll=false`, `GenerateStruct=false`, `ForceIl2CppVersion=false`. Для этого опыта нужен только `dump.cs`. Остальные параметры оставить из релиза.
+2. Установить путь к `Il2CppDumper.exe` в `$tool`. Для RU выбрать `com.pwrd.pwmru.23.apk`, `armeabi-v7a` и новый каталог результата. Для Global использовать команды ниже.
+
+```powershell
+$apk = Get-Item -LiteralPath 'C:/Users/admin/Documents/Perfect World Server/Perfect World Mobile/Версия 1.581.0 Perfect World Mobile (speed888)/com.pwrd.pwm.apk'
+$abi = 'arm64-v8a'
+Get-FileHash -LiteralPath $apk.FullName -Algorithm SHA256
+$run = (New-Item -ItemType Directory -Path (Join-Path $PWD 'work/dump-global')).FullName
+$out = (New-Item -ItemType Directory -Path (Join-Path $run 'out')).FullName
+$zip = [IO.Compression.ZipFile]::OpenRead($apk.FullName)
+try {
+    foreach ($path in @("lib/$abi/libil2cpp.so", 'assets/bin/Data/Managed/Metadata/global-metadata.dat')) {
+        $destination = Join-Path $run ($path.Split('/')[-1])
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($path), $destination)
+    }
+
+    $stream = $zip.GetEntry('assets/bin/Data/globalgamemanagers').Open()
+    try {
+        $header = [byte[]]::new(32)
+        $stream.ReadExactly($header)
+        [Text.Encoding]::ASCII.GetString($header, 0x14, 12).Split([char]0)[0]
+    } finally { $stream.Dispose() }
+} finally { $zip.Dispose() }
+
+$metadata = Join-Path $run 'global-metadata.dat'
+[Convert]::ToHexString([byte[]](Get-Content -LiteralPath $metadata -AsByteStream -TotalCount 8))
+& $tool (Join-Path $run 'libil2cpp.so') $metadata $out
+if ($LASTEXITCODE -ne 0) { throw "Il2CppDumper exit code $LASTEXITCODE" }
+Get-Item -LiteralPath (Join-Path $out 'dump.cs') | Select-Object Name, Length
+```
+
+| Сборка | Пара metadata / IL2CPP по журналу | CodeRegistration / MetadataRegistration | Результат |
+|---|---|---|---|
+| RU 1.265.1 ARMv7 | 23 / 23 | `0x411d1bc` / `0x411d1f4` | `Done!`, код 0, `dump.cs` 29 417 033 байта |
+| Global 1.581.0 ARM64 | 24 / 24 | `0x71cf260` / `0x71cf2d0` | `Done!`, код 0, `dump.cs` 47 084 584 байта |
+| RU 1.781.3 ARM64 | 31 / 31 | `0x6cb7cf8` / `0x6debc10` | Предупреждение при обработке ELF, затем `Done!`, код 0, `dump.cs` 56 181 098 байт |
+| Global 1.799.0 ARM64 | 31 / 31 | `0x6ead2d0` / `0x6fe3cb8` | Аналогичное предупреждение, затем `Done!`, код 0, `dump.cs` 57 241 390 байт |
+| CN 1.818.0 ARM64 | Заголовок начинается с `94 43 72 12` | — | `Metadata file not found or encrypted.` Код 0, `dump.cs` отсутствует |
+
+Старая пара проверена повторно в чистых каталогах. Для свежих APK подставить нужный путь, ARM64 и чтение версии Unity с `0x30` в 64-байтовом заголовке `globalgamemanagers`. Критерий успеха включает наличие `dump.cs` с адресами нужных методов. Сообщение инструмента и префикс CN устанавливают несовместимость этого файла с проверенной версией парсера. Способ хранения метаданных пока неизвестен.
+
+Для Linux или WSL релиз публикует отдельный .NET-архив. Извлечь ту же пару членов APK через `unzip -p`, затем запустить `dotnet /path/to/Il2CppDumper.dll /path/to/libil2cpp.so /path/to/global-metadata.dat /path/to/out` с соответствующей версией .NET. Команды этого варианта здесь не запускались. [Архивы релиза](https://github.com/Perfare/Il2CppDumper/releases/expanded_assets/v6.7.46).
+
+## Опыт 02. Проверка тела метода
+
+Воспроизвести на Global 1.581.0 ARM64. Взять бинарник из опыта 01 и Capstone 5.0.9 в отдельном Python-окружении. Например, в `dump.cs` у `Network.NetworkLogic.ProcessPacket` начало по файловому смещению и RVA `0x28326A4`, следующая функция по `0x2832FA4`. Вывести только этот диапазон и сопоставить цели `BL` с RVA в том же дампе. Сгенерированный вывод хранится вне Git.
+
+```python
+from pathlib import Path
+
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+
+start, end = 0x28326A4, 0x2832FA4
+with Path("work/dump-global/libil2cpp.so").open("rb") as binary:
+    binary.seek(start)
+    data = binary.read(end - start)
+
+for instruction in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm(data, start):
+    print(f"{instruction.address:#x} {instruction.mnemonic} {instruction.op_str}")
+```
+
+Для контрольного сравнения сверить вызовы преобразования порядка байтов по `0x2832904` и `0x28329C8`, а также переход к разбору сообщения по `0x2832BD4`. Для RU применить `CS_ARCH_ARM` и файловые смещения из ARMv7-дампа. [Адреса и результат](../research/network.md#транспорт-и-кадр-в-старых-сборках).
+
+## Опыт 03. Проверка доступности Windows-депо
+
+Скачать официальную версию [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD), проверить Authenticode-подпись Valve на `steamcmd.exe` и запустить из отдельного рабочего каталога.
+
+```powershell
+.\steamcmd.exe +force_install_dir ../check-steamcmd +login anonymous +download_depot 2715240 2715241 8903412628987996222 +quit
+```
+
+SteamCMD 1794537082 установил сессию Steam Public. Получены код 7 и `Depot download failed : missing license for depot (No subscription)`. Для проверки метаданных использована команда `+login anonymous +app_info_print 2715240 +package_info_print 971927 +quit`. [Результаты и издательский контакт](../research/clients.md#windows--steam).

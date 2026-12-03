@@ -1,0 +1,66 @@
+# Клиенты Perfect World Mobile
+
+## Локальные Android-образцы
+
+Источник — две папки версий в `C:\Users\admin\Documents\Perfect World Server\Perfect World Mobile`. Пакет, версия, code и SDK прочитаны из `AndroidManifest.xml`. Версия Unity находится со смещения `0x14` файлов `assets/bin/Data/globalgamemanagers` и `assets/bin/Data/level0`. Заголовок `assets/bin/Data/Managed/Metadata/global-metadata.dat` начинается с `AF 1B B1 FA`, затем идёт целочисленная версия little-endian. В обеих папках версий по одному APK. Отдельных OBB и каталогов кэша рядом нет.
+
+| Сборка | Пакет и versionCode | SDK min/target | Unity и metadata | Файл и размер |
+|---|---|---|---|---|
+| RU 1.265.1 | `com.pwrd.pwmru`, 23 | 19/28 | `5.6.5p4`, 23 | `com.pwrd.pwmru.23.apk`, 82 548 286 байт |
+| Global 1.581.0 | `com.pwrd.pwm`, 113 | 21/31 | `2017.4.34f1`, 24 | `com.pwrd.pwm.apk`, 110 292 411 байт |
+
+| Сборка | ABI `libil2cpp.so` | SHA-256 APK |
+|---|---|---|
+| RU 1.265.1 | `armeabi-v7a`, `x86` | `BE1D8FCB8CD8B75A6D2A921289FF250EB7F8C9CA5B867C16A87FA86609DE6043` |
+| Global 1.581.0 | `arm64-v8a`, `armeabi-v7a` | `84CAF25BA31B75A802E0052244B5A1652A57AD6B2BA32ABD15FB1039CC2152C6` |
+
+- В обоих APK есть DEX, Java-классы запуска `com.wanmei.pwim.UnityPlayerApplication` и `UnityPlayerActivity`, нативные библиотеки и сериализованные данные Unity.
+- RU дополнительно содержит `assets/bin/Data/Managed/SymbolMap-ARMv7`, `SymbolMap-x86` и `libxlua.so`. Четыре файла в `lib/x86/` имеют ARM ELF `e_machine=40`, включая `libnetworkbase.so` и `libuploadnetwork.so`. Для исследования RU взят ARMv7. Запуск x86 с этим набором пока не проверен.
+- `libnetworkbase.so` и `libuploadnetwork.so` для ARMv7 побайтно совпадают между двумя старыми APK по SHA-256. У Global их нет в каталоге `arm64-v8a`. Роль этих библиотек в игровом сеансе пока неизвестна.
+- `assets/domain.json` обнаружен у Global. Ключи `client`, `logx1`, `logx2` дают точку входа для поиска читателей конфигурации. Значение этих маршрутов для игрового протокола не установлено.
+
+## Скачанные официальные Android-клиенты
+
+Проверка каналов от 3 декабря 2026 года. Все три APK сохранены в `C:\Users\admin\Documents\Codex\2026-12-03\new-chat\work\mobile-sources`. Размеры и SHA-256 сверены после загрузки. У каждого пакета проверены подпись v2 и дайджест защищённых секций APK. Значения `versionName` и `versionCode` прочитаны из скачанных файлов.
+
+| Регион | Источник и дата файла | Пакет, версия, code | Unity / metadata | ABI IL2CPP |
+|---|---|---|---|---|
+| RU | Прямой APK INFIPLAY от 22.09.2026 UTC. [Сайт издателя](https://pwm.infiplay.com/) | `com.pwrd.pwmru`, 1.781.3 (1010) | 2022.3.62f3 / 31 | ARM64 и ARMv7 |
+| Global | Huawei AppGallery от 09.11.2026 UTC. Отдельная карточка Google Play US показывает ту же дату обновления. [AppGallery](https://appgallery.huawei.com/app/C102114333), [APK](https://appgallery.cloud.huawei.com/appdl/C102114333), [Google Play](https://play.google.com/store/apps/details?id=com.pwrd.pwm&hl=en_US&gl=US) | `com.pwrd.pwm`, 1.799.0 (17990) | 2022.3.62f3 / 31 | ARM64 и ARMv7 |
+| CN | Tencent MyApp, 22.10.2026. MD5 пакета совпал со значением Tencent `4076A6275AEFB3F235D9D160F4AF71B6`. [Карточка Tencent](https://sj.qq.com/appdetail/com.tencent.wmsj), [дистрибутив](https://a.app.qq.com/o/simple.jsp?pkgname=com.tencent.wmsj) | `com.tencent.wmsj`, 1.818.0 (18180) | 2022.3.24f1 / нестандартный заголовок | ARM64 |
+
+| APK | Размер, байт | SHA-256 |
+|---|---:|---|
+| `RU-INFIPLAY-pwm-v1.781.3-C1010-20260915114436.apk` | 1 621 468 953 | `6EB979620BF155C263253E93EA578AD1A5349554F04CF0A6953848540D6388CA` |
+| `Global-AppGallery-C102114333.apk` | 1 974 479 306 | `409F17D5AA2B43285EB32D8D66DFB24FF4D125D8B8E640B597F84258A99FBAF9` |
+| `CN-Tencent-com.tencent.wmsj_1.818.0.apk` | 1 958 436 007 | `7ADD980AC14F882BAD481977649976CF144423EB453EF4FDCA277D0A216DC489` |
+
+Сертификат свежего RU имеет тот же SHA-256, что и у локального RU 1.265.1 (`DECC395F2AE7DB64F381C965E4791E2DD930077B0BDF30AAC4A2B630BC502E67`). У AppGallery Global отпечаток `01F57F29E60D1AC64DEA279D89C8C16967DD7F88D7147A67633B6B4C10E3C679`, у старого локального Global — `7B7C1FB5BB656D10792EECECFDD4AA28E348E5F246B261E83B9D2595FCD8CD5D`. У CN отпечаток `5F2B146F64CAFE3CC3D428EF197D992708FC63108A782253DCFB5BB7EAA4DBB6`. Сборки из разных каналов следует учитывать отдельно даже при одинаковом package name. [APK Signature Scheme v2](https://source.android.com/docs/security/features/apksigning/v2).
+
+### Кэш и контейнеры
+
+| Встроенные данные | RU 1.781.3 | Global 1.799.0 | CN 1.818.0 |
+|---|---:|---:|---:|
+| `assets/`, суммарный размер в APK | 1 494 922 694 | 1 846 485 593 | 1 838 029 894 |
+| `assets/ResData/common/deps.data`, байт | 788 166 369 | 823 085 398 | 834 557 604 |
+| `assets/ResData/common/logindepstexture.data`, байт | 303 865 245 | 309 602 146 | 484 901 734 |
+
+Оба файла `ResData/common` во всех трёх сборках начинаются с `UnityFS` и имеют версию заголовка 8. Отдельных OBB в APK нет. INFIPLAY описывает загрузку внутренних файлов перед входом. Perfect World Games подтверждает догрузку resource packs для Android Global, а официальный аккаунт CN описывал загрузку ресурсов после запуска. Для скачанных версий полный кэш после первого запуска и размеры дополнительных пакетов не проверены. Отдельная публичная раздача кэша в проверенных каналах не найдена. [Инструкция INFIPLAY](https://infiplay.com/forum/thread/view?id=4606), [ответ разработчика в Google Play](https://play.google.com/store/apps/details/Perfect_World_Mobile?hl=tr&id=com.pwrd.pwm), [инструкция CN](https://game.xiaomi.com/viewpoint/1138058291_1635340042282_11).
+
+При подготовке локального Android-стенда зафиксировать перечень установленных компонентов через `adb shell pm path <package>` и доступные для чтения данные после штатной догрузки. Снять SHA-256 и размер по каждому артефакту, сверить версии файлов и проверить холодный старт. [APK Expansion Files](https://developer.android.com/google/play/expansion-files), [Play Asset Delivery](https://developer.android.com/guide/playcore/asset-delivery).
+
+## Windows / Steam
+
+| Атрибут | Значение |
+|---|---|
+| Название в магазине и издатель | Perfect World M, PERFECT WORLD GAMES |
+| App / Depot | `2715240` / `2715241` |
+| Последний public Build / Manifest | `14324838` / `8903412628987996222` |
+| Размер файлов депо | 18,02 GiB по SteamDB |
+| Исторический пакет | `971927`, `Free on Demand`, статус `Unavailable` |
+
+Steam пометил игру как снятую с продажи. Штатный `app_info_print 2715240` подтвердил `app_retired_publisher_request=1` и ID public-манифеста. Официальный SteamCMD с проверенной Authenticode-подписью Valve вошёл анонимно, вернул `Depot download failed : missing license for depot (No subscription)` с кодом 7. Прямой анонимный GET манифеста на CDN Valve вернул HTTP 401. Получение с действующей исторической лицензией в этой проверке не выполнялось. [Карточка Steam](https://store.steampowered.com/app/2715240/), [пакет в SteamDB](https://steamdb.info/sub/971927/), [справка Valve](https://partner.steamgames.com/doc/store/retire_app#faq).
+
+Манифест перечисляет 114 DLL в `Build/PerfectWorld_Data/Managed/`. В их числе `Assembly-CSharp.dll` (33,69 MiB), `Assembly-CSharp-firstpass.dll`, `IFix.Core.dll`, `mscorlib.dll` и `UnityEngine.CoreModule.dll`. Вместе с `Build/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll` это подтверждает компоновку Unity Mono. Доступность тел интересующих методов и эквивалентность сетевой логики Android пока не проверены. [Список файлов манифеста](https://steamdb.info/depot/2715241/).
+
+**Кому написать.** Поддержка PERFECT WORLD GAMES, `pwmglobalservice@pwrd.com`. Просьба — передать команде выпуска Steam-версии запрос на доступ к Build `14324838` для локального статического исследования совместимости. Если команда может поделиться частью сборки, запросить архив `Build/PerfectWorld_Data/Managed/` с SHA-256 и разрешением на изучение. Владельцу прежней лицензии доступна проверка пакета `971927` через Steam Support. [Контакт издателя в Steam Store API](https://store.steampowered.com/api/appdetails?appids=2715240&l=english&cc=us), [Steam Support по App 2715240](https://help.steampowered.com/en/wizard/HelpWithGame/?appid=2715240).

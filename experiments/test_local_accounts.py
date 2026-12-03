@@ -1,0 +1,261 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+import json
+from pathlib import Path
+from queue import Queue
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Barrier, Thread
+import unittest
+from urllib.parse import urlsplit
+
+from local_world import LocalWorldServer, read_account_file
+from test_local_world import TEST_KEY, request
+
+
+OTHER_KEY = "different-local-account-key-only-for-tests"
+ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
+
+
+def together(first, second):
+    start = Barrier(2, timeout=5)
+
+    def run(operation):
+        start.wait()
+        return operation()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(run, operation) for operation in (first, second)]
+        return tuple(result.result(timeout=30) for result in results)
+
+
+class LocalAccountTest(unittest.TestCase):
+    endpoint_port = 0
+
+    def setUp(self):
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.database = self.directory / "accounts.sqlite3"
+
+    @contextmanager
+    def serve(self, database=None):
+        with LocalWorldServer(database or self.database, accounts=ACCOUNTS, port=self.endpoint_port) as server:
+            server.clock = lambda: 5_000
+            self.port = server.server_port
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                yield
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def call(self, method, path, token=None, body=None, *, status=200):
+        actual, response = request(self.port, method, path, token, body)
+        self.assertEqual(actual, status, response)
+        return response
+
+    @contextmanager
+    def cli(self, credentials):
+        executable = Path(__file__).with_name("local_world.py")
+        command = (
+            sys.executable, "-B", str(executable), "--state", str(self.database), "--port", "0",
+            "--accounts-file", str(credentials),
+        )
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            ready = Queue()
+            reader = Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True)
+            reader.start()
+            try:
+                address = urlsplit(ready.get(timeout=8).strip())
+                self.assertEqual(address.hostname, "localhost")
+                self.port = address.port
+                self.assertIsNotNone(self.port)
+                yield
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
+    def login(self, key, account_id):
+        session = self.call("POST", "/session", key, status=201)
+        self.assertEqual(session["account_id"], account_id)
+        return session["token"]
+
+    def sign_in_both(self):
+        return together(lambda: self.login(TEST_KEY, "local"), lambda: self.login(OTHER_KEY, "second"))
+
+    def create(self, token, name):
+        return self.call("POST", "/characters", token, {"name": name}, status=201)
+
+    def enter(self, token, character, *, status=200):
+        body = {"character_id": character["id"], "locale": "EN"}
+        return self.call("POST", "/world/enter", token, body, status=status)
+
+    def action(self, token, character, request_id, action, target, *, status=200, **extra):
+        body = {"character_id": character["id"], "request_id": request_id, "action": action, "target": target, **extra}
+        return self.call("POST", "/world/action", token, body, status=status)
+
+    def access_annex(self, token, character):
+        self.enter(token, character)
+        self.action(token, character, "greet", "talk", "lab-guide")
+        for z in range(1, 5):
+            self.action(token, character, f"step-{z}", "move", [0, 0, z])
+        return self.action(token, character, "gate", "travel", "annex-gate")["campaign"]
+
+    def test_two_accounts_are_isolated_and_reauthentication_is_scoped(self):
+        with self.serve():
+            first, second = self.sign_in_both()
+            left, right = together(lambda: self.create(first, "Left"), lambda: self.create(second, "Right"))
+            self.assertEqual(self.call("GET", "/characters", first)["characters"], [left])
+            self.assertEqual(self.call("GET", "/characters", second)["characters"], [right])
+            self.assertEqual(self.enter(first, right, status=404), {"error": "character_not_found"})
+            self.assertEqual(self.enter(second, left, status=404), {"error": "character_not_found"})
+            together(lambda: self.enter(first, left), lambda: self.enter(second, right))
+            first_move, second_move = together(
+                lambda: self.action(first, left, "own-move", "move", [1, 0, 0]),
+                lambda: self.action(second, right, "own-move", "move", [0, 0, 1]),
+            )
+            self.assertEqual(first_move["campaign"]["position"], [1, 0, 0])
+            self.assertEqual(second_move["campaign"]["position"], [0, 0, 1])
+            self.action(first, right, "foreign-move", "move", [0, 0, 2], status=409)
+            self.action(second, left, "foreign-move", "move", [2, 0, 0], status=409)
+
+            next_first = self.login(TEST_KEY, "local")
+            self.call("GET", "/characters", first, status=401)
+            self.action(next_first, left, "after-refresh", "move", [2, 0, 0], status=409)
+            self.assertEqual(self.enter(next_first, left)["campaign"]["position"], [1, 0, 0])
+            moved = self.action(second, right, "after-other-refresh", "move", [0, 0, 2])
+            self.assertEqual(moved["campaign"]["position"], [0, 0, 2])
+            self.call("DELETE", "/session", second)
+            self.call("GET", "/characters", second, status=401)
+            moved = self.action(next_first, left, "after-other-logout", "move", [2, 0, 0])
+            self.assertEqual(moved["campaign"]["position"], [2, 0, 0])
+
+    def test_two_instances_and_sqlite_backup_restore_for_both_accounts(self):
+        backup = self.directory / "backup.sqlite3"
+        with self.serve():
+            first, second = self.sign_in_both()
+            left, right = together(lambda: self.create(first, "North"), lambda: self.create(second, "South"))
+            left_state, right_state = together(
+                lambda: self.access_annex(first, left), lambda: self.access_annex(second, right),
+            )
+            left_id, right_id = left_state["instance"]["id"], right_state["instance"]["id"]
+            self.assertNotEqual(left_id, right_id)
+            self.action(first, left, "approach", "move", [1, 0, 0])
+            cleared = self.action(first, left, "fight", "use_skill", "annex-guard", skill="strike")["campaign"]
+            self.assertEqual(cleared["last_instance"], {"id": left_id, "status": "cleared"})
+            self.assertEqual(self.enter(second, right)["campaign"], right_state)
+            with closing(sqlite3.connect(self.database)) as source, closing(sqlite3.connect(backup)) as target:
+                source.backup(target)
+            live = self.action(second, right, "exit-after-backup", "travel", "annex-exit")["campaign"]
+            self.assertEqual(live["scene"], "lab-entry")
+
+        with self.serve(backup):
+            self.call("GET", "/characters", first, status=401)
+            self.call("GET", "/characters", second, status=401)
+            restored_first, restored_second = self.sign_in_both()
+            first_scene, second_scene = together(
+                lambda: self.enter(restored_first, left), lambda: self.enter(restored_second, right),
+            )
+            self.assertEqual(first_scene["campaign"], cleared)
+            self.assertEqual(second_scene["campaign"], right_state)
+
+    def test_parallel_creation_reserves_a_normalized_name_once(self):
+        with self.serve():
+            first, second = self.sign_in_both()
+            results = together(
+                lambda: request(self.port, "POST", "/characters", first, {"name": "Áster"}),
+                lambda: request(self.port, "POST", "/characters", second, {"name": "A\u0301STER"}),
+            )
+            self.assertEqual(sorted(status for status, _ in results), [201, 409])
+            lists = together(
+                lambda: self.call("GET", "/characters", first)["characters"],
+                lambda: self.call("GET", "/characters", second)["characters"],
+            )
+            self.assertEqual(sorted(map(len, lists)), [0, 1])
+
+    def test_same_account_login_race_and_concurrent_retry(self):
+        with self.serve():
+            other = self.login(OTHER_KEY, "second")
+            first, second = together(lambda: self.login(TEST_KEY, "local"), lambda: self.login(TEST_KEY, "local"))
+            first_status, second_status = together(
+                lambda: request(self.port, "GET", "/characters", first)[0],
+                lambda: request(self.port, "GET", "/characters", second)[0],
+            )
+            self.assertEqual(sorted((first_status, second_status)), [200, 401])
+            active = first if first_status == 200 else second
+            role = self.create(active, "Gatherer")
+            self.enter(active, role)
+            for x in range(1, 5):
+                self.action(active, role, f"field-step-{x}", "move", [x, 0, 0])
+            self.action(active, role, "enter-field", "travel", "field-path")
+            self.action(active, role, "approach-node", "move", [1, 0, 0])
+
+            def gather():
+                return self.action(active, role, "same-gather", "gather", "reed-bank")
+
+            left, right = together(gather, gather)
+            self.assertEqual(left, right)
+            self.assertEqual(self.enter(active, role)["campaign"]["items"]["reed"], 1)
+            self.assertEqual(self.call("GET", "/characters", other), {"characters": []})
+
+    def test_legacy_roles_belong_to_local_account_only(self):
+        with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
+            database.executescript("""
+                CREATE TABLE characters (
+                    id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE
+                );
+                INSERT INTO characters VALUES (7, 'Existing', 'existing');
+                CREATE TABLE met_guide (character_id INTEGER PRIMARY KEY REFERENCES characters (id));
+                INSERT INTO met_guide VALUES (7);
+            """)
+        role = {"id": 7, "name": "Existing"}
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.assertEqual(self.call("GET", "/characters", first)["characters"], [role])
+            self.assertEqual(self.call("GET", "/characters", second)["characters"], [])
+            self.assertTrue(self.enter(first, role)["quest"]["complete"])
+            self.enter(second, role, status=404)
+        with self.serve():
+            first = self.login(TEST_KEY, "local")
+            self.assertEqual(self.call("GET", "/characters", first)["characters"], [role])
+
+    def test_account_config_validation(self):
+        invalid = ({}, {"first": TEST_KEY, "second": TEST_KEY}, {"with.dot": TEST_KEY}, {"valid": "too-short"})
+        for accounts in invalid:
+            with self.subTest(count=len(accounts)), self.assertRaises(ValueError):
+                LocalWorldServer(self.database, accounts=accounts, port=0)
+
+        credentials = self.directory / "duplicate-id.json"
+        credentials.write_text(f'{{"local":"{TEST_KEY}","local":"{OTHER_KEY}"}}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate account id"):
+            read_account_file(credentials)
+
+    def test_cli_recovers_both_accounts_after_process_stop_and_key_rotation(self):
+        credentials = self.directory / "accounts.json"
+        credentials.write_text(json.dumps(ACCOUNTS), encoding="utf-8")
+        with self.cli(credentials):
+            first, second = self.sign_in_both()
+            left, right = together(lambda: self.create(first, "East"), lambda: self.create(second, "West"))
+            together(lambda: self.enter(first, left), lambda: self.enter(second, right))
+            first_move, second_move = together(
+                lambda: self.action(first, left, "east", "move", [1, 0, 0]),
+                lambda: self.action(second, right, "west", "move", [0, 0, 1]),
+            )
+
+        new_key = "replacement-key-only-for-the-restart-test"
+        credentials.write_text(json.dumps({"local": TEST_KEY, "second": new_key}), encoding="utf-8")
+        with self.cli(credentials):
+            self.call("GET", "/characters", first, status=401)
+            self.call("GET", "/characters", second, status=401)
+            self.call("POST", "/session", OTHER_KEY, status=401)
+            new_first, new_second = together(
+                lambda: self.login(TEST_KEY, "local"), lambda: self.login(new_key, "second"),
+            )
+            self.assertEqual(self.enter(new_first, left)["campaign"], first_move["campaign"])
+            self.assertEqual(self.enter(new_second, right)["campaign"], second_move["campaign"])
+
+
+if __name__ == "__main__":
+    unittest.main()

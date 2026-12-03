@@ -2,8 +2,8 @@
 """Run the local world prototype over its loopback JSON API."""
 
 import argparse
-from contextlib import closing
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import ssl
+from threading import Lock
 from time import monotonic, time
 from unicodedata import normalize
 
@@ -20,6 +21,51 @@ import local_campaign as campaign
 LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT")
 SESSION_SECONDS = 3600
 BODY_LIMIT = 4096
+DEFAULT_ACCOUNT = "local"
+ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
+ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
+
+
+class LocalAccount:
+    def __init__(self, account_id, access_key):
+        self.id = account_id
+        self.access_key = access_key
+        self.lock = Lock()
+        self.clear_session()
+
+    def clear_session(self):
+        self.token = ""
+        self.deadline = 0
+        self.character_id = None
+
+
+def account_profiles(access_key, credentials):
+    if credentials is None:
+        if not isinstance(access_key, str) or not ACCESS_KEY.fullmatch(access_key):
+            raise ValueError("PWM_LAB_ACCESS_KEY must contain 32 to 128 URL-safe characters")
+        credentials = {DEFAULT_ACCOUNT: access_key}
+    if not isinstance(credentials, dict) or not credentials:
+        raise ValueError("At least one account is required")
+    if any(not isinstance(name, str) or not ACCOUNT_ID.fullmatch(name) for name in credentials):
+        raise ValueError("Account ids must contain 1 to 48 URL-safe characters")
+    if any(not isinstance(key, str) or not ACCESS_KEY.fullmatch(key) for key in credentials.values()):
+        raise ValueError("Account keys must contain 32 to 128 URL-safe characters")
+    if len(set(credentials.values())) != len(credentials):
+        raise ValueError("Each account needs a distinct access key")
+    return {name: LocalAccount(name, key) for name, key in credentials.items()}
+
+
+def read_account_file(path):
+    def unique_entries(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate account id in the accounts file")
+        return result
+
+    credentials = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_entries)
+    if not isinstance(credentials, dict):
+        raise ValueError("The accounts file must contain an object of account ids and keys")
+    return credentials
 
 
 class WorldHandler(BaseHTTPRequestHandler):
@@ -42,13 +88,18 @@ class WorldHandler(BaseHTTPRequestHandler):
         scheme, _, token = values[0].partition(" ")
         return token if scheme.lower() == "bearer" else ""
 
-    def require_session(self):
-        issued = self.server.session
-        if (issued and monotonic() < self.server.session_deadline
-                and secrets.compare_digest(self.bearer(), issued)):
-            return True
+    @contextmanager
+    def account_session(self):
+        token = self.bearer()
+        account_id, separator, _ = token.partition(".")
+        account = self.server.accounts.get(account_id) if separator else None
+        if account is not None:
+            with account.lock:
+                if account.token and monotonic() < account.deadline and secrets.compare_digest(token, account.token):
+                    yield account
+                    return
         self.reply(401, {"error": "session_required"})
-        return False
+        yield None
 
     def read_body(self):
         lengths = self.headers.get_all("Content-Length", [])
@@ -83,58 +134,79 @@ class WorldHandler(BaseHTTPRequestHandler):
         elif self.path == "/world/catalog":
             self.reply(200, campaign.CONTENT)
         elif self.path == "/characters":
-            if not self.require_session():
-                return
-            try:
-                with closing(self.server.connect()) as database:
-                    rows = database.execute("SELECT id, name FROM characters ORDER BY id")
-                    characters = [dict(row) for row in rows]
-            except sqlite3.Error:
-                self.reply(503, {"error": "storage_unavailable"})
-                return
-            self.reply(200, {"characters": characters})
+            with self.account_session() as account:
+                if account is not None:
+                    self.list_characters(account)
         else:
             self.reply(404, {"error": "unknown_route"})
 
+    def list_characters(self, account):
+        try:
+            with closing(self.server.connect()) as database:
+                rows = database.execute(
+                    "SELECT id, name FROM characters WHERE account_id = ? ORDER BY id", (account.id,),
+                )
+                characters = [dict(row) for row in rows]
+        except sqlite3.Error:
+            self.reply(503, {"error": "storage_unavailable"})
+            return
+        self.reply(200, {"characters": characters})
+
+    def open_session(self):
+        key = self.bearer()
+        account = next((profile for profile in self.server.accounts.values()
+                        if secrets.compare_digest(key, profile.access_key)), None)
+        if account is None:
+            self.reply(401, {"error": "invalid_access_key"})
+            return
+        with account.lock:
+            account.token = f"{account.id}.{secrets.token_urlsafe(32)}"
+            account.deadline = monotonic() + SESSION_SECONDS
+            account.character_id = None
+            self.reply(201, {"account_id": account.id, "token": account.token, "expires_in": SESSION_SECONDS})
+
+    def do_DELETE(self):
+        if self.path != "/session":
+            self.reply(404, {"error": "unknown_route"})
+            return
+        with self.account_session() as account:
+            if account is not None:
+                account.clear_session()
+                self.reply(200, {"status": "signed_out"})
+
     def do_POST(self):
         if self.path == "/session":
-            if not secrets.compare_digest(self.bearer(), self.server.access_key):
-                self.reply(401, {"error": "invalid_access_key"})
-                return
-            self.server.session = secrets.token_urlsafe(32)
-            self.server.session_deadline = monotonic() + SESSION_SECONDS
-            self.server.active_character_id = None
-            self.reply(201, {"token": self.server.session, "expires_in": SESSION_SECONDS})
+            self.open_session()
             return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action"}:
             self.reply(404, {"error": "unknown_route"})
             return
-        if not self.require_session():
-            return
-        body = self.read_body()
-        if body is None:
-            return
+        with self.account_session() as account:
+            if account is not None and (body := self.read_body()) is not None:
+                self.apply_request(account, body)
+
+    def apply_request(self, account, body):
         try:
             if self.path == "/characters":
-                self.create_character(body.get("name"))
+                self.create_character(account, body.get("name"))
                 return
             character_id = body.get("character_id")
             if type(character_id) is not int or not 0 < character_id < 2**63:
                 self.reply(400, {"error": "invalid_character_id"})
             elif self.path == "/world/enter":
-                self.enter_world(character_id, body.get("locale"), body.get("resource_revision"))
-            elif self.server.active_character_id != character_id:
+                self.enter_world(account, character_id, body.get("locale"), body.get("resource_revision"))
+            elif account.character_id != character_id:
                 self.reply(409, {"error": "enter_world_first"})
             elif self.path == "/world/interact":
-                self.interact(character_id, body.get("npc_id"))
+                self.interact(account, character_id, body.get("npc_id"))
             else:
-                self.world_action(character_id, body)
+                self.world_action(account, character_id, body)
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
         except sqlite3.Error:
             self.reply(503, {"error": "storage_unavailable"})
 
-    def create_character(self, name):
+    def create_character(self, account, name):
         if isinstance(name, str):
             name = normalize("NFC", name.strip())
         if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
@@ -143,15 +215,23 @@ class WorldHandler(BaseHTTPRequestHandler):
         with closing(self.server.connect()) as database:
             try:
                 cursor = database.execute(
-                    "INSERT INTO characters (name, name_key) VALUES (?, ?)",
-                    (name, normalize("NFC", name.casefold())),
+                    "INSERT INTO characters (name, name_key, account_id) VALUES (?, ?, ?)",
+                    (name, normalize("NFC", name.casefold()), account.id),
                 )
             except sqlite3.IntegrityError:
                 self.reply(409, {"error": "name_in_use"})
                 return
         self.reply(201, {"id": cursor.lastrowid, "name": name})
 
-    def enter_world(self, character_id, locale, revision):
+    def owned_character(self, database, account, character_id):
+        character = database.execute(
+            "SELECT id, name FROM characters WHERE id = ? AND account_id = ?", (character_id, account.id),
+        ).fetchone()
+        if character is None:
+            raise campaign.RuleError("character_not_found", 404)
+        return character
+
+    def enter_world(self, account, character_id, locale, revision):
         if locale not in LOCALES:
             self.reply(400, {"error": "unsupported_locale"})
             return
@@ -160,16 +240,12 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            character = database.execute(
-                "SELECT id, name FROM characters WHERE id = ?", (character_id,),
-            ).fetchone()
-            if character is None:
-                raise campaign.RuleError("character_not_found", 404)
+            character = self.owned_character(database, account, character_id)
             game = campaign.load(database, character_id, int(self.server.clock()))
             if game.expire():
                 campaign.save(database, character_id, game)
             view = game.view()
-        self.server.active_character_id = character_id
+        account.character_id = character_id
         self.reply(200, {
             "character": dict(character),
             "locale": locale,
@@ -181,50 +257,58 @@ class WorldHandler(BaseHTTPRequestHandler):
             "campaign": view,
         })
 
-    def interact(self, character_id, npc_id):
+    def interact(self, account, character_id, npc_id):
         if npc_id != campaign.GUIDE_ID:
             self.reply(404, {"error": "npc_not_found"})
             return
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
+            self.owned_character(database, account, character_id)
             game = campaign.load(database, character_id, int(self.server.clock()))
             game.apply("talk", npc_id, None)
             campaign.save(database, character_id, game)
         self.reply(200, {"quest": {"id": campaign.INTRO_QUEST_ID, "complete": True}})
 
-    def world_action(self, character_id, body):
+    def world_action(self, account, character_id, body):
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
+            self.owned_character(database, account, character_id)
             result = campaign.process(database, character_id, int(self.server.clock()), body)
         self.reply(200, result)
 
 
-class LocalWorldServer(HTTPServer):
-    def __init__(self, state, access_key, port=8060, tls=None):
-        if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", access_key):
-            raise ValueError("PWM_LAB_ACCESS_KEY must contain 32 to 128 URL-safe characters")
+class LocalWorldServer(ThreadingHTTPServer):
+    def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None):
         self.state = state
         self.access_key = access_key
+        self.accounts = account_profiles(access_key, accounts)
         self.tls = tls
-        self.session = ""
-        self.session_deadline = 0
-        self.active_character_id = None
         self.clock = time
         with closing(self.connect()) as database:
+            self.initialize_characters(database)
+            campaign.initialize(database)
+        super().__init__(("127.0.0.1", port), WorldHandler)
+
+    def initialize_characters(self, database):
+        with database:
+            database.execute("BEGIN IMMEDIATE")
             database.execute("""
                 CREATE TABLE IF NOT EXISTS characters (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
-                    name_key TEXT NOT NULL UNIQUE
+                    name_key TEXT NOT NULL UNIQUE,
+                    account_id TEXT NOT NULL DEFAULT 'local'
                 )
             """)
+            columns = {row["name"] for row in database.execute("PRAGMA table_info(characters)")}
+            if "account_id" not in columns:
+                database.execute("ALTER TABLE characters ADD COLUMN account_id TEXT NOT NULL DEFAULT 'local'")
+            database.execute("CREATE INDEX IF NOT EXISTS characters_by_account ON characters (account_id, id)")
             database.execute("""
                 CREATE TABLE IF NOT EXISTS met_guide (
                     character_id INTEGER PRIMARY KEY REFERENCES characters (id)
                 )
             """)
-            campaign.initialize(database)
-        super().__init__(("127.0.0.1", port), WorldHandler)
 
     def connect(self):
         database = sqlite3.connect(self.state, timeout=1, isolation_level=None)
@@ -235,19 +319,24 @@ class LocalWorldServer(HTTPServer):
     def get_request(self):
         client, address = super().get_request()
         client.settimeout(4)
-        if self.tls is not None:
-            try:
-                client = self.tls.wrap_socket(client, server_side=True)
-            except OSError:
-                client.close()
-                raise
         return client, address
+
+    def finish_request(self, request, client_address):
+        if self.tls is None:
+            return super().finish_request(request, client_address)
+        try:
+            client = self.tls.wrap_socket(request, server_side=True)
+        except OSError:
+            return
+        with client:
+            super().finish_request(client, client_address)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path, help="SQLite database file")
     parser.add_argument("--port", type=int, default=8060, help="loopback TCP port")
+    parser.add_argument("--accounts-file", type=Path, help="JSON file with local account ids and keys")
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
     args = parser.parse_args()
@@ -260,7 +349,10 @@ def main():
         if args.tls_cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(args.tls_cert, args.tls_key)
-        server = LocalWorldServer(args.state, os.environ.get("PWM_LAB_ACCESS_KEY", ""), args.port, context)
+        accounts = read_account_file(args.accounts_file) if args.accounts_file else None
+        server = LocalWorldServer(
+            args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
+        )
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     with server:

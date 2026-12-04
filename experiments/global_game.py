@@ -180,6 +180,13 @@ def load_scene(path):
     if not isinstance(npcs, list):
         raise ValueError("Expected an NPC list")
     ground = PoleGrid((path.parent / poles).read_bytes()) if poles is not None else None
+    derive_spawn = profile.pop("derive_spawn_height", False)
+    if type(derive_spawn) is not bool:
+        raise ValueError("Invalid derive_spawn_height setting")
+    if derive_spawn:
+        if ground is None:
+            raise ValueError("derive_spawn_height requires ground_poles")
+        profile["spawn"] = ground.resolve_entry(profile.get("spawn"))
     try:
         return Scene(**profile, ground=ground, npcs=tuple(SceneNpc(**npc) for npc in npcs))
     except TypeError as error:

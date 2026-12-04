@@ -16,12 +16,12 @@ from verify_cdn_cache import CATALOGS, index_entries
 HEADER = struct.Struct("<4sI4fii")
 CELL = struct.Struct("<4xBB")
 REGION = struct.Struct("<ii")
-REGION_CELL = struct.Struct("<8xBx")
+REGION_CELL = struct.Struct("<4xhhBx")
 INTERVAL_TOP = struct.Struct("<H")
 INTERVAL_BYTES = 4
 
 
-def read_poles(payload, *, cell_offsets=None):
+def read_poles(payload, *, cell_offsets=None, populated_region_cells=None):
     """Return layout counts for a complete navigation stream."""
     limit = len(payload)
     if limit < HEADER.size:
@@ -64,7 +64,9 @@ def read_poles(payload, *, cell_offsets=None):
         for _ in range(entries):
             if offset + REGION_CELL.size > limit:
                 raise ValueError(f"truncated cell in region {region}")
-            count, = REGION_CELL.unpack_from(payload, offset)
+            x, z, count = REGION_CELL.unpack_from(payload, offset)
+            if count and populated_region_cells is not None:
+                populated_region_cells.add((x, z))
             offset += REGION_CELL.size + INTERVAL_BYTES * count
             region_intervals += count
         if offset > limit:
@@ -84,22 +86,52 @@ class PoleGrid:
     def __init__(self, payload):
         self.payload = payload
         self.offsets = array("Q")
-        layout = read_poles(payload, cell_offsets=self.offsets)
+        self.region_cells = set()
+        layout = read_poles(payload, cell_offsets=self.offsets, populated_region_cells=self.region_cells)
         self.step = layout["step"]
         self.width, self.depth = layout["world_size"]
         self.nx, self.nz = layout["grid"]
 
+    def cell_at(self, x, z):
+        if not (0 <= x < self.width and 0 <= z < self.depth):
+            return None
+        ix, iz = int(x / self.step), int(z / self.step)
+        return (ix, iz) if ix < self.nx and iz < self.nz else None
+
     def surfaces_at(self, x, z):
         """Return the upper edges of the base intervals in a grid cell."""
-        if not (0 <= x < self.width and 0 <= z < self.depth):
+        cell = self.cell_at(x, z)
+        if cell is None:
             return ()
-        ix, iz = int(x / self.step), int(z / self.step)
-        if ix >= self.nx or iz >= self.nz:
-            return ()
+        ix, iz = cell
         offset = self.offsets[ix * self.nz + iz]
         main, _ = CELL.unpack_from(self.payload, offset)
         return tuple(INTERVAL_TOP.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)[0] / 100
                      for index in range(main))
+
+    def resolve_entry(self, position):
+        """Snap a map entry hint to its sole nearby, unconditional base surface."""
+        if not isinstance(position, (list, tuple)) or len(position) != 3 or not all(
+            type(value) in (float, int) and abs(value) <= 1e7 for value in position
+        ):
+            raise ValueError("Invalid map entry coordinates")
+        x, y, z = position
+        cell = self.cell_at(x, z)
+        if cell is None:
+            raise ValueError("Entry is outside the navigation grid")
+        ix, iz = cell
+        _, extra = CELL.unpack_from(self.payload, self.offsets[ix * self.nz + iz])
+        if extra or (2 * ix + 1, 2 * iz + 1) in self.region_cells:
+            raise ValueError("Entry has additional navigation intervals")
+        heights = set(self.surfaces_at(x, z))
+        if not heights:
+            raise ValueError("Entry cell has no base surface")
+        if len(heights) != 1:
+            raise ValueError("Entry cell has multiple base surfaces")
+        height, = heights
+        if abs(height - y) > self.step:
+            raise ValueError("Entry hint differs from the base surface by more than one grid step")
+        return x, height, z
 
     def base_surface(self, x, z):
         """Return the lowest base surface height, if present."""

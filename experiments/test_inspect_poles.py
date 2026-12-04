@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from inspect_poles import read_poles
+from inspect_poles import PoleGrid, read_poles
 
 
 HEADER = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 18.0, 2, 1)
@@ -43,6 +43,26 @@ class ReadPolesTest(unittest.TestCase):
             with self.subTest(description=description):
                 with self.assertRaises(ValueError):
                     read_poles(payload)
+
+    def test_derives_entry_height_only_for_an_unambiguous_base_surface(self):
+        empty = struct.pack("<IBB", 0, 0, 0)
+        single = struct.pack("<IBBHH", 0, 1, 0, 243, 181)
+        layered = struct.pack("<IBBHHHH", 0, 2, 0, 243, 181, 417, 376)
+        regional = struct.pack("<iiIhhBxHH", 7, 1, 14, 1, 1, 1, 310, 287)
+        point = (0.25, 2.5, 0.25)
+        self.assertEqual(PoleGrid(HEADER + single + empty).resolve_entry(point), (0.25, 2.43, 0.25))
+        cases = (
+            (single + empty, (1.0, 2.5, 0.25), "outside"),
+            (single + empty, (0.75, 2.5, 0.25), "no base surface"),
+            (single + empty, (0.25, 4.0, 0.25), "differs"),
+            (layered + empty, point, "multiple base surfaces"),
+            (GRID, point, "additional navigation"),
+            (single + empty + regional, point, "additional navigation"),
+        )
+        for grid, target, reason in cases:
+            with self.subTest(target=target, reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    PoleGrid(HEADER + grid).resolve_entry(target)
 
 
 if __name__ == "__main__":

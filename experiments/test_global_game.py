@@ -115,12 +115,13 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual(fields.get(10), 131)
         return fields[5]
 
-    def read_scene(self, client, role):
+    def read_scene(self, client, role, level=1):
         self.assertEqual(self.take(client, 12035), {587: 0})
         scene = self.take(client, 10954)
         self.assertEqual((scene[1], scene[5]), (11, role))
         player = self.take(client, 12507)
         self.assertEqual((player[3], player[4]), (11, role))
+        self.assertEqual(dict(scalar_fields(player[1]))[11], level)
         self.assertEqual((player.get(29), player.get(44)), (17, 131))
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
@@ -201,6 +202,44 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 roles = self.take(client, 10003)
                 self.assertEqual((roles[11], roles[12], roles[14], roles[13]), (77, 71, 2**64 - 1, 2**64 - 2))
+
+    def test_stats_reads_the_selected_roles_saved_attributes(self):
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(12356)
+                role = self.create(client, "StatsRole")
+                self.read_scene(client, role)
+                client.send(12356)
+                view = self.take(client, 10333)
+                self.assertEqual(dict(scalar_fields(view[1])), {1: role, 2: 1, 3: 1})
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        INSERT INTO global_role_stats (
+                            character_id, level, hp, max_hp, mp, max_mp, experience,
+                            strength, dexterity, vitality, magic
+                        ) VALUES (?, 2, 31, 49, 60, 61, 17, 7, 9, 8, 6)
+                    """, (role,))
+                client.send(10276)
+                sync = self.take(client, 12432)
+                self.assertEqual(sync, {1: role, 2: 31, 3: 60, 5: 49, 6: 61, 9: 17})
+                expected = {
+                    1: role, 2: 1, 3: 2, 6: 31, 7: 49, 8: 60, 9: 61,
+                    12: 17, 13: 7, 14: 9, 15: 8, 16: 6,
+                }
+                for _ in range(2):
+                    client.send(12356)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1])), expected)
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003)[9], 2)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2)
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1])), expected)
 
 
 if __name__ == "__main__":

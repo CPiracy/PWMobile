@@ -26,6 +26,9 @@ SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
 GAME_CONFIG = 12035
 OPEN_ZHIBO = 587
+ASK_SELF_ROLE_VIEW = 12356
+SELF_ROLE_VIEW = 10333
+SYNC_ATTRIBUTES = 12432
 MOVE = 13032
 HEARTBEAT = 1
 HEARTBEAT_RESULT = 2
@@ -37,6 +40,13 @@ DEFAULT_FACE_VISUAL = 71
 PROFESSION_BODY_VISUAL = -1
 NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
+ROLE_VIEW_ATTRIBUTES = (
+    (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
+    (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"),
+)
+LIVE_ATTRIBUTES = (
+    (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"),
+)
 
 
 @dataclass(frozen=True)
@@ -94,7 +104,7 @@ def login_roles(roles):
         hair, face, outfit = visual_ids(role)
         body.extend(integer(6, role["id"]) + blob(7, role["name"].encode("utf-8")))
         for field, value in (
-            (8, role["profession"]), (9, 1), (10, role["sex"]), (11, hair),
+            (8, role["profession"]), (9, role["level"]), (10, role["sex"]), (11, hair),
             (12, face), (13, NO_WEAPON_VISUAL), (14, outfit), (15, 0),
         ):
             body.extend(integer(field, value))
@@ -113,7 +123,7 @@ def player_message(scene, role):
     hair, face, body = visual_ids(role)
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
-        + blob(7, role["name"].encode("utf-8")) + integer(11, 1)
+        + blob(7, role["name"].encode("utf-8")) + integer(11, role["level"])
     )
     data_id = scene.player_data_ids.get(f"{role['profession']}:{role['sex']}")
     if data_id is not None:
@@ -128,6 +138,15 @@ def player_message(scene, role):
         + integer(46, NO_TRANSFORMATION)
         + b"".join(integer(44, value) for value in appearance_values(role))
     )
+
+
+def attribute_fields(role, fields):
+    return b"".join(integer(field, role[name]) for field, name in fields if role[name] is not None)
+
+
+def role_view_message(role):
+    identity = integer(1, role["id"]) + integer(2, role["profession"]) + integer(3, role["level"])
+    return blob(1, identity + attribute_fields(role, ROLE_VIEW_ATTRIBUTES))
 
 
 class GameHandler(BaseRequestHandler):
@@ -187,7 +206,7 @@ class GameHandler(BaseRequestHandler):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
-        if message not in (CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, MOVE):
+        if message not in (CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, ASK_SELF_ROLE_VIEW, MOVE):
             return
         payload = transform(body, self.nonce)
         if message == CREATE_ROLE:
@@ -196,6 +215,14 @@ class GameHandler(BaseRequestHandler):
             self.select_role(dict(scalar_fields(payload)).get(1))
         elif message == ENTER_SCENE_OK and self.role_id is not None:
             record("game_scene_acknowledged", role_id=self.role_id)
+            role = self.server.role(self.account.id, self.role_id)
+            if role is not None and role["hp"] is not None:
+                body = integer(1, role["id"]) + attribute_fields(role, LIVE_ATTRIBUTES)
+                self.reply(SYNC_ATTRIBUTES, body)
+        elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
+            role = self.server.role(self.account.id, self.role_id)
+            if role is not None:
+                self.reply(SELF_ROLE_VIEW, role_view_message(role))
         elif message == MOVE and self.role_id is not None:
             self.move(payload)
 
@@ -256,8 +283,11 @@ class GameHandler(BaseRequestHandler):
 
 
 ROLE_COLUMNS = """
-SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance
+SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
+       COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
+       s.strength, s.dexterity, s.vitality, s.magic
 FROM characters c JOIN global_roles g ON c.id = g.character_id
+LEFT JOIN global_role_stats s ON c.id = s.character_id
 WHERE c.account_id = ?
 """
 
@@ -299,6 +329,21 @@ class GlobalGameServer(ThreadingTCPServer):
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
             if "appearance" not in columns:
                 database.execute("ALTER TABLE global_roles ADD COLUMN appearance BLOB NOT NULL DEFAULT X''")
+            database.execute("""
+                CREATE TABLE IF NOT EXISTS global_role_stats (
+                    character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+                    level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 2147483647),
+                    hp INTEGER NOT NULL CHECK (hp BETWEEN 0 AND max_hp),
+                    max_hp INTEGER NOT NULL CHECK (max_hp BETWEEN 1 AND 2147483647),
+                    mp INTEGER NOT NULL CHECK (mp BETWEEN 0 AND max_mp),
+                    max_mp INTEGER NOT NULL CHECK (max_mp BETWEEN 0 AND 2147483647),
+                    experience INTEGER NOT NULL CHECK (experience >= 0),
+                    strength INTEGER NOT NULL CHECK (strength BETWEEN 0 AND 2147483647),
+                    dexterity INTEGER NOT NULL CHECK (dexterity BETWEEN 0 AND 2147483647),
+                    vitality INTEGER NOT NULL CHECK (vitality BETWEEN 0 AND 2147483647),
+                    magic INTEGER NOT NULL CHECK (magic BETWEEN 0 AND 2147483647)
+                )
+            """)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def service_actions(self):

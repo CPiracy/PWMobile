@@ -63,6 +63,23 @@ python3 -B experiments/build_map_gallery.py --research research \
   --output out/map-gallery
 ```
 
+### Инвентарь и проверка мешей
+
+Для исходного Global AppGallery 17990 и каталога ASTC 3715 используйте `UnityPy==1.25.2`. Команда сверяет пакеты с индексами CDN и сопоставляет точные ключи мешей с тестами. [Результаты и скриншоты](../research/map-mesh-acceptance.md).
+
+```sh
+python3 -B experiments/inspect_map_meshes.py --apk "$apk" --resources "$assets" \
+  --coverage research/map-coverage.tsv --cases research/map-mesh-cases.tsv --out "$lab/meshes"
+```
+
+Чтобы повторить измерение края Bottom Plane, укажите оригинальный `fb_ronghuoxin_single.data` из Puffer и X/Z проверенного шага. Команда возвращает все пересечения выбранных коллайдеров по высоте. [Положение и отказ](../research/map-visual-rechecks.md#bottom-plane-451).
+
+```sh
+python3 -B experiments/probe_mesh_surfaces.py /path/to/fb_ronghuoxin_single.data \
+  --scene BuildPlayer-fb_ronghuoxin_Single --object "^Scene$" \
+  --xz 146.30880737 290.40328979 --xz 145.99101766 290.03176880 --xz 145.83212280 289.84600830
+```
+
 ## Инструменты
 
 | Инструмент | Для чего использовать | Статус |

@@ -1,0 +1,8 @@
+case_id	scene_class	bundle	serialized_file	path_id	identity	visual	collision	screenshot
+MESH-451-PLATFORM	451	scene/single/fb_ronghuoxin_single.data	BuildPlayer-fb_ronghuoxin_Single_low.sharedAssets	10	mesh	visible	pole_disagrees	screenshots/map-acceptance/recheck/451-observed-edge.png
+MESH-451-UPPER-COLLIDER	451	scene/single/fb_ronghuoxin_single.data	BuildPlayer-fb_ronghuoxin_Single_low.sharedAssets	11	mesh	pending	static_ray	-
+MESH-457-GRASS	457	scene/single/jy_homeparkpreview_single.data	BuildPlayer-Jy_HomeParkPreview_Single.sharedAssets	8	mesh	visible	static_ray	screenshots/map-acceptance/recheck/457-entry.png
+MESH-457-WATER	457	common/deps.data	CAB-3e4a481a5df86753284a52bb63c5a97c	-4181270908019301444	external_mesh	visible	collider_reference	screenshots/map-acceptance/recheck/457-side.png
+MESH-618-GROUND	618	scene/single/fb_shenyuegu_single.data	BuildPlayer-fb_shenyuegu_Single	6	mesh	renderer_comparison	static_ray	screenshots/map-acceptance/recheck/618-entry.png
+MESH-735-WATER	735	scene/single/fb_zhongmiaozhimen_single.data	BuildPlayer-fb_zhongmiaozhimen_Single_low.sharedAssets	26	mesh	visible	static_ray	screenshots/map-acceptance/mesa/735.png
+MESH-3553-WATER	3553	scene/single/fb_anyingkuangchao_single.data	BuildPlayer-fb_anyingkuangchao_Single_low.sharedAssets	27	mesh	environment_comparison	static_ray	screenshots/map-acceptance/height-controls/3553/normal.png

@@ -332,6 +332,57 @@ class GlobalGameTest(unittest.TestCase):
                 roles = self.take(client, 10003)
                 self.assertEqual((roles[11], roles[12], roles[14], roles[13]), (77, 71, 2**64 - 1, 2**64 - 2))
 
+    def test_client_properties_matches_the_role_packets(self):
+        with self.serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PropertiesRole")
+                self.read_scene(client, role)
+                path = f"/characters/{role}/client-properties"
+                self.assertEqual(request(web.server_port, "GET", path)[0], 401)
+                self.assertEqual(request(web.server_port, "GET", path, other),
+                                 request(web.server_port, "GET", "/characters/2147483647/client-properties", other))
+                self.assertEqual(request(web.server_port, "GET", path, other)[0], 404)
+
+                status, preview = request(web.server_port, "GET", path, token)
+                self.assertEqual(status, 200)
+                self.assertEqual(preview["character"], {"id": role, "name": "PropertiesRole"})
+                view = preview["messages"]["10333"]
+                self.assertEqual(len(view["fields"]), 198)
+                self.assertEqual(len(view["envelope_fields"]), 5)
+                self.assertEqual(len(preview["messages"]["12432"]["fields"]), 196)
+                self.assertEqual(view["fields"]["3"]["value"], 1)
+                self.assertEqual(view["fields"]["6"]["status"], "unset")
+                self.assertFalse(preview["messages"]["12432"]["will_send"])
+
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        INSERT INTO global_role_stats (
+                            character_id, level, hp, max_hp, mp, max_mp, experience,
+                            strength, dexterity, vitality, magic, luck
+                        ) VALUES (?, 2, 31, 49, 60, 61, 17, 7, 0, 8, 6, 0)
+                    """, (role,))
+                status, preview = request(web.server_port, "GET", path, token)
+                self.assertEqual(status, 200)
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                client.send(10276, integer(1, 1))
+                sync = self.take(client, 12432)
+                for message, actual in (("10333", view), ("12432", sync)):
+                    with self.subTest(message=message):
+                        advertised = preview["messages"][message]
+                        self.assertTrue(advertised["will_send"])
+                        self.assertEqual(
+                            {int(tag): field["value"] for tag, field in advertised["fields"].items()
+                             if field["status"] == "sent"}, actual,
+                        )
+                        self.assertTrue(any(field["status"] == "unimplemented"
+                                            for field in advertised["fields"].values()))
+                self.assertEqual(preview["messages"]["10333"]["fields"]["104"]["value"], 0)
+                self.assertEqual(preview["messages"]["12432"]["fields"]["55"]["value"], 0)
+
     def test_stats_reads_the_selected_roles_saved_attributes(self):
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

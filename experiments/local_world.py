@@ -158,6 +158,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             })
         elif self.path == "/world/catalog":
             self.reply(200, campaign.CONTENT)
+        elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
+            self.client_properties(int(match[1]))
         elif self.path in {"/characters", "/world/state", "/world/party"}:
             with self.account_session() as account:
                 if account is None:
@@ -180,6 +182,24 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "storage_unavailable"})
             return
         self.reply(200, {"characters": characters})
+
+    def client_properties(self, role_id):
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "character_not_found"})
+                return
+            try:
+                properties = game.client_properties(account.id, role_id)
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+        if properties is None:
+            self.reply(404, {"error": "character_not_found"})
+        else:
+            self.reply(200, properties)
 
     def account_from_password(self):
         body = self.read_body()

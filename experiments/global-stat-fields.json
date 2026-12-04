@@ -1,0 +1,1610 @@
+{
+  "10333": {
+    "name": "GC_RET_SELFROLEVIEWINFO",
+    "fields": {
+      "1": {
+        "name": "roleGuid",
+        "type": "uint64"
+      },
+      "2": {
+        "name": "profession",
+        "type": "int32"
+      },
+      "3": {
+        "name": "Level",
+        "type": "int32"
+      },
+      "4": {
+        "name": "GuildName",
+        "type": "string"
+      },
+      "5": {
+        "name": "FamilyName",
+        "type": "string"
+      },
+      "6": {
+        "name": "CurHp",
+        "type": "int32"
+      },
+      "7": {
+        "name": "MaxHp",
+        "type": "int32"
+      },
+      "8": {
+        "name": "CurMP",
+        "type": "int32"
+      },
+      "9": {
+        "name": "MpMax",
+        "type": "int32"
+      },
+      "10": {
+        "name": "CurXp",
+        "type": "int32"
+      },
+      "11": {
+        "name": "XpMax",
+        "type": "int32"
+      },
+      "12": {
+        "name": "curExp",
+        "type": "int64"
+      },
+      "13": {
+        "name": "STR",
+        "type": "int32"
+      },
+      "14": {
+        "name": "AGI",
+        "type": "int32"
+      },
+      "15": {
+        "name": "VIT",
+        "type": "int32"
+      },
+      "16": {
+        "name": "SPI",
+        "type": "int32"
+      },
+      "17": {
+        "name": "physicalattack",
+        "type": "int32"
+      },
+      "18": {
+        "name": "magicalattack",
+        "type": "int32"
+      },
+      "19": {
+        "name": "physicaldefence",
+        "type": "int32"
+      },
+      "20": {
+        "name": "magicaldefence",
+        "type": "int32"
+      },
+      "21": {
+        "name": "physicalcritical",
+        "type": "int32"
+      },
+      "22": {
+        "name": "physicalcriticaldefence",
+        "type": "int32"
+      },
+      "23": {
+        "name": "physicalcriticalinc",
+        "type": "int32"
+      },
+      "24": {
+        "name": "block",
+        "type": "int32"
+      },
+      "25": {
+        "name": "playerattack",
+        "type": "int32"
+      },
+      "26": {
+        "name": "playerdefence",
+        "type": "int32"
+      },
+      "27": {
+        "name": "playercritical",
+        "type": "int32"
+      },
+      "28": {
+        "name": "playercriticaldefence",
+        "type": "int32"
+      },
+      "29": {
+        "name": "movespeed",
+        "type": "int32"
+      },
+      "30": {
+        "name": "physicalcriticaldec",
+        "type": "int32"
+      },
+      "31": {
+        "name": "damageparamainc",
+        "type": "int32"
+      },
+      "32": {
+        "name": "damageparamadec",
+        "type": "int32"
+      },
+      "33": {
+        "name": "courage",
+        "type": "int32"
+      },
+      "34": {
+        "name": "combatValue",
+        "type": "int32"
+      },
+      "35": {
+        "name": "serverLevelMaxLevel",
+        "type": "int32"
+      },
+      "36": {
+        "name": "serverLevelUnlockTimeMax",
+        "type": "int64"
+      },
+      "37": {
+        "name": "todayMaxLevel",
+        "type": "int32"
+      },
+      "38": {
+        "name": "PkKillNum",
+        "type": "int32"
+      },
+      "39": {
+        "name": "TphysicalDef",
+        "type": "float"
+      },
+      "40": {
+        "name": "TmagicalDef",
+        "type": "float"
+      },
+      "41": {
+        "name": "TcriticalRateA",
+        "type": "float"
+      },
+      "42": {
+        "name": "TcriticalRateB",
+        "type": "float"
+      },
+      "43": {
+        "name": "TcriticalDef",
+        "type": "float"
+      },
+      "44": {
+        "name": "TcriticalCaffA",
+        "type": "float"
+      },
+      "45": {
+        "name": "TcriticalCaffB",
+        "type": "float"
+      },
+      "46": {
+        "name": "TblockRate",
+        "type": "float"
+      },
+      "47": {
+        "name": "TblockColl",
+        "type": "float"
+      },
+      "48": {
+        "name": "TqiangX",
+        "type": "float"
+      },
+      "49": {
+        "name": "TrenX",
+        "type": "float"
+      },
+      "50": {
+        "name": "TzhuXrate",
+        "type": "float"
+      },
+      "51": {
+        "name": "TzhuXcoff",
+        "type": "float"
+      },
+      "52": {
+        "name": "TyuXrate",
+        "type": "float"
+      },
+      "53": {
+        "name": "TyuXcoff",
+        "type": "float"
+      },
+      "54": {
+        "name": "TpcriticalDec",
+        "type": "float"
+      },
+      "55": {
+        "name": "TblockDef",
+        "type": "float"
+      },
+      "56": {
+        "name": "TdmgXParamA",
+        "type": "float"
+      },
+      "57": {
+        "name": "TdmgXDefParamA",
+        "type": "float"
+      },
+      "58": {
+        "name": "TqipoA",
+        "type": "float"
+      },
+      "59": {
+        "name": "TqipoB",
+        "type": "float"
+      },
+      "60": {
+        "name": "Tphysicalpass",
+        "type": "float"
+      },
+      "61": {
+        "name": "Tmagicalpass",
+        "type": "float"
+      },
+      "62": {
+        "name": "Tphysicalpassdef",
+        "type": "float"
+      },
+      "63": {
+        "name": "Tmagicalpassdef",
+        "type": "float"
+      },
+      "64": {
+        "name": "Tliemo",
+        "type": "float"
+      },
+      "65": {
+        "name": "Tyumo",
+        "type": "float"
+      },
+      "66": {
+        "name": "XiuZhenLev",
+        "type": "int32"
+      },
+      "67": {
+        "name": "Tphysicalattackmin",
+        "type": "int32"
+      },
+      "68": {
+        "name": "Tphysicalattackmax",
+        "type": "int32"
+      },
+      "69": {
+        "name": "Tmagicalattackmin",
+        "type": "int32"
+      },
+      "70": {
+        "name": "Tmagicalattackmax",
+        "type": "int32"
+      },
+      "71": {
+        "name": "magicalcritical",
+        "type": "int32"
+      },
+      "72": {
+        "name": "magicalcriticaldefence",
+        "type": "int32"
+      },
+      "73": {
+        "name": "magicalcriticalinc",
+        "type": "float"
+      },
+      "74": {
+        "name": "xuanyuncontrol",
+        "type": "float"
+      },
+      "75": {
+        "name": "xuanyundefence",
+        "type": "float"
+      },
+      "76": {
+        "name": "hunshuicontrol",
+        "type": "float"
+      },
+      "77": {
+        "name": "hunshuidefence",
+        "type": "float"
+      },
+      "78": {
+        "name": "chenmocontrol",
+        "type": "float"
+      },
+      "79": {
+        "name": "chenmodefence",
+        "type": "float"
+      },
+      "80": {
+        "name": "dingshencontrol",
+        "type": "float"
+      },
+      "81": {
+        "name": "dingshendefence",
+        "type": "float"
+      },
+      "82": {
+        "name": "jiansucontrol",
+        "type": "float"
+      },
+      "83": {
+        "name": "jiansudefence",
+        "type": "float"
+      },
+      "84": {
+        "name": "magicalcriticaldec",
+        "type": "float"
+      },
+      "85": {
+        "name": "TmcriticalCaffA",
+        "type": "float"
+      },
+      "86": {
+        "name": "TmcriticalCaffB",
+        "type": "float"
+      },
+      "87": {
+        "name": "TmcriticalDec",
+        "type": "float"
+      },
+      "88": {
+        "name": "TmcriticalRateA",
+        "type": "float"
+      },
+      "89": {
+        "name": "TmcriticalDef",
+        "type": "float"
+      },
+      "90": {
+        "name": "Txuanyuncontrol",
+        "type": "float"
+      },
+      "91": {
+        "name": "Txuanyundefence",
+        "type": "float"
+      },
+      "92": {
+        "name": "Thunshuicontrol",
+        "type": "float"
+      },
+      "93": {
+        "name": "Thunshuidefence",
+        "type": "float"
+      },
+      "94": {
+        "name": "Tchenmocontrol",
+        "type": "float"
+      },
+      "95": {
+        "name": "Tchenmodefence",
+        "type": "float"
+      },
+      "96": {
+        "name": "Tdingshencontrol",
+        "type": "float"
+      },
+      "97": {
+        "name": "Tdingshendefence",
+        "type": "float"
+      },
+      "98": {
+        "name": "Tjiansucontrol",
+        "type": "float"
+      },
+      "99": {
+        "name": "Tjiansudefence",
+        "type": "float"
+      },
+      "100": {
+        "name": "Camp",
+        "type": "int32"
+      },
+      "101": {
+        "name": "Hit",
+        "type": "float"
+      },
+      "102": {
+        "name": "Dodge",
+        "type": "float"
+      },
+      "103": {
+        "name": "serverLevelBounsRate",
+        "type": "float"
+      },
+      "104": {
+        "name": "LuckyValue",
+        "type": "int32"
+      },
+      "105": {
+        "name": "HitRate",
+        "type": "float"
+      },
+      "106": {
+        "name": "DodgeRate",
+        "type": "float"
+      },
+      "107": {
+        "name": "Physicalpass",
+        "type": "float"
+      },
+      "108": {
+        "name": "Magicalpass",
+        "type": "float"
+      },
+      "109": {
+        "name": "Liemo",
+        "type": "float"
+      },
+      "110": {
+        "name": "Yumo",
+        "type": "float"
+      },
+      "111": {
+        "name": "ServerLevelRedPoint",
+        "type": "bool"
+      },
+      "112": {
+        "name": "ServerLevelMaxAutoLevel",
+        "type": "int32"
+      },
+      "113": {
+        "name": "SkillSoul",
+        "type": "int32"
+      },
+      "114": {
+        "name": "TodayGetExp",
+        "type": "int64"
+      },
+      "115": {
+        "name": "TodayMaxCanGetExp",
+        "type": "int64"
+      },
+      "116": {
+        "name": "TuPoUnlockTime",
+        "type": "int64"
+      },
+      "117": {
+        "name": "TuPoNeedMissionId",
+        "type": "int32"
+      },
+      "118": {
+        "name": "TuPoNeedMissionDone",
+        "type": "bool"
+      },
+      "119": {
+        "name": "XiuZhenCamp",
+        "type": "int32"
+      },
+      "120": {
+        "name": "ProfessionCamp",
+        "type": "int32"
+      },
+      "121": {
+        "name": "YaoShouAttack",
+        "type": "int32"
+      },
+      "122": {
+        "name": "YaoShouDefence",
+        "type": "int32"
+      },
+      "123": {
+        "name": "YaoJingAttack",
+        "type": "int32"
+      },
+      "124": {
+        "name": "YaoJingDefence",
+        "type": "int32"
+      },
+      "125": {
+        "name": "YuMangAttack",
+        "type": "int32"
+      },
+      "126": {
+        "name": "YuMangDefence",
+        "type": "int32"
+      },
+      "127": {
+        "name": "YuLingAttack",
+        "type": "int32"
+      },
+      "128": {
+        "name": "YuLingDefence",
+        "type": "int32"
+      },
+      "129": {
+        "name": "WuXiaAttack",
+        "type": "int32"
+      },
+      "130": {
+        "name": "WuXiaDefence",
+        "type": "int32"
+      },
+      "131": {
+        "name": "FaShiAttack",
+        "type": "int32"
+      },
+      "132": {
+        "name": "FaShiDefence",
+        "type": "int32"
+      },
+      "133": {
+        "name": "TuPoIsSamsara",
+        "type": "bool"
+      },
+      "134": {
+        "name": "AllCoolDownDec",
+        "type": "int32"
+      },
+      "135": {
+        "name": "WoodAttack",
+        "type": "int32"
+      },
+      "136": {
+        "name": "BasicSkillSpeed",
+        "type": "int32"
+      },
+      "137": {
+        "name": "TAllCoolDownDec",
+        "type": "float"
+      },
+      "138": {
+        "name": "TWoodAttack",
+        "type": "float"
+      },
+      "139": {
+        "name": "TBasicSkillSpeed",
+        "type": "float"
+      },
+      "140": {
+        "name": "YaoRenAttack",
+        "type": "int32"
+      },
+      "141": {
+        "name": "YaoRenDefence",
+        "type": "int32"
+      },
+      "142": {
+        "name": "HunQiAttack",
+        "type": "int32"
+      },
+      "143": {
+        "name": "HunQiDefence",
+        "type": "int32"
+      },
+      "144": {
+        "name": "YuLanAttack",
+        "type": "int32"
+      },
+      "145": {
+        "name": "YuLanDefence",
+        "type": "int32"
+      },
+      "146": {
+        "name": "JianLingAttack",
+        "type": "int32"
+      },
+      "147": {
+        "name": "JianLingDefence",
+        "type": "int32"
+      },
+      "148": {
+        "name": "RePro4Attack",
+        "type": "int32"
+      },
+      "149": {
+        "name": "RePro4Defence",
+        "type": "int32"
+      },
+      "150": {
+        "name": "RePro5Attack",
+        "type": "int32"
+      },
+      "151": {
+        "name": "RePro5Defence",
+        "type": "int32"
+      },
+      "152": {
+        "name": "RePro6Attack",
+        "type": "int32"
+      },
+      "153": {
+        "name": "RePro6Defence",
+        "type": "int32"
+      },
+      "154": {
+        "name": "RePro7Attack",
+        "type": "int32"
+      },
+      "155": {
+        "name": "RePro7Defence",
+        "type": "int32"
+      },
+      "156": {
+        "name": "RePro8Attack",
+        "type": "int32"
+      },
+      "157": {
+        "name": "RePro8Defence",
+        "type": "int32"
+      },
+      "158": {
+        "name": "RePro9Attack",
+        "type": "int32"
+      },
+      "159": {
+        "name": "RePro9Defence",
+        "type": "int32"
+      },
+      "160": {
+        "name": "CharmValue",
+        "type": "int32"
+      },
+      "161": {
+        "name": "AttackLevel",
+        "type": "int32"
+      },
+      "162": {
+        "name": "DefenceLevel",
+        "type": "int32"
+      },
+      "163": {
+        "name": "CriticalLevel",
+        "type": "int32"
+      },
+      "164": {
+        "name": "CriticalDefenceLevel",
+        "type": "int32"
+      },
+      "165": {
+        "name": "CharmValPartList",
+        "type": "repeated int32"
+      },
+      "166": {
+        "name": "ControlTimeInc",
+        "type": "int32"
+      },
+      "167": {
+        "name": "ControlTimeDec",
+        "type": "int32"
+      },
+      "168": {
+        "name": "GrailTotalLevel",
+        "type": "int32"
+      },
+      "169": {
+        "name": "prestigeiconinfo",
+        "type": "int32"
+      },
+      "170": {
+        "name": "goldelementattack",
+        "type": "int32"
+      },
+      "171": {
+        "name": "goldelementdefence",
+        "type": "int32"
+      },
+      "172": {
+        "name": "woodelementattack",
+        "type": "int32"
+      },
+      "173": {
+        "name": "woodelementdefence",
+        "type": "int32"
+      },
+      "174": {
+        "name": "waterelementattack",
+        "type": "int32"
+      },
+      "175": {
+        "name": "waterelementdefence",
+        "type": "int32"
+      },
+      "176": {
+        "name": "fireelementattack",
+        "type": "int32"
+      },
+      "177": {
+        "name": "fireelementdefence",
+        "type": "int32"
+      },
+      "178": {
+        "name": "soilelementattack",
+        "type": "int32"
+      },
+      "179": {
+        "name": "soilelementdefence",
+        "type": "int32"
+      },
+      "180": {
+        "name": "attrlist",
+        "type": "repeated _ATTRDATA"
+      },
+      "181": {
+        "name": "CurrentSenseAddpercent",
+        "type": "float"
+      },
+      "182": {
+        "name": "TodayServerXiuZhenLevel",
+        "type": "int32"
+      },
+      "183": {
+        "name": "XiuZhenLevel",
+        "type": "int32"
+      },
+      "184": {
+        "name": "elementCritical",
+        "type": "int32"
+      },
+      "185": {
+        "name": "elementCriticalTip",
+        "type": "float"
+      },
+      "186": {
+        "name": "elementCriticalDefence",
+        "type": "int32"
+      },
+      "187": {
+        "name": "elementCriticalDefenceTip",
+        "type": "float"
+      },
+      "188": {
+        "name": "elementCriticalInc",
+        "type": "int32"
+      },
+      "189": {
+        "name": "elementCriticalIncTip",
+        "type": "float"
+      },
+      "190": {
+        "name": "elementCriticalDec",
+        "type": "int32"
+      },
+      "191": {
+        "name": "elementCriticalDecTip",
+        "type": "float"
+      },
+      "192": {
+        "name": "elementDamageInc",
+        "type": "int32"
+      },
+      "193": {
+        "name": "elementDamageIncTip",
+        "type": "float"
+      },
+      "194": {
+        "name": "elementDamageDec",
+        "type": "int32"
+      },
+      "195": {
+        "name": "elementDamageDecTip",
+        "type": "float"
+      },
+      "196": {
+        "name": "ipLocation",
+        "type": "string"
+      },
+      "197": {
+        "name": "elementMonsterAtkTip",
+        "type": "float"
+      },
+      "198": {
+        "name": "elementMonsterDecTip",
+        "type": "float"
+      }
+    },
+    "envelope_fields": {
+      "2": {
+        "name": "energyValue",
+        "type": "int32"
+      },
+      "3": {
+        "name": "activeness",
+        "type": "int32"
+      },
+      "4": {
+        "name": "vigorValue",
+        "type": "int32"
+      },
+      "5": {
+        "name": "MilitaryRank",
+        "type": "int32"
+      },
+      "6": {
+        "name": "Reputation",
+        "type": "int32"
+      }
+    }
+  },
+  "12432": {
+    "name": "GC_SYN_ATTR",
+    "fields": {
+      "1": {
+        "name": "ObjId",
+        "type": "int32"
+      },
+      "2": {
+        "name": "CurHp",
+        "type": "int32"
+      },
+      "3": {
+        "name": "CurMp",
+        "type": "int32"
+      },
+      "4": {
+        "name": "CurXp",
+        "type": "int32"
+      },
+      "5": {
+        "name": "MaxHP",
+        "type": "int32"
+      },
+      "6": {
+        "name": "MaxMP",
+        "type": "int32"
+      },
+      "7": {
+        "name": "MaxXP",
+        "type": "int32"
+      },
+      "8": {
+        "name": "MaxAutoLevel",
+        "type": "int32"
+      },
+      "9": {
+        "name": "CurExp",
+        "type": "int64"
+      },
+      "10": {
+        "name": "CurSilverCoin",
+        "type": "int64"
+      },
+      "11": {
+        "name": "CurGoldCoin",
+        "type": "int64"
+      },
+      "12": {
+        "name": "CurYuanBao",
+        "type": "int64"
+      },
+      "13": {
+        "name": "CurYuanBaoSilver",
+        "type": "int64"
+      },
+      "14": {
+        "name": "combatvalue",
+        "type": "int32"
+      },
+      "15": {
+        "name": "skillSoul",
+        "type": "int32"
+      },
+      "16": {
+        "name": "skillWashFreeTimes",
+        "type": "int32"
+      },
+      "17": {
+        "name": "DebtSilverCoin",
+        "type": "int64"
+      },
+      "18": {
+        "name": "DebtGoldCoin",
+        "type": "int64"
+      },
+      "19": {
+        "name": "DebtYuanBao",
+        "type": "int64"
+      },
+      "20": {
+        "name": "DebtYuanBaoSilver",
+        "type": "int64"
+      },
+      "21": {
+        "name": "skillLayer",
+        "type": "int32"
+      },
+      "22": {
+        "name": "PKProtectMode",
+        "type": "int32"
+      },
+      "23": {
+        "name": "PrayExp_Activity",
+        "type": "int32"
+      },
+      "24": {
+        "name": "isOldAccountPlayer",
+        "type": "bool"
+      },
+      "25": {
+        "name": "isHaveOldAccountBonus",
+        "type": "bool"
+      },
+      "26": {
+        "name": "DomainGlobalSandTableGuid",
+        "type": "uint64"
+      },
+      "28": {
+        "name": "isPvPAudience",
+        "type": "int32"
+      },
+      "29": {
+        "name": "EnergyValue",
+        "type": "int32"
+      },
+      "30": {
+        "name": "HPStore",
+        "type": "int64"
+      },
+      "31": {
+        "name": "MPStore",
+        "type": "int64"
+      },
+      "32": {
+        "name": "GuildContribute",
+        "type": "int32"
+      },
+      "33": {
+        "name": "PkValue_OrgBak",
+        "type": "int32"
+      },
+      "34": {
+        "name": "CurEnergyForFastFly",
+        "type": "int32"
+      },
+      "35": {
+        "name": "SkillXiuZhenLevel",
+        "type": "int32"
+      },
+      "36": {
+        "name": "CurRage",
+        "type": "int32"
+      },
+      "37": {
+        "name": "SkillXiuZhenExp",
+        "type": "int32"
+      },
+      "38": {
+        "name": "PlayerRealHp",
+        "type": "int32"
+      },
+      "39": {
+        "name": "PlayerRealPhysicalAtk",
+        "type": "int32"
+      },
+      "40": {
+        "name": "PlayerRealMagicalAtk",
+        "type": "int32"
+      },
+      "41": {
+        "name": "HPPool",
+        "type": "int32"
+      },
+      "42": {
+        "name": "MPPool",
+        "type": "int32"
+      },
+      "43": {
+        "name": "XiuZhenLev",
+        "type": "int32"
+      },
+      "44": {
+        "name": "SkyLayers",
+        "type": "int32"
+      },
+      "45": {
+        "name": "CurSkillEnergyValue",
+        "type": "int32"
+      },
+      "46": {
+        "name": "MaxSkillEnergyValue",
+        "type": "int32"
+      },
+      "47": {
+        "name": "IsWashTime",
+        "type": "bool"
+      },
+      "48": {
+        "name": "IsXiuZhenMaxLvel",
+        "type": "bool"
+      },
+      "49": {
+        "name": "GloryCoins",
+        "type": "int32"
+      },
+      "50": {
+        "name": "VigorValue",
+        "type": "int32"
+      },
+      "51": {
+        "name": "CurYuanBaoVice",
+        "type": "int64"
+      },
+      "52": {
+        "name": "DebtYuanBaoVice",
+        "type": "int64"
+      },
+      "53": {
+        "name": "HonorCoins",
+        "type": "int32"
+      },
+      "54": {
+        "name": "SkillXiuZhenPoint",
+        "type": "int32"
+      },
+      "55": {
+        "name": "LuckyValue",
+        "type": "int32"
+      },
+      "56": {
+        "name": "SkillWashReturnPoint",
+        "type": "int32"
+      },
+      "57": {
+        "name": "QingYiValue",
+        "type": "int32"
+      },
+      "58": {
+        "name": "AchievementPoints",
+        "type": "int32"
+      },
+      "59": {
+        "name": "SkillZhuanJingUseWashTimes",
+        "type": "int32"
+      },
+      "60": {
+        "name": "SkillZhuanJingUseOpenTimes",
+        "type": "int32"
+      },
+      "61": {
+        "name": "IDIPBanPlayerRank",
+        "type": "bool"
+      },
+      "62": {
+        "name": "IDIPBanPlayerRankContent",
+        "type": "string"
+      },
+      "63": {
+        "name": "InfiniteDreamLandLayer",
+        "type": "int32"
+      },
+      "64": {
+        "name": "InfiniteDreamLandRewardCount",
+        "type": "int32"
+      },
+      "65": {
+        "name": "XiuZhenCamp",
+        "type": "int32"
+      },
+      "66": {
+        "name": "FutuCoin",
+        "type": "int32"
+      },
+      "67": {
+        "name": "serverLevelUnlockTimeMax",
+        "type": "int64"
+      },
+      "68": {
+        "name": "MarriageLoverPoint",
+        "type": "int32"
+      },
+      "69": {
+        "name": "CombatVal_Level",
+        "type": "int64"
+      },
+      "70": {
+        "name": "CombatVal_Skill",
+        "type": "int64"
+      },
+      "71": {
+        "name": "CombatVal_Equip",
+        "type": "int64"
+      },
+      "72": {
+        "name": "CombatVal_Refine",
+        "type": "int64"
+      },
+      "73": {
+        "name": "CombatVal_Gem",
+        "type": "int64"
+      },
+      "74": {
+        "name": "CombatVal_Fairy",
+        "type": "int64"
+      },
+      "75": {
+        "name": "CombatVal_Tianshu",
+        "type": "int64"
+      },
+      "76": {
+        "name": "CombatVal_GuildAddition",
+        "type": "int64"
+      },
+      "77": {
+        "name": "CombatVal_Engrave",
+        "type": "int64"
+      },
+      "78": {
+        "name": "CombatVal_Practice",
+        "type": "int64"
+      },
+      "79": {
+        "name": "OpenServerLevel",
+        "type": "int32"
+      },
+      "80": {
+        "name": "BountyMoney",
+        "type": "int32"
+      },
+      "81": {
+        "name": "StarCoins",
+        "type": "int32"
+      },
+      "82": {
+        "name": "CombatVal_Servant",
+        "type": "int64"
+      },
+      "83": {
+        "name": "ShowStarMapRedPoint",
+        "type": "bool"
+      },
+      "84": {
+        "name": "CombatVal_Rebirth",
+        "type": "int64"
+      },
+      "85": {
+        "name": "ServantDust",
+        "type": "int32"
+      },
+      "86": {
+        "name": "CopysceneDifficultySelectType",
+        "type": "int32"
+      },
+      "87": {
+        "name": "CombatVal_Home",
+        "type": "int64"
+      },
+      "88": {
+        "name": "BigWorldPvPCoin",
+        "type": "int32"
+      },
+      "89": {
+        "name": "CombatVal_RefineMeter",
+        "type": "int64"
+      },
+      "90": {
+        "name": "SkillZhuanJingSkillExtendMissionFinish",
+        "type": "bool"
+      },
+      "91": {
+        "name": "CombatVal_GodWeapon",
+        "type": "int64"
+      },
+      "92": {
+        "name": "InfiniteDreamLandUseItemAddRewardCount",
+        "type": "int32"
+      },
+      "93": {
+        "name": "InfiniteDreamLandUseItemMaxCount",
+        "type": "int32"
+      },
+      "94": {
+        "name": "CurStaticSoulRes",
+        "type": "int32"
+      },
+      "95": {
+        "name": "AccAmt",
+        "type": "int32"
+      },
+      "96": {
+        "name": "HomeParkBuildingTicket",
+        "type": "int32"
+      },
+      "97": {
+        "name": "MazeRewardCount",
+        "type": "int32"
+      },
+      "98": {
+        "name": "CombatVal_AircraftEquip",
+        "type": "int32"
+      },
+      "99": {
+        "name": "BWBFCoin",
+        "type": "int32"
+      },
+      "100": {
+        "name": "ArmyInfiniteDreamLandLayer",
+        "type": "int32"
+      },
+      "101": {
+        "name": "ArmyInfiniteDreamLandRewardCount",
+        "type": "int32"
+      },
+      "102": {
+        "name": "ArmyInfiniteDreamLandUseItemAddRewardCount",
+        "type": "int32"
+      },
+      "103": {
+        "name": "ArmyInfiniteDreamLandUseItemMaxCount",
+        "type": "int32"
+      },
+      "104": {
+        "name": "CombatVal_Grail",
+        "type": "int64"
+      },
+      "105": {
+        "name": "CombatVal_MeltingSoul",
+        "type": "int64"
+      },
+      "106": {
+        "name": "DisasterCoin",
+        "type": "int32"
+      },
+      "107": {
+        "name": "ActivityTurnGroupID",
+        "type": "int32"
+      },
+      "108": {
+        "name": "CombatVal_Planet",
+        "type": "int64"
+      },
+      "109": {
+        "name": "CombatVal_FairyEquip",
+        "type": "int64"
+      },
+      "110": {
+        "name": "BallonSpeedLeftAwardTimes",
+        "type": "int32"
+      },
+      "111": {
+        "name": "PassportCoin",
+        "type": "int32"
+      },
+      "112": {
+        "name": "ZhenBaoGeCoin",
+        "type": "int32"
+      },
+      "113": {
+        "name": "ZhenYuanPiece",
+        "type": "int32"
+      },
+      "114": {
+        "name": "CombatVal_Card",
+        "type": "int64"
+      },
+      "115": {
+        "name": "SkillCDSpeedBase",
+        "type": "int32"
+      },
+      "116": {
+        "name": "SkillCDSpeedFix",
+        "type": "int32"
+      },
+      "117": {
+        "name": "StarFallCoin",
+        "type": "int32"
+      },
+      "118": {
+        "name": "CombatVal_CastSoul",
+        "type": "int64"
+      },
+      "119": {
+        "name": "ContractWarCoin",
+        "type": "int32"
+      },
+      "120": {
+        "name": "CombatVal_MoltenForging1",
+        "type": "int64"
+      },
+      "121": {
+        "name": "CombatVal_WPO",
+        "type": "int64"
+      },
+      "122": {
+        "name": "CombatVal_MoltenForging2",
+        "type": "int64"
+      },
+      "123": {
+        "name": "CombatVal_MoltenForging3",
+        "type": "int64"
+      },
+      "124": {
+        "name": "CombatVal_WPOC",
+        "type": "int64"
+      },
+      "125": {
+        "name": "Sense",
+        "type": "int64"
+      },
+      "126": {
+        "name": "XiuZhenLevel",
+        "type": "int32"
+      },
+      "127": {
+        "name": "SenseAddPercent",
+        "type": "float"
+      },
+      "128": {
+        "name": "TimeHuntingCoin",
+        "type": "int32"
+      },
+      "129": {
+        "name": "CombatVal_Element",
+        "type": "int32"
+      },
+      "130": {
+        "name": "CombatVal_StarBeast",
+        "type": "int32"
+      },
+      "131": {
+        "name": "CombatVal_XinFa",
+        "type": "int64"
+      },
+      "132": {
+        "name": "CombatVal_ForeignLand",
+        "type": "int64"
+      },
+      "133": {
+        "name": "CombatVal_ForeignLandLayer",
+        "type": "int64"
+      },
+      "134": {
+        "name": "CombatVal_ForeignLandResetLayer",
+        "type": "int64"
+      },
+      "135": {
+        "name": "CombatVal_ForeignLandEquip",
+        "type": "int64"
+      },
+      "136": {
+        "name": "CurSp",
+        "type": "int64"
+      },
+      "137": {
+        "name": "Eidolon",
+        "type": "int64"
+      },
+      "138": {
+        "name": "MonsterSiegeCoin",
+        "type": "int32"
+      },
+      "139": {
+        "name": "CombatVal_EidolonZhenFa",
+        "type": "int64"
+      },
+      "140": {
+        "name": "CombatVal_StopLevelDevelop",
+        "type": "int64"
+      },
+      "141": {
+        "name": "CombatVal_EidolonEquip",
+        "type": "int64"
+      },
+      "142": {
+        "name": "CombatVal_StopLevelSeasonZhuLi",
+        "type": "int64"
+      },
+      "143": {
+        "name": "GEDCoin",
+        "type": "int32"
+      },
+      "144": {
+        "name": "CombatVal_StopLevelEquipCore",
+        "type": "int64"
+      },
+      "145": {
+        "name": "MythLight",
+        "type": "int32"
+      },
+      "146": {
+        "name": "CombatVal_FaZe",
+        "type": "int64"
+      },
+      "147": {
+        "name": "CombatVal_XinFaJingMai",
+        "type": "int64"
+      },
+      "148": {
+        "name": "CombatVal_Element_Level",
+        "type": "int64"
+      },
+      "149": {
+        "name": "CombatVal_Element_Skill",
+        "type": "int64"
+      },
+      "150": {
+        "name": "CombatVal_Element_Equip",
+        "type": "int64"
+      },
+      "151": {
+        "name": "CombatVal_Element_Refine",
+        "type": "int64"
+      },
+      "152": {
+        "name": "CombatVal_Element_Gem",
+        "type": "int64"
+      },
+      "153": {
+        "name": "CombatVal_Element_Fairy",
+        "type": "int64"
+      },
+      "154": {
+        "name": "CombatVal_Element_Tianshu",
+        "type": "int64"
+      },
+      "155": {
+        "name": "CombatVal_Element_GuildAddition",
+        "type": "int64"
+      },
+      "156": {
+        "name": "CombatVal_Element_Engrave",
+        "type": "int64"
+      },
+      "157": {
+        "name": "CombatVal_Element_Practice",
+        "type": "int64"
+      },
+      "158": {
+        "name": "CombatVal_Element_Servant",
+        "type": "int64"
+      },
+      "159": {
+        "name": "CombatVal_Element_Rebirth",
+        "type": "int64"
+      },
+      "160": {
+        "name": "CombatVal_Element_Home",
+        "type": "int64"
+      },
+      "161": {
+        "name": "CombatVal_Element_RefineMeter",
+        "type": "int64"
+      },
+      "162": {
+        "name": "CombatVal_Element_GodWeapon",
+        "type": "int64"
+      },
+      "163": {
+        "name": "CombatVal_Element_AircraftEquip",
+        "type": "int64"
+      },
+      "164": {
+        "name": "CombatVal_Element_AircraftEquipGem",
+        "type": "int64"
+      },
+      "165": {
+        "name": "CombatVal_Element_Grail",
+        "type": "int64"
+      },
+      "166": {
+        "name": "CombatVal_Element_MeltingSoul",
+        "type": "int64"
+      },
+      "167": {
+        "name": "CombatVal_Element_Planet",
+        "type": "int64"
+      },
+      "168": {
+        "name": "CombatVal_Element_FairyEquip",
+        "type": "int64"
+      },
+      "169": {
+        "name": "CombatVal_Element_Card",
+        "type": "int64"
+      },
+      "170": {
+        "name": "CombatVal_Element_CastSoul",
+        "type": "int64"
+      },
+      "171": {
+        "name": "CombatVal_Element_Wpo",
+        "type": "int64"
+      },
+      "172": {
+        "name": "CombatVal_Element_WpoC",
+        "type": "int64"
+      },
+      "173": {
+        "name": "CombatVal_Element_MeltingForging1",
+        "type": "int64"
+      },
+      "174": {
+        "name": "CombatVal_Element_MeltingForging2",
+        "type": "int64"
+      },
+      "175": {
+        "name": "CombatVal_Element_MeltingForging3",
+        "type": "int64"
+      },
+      "176": {
+        "name": "CombatVal_Element_StarBeast",
+        "type": "int64"
+      },
+      "177": {
+        "name": "CombatVal_Element_XinFa",
+        "type": "int64"
+      },
+      "178": {
+        "name": "CombatVal_Element_ForeignLand",
+        "type": "int64"
+      },
+      "179": {
+        "name": "CombatVal_Element_ForeignLandLayer",
+        "type": "int64"
+      },
+      "180": {
+        "name": "CombatVal_Element_ForeignLandResetLayer",
+        "type": "int64"
+      },
+      "181": {
+        "name": "CombatVal_Element_ForeignLandEquip",
+        "type": "int64"
+      },
+      "182": {
+        "name": "CombatVal_Element_Eidolon",
+        "type": "int64"
+      },
+      "183": {
+        "name": "CombatVal_Element_EidolonZhenfa",
+        "type": "int64"
+      },
+      "184": {
+        "name": "CombatVal_Element_StopLevelDevelop",
+        "type": "int64"
+      },
+      "185": {
+        "name": "CombatVal_Element_EidolonEquip",
+        "type": "int64"
+      },
+      "186": {
+        "name": "CombatVal_Element_StopLevelSeasonZhuLi",
+        "type": "int64"
+      },
+      "187": {
+        "name": "CombatVal_Element_StopLevelSeasonEquip",
+        "type": "int64"
+      },
+      "188": {
+        "name": "CombatVal_Element_Faze",
+        "type": "int64"
+      },
+      "189": {
+        "name": "CombatVal_Element_XinFaJingMai",
+        "type": "int64"
+      },
+      "190": {
+        "name": "CombatVal_DongTian",
+        "type": "int64"
+      },
+      "191": {
+        "name": "CombatVal_Element_DongTian",
+        "type": "int64"
+      },
+      "192": {
+        "name": "InfiniteDreamLandWeekHighLayer",
+        "type": "int32"
+      },
+      "193": {
+        "name": "ArmyInfiniteDreamLandWeekHighLayer",
+        "type": "int32"
+      },
+      "194": {
+        "name": "CombatVal_JianWen",
+        "type": "int64"
+      },
+      "195": {
+        "name": "CombatVal_Element_JianWen",
+        "type": "int64"
+      },
+      "196": {
+        "name": "TransferBeadMoney",
+        "type": "int32"
+      },
+      "197": {
+        "name": "PearlCoin",
+        "type": "int32"
+      }
+    }
+  }
+}

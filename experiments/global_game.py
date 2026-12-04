@@ -1,10 +1,12 @@
 """Persistent loopback game sessions for the isolated Global 1.799.0 client."""
 
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import math
+from pathlib import Path
 import secrets
 import socket
 from socketserver import BaseRequestHandler, ThreadingTCPServer
@@ -44,12 +46,14 @@ PROFESSION_BODY_VISUAL = -1
 NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
 ROLE_VIEW_ATTRIBUTES = (
+    (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
     (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"), (104, "luck"),
 )
 LIVE_ATTRIBUTES = (
-    (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
+    (1, "id"), (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
 )
+STAT_FIELDS = json.loads(Path(__file__).with_name("global-stat-fields.json").read_text(encoding="utf-8"))
 
 
 @dataclass(frozen=True)
@@ -175,13 +179,66 @@ def player_message(scene, role):
     )
 
 
-def attribute_fields(role, fields):
-    return b"".join(integer(field, role[name]) for field, name in fields if role[name] is not None)
+def attribute_values(role, fields):
+    return {field: role[name] for field, name in fields if role[name] is not None}
+
+
+def encode_attributes(values):
+    return b"".join(integer(field, value) for field, value in values.items())
 
 
 def role_view_message(role):
-    identity = integer(1, role["id"]) + integer(2, role["profession"]) + integer(3, role["level"])
-    return blob(1, identity + attribute_fields(role, ROLE_VIEW_ATTRIBUTES))
+    return blob(1, encode_attributes(attribute_values(role, ROLE_VIEW_ATTRIBUTES)))
+
+
+def live_attributes(role):
+    return attribute_values(role, LIVE_ATTRIBUTES) if role["hp"] is not None else None
+
+
+def describe_attributes(fields, mappings, values):
+    sources = dict(mappings)
+    result = {}
+    for tag, definition in fields.items():
+        number = int(tag)
+        item = definition.copy()
+        if number not in sources:
+            item["status"] = "unimplemented"
+        else:
+            item["server_property"] = sources[number]
+            if values is None:
+                item["status"] = "packet_omitted"
+            elif number not in values:
+                item["status"] = "unset"
+            else:
+                item.update(status="sent", value=values[number])
+        result[tag] = item
+    return result
+
+
+def role_property_report(role):
+    view = STAT_FIELDS[str(SELF_ROLE_VIEW)]
+    live = STAT_FIELDS[str(SYNC_ATTRIBUTES)]
+    current = live_attributes(role)
+    messages = {
+        str(SELF_ROLE_VIEW): {
+            "name": view["name"], "will_send": True, "container_tag": 1,
+            "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES,
+                                          attribute_values(role, ROLE_VIEW_ATTRIBUTES)),
+            "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
+        },
+        str(SYNC_ATTRIBUTES): {
+            "name": live["name"], "will_send": current is not None,
+            "fields": describe_attributes(live["fields"], LIVE_ATTRIBUTES, current),
+        },
+    }
+    for message in messages.values():
+        fields = (*message["fields"].values(), *message.get("envelope_fields", {}).values())
+        message["status_counts"] = dict(Counter(item["status"] for item in fields))
+    return {
+        "character": {"id": role["id"], "name": role["name"]},
+        "client_build": 17990,
+        "messages": messages,
+    }
 
 
 class GameHandler(BaseRequestHandler):
@@ -254,9 +311,8 @@ class GameHandler(BaseRequestHandler):
                 self.scene_acknowledged = True
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
             role = self.server.role(self.account.id, self.role_id)
-            if role is not None and role["hp"] is not None:
-                body = integer(1, role["id"]) + attribute_fields(role, LIVE_ATTRIBUTES)
-                self.reply(SYNC_ATTRIBUTES, body)
+            if role is not None and (attributes := live_attributes(role)) is not None:
+                self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
         elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
@@ -497,6 +553,10 @@ class GlobalGameServer(ThreadingTCPServer):
     def role(self, account_id, role_id):
         with closing(self.world.connect()) as database:
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def client_properties(self, account_id, role_id):
+        role = self.role(account_id, role_id)
+        return role_property_report(role) if role is not None else None
 
     def create_role(self, account_id, name, fields, appearance):
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:

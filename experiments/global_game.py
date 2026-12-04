@@ -42,10 +42,10 @@ NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
 ROLE_VIEW_ATTRIBUTES = (
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
-    (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"),
+    (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"), (104, "luck"),
 )
 LIVE_ATTRIBUTES = (
-    (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"),
+    (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
 )
 
 
@@ -285,7 +285,7 @@ class GameHandler(BaseRequestHandler):
 ROLE_COLUMNS = """
 SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
        COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
-       s.strength, s.dexterity, s.vitality, s.magic
+       s.strength, s.dexterity, s.vitality, s.magic, s.luck
 FROM characters c JOIN global_roles g ON c.id = g.character_id
 LEFT JOIN global_role_stats s ON c.id = s.character_id
 WHERE c.account_id = ?
@@ -341,9 +341,16 @@ class GlobalGameServer(ThreadingTCPServer):
                     strength INTEGER NOT NULL CHECK (strength BETWEEN 0 AND 2147483647),
                     dexterity INTEGER NOT NULL CHECK (dexterity BETWEEN 0 AND 2147483647),
                     vitality INTEGER NOT NULL CHECK (vitality BETWEEN 0 AND 2147483647),
-                    magic INTEGER NOT NULL CHECK (magic BETWEEN 0 AND 2147483647)
+                    magic INTEGER NOT NULL CHECK (magic BETWEEN 0 AND 2147483647),
+                    luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
                 )
             """)
+            stats_columns = {row[1] for row in database.execute("PRAGMA table_info(global_role_stats)")}
+            if "luck" not in stats_columns:
+                database.execute("""
+                    ALTER TABLE global_role_stats ADD COLUMN
+                    luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
+                """)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def service_actions(self):

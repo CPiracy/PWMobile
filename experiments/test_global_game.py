@@ -218,15 +218,15 @@ class GlobalGameTest(unittest.TestCase):
                     database.execute("""
                         INSERT INTO global_role_stats (
                             character_id, level, hp, max_hp, mp, max_mp, experience,
-                            strength, dexterity, vitality, magic
-                        ) VALUES (?, 2, 31, 49, 60, 61, 17, 7, 9, 8, 6)
+                            strength, dexterity, vitality, magic, luck
+                        ) VALUES (?, 2, 31, 49, 60, 61, 17, 7, 9, 8, 6, 0)
                     """, (role,))
                 client.send(10276)
                 sync = self.take(client, 12432)
-                self.assertEqual(sync, {1: role, 2: 31, 3: 60, 5: 49, 6: 61, 9: 17})
+                self.assertEqual(sync, {1: role, 2: 31, 3: 60, 5: 49, 6: 61, 9: 17, 55: 0})
                 expected = {
                     1: role, 2: 1, 3: 2, 6: 31, 7: 49, 8: 60, 9: 61,
-                    12: 17, 13: 7, 14: 9, 15: 8, 16: 6,
+                    12: 17, 13: 7, 14: 9, 15: 8, 16: 6, 104: 0,
                 }
                 for _ in range(2):
                     client.send(12356)

@@ -33,13 +33,15 @@ def read_varint(payload, offset):
     raise ValueError("Invalid varint")
 
 
-def scalar_fields(payload):
+def scalar_fields(payload, *, wire_types=None):
     offset = 0
     while offset < len(payload):
         key, offset = read_varint(payload, offset)
         field, wire = divmod(key, 8)
         if not field:
             raise ValueError("Invalid field number")
+        if wire_types is not None and wire_types.get(field) != wire:
+            raise ValueError("Unexpected field or wire type")
         if wire == 0:
             value, offset = read_varint(payload, offset)
         elif wire in (1, 2, 5):

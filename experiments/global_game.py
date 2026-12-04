@@ -37,6 +37,14 @@ SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
 GAME_CONFIG = 12035
 OPEN_ZHIBO = 587
+OPEN_WORLD_CHAT = 223
+WORLD_CHAT_ENERGY_COST = 592
+WORLD_CHAT_COOLDOWN = 733
+SEND_WORLD_CHAT = 10879
+RECEIVE_WORLD_CHAT = 12560
+WORLD_CHAT_CHANNEL = 1
+WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
+MAX_WORLD_CHAT_BYTES = 512
 ASK_SELF_ROLE_VIEW = 12356
 SELF_ROLE_VIEW = 10333
 SYNC_ATTRIBUTES = 12432
@@ -324,6 +332,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = None
         self.scene_acknowledged = False
         self.mission_list_sent = False
+        self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
         try:
@@ -347,7 +356,13 @@ class GameHandler(BaseRequestHandler):
     def reply(self, message, body):
         if message not in (SESSION, LOGIN_RESULT, HEARTBEAT, HEARTBEAT_RESULT):
             body = xor_with_mask(body, self.server.send_mask)
-        send_frame(self.request, message, body)
+        with self.send_lock:
+            if message == RECEIVE_WORLD_CHAT and (
+                not self.scene_acknowledged or self.account.game_socket is not self.request
+                or not self.server.session_valid(self.account, self.token)
+            ):
+                return
+            send_frame(self.request, message, body)
 
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
@@ -371,12 +386,16 @@ class GameHandler(BaseRequestHandler):
                 if (self.account.game_socket is not self.request or
                         not self.server.session_valid(self.account, self.token)):
                     return
-                self.dispatch(message, body)
+                chat = self.dispatch(message, body)
+            if chat is not None:
+                self.server.broadcast_world_chat(chat)
 
     def dispatch(self, message, body):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
+        if message == SEND_WORLD_CHAT and self.server.world_chat_cooldown is not None:
+            return self.prepare_world_chat(transform(body, self.nonce))
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT,
@@ -389,8 +408,9 @@ class GameHandler(BaseRequestHandler):
             self.select_role(dict(scalar_fields(payload)).get(1))
         elif message == ENTER_SCENE_OK and self.role_id is not None:
             if dict(scalar_fields(payload)).get(1) == 1:
-                first_ack = not self.scene_acknowledged
-                self.scene_acknowledged = True
+                with self.send_lock:
+                    first_ack = not self.scene_acknowledged
+                    self.scene_acknowledged = True
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
                     for npc in self.scene.npcs:
@@ -455,6 +475,39 @@ class GameHandler(BaseRequestHandler):
         self.sync_attributes(role)
         self.reply(GET_EXPERIENCE, integer(1, amount))
 
+    def prepare_world_chat(self, payload):
+        cooldown = self.server.world_chat_cooldown
+        now = monotonic()
+        if not self.scene_acknowledged or (cooldown and now < self.account.world_chat_deadline):
+            return None
+        fields = {}
+        try:
+            for field, value in scalar_fields(payload, wire_types=WORLD_CHAT_WIRE_TYPES):
+                if field in fields:
+                    return None
+                fields[field] = value
+            content = fields.get(1, b"")
+            if fields.get(2) != WORLD_CHAT_CHANNEL or not 1 <= len(content) <= MAX_WORLD_CHAT_BYTES:
+                return None
+            decoded = content.decode("utf-8")
+        except (IndexError, ValueError):
+            return None
+        if not decoded.isprintable() or not decoded.strip():
+            return None
+        style = fields.get(9)
+        if style is not None and MAX_STAT < style < 2**64 - 2**31:
+            return None
+        role = self.server.role(self.account.id, self.role_id)
+        if role is None:
+            return None
+        actor = integer(1, role["id"]) + blob(2, role["name"].encode("utf-8"))
+        actor += integer(3, role["profession"]) + integer(4, role["sex"]) + integer(5, role["level"])
+        message = blob(1, content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, actor)
+        if style is not None:
+            message += integer(9, style)
+        self.account.world_chat_deadline = now + cooldown
+        return message
+
     def create_role(self, payload):
         try:
             data = list(scalar_fields(payload))
@@ -499,6 +552,8 @@ class GameHandler(BaseRequestHandler):
             self.enter_scene(role, destination=self.server.scenes[self.scene.exit_to])
 
     def enter_scene(self, role, *, destination=None):
+        with self.send_lock:
+            self.scene_acknowledged = False
         saved_class = role["scene_class"]
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
         position = tuple(role[axis] for axis in "xyz")
@@ -514,13 +569,16 @@ class GameHandler(BaseRequestHandler):
             position = scene.spawn
             role = dict(role) | dict(zip("xyz", position))
         if destination is None:
-            self.reply(GAME_CONFIG, integer(OPEN_ZHIBO, 0))
+            config = integer(OPEN_ZHIBO, 0)
+            if self.server.world_chat_cooldown is not None:
+                config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
+                config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
+            self.reply(GAME_CONFIG, config)
             self.mission_list_sent = False
         self.reply(ENTER_SCENE, scene_message(scene, role))
         self.reply(CREATE_PLAYER, player_message(scene, role))
         self.role_id = role["id"]
         self.scene = scene
-        self.scene_acknowledged = False
         self.position = position
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
                position=position)
@@ -573,15 +631,21 @@ class GlobalGameServer(ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None):
+    def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
+                 world_chat_cooldown=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
             raise ValueError("Invalid game packet send mask")
+        if world_chat_cooldown is not None and (
+            type(world_chat_cooldown) is not int or not 0 <= world_chat_cooldown <= MAX_STAT
+        ):
+            raise ValueError("World chat cooldown must be between 0 and 2147483647 seconds")
         self.world = world
         self.scene = scene
         self.progression = parse_progression(progression)
         self.quest = parse_mission(quest)
+        self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
         if len(self.scenes) != len(profiles):
@@ -647,6 +711,15 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.quest is not None:
                 database.execute(MISSION_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
+
+    def broadcast_world_chat(self, payload):
+        with self.connections_lock:
+            connections = tuple(self.connections)
+        for handler in connections:
+            try:
+                handler.reply(RECEIVE_WORLD_CHAT, payload)
+            except OSError:
+                pass
 
     def service_actions(self):
         now = monotonic()

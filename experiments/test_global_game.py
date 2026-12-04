@@ -6,7 +6,9 @@ import socket
 import struct
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
+from time import monotonic
 import unittest
+from unittest.mock import patch
 import zlib
 
 from global_game import GlobalGameServer, Scene, load_scene
@@ -76,10 +78,11 @@ class GlobalGameTest(unittest.TestCase):
         self.database = self.directory / "game.sqlite3"
 
     @contextmanager
-    def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None):
+    def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, world_chat_cooldown=None):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with GlobalGameServer(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
-                                  extra_scenes=extra_scenes, progression=progression, quest=quest) as game:
+                                  extra_scenes=extra_scenes, progression=progression, quest=quest,
+                                  world_chat_cooldown=world_chat_cooldown) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -117,6 +120,10 @@ class GlobalGameTest(unittest.TestCase):
         fields = scalar_fields(body)
         return list(fields) if repeated else dict(fields)
 
+    def flush_commands(self, client):
+        client.send(1)
+        self.assertEqual(self.take(client, 2), {})
+
     def create(self, client, name):
         client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1)
                     + integer(4, 17) + integer(5, 23) + integer(6, 31)
@@ -126,9 +133,9 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual(fields.get(10), 131)
         return fields[5]
 
-    def read_scene(self, client, role, level=1, *, class_id=11, include_config=True):
+    def read_scene(self, client, role, level=1, *, class_id=11, include_config=True, config=None):
         if include_config:
-            self.assertEqual(self.take(client, 12035), {587: 0})
+            self.assertEqual(self.take(client, 12035), {587: 0} if config is None else config)
         scene = self.take(client, 10954)
         self.assertEqual((scene[1], scene[5]), (class_id, role))
         player = self.take(client, 12507)
@@ -147,6 +154,7 @@ class GlobalGameTest(unittest.TestCase):
                 role = self.create(client, "LabRole")
                 self.assertAlmostEqual(self.read_scene(client, role)[0], SPAWN[0], places=4)
                 client.send(10276, integer(1, 1))
+                client.send(10879, text(1, "Disabled") + integer(2, 1))
                 client.send(13032, position(destination) + integer(4, 1))
                 client.send(1, integer(1, 7))
                 self.assertEqual(self.take(client, 2), {})
@@ -657,6 +665,108 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual([field for field, _ in fields[2:]], [3] * 3)
         for (_, target), target_state in zip(fields[2:], (state, 0, 0)):
             self.assertEqual(list(scalar_fields(target)), [(1, target_state)] + [(2, 0)] * 5)
+
+    def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
+        config = {223: 1, 587: 0, 592: 0, 733: 0}
+        world = integer(2, 1)
+        with self.serve(world_chat_cooldown=0) as (web, game):
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                self.take(a, 10003)
+                self.take(b, 10003)
+                role_a = self.create(a, "CourierA")
+                role_b = self.create(b, "CourierB")
+                self.read_scene(a, role_a, config=config)
+                self.read_scene(b, role_b, config=config)
+                a.send(10276, integer(1, 1))
+                self.flush_commands(a)
+                b.send(10879, text(1, "Not ready") + world)
+                self.flush_commands(b)
+                self.flush_commands(a)
+                a.send(10879, text(1, "Ready") + world)
+                self.assertEqual(self.take(a, 12560)[1], b"Ready")
+                self.flush_commands(a)
+                self.flush_commands(b)
+                b.send(10276, integer(1, 1))
+                self.flush_commands(b)
+
+                alpha = "Условный сигнал"
+                with web.account_for_session("second").lock:
+                    a.send(10879, text(1, alpha) + world + integer(9, 41))
+                    for client in (a, b):
+                        message = self.take(client, 12560)
+                        self.assertEqual((message[1], message[2], message[9]), (alpha.encode(), 1, 41))
+                        actor = dict(scalar_fields(message[5]))
+                        self.assertEqual(actor, {1: role_a, 2: b"CourierA", 3: 1, 4: 0, 5: 1})
+
+                barrier = Barrier(2)
+
+                def send(client, content):
+                    barrier.wait(timeout=3)
+                    client.send(10879, text(1, content) + world)
+
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    sends = (workers.submit(send, a, "Alpha"), workers.submit(send, b, "Bravo"))
+                    for future in sends:
+                        future.result()
+                for client in (a, b):
+                    received = {}
+                    for _ in range(2):
+                        message = self.take(client, 12560)
+                        self.assertEqual(message[2], 1)
+                        self.assertNotIn(9, message)
+                        actor = dict(scalar_fields(message[5]))
+                        received[message[1]] = (actor[1], actor[2])
+                    self.assertEqual(received, {b"Alpha": (role_a, b"CourierA"), b"Bravo": (role_b, b"CourierB")})
+                    self.flush_commands(client)
+
+    def test_world_chat_rejects_malformed_input_and_keeps_cooldown_on_reconnect(self):
+        config = {223: 1, 587: 0, 592: 0, 733: 10}
+        world = integer(2, 1)
+        valid = text(1, "Probe") + world
+        elapsed = 0
+        with patch("global_game.monotonic", lambda: monotonic() + elapsed), self.serve(
+            world_chat_cooldown=10,
+        ) as (web, game):
+            with socket.create_connection(("127.0.0.1", game.server_address[1]), timeout=3) as connection:
+                with connection.makefile("rb") as stream:
+                    unauthenticated = Client(connection, stream)
+                    unauthenticated.send(10879, valid)
+                    self.assertIsNone(unauthenticated.receive())
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Courier")
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                for invalid in (
+                    world, text(1, "") + world, text(1, "   ") + world, text(1, "x" * 513) + world,
+                    b"\x0a\x01\xff" + world, b"\x0dABCD" + world, b"\x0a",
+                    text(1, "Nearby") + integer(2, 0), text(1, "BigWorld") + integer(2, 22),
+                    valid + integer(2, 1), valid + text(5, "Another author"), valid + integer(9, 2**31),
+                ):
+                    with self.subTest(payload=invalid[:24]):
+                        client.send(10879, invalid)
+                        self.flush_commands(client)
+                client.send(10879, valid)
+                self.assertEqual(self.take(client, 12560)[1], b"Probe")
+                client.send(10879, valid)
+                self.flush_commands(client)
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                client.send(10879, valid)
+                self.flush_commands(client)
+                elapsed = 11
+                client.send(10879, valid)
+                self.assertEqual(self.take(client, 12560)[1], b"Probe")
 
 
 if __name__ == "__main__":

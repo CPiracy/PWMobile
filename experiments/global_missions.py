@@ -57,7 +57,10 @@ class MissionProfile:
     experience: int
 
     def entry(self, state):
-        return integer(1, self.mission_id) + integer(2, 1) + blob(3, integer(1, state))
+        parameters = integer(2, 0) * 5
+        active = blob(3, integer(1, state) + parameters)
+        unused = blob(3, integer(1, 0) + parameters)
+        return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
 
     def snapshot(self, database, role_id):
         row = database.execute("""

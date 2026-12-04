@@ -587,7 +587,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11257, mission)
                 accepted = self.take(client, 10482)
                 self.assertEqual(accepted[2], 1)
-                self.assertEqual(dict(scalar_fields(accepted[1])), {1: 701, 2: 1, 3: integer(1, 1)})
+                self.assert_mission_entry(accepted[1], 701, 1)
                 client.send(12040, mission + integer(2, 0) + integer(3, 2))
                 client.send(12895, mission)
                 self.assertEqual(self.take(client, 12550), {1: 701, 2: 0})
@@ -644,12 +644,19 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role, class_id=scene.class_id)
                 client.send(10276, integer(1, 1))
                 snapshot = self.take(client, 11306)
-                self.assertEqual(dict(scalar_fields(snapshot[1])), {1: 701, 2: 1, 3: integer(1, 2)})
+                self.assert_mission_entry(snapshot[1], 701, 2)
                 self.seed_progression_role(web, role, 3)
                 client.send(12895, mission)
                 self.assertEqual(self.take(client, 12550), {1: 701, 2: 1})
                 self.assertEqual(self.take(client, 12432)[9], 10)
                 self.assertEqual(self.take(client, 11468), {1: 7})
+
+    def assert_mission_entry(self, payload, mission_id, state):
+        fields = list(scalar_fields(payload))
+        self.assertEqual(fields[:2], [(1, mission_id), (2, 1)])
+        self.assertEqual([field for field, _ in fields[2:]], [3] * 3)
+        for (_, target), target_state in zip(fields[2:], (state, 0, 0)):
+            self.assertEqual(list(scalar_fields(target)), [(1, target_state)] + [(2, 0)] * 5)
 
 
 if __name__ == "__main__":

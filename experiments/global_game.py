@@ -443,12 +443,12 @@ class GameHandler(BaseRequestHandler):
             return
         scene = self.scene
         if not scene.accepts_move(self.position, position):
-            record("game_position_rejected", role_id=self.role_id, position=position)
+            record("game_position_rejected", role_id=self.role_id, scene=scene.class_id, position=position)
             return
         self.server.save_position(self.account.id, self.role_id, position,
                                   scene=scene, ground_profile=scene.ground_profile)
         self.position = position
-        record("game_position_saved", role_id=self.role_id, position=position)
+        record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
 
 
 ROLE_COLUMNS = """
@@ -600,6 +600,28 @@ class GlobalGameServer(ThreadingTCPServer):
         role = self.role(account_id, role_id)
         return role_property_report(role) if role is not None else None
 
+    def active_handler(self, account, role_id):
+        with self.connections_lock:
+            return next((handler for handler in self.connections if handler.account is account
+                         and handler.request is account.game_socket and handler.role_id == role_id
+                         and handler.scene_acknowledged and self.session_valid(account, handler.token)), None)
+
+    def transfer_role(self, account_id, role_id, scene_class):
+        """Move a confirmed online role to a registered map from server code."""
+        scene = self.scenes.get(scene_class)
+        account = self.world.account_for_session(account_id)
+        if scene is None or account is None:
+            return False
+        with account.lock:
+            handler = self.active_handler(account, role_id)
+            if handler is None or handler.scene.class_id == scene.class_id:
+                return False
+            role = self.role(account_id, role_id)
+            if role is None:
+                return False
+            handler.enter_scene(role, destination=scene)
+        return True
+
     def advance_level(self, account_id, role_id):
         if not self.progression:
             return None
@@ -642,10 +664,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
                                  (experience, role_id))
             if account is not None:
-                with self.connections_lock:
-                    handler = next((item for item in self.connections if item.account is account
-                                    and item.request is account.game_socket and item.role_id == role_id
-                                    and item.scene_acknowledged and self.session_valid(account, item.token)), None)
+                handler = self.active_handler(account, role_id)
                 if handler is not None:
                     try:
                         handler.sync_attributes(dict(role, experience=experience))

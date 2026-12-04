@@ -287,6 +287,47 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role), walked)
 
+    def test_server_transfers_only_a_ready_owned_role_to_configured_maps(self):
+        destination = Scene(12, (218.25, 353.0, 265.5), instance=2)
+        walked = (219.0, 353.0, 265.0)
+        with self.serve(extra_scenes=(destination,)) as (web, game):
+            _, first_ticket = self.ticket(web, TEST_KEY)
+            _, second_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, first_ticket) as first, self.connect(game, second_ticket) as second:
+                self.take(first, 10003)
+                self.take(second, 10003)
+                role = self.create(first, "MapTraveler")
+                other_role = self.create(second, "StaysOnMap")
+                self.read_scene(first, role)
+                self.read_scene(second, other_role)
+                self.assertFalse(game.transfer_role("local", role, 12))
+
+                for client in (first, second):
+                    client.send(10276, integer(1, 1))
+                    client.send(1)
+                    self.take(client, 2)
+                for account, target in (("second", 12), ("local", 999), ("local", 11)):
+                    self.assertFalse(game.transfer_role(account, role, target))
+                self.assertTrue(game.transfer_role("local", role, 12))
+                self.assertEqual(self.read_scene(first, role, class_id=12, include_config=False), destination.spawn)
+                self.assertFalse(game.transfer_role("local", role, 11))
+                first.send(13032, position(walked))
+                first.send(1)
+                self.take(first, 2)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), destination.spawn)
+                self.assertEqual(game.role("second", other_role)["scene_class"], 11)
+
+                first.send(10276, integer(1, 1))
+                first.send(13032, position(walked))
+                first.send(1)
+                self.take(first, 2)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=12), walked)
+
     def test_tickets_and_role_ownership_are_isolated(self):
         with self.serve() as (web, game):
             _, first_ticket = self.ticket(web, TEST_KEY)

@@ -31,6 +31,12 @@ HEARTBEAT = 1
 HEARTBEAT_RESULT = 2
 HEARTBEAT_SECONDS = 5
 TICKET_SECONDS = 120
+DEFAULT_VISUAL_MARKERS = (1, 1, 1)
+DEFAULT_HAIR_VISUAL = 77
+DEFAULT_FACE_VISUAL = 71
+PROFESSION_BODY_VISUAL = -1
+NO_WEAPON_VISUAL = -2
+NO_TRANSFORMATION = -1
 
 
 @dataclass(frozen=True)
@@ -75,13 +81,21 @@ def appearance_values(role):
     return (value for (value,) in struct.iter_unpack("<I", role["appearance"]))
 
 
+def visual_ids(role):
+    hair, face, body = (role[part] for part in ("hair", "face", "body"))
+    if (hair, face, body) == DEFAULT_VISUAL_MARKERS:
+        return DEFAULT_HAIR_VISUAL, DEFAULT_FACE_VISUAL, PROFESSION_BODY_VISUAL
+    return hair, face, body
+
+
 def login_roles(roles):
     body = bytearray(integer(1, 0))
     for role in roles:
+        hair, face, outfit = visual_ids(role)
         body.extend(integer(6, role["id"]) + blob(7, role["name"].encode("utf-8")))
         for field, value in (
-            (8, role["profession"]), (9, 1), (10, role["sex"]), (11, role["hair"]),
-            (12, role["face"]), (13, 0), (14, role["body"]), (15, 0),
+            (8, role["profession"]), (9, 1), (10, role["sex"]), (11, hair),
+            (12, face), (13, NO_WEAPON_VISUAL), (14, outfit), (15, 0),
         ):
             body.extend(integer(field, value))
         body.extend(blob(21, b"".join(integer(1, value) for value in appearance_values(role))) + blob(22, b""))
@@ -96,6 +110,7 @@ def scene_message(scene, role):
 
 
 def player_message(scene, role):
+    hair, face, body = visual_ids(role)
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
         + blob(7, role["name"].encode("utf-8")) + integer(11, 1)
@@ -108,7 +123,9 @@ def player_message(scene, role):
     return (
         blob(1, attributes) + integer(2, scene.instance) + integer(3, scene.class_id)
         + integer(4, role["id"]) + integer(5, role["profession"]) + integer(10, role["sex"])
-        + integer(11, role["body"]) + integer(13, role["face"]) + integer(29, role["hair"])
+        + integer(11, body) + integer(12, NO_WEAPON_VISUAL) + integer(13, face) + integer(29, hair)
+        + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
+        + integer(46, NO_TRANSFORMATION)
         + b"".join(integer(44, value) for value in appearance_values(role))
     )
 
@@ -199,7 +216,10 @@ class GameHandler(BaseRequestHandler):
         except ValueError:
             self.reply(CREATE_ROLE_RESULT, integer(1, 1))
             return
-        self.reply(CREATE_ROLE_RESULT, creation_result(role, fields, appearance))
+        adjusted_fields = fields | {
+            tag: value for tag, value in zip((4, 5, 6), visual_ids(role)) if tag in fields
+        }
+        self.reply(CREATE_ROLE_RESULT, creation_result(role, adjusted_fields, appearance))
         record("game_role_created", role_id=role["id"], profession=role["profession"])
         self.enter_scene(role)
 

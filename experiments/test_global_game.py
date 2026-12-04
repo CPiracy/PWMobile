@@ -122,6 +122,7 @@ class GlobalGameTest(unittest.TestCase):
         player = self.take(client, 12507)
         self.assertEqual((player[3], player[4]), (11, role))
         self.assertEqual((player.get(29), player.get(44)), (17, 131))
+        self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
 
     def test_create_walk_and_reconnect_after_server_restart(self):
@@ -182,6 +183,24 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertNotEqual(self.take(revoked, 10003)[1], 0)
             with self.connect(game, new_ticket) as allowed:
                 self.assertEqual(self.take(allowed, 10003), {1: 0})
+
+    def test_creation_defaults_resolve_to_the_profession_model(self):
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(10004, text(1, "DefaultOutfit") + integer(2, 0) + integer(3, 4)
+                            + integer(4, 1) + integer(5, 1) + integer(6, 1))
+                created = self.take(client, 10005)
+                self.assertEqual((created[6], created[7], created[8]), (77, 71, 2**64 - 1))
+                self.take(client, 12035)
+                self.take(client, 10954)
+                player = self.take(client, 12507)
+                self.assertEqual((player[29], player[13], player[11], player[12]), (77, 71, 2**64 - 1, 2**64 - 2))
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                roles = self.take(client, 10003)
+                self.assertEqual((roles[11], roles[12], roles[14], roles[13]), (77, 71, 2**64 - 1, 2**64 - 2))
 
 
 if __name__ == "__main__":

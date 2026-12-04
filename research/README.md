@@ -4,6 +4,8 @@
 
 - [Журнал проверок и работ до полного запуска](progress.md)
 - [Матрица приёмки интерфейса Android](ui-acceptance.md)
+- [Инвентаризация игровых данных Global APK](apk-content-inventory.md)
+- [Матрица проверок по игровым системам APK](apk-content-coverage.md)
 - [Клиенты, хэши и каналы получения](clients.md)
 - [Порядок загрузки Dolphin и входа CN](cn-startup.md)
 - [Первичная карта сетевых сообщений и обработчиков](network.md)

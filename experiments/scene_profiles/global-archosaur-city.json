@@ -1,0 +1,7 @@
+{
+  "class_id": 12,
+  "spawn": [218.12, 353.06, 265.59],
+  "player_data_ids": {"4:0": 2},
+  "move_speed": 4.0,
+  "ground_poles": "Zc_Zulongcheng.poles"
+}

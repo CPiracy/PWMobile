@@ -159,15 +159,15 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.read_scene(client, role), destination)
 
     def test_walk_on_checked_ground_and_recover_an_old_invalid_position(self):
-        start = (0.25, 2.5, 0.25)
-        valid = (0.25, 3.0, 0.75)
+        start = (0.25, 6.0, 0.25)
+        valid = (0.25, 6.0, 0.75)
         underground = (0.25, 2.25, 0.75)
         empty = (0.75, 4.0, 0.25)
         outside = (0.25, 4.0, 1.0)
         (self.directory / "test.poles").write_bytes(
             struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 0.0, 2, 2)
-            + struct.pack("<IBBHH", 0, 1, 0, 250, 150)
-            + struct.pack("<IBBHHHH", 0, 1, 1, 300, 210, 220, 180)
+            + struct.pack("<IBBHHHH", 0, 2, 0, 250, 150, 600, 598)
+            + struct.pack("<IBBHHHHHH", 0, 2, 1, 300, 210, 600, 598, 220, 180)
             + struct.pack("<IBB", 0, 0, 0) * 2
         )
         profile = self.directory / "scene.json"

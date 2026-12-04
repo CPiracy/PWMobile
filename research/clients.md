@@ -26,16 +26,20 @@
 | Регион | Источник и дата файла | Пакет, версия, code | Unity / metadata | ABI IL2CPP |
 |---|---|---|---|---|
 | RU | Прямой APK INFIPLAY от 22.09.2026 UTC. [Сайт издателя](https://pwm.infiplay.com/) | `com.pwrd.pwmru`, 1.781.3 (1010) | 2022.3.62f3 / 31 | ARM64 и ARMv7 |
-| Global | Huawei AppGallery от 09.11.2026 UTC. Отдельная карточка Google Play US показывает ту же дату обновления. [AppGallery](https://appgallery.huawei.com/app/C102114333), [APK](https://appgallery.cloud.huawei.com/appdl/C102114333), [Google Play](https://play.google.com/store/apps/details?id=com.pwrd.pwm&hl=en_US&gl=US) | `com.pwrd.pwm`, 1.799.0 (17990) | 2022.3.62f3 / 31 | ARM64 и ARMv7 |
+| Global | Huawei AppGallery от 09.11.2026 UTC. [AppGallery](https://appgallery.huawei.com/app/C102114333), [APK](https://appgallery.cloud.huawei.com/appdl/C102114333) | `com.pwrd.pwm`, 1.799.0 (17990) | 2022.3.62f3 / 31 | ARM64 и ARMv7 |
+| Global | Официальная установка Google Play с телефона, от 04.12.2026. Сохранены APK и два OBB. [Google Play](https://play.google.com/store/apps/details?id=com.pwrd.pwm) | `com.pwrd.pwm`, 1.799.0 (252) | Метаданные совпадают с AppGallery | Проверен ELF ARM64 |
 | CN | Tencent MyApp, 22.10.2026. MD5 пакета совпал со значением Tencent `4076A6275AEFB3F235D9D160F4AF71B6`. [Карточка Tencent](https://sj.qq.com/appdetail/com.tencent.wmsj), [дистрибутив](https://a.app.qq.com/o/simple.jsp?pkgname=com.tencent.wmsj) | `com.tencent.wmsj`, 1.818.0 (18180) | 2022.3.24f1 / нестандартный заголовок | ARM64 |
 
-| APK | Размер, байт | SHA-256 |
+| Файл | Размер, байт | SHA-256 |
 |---|---:|---|
 | `RU-INFIPLAY-pwm-v1.781.3-C1010-20260915114436.apk` | 1 621 468 953 | `6EB979620BF155C263253E93EA578AD1A5349554F04CF0A6953848540D6388CA` |
 | `Global-AppGallery-C102114333.apk` | 1 974 479 306 | `409F17D5AA2B43285EB32D8D66DFB24FF4D125D8B8E640B597F84258A99FBAF9` |
+| Google Play `base.apk` | 84 318 932 | `AFF0D52A2B4185064058C14DA4D330FF7FE9034E1FA919B012F186444B95283A` |
+| `main.252.com.pwrd.pwm.obb` | 2 109 216 804 | `F2EE8B2F9990E60B735DAFBF1E417D5CF5D40FB43A155977CD051758502B504B` |
+| `patch.252.com.pwrd.pwm.obb` | 1 839 489 813 | `00397495A68E94A9391C24DCABA49B3043D8EE743DA8819595A93CC8725AA26F` |
 | `CN-Tencent-com.tencent.wmsj_1.818.0.apk` | 1 958 436 007 | `7ADD980AC14F882BAD481977649976CF144423EB453EF4FDCA277D0A216DC489` |
 
-Сертификат свежего RU имеет тот же SHA-256, что и у локального RU 1.265.1 (`DECC395F2AE7DB64F381C965E4791E2DD930077B0BDF30AAC4A2B630BC502E67`). У AppGallery Global отпечаток `01F57F29E60D1AC64DEA279D89C8C16967DD7F88D7147A67633B6B4C10E3C679`, у старого локального Global — `7B7C1FB5BB656D10792EECECFDD4AA28E348E5F246B261E83B9D2595FCD8CD5D`. У CN отпечаток `5F2B146F64CAFE3CC3D428EF197D992708FC63108A782253DCFB5BB7EAA4DBB6`. Сборки из разных каналов следует учитывать отдельно даже при одинаковом package name. [APK Signature Scheme v2](https://source.android.com/docs/security/features/apksigning/v2).
+Сертификат свежего RU имеет тот же SHA-256, что и у локального RU 1.265.1 (`DECC395F2AE7DB64F381C965E4791E2DD930077B0BDF30AAC4A2B630BC502E67`). У AppGallery Global отпечаток `01F57F29E60D1AC64DEA279D89C8C16967DD7F88D7147A67633B6B4C10E3C679`. У Google Play и старого локального Global совпадает отпечаток `7B7C1FB5BB656D10792EECECFDD4AA28E348E5F246B261E83B9D2595FCD8CD5D`. У CN отпечаток `5F2B146F64CAFE3CC3D428EF197D992708FC63108A782253DCFB5BB7EAA4DBB6`. [APK Signature Scheme v2](https://source.android.com/docs/security/features/apksigning/v2).
 
 ### Кэш и контейнеры
 
@@ -45,7 +49,9 @@
 | `assets/ResData/common/deps.data`, байт | 788 166 369 | 823 085 398 | 834 557 604 |
 | `assets/ResData/common/logindepstexture.data`, байт | 303 865 245 | 309 602 146 | 484 901 734 |
 
-Оба файла `ResData/common` во всех трёх сборках начинаются с `UnityFS` и имеют версию заголовка 8. Отдельных OBB в APK нет. INFIPLAY и Perfect World Games описывают докачку в Android-клиенте перед входом. Для CN опубликованы инструкции по загрузке ресурсов после запуска. [Инструкция INFIPLAY](https://infiplay.com/forum/thread/view?id=4606), [ответ разработчика в Google Play](https://play.google.com/store/apps/details/Perfect_World_Mobile?hl=tr&id=com.pwrd.pwm), [инструкция CN](https://game.xiaomi.com/viewpoint/1138058291_1635340042282_11).
+Оба файла `ResData/common` в APK из таблицы начинаются с `UnityFS` и имеют версию заголовка 8. Google Play устанавливает ресурсы отдельно в виде двух OBB. INFIPLAY и Perfect World Games описывают докачку в Android-клиенте перед входом. Для CN опубликованы инструкции по загрузке ресурсов после запуска. [Инструкция INFIPLAY](https://infiplay.com/forum/thread/view?id=4606), [ответ разработчика в Google Play](https://play.google.com/store/apps/details/Perfect_World_Mobile?hl=tr&id=com.pwrd.pwm), [инструкция CN](https://game.xiaomi.com/viewpoint/1138058291_1635340042282_11).
+
+Google Play `patch.obb` содержит 32 882 файла. У 32 881 совпадают путь, размер и CRC с APK AppGallery. `common/table.data` совпадает дополнительно по SHA-256. `main.obb` содержит 976 файлов `ResData`, каждый совпал по размеру и MD5 с записью Sub в ASTC и PVRETC. APK Google Play и AppGallery содержат одинаковый `global-metadata.dat`, а ELF ARM64 различаются по SHA-256. [Проверка CDN и запуска Google Play](cdn-resources.md#сверка-отдельного-канала-google-play).
 
 ### Проверка штатной докачки от 3 декабря 2026 года
 

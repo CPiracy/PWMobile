@@ -80,6 +80,29 @@ Dolphin 1701 выгружен через ADB в `SubResPackage`. Все 1 413 ф
 
 Для видео подтверждены полный размер файла, структура контейнера и SHA-256. Рядом с видео сохранены контрольные суммы. Имена получены из штатной ветки `UIPreview` и таблиц `Preview` и `ProfessionConfigMix`. [Код загрузки и границы покрытия](dynamic-resources.md#другие-каналы).
 
+## Сверка отдельного канала Google Play
+
+4 декабря официальный Global из Google Play (`com.pwrd.pwm`, 1.799.0, `versionCode=252`) сохранён рядом с другими изданиями. `adb shell pm path com.pwrd.pwm` вернул один APK. Два OBB прочитаны из `Android/obb/com.pwrd.pwm`. Размеры и SHA-256 повторно проверены в папке назначения. [Карточка Global](https://play.google.com/store/apps/details?id=com.pwrd.pwm), [файлы и хэши](clients.md#скачанные-официальные-android-клиенты).
+
+| Наблюдение | Google Play 1.799.0 (252) |
+|---|---|
+| Встроенный кэш | OBB содержит 976 файлов `ResData`, совпавших по размеру и MD5 с обоими индексами Sub AppGallery |
+| Штатная докачка | Физический ARM64 Android получил обновление с `patch.playperfectworld.com/1799/res_zs/res/Android/ASTC/`, сохранил ревизию 3715 и запросил `SubUpdate.info` по тому же префиксу |
+| Список миров | Google Play получает `conf/serverlist/Android_ZS.txt`. AppGallery использует `Android_HW.txt`. Новый список `NewServerList_ZS.txt` общий |
+| HMS Core | На телефоне без `com.huawei.hwid` не появлялся во время первого обновления, гостевого входа и перехода к экрану персонажей. Экран попросил докачать `2002282 KB` до создания роли. Вход в мир этой сборкой ещё не проверялся |
+| Сверка ресурса | По путям, размерам и MD5 совпали все 5 562 записи шести индексов Update, Sub и Puffer для ASTC и PVRETC. Ревизия Update в обоих профилях 3715 |
+
+Размер `2002282 KB` равен округлённой вверх сумме индекса Sub за вычетом 975 совпавших тел из `main.obb`: расчёт оставляет `texture.data` в требуемой докачке. Проверка полного входа должна показать, как клиент применяет эту запись. [Update ASTC](https://patch.playperfectworld.com/1799/res_zs/res/Android/ASTC/UpdateResPackage/Update.info), [Sub ASTC](https://patch.playperfectworld.com/1799/res_zs/res/Android/ASTC/SubResPackage/SubUpdate.info), [список миров Google Play](https://patch.playperfectworld.com/1799/conf/serverlist/Android_ZS.txt).
+
+Отдельный снимок Google Play получен напрямую с официального CDN. Среди записей обоих профилей 3 356 различных тел. Совпадающие тела продублированы внутри снимка по путям обоих индексов. Итоговая независимая проверка по размеру и MD5 завершилась без ошибок.
+
+| Каталог Google Play | Update | Sub | Puffer | Проверено файлов | Байт по путям |
+|---|---:|---:|---:|---:|---:|
+| `Ресурсы CDN ASTC` | 2 292 | 1 124 | 286 | 3 702 | 8 890 421 481 |
+| `Ресурсы CDN PVRETC` | 450 | 1 124 | 286 | 1 860 | 7 237 781 581 |
+
+В `Ресурсы CDN` сохранены `Android_ZS.txt`, `NewServerList_ZS.txt`, объявления на семи языках, обе выдачи `config.txt` и 15 проверенных MP4. [Уведомление EN](https://patch.playperfectworld.com/1799/res_zs/notice_EN/Android_Notice/Android_Notice.txt), [пример видео](https://patch.playperfectworld.com/1799/res_zs/skilleffectpreview/Preview_YYJL_wuxia.mp4).
+
 ## Проверка копии
 
 В локальном каталоге профиля рядом с APK находятся `UpdateResPackage`, `SubResPackage` и `PufResPackage`. Офлайн-проверка на Python 3.11+ читает все три каталога и сверяет каждый файл по размеру и MD5. Код завершения `0` означает, что все записи подтверждены.

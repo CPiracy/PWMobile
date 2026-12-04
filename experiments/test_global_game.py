@@ -1,4 +1,5 @@
 from contextlib import closing, contextmanager
+import json
 from pathlib import Path
 import socket
 import struct
@@ -7,7 +8,7 @@ from threading import Thread
 import unittest
 import zlib
 
-from global_game import GlobalGameServer, Scene
+from global_game import GlobalGameServer, Scene, load_scene
 from global_wire import HEADER, scalar_fields, transform, varint, xor_with_mask
 from local_world import LocalWorldServer
 from test_local_world import TEST_KEY, request
@@ -63,13 +64,13 @@ class Client:
 
 class GlobalGameTest(unittest.TestCase):
     def setUp(self):
-        directory = Path(self.enterContext(TemporaryDirectory()))
-        self.database = directory / "game.sqlite3"
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.database = self.directory / "game.sqlite3"
 
     @contextmanager
-    def serve(self):
+    def serve(self, scene=None):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
-            with GlobalGameServer(web, 0, Scene(11, SPAWN), send_mask=SERVER_MASK) as game:
+            with GlobalGameServer(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -156,6 +157,47 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354)[1], 0)
                 self.assertEqual(self.read_scene(client, role), destination)
+
+    def test_walk_on_checked_ground_and_recover_an_old_invalid_position(self):
+        start = (0.25, 2.5, 0.25)
+        valid = (0.25, 3.0, 0.75)
+        underground = (0.25, 2.25, 0.75)
+        empty = (0.75, 4.0, 0.25)
+        outside = (0.25, 4.0, 1.0)
+        (self.directory / "test.poles").write_bytes(
+            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 0.0, 2, 2)
+            + struct.pack("<IBBHH", 0, 1, 0, 250, 150)
+            + struct.pack("<IBBHHHH", 0, 1, 1, 300, 210, 220, 180)
+            + struct.pack("<IBB", 0, 0, 0) * 2
+        )
+        profile = self.directory / "scene.json"
+        profile.write_text(json.dumps({"class_id": 11, "spawn": start, "ground_poles": "test.poles"}),
+                           encoding="utf-8")
+        scene = load_scene(profile)
+        with self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CheckedGround")
+                self.assertEqual(self.read_scene(client, role), start)
+                for destination in (valid, underground, empty, outside):
+                    with self.subTest(destination=destination):
+                        client.send(13032, position(destination))
+                        client.send(1)
+                        self.take(client, 2)
+                        attributes = game.role("local", role)
+                        self.assertEqual(tuple(attributes[axis] for axis in "xyz"), valid)
+            game.save_position("local", role, underground)
+
+        with self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), start)
+                attributes = game.role("local", role)
+                self.assertEqual(tuple(attributes[axis] for axis in "xyz"), start)
 
     def test_tickets_and_role_ownership_are_isolated(self):
         with self.serve() as (web, game):

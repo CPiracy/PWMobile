@@ -2,6 +2,7 @@
 """Verify the stored structure of Android POLE v2 navigation files."""
 
 import argparse
+from array import array
 import hashlib
 import json
 import math
@@ -16,10 +17,11 @@ HEADER = struct.Struct("<4sI4fii")
 CELL = struct.Struct("<4xBB")
 REGION = struct.Struct("<ii")
 REGION_CELL = struct.Struct("<8xBx")
+INTERVAL_TOP = struct.Struct("<H")
 INTERVAL_BYTES = 4
 
 
-def read_poles(payload):
+def read_poles(payload, *, cell_offsets=None):
     """Return layout counts for a complete navigation stream."""
     limit = len(payload)
     if limit < HEADER.size:
@@ -38,6 +40,8 @@ def read_poles(payload):
     for cell in range(cells):
         if offset + CELL.size > limit:
             raise ValueError(f"truncated grid cell {cell}")
+        if cell_offsets is not None:
+            cell_offsets.append(offset)
         main, extra = CELL.unpack_from(payload, offset)
         count = main + extra
         offset += CELL.size + INTERVAL_BYTES * count
@@ -72,6 +76,38 @@ def read_poles(payload):
         "extra_grid_intervals": extra_intervals, "regions": regions, "region_cells": region_cells,
         "region_intervals": region_intervals,
     }
+
+
+class PoleGrid:
+    """Check positions against the base intervals of a POLE v2 grid."""
+
+    def __init__(self, payload):
+        self.payload = payload
+        self.offsets = array("Q")
+        layout = read_poles(payload, cell_offsets=self.offsets)
+        self.step = layout["step"]
+        self.width, self.depth = layout["world_size"]
+        self.nx, self.nz = layout["grid"]
+
+    def base_surface(self, x, z):
+        """Return the lowest base surface height, if present."""
+        if not (0 <= x < self.width and 0 <= z < self.depth):
+            return None
+        ix, iz = int(x / self.step), int(z / self.step)
+        if ix >= self.nx or iz >= self.nz:
+            return None
+        offset = self.offsets[ix * self.nz + iz]
+        main, _ = CELL.unpack_from(self.payload, offset)
+        if not main:
+            return None
+        return min(INTERVAL_TOP.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)[0]
+                   for index in range(main)) / 100
+
+    def allows_walk(self, position):
+        """Allow positions at or above the lowest base surface, with one cell of tolerance."""
+        x, y, z = position
+        floor = self.base_surface(x, z)
+        return floor is not None and math.isfinite(y) and y + self.step >= floor
 
 
 def record_poles(entries, payloads, name, payload):

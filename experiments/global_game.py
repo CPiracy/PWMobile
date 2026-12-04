@@ -16,6 +16,7 @@ from global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
     integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
 )
+from inspect_poles import PoleGrid
 from local_endpoints import record
 
 
@@ -56,6 +57,7 @@ class Scene:
     instance: int = 1
     player_data_ids: dict[str, int] = field(default_factory=dict)
     move_speed: float | None = None
+    ground: PoleGrid | None = None
 
     def __post_init__(self):
         if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
@@ -71,14 +73,20 @@ class Scene:
             type(self.move_speed) not in (float, int) or not 0 < self.move_speed <= 1e5
         ):
             raise ValueError("Invalid movement speed")
+        if self.ground is not None and not self.ground.allows_walk(self.spawn):
+            raise ValueError("Scene spawn is outside the ground or below it")
 
 
 def load_scene(path):
     profile = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(profile, dict):
         raise ValueError("Expected a scene profile object")
+    poles = profile.pop("ground_poles", None)
+    if poles is not None and (not isinstance(poles, str) or not poles):
+        raise ValueError("Expected a path for ground_poles")
+    ground = PoleGrid((path.parent / poles).read_bytes()) if poles is not None else None
     try:
-        return Scene(**profile)
+        return Scene(**profile, ground=ground)
     except TypeError as error:
         raise ValueError("Invalid fields in scene profile") from error
 
@@ -264,6 +272,11 @@ class GameHandler(BaseRequestHandler):
 
     def enter_scene(self, role):
         scene = self.server.scene
+        position = tuple(role[axis] for axis in "xyz")
+        if scene.ground is not None and not scene.ground.allows_walk(position):
+            self.server.save_position(self.account.id, role["id"], scene.spawn)
+            role = dict(role) | dict(zip("xyz", scene.spawn))
+            record("game_position_restored", role_id=role["id"], previous=position, position=scene.spawn)
         self.reply(GAME_CONFIG, integer(OPEN_ZHIBO, 0))
         self.reply(ENTER_SCENE, scene_message(scene, role))
         self.reply(CREATE_PLAYER, player_message(scene, role))
@@ -277,9 +290,14 @@ class GameHandler(BaseRequestHandler):
         if not all(isinstance(value, bytes) and len(value) == 4 for value in encoded):
             return
         position = tuple(struct.unpack("<f", value)[0] for value in encoded)
-        if all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
-            self.server.save_position(self.account.id, self.role_id, position)
-            record("game_position_saved", role_id=self.role_id, position=position)
+        if not all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
+            return
+        ground = self.server.scene.ground
+        if ground is not None and not ground.allows_walk(position):
+            record("game_position_rejected", role_id=self.role_id, position=position)
+            return
+        self.server.save_position(self.account.id, self.role_id, position)
+        record("game_position_saved", role_id=self.role_id, position=position)
 
 
 ROLE_COLUMNS = """

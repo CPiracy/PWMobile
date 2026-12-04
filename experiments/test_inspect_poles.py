@@ -51,13 +51,20 @@ class ReadPolesTest(unittest.TestCase):
         regional = struct.pack("<iiIhhBxHH", 7, 1, 14, 1, 1, 1, 310, 287)
         point = (0.25, 2.5, 0.25)
         self.assertEqual(PoleGrid(HEADER + single + empty).resolve_entry(point), (0.25, 2.43, 0.25))
+        layer_grid = PoleGrid(HEADER + layered + empty)
+        for expected in (2.43, 4.17):
+            with self.subTest(expected=expected):
+                entry_y, = struct.unpack("<f", struct.pack("<f", expected))
+                self.assertEqual(layer_grid.resolve_entry((0.25, entry_y, 0.25)), (0.25, expected, 0.25))
         cases = (
             (single + empty, (1.0, 2.5, 0.25), "outside"),
             (single + empty, (0.75, 2.5, 0.25), "no base surface"),
             (single + empty, (0.25, 4.0, 0.25), "differs"),
             (layered + empty, point, "multiple base surfaces"),
+            (layered + empty, (0.25, 4.16999, 0.25), "multiple base surfaces"),
             (GRID, point, "additional navigation"),
             (single + empty + regional, point, "additional navigation"),
+            (layered + empty + regional, (0.25, 4.17, 0.25), "additional navigation"),
         )
         for grid, target, reason in cases:
             with self.subTest(target=target, reason=reason):

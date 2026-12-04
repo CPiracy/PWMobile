@@ -154,6 +154,7 @@ def classify_y(row, base, extra, regions, step):
     )
     row.update(
         base_interval_count=len(base), base_y=heights_text(base), exact_cm_y=heights_text(at_cm),
+        exact_float32_y=heights_text(top for top in tops if distances[top] == 0),
         base_y_within_step=heights_text(within_step), y_result=y_state,
         closest_base_y=heights_text(top for top in tops if distances[top] == close_base),
         grid_extra_interval_count=len(extra), grid_extra_y=heights_text(extra),
@@ -202,7 +203,8 @@ def points(tables):
 def write_csv(rows, path):
     headers = ('source', 'id', 'coord_role', 'xyz_scene_class', 'target_scene_class', 'target_class_exists',
                'x', 'y', 'z', 'mode', 'poles', 'poles_rule', 'cell_result', 'grid_step', 'cell_x', 'cell_z',
-               'base_interval_count', 'base_y', 'y_result', 'exact_cm_y', 'base_y_within_step', 'closest_base_y',
+               'base_interval_count', 'base_y', 'y_result', 'exact_cm_y', 'exact_float32_y',
+               'base_y_within_step', 'closest_base_y',
                'grid_extra_interval_count', 'grid_extra_y', 'region_y')
     with path.open('w', encoding='utf-8', newline='') as stream:
         out = csv.DictWriter(stream, headers, lineterminator='\n')
@@ -221,6 +223,9 @@ def summarize_rows(rows):
         'height_checks': dict(sorted(Counter(row['y_result'] for row in rows if 'y_result' in row).items())),
         'multiple_base_surfaces_with_exact_cm_match': sum(
             row['cell_result'] == 'multiple_base_surfaces' and bool(row.get('exact_cm_y')) for row in rows),
+        'multiple_base_surfaces_with_exact_float32_match_and_no_extra_data': sum(
+            row['cell_result'] == 'multiple_base_surfaces' and bool(row.get('exact_float32_y'))
+            and not row['grid_extra_interval_count'] and not row['region_y'] for row in rows),
         'base_layer_unambiguous_within_one_step_and_no_extra_data': sum(
             row['cell_result'] == 'one_base_surface' and bool(row['base_y_within_step'])
             and not row['grid_extra_interval_count'] and not row['region_y'] for row in rows),

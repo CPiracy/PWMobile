@@ -33,7 +33,7 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 31	23	5	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 32	23	5	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 33	23	5	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
-34	23	0	34	0	ordinary_open	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
+34	23	0	34	0	ordinary_open	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 35	23	8	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
 36	12	9	-1	-1	ordinary_copy	scene/single/fb_fushuangcheng_single.data	map/fb_fushuangcheng.poles	held_for_review	needs_layer_selection	-
 37	7	10	-1	-1	ordinary_copy	scene/single/fb_qiecuo_single.data	map/fb_qiecuo.poles	static_grounded_candidate		-
@@ -66,13 +66,13 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 72	23	34	298	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_ciguzhidi.poles	static_grounded_candidate		-
 73	23	35	298	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_ciguzhidi.poles	static_grounded_candidate		-
 74	23	36	298	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_ciguzhidi.poles	static_grounded_candidate		-
-78	23	40	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-79	23	41	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
+78	23	40	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+79	23	41	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 80	23	42	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	held_for_review	needs_layer_selection	-
 81	52	0	-1	-1	homestead	scene/single/jy_homeland_4_single.data	map/jy_homeland_4.poles	held_for_review	needs_mode_specific_entry_and_state	-
-82	23	44	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-83	23	45	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-84	23	46	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
+82	23	44	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+83	23	45	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+84	23	46	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 85	17	92	-1	-1	ordinary_copy	scene/single/fb_yuanlingzhimen_single.data	map/fb_yuanlingzhimen.poles	static_grounded_candidate		8
 86	9	47	-1	-1	ordinary_copy	scene/single/fb_qingyizhong_single.data	map/fb_qingyizhong.poles	static_grounded_candidate		-
 87	42	0	-1	-1	homestead	scene/single/jy_homeland_single.data	map/jy_homeland.poles	held_for_review	needs_mode_specific_entry_and_state	-
@@ -99,7 +99,7 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 109	23	78	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 110	23	55	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 111	23	62	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	static_grounded_candidate		-
-112	23	63	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
+112	23	63	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 113	23	64	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 114	23	66	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 115	23	67	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
@@ -132,19 +132,19 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 143	23	90	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 144	23	0	92	0	ordinary_open	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 145	23	91	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
-146	24	93	-1	-1	ordinary_copy	scene/single/fb_zlxinshouben_xbn_single.data	map/fb_zlxinshouben_xbn.poles	held_for_review	needs_layer_selection	-
+146	24	93	-1	-1	ordinary_copy	scene/single/fb_zlxinshouben_xbn_single.data	map/fb_zlxinshouben_xbn.poles	static_grounded_candidate		-
 147	25	94	-1	-1	ordinary_copy	scene/single/fb_bangzhan_single.data	map/fb_bangzhan.poles	static_grounded_candidate		13
 148	7	0	-1	-1	ordinary_open	scene/single/fb_qiecuo_single.data	map/fb_qiecuo.poles	static_grounded_candidate		-
 149	23	95	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
-150	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-151	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-152	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-153	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-154	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-155	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-156	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-157	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-158	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
+150	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+151	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+152	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+153	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+154	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+155	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+156	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+157	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+158	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 159	23	102	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 160	23	99	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 161	23	100	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
@@ -168,7 +168,7 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 179	23	121	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 180	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 181	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
-182	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
+182	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 183	23	111	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 184	23	112	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 185	23	113	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	static_grounded_candidate		-
@@ -178,10 +178,10 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 189	23	117	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 190	23	118	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	static_grounded_candidate		14
 191	23	119	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	static_grounded_candidate		-
-192	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
-193	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
-194	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
-195	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
+192	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
+193	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
+194	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
+195	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 196	23	109	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
 197	23	109	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
 198	23	160	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
@@ -231,13 +231,13 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 242	34	156	-1	-1	ordinary_copy	scene/single/fb_fututa01_single.data	map/fb_fututa01.poles	held_for_review	needs_layer_selection	-
 243	23	124	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	extra_navigation_data_needs_review	-
 244	23	124	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	extra_navigation_data_needs_review	-
-245	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
-246	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
+245	23	96	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
+246	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 247	23	146	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 248	23	146	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	static_grounded_candidate		-
 249	23	146	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	static_grounded_candidate		-
 250	23	146	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	static_grounded_candidate		-
-251	23	146	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
+251	23	146	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 252	33	161	-1	-1	ordinary_copy	scene/single/fb_shuixiafengminggu_single.data	map/fb_shuixiafengminggu.poles	held_for_review	table_height_differs_by_more_than_one_grid_step,extra_navigation_data_needs_review	-
 253	23	162	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	extra_navigation_data_needs_review	-
 254	23	163	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	extra_navigation_data_needs_review	-
@@ -252,9 +252,9 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 263	9	191	-1	-1	big_world	scene/single/fb_qingyizhong_single.data	map/fb_qingyizhong.poles	held_for_review	needs_mode_specific_entry_and_state	-
 264	15	192	-1	-1	big_world	scene/single/fb_tianjiegu_single.data	map/fb_tianjiegu.poles	held_for_review	needs_mode_specific_entry_and_state	-
 265	23	193	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
-266	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
-267	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
-268	23	185	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
+266	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
+267	23	110	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
+268	23	185	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 269	36	194	-1	-1	battle_world	scene/single/fb_huanghunshengdianxia_single.data	map/fb_huanghunshengdianxia.poles	held_for_review	needs_mode_specific_entry_and_state	-
 270	36	195	-1	-1	battle_world	scene/single/fb_huanghunshengdianxia_single.data	map/fb_huanghunshengdianxia.poles	held_for_review	needs_mode_specific_entry_and_state	-
 271	23	81	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection	-
@@ -269,17 +269,17 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 280	23	202	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		16
 281	23	203	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection,extra_navigation_data_needs_review	-
 282	23	204	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
-283	23	205	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	needs_layer_selection	-
+283	23	205	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	static_grounded_candidate		-
 284	29	207	-1	-1	big_world	scene/single/fb_taoyuanlianyu_single.data	map/fb_taoyuanlianyu.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection	-
 285	31	208	-1	-1	big_world	scene/single/fb_xianmohuantian_single.data	map/fb_xianmohuantian.poles	held_for_review	needs_mode_specific_entry_and_state	-
 286	38	215	-1	-1	battle_world	scene/single/fb_piaomiaoju_single.data	map/fb_piaomiaoju.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection	-
 287	23	217	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 288	34	218	-1	-1	ordinary_copy	scene/single/fb_fututa01_single.data	map/fb_fututa01.poles	held_for_review	needs_layer_selection	-
-289	23	219	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	needs_layer_selection	-
-290	23	103	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection	-
+289	23	219	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	static_grounded_candidate		-
+290	23	103	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	static_grounded_candidate		-
 291	23	224	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection,extra_navigation_data_needs_review,entry_region_requires_state	-
 292	23	225	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection	-
-293	23	226	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
+293	23	226	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 294	23	227	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	extra_navigation_data_needs_review	-
 295	34	239	-1	-1	ordinary_copy	scene/single/fb_fututa01_single.data	map/fb_fututa01.poles	held_for_review	needs_layer_selection	-
 296	34	240	-1	-1	ordinary_copy	scene/single/fb_fututa01_single.data	map/fb_fututa01.poles	held_for_review	needs_layer_selection	-
@@ -289,7 +289,7 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 300	37	0	-1	-1	review_scene_type	scene/single/fb_jiehun_zhong_single.data	map/fb_jiehun_zhong.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection,extra_navigation_data_needs_review	-
 301	23	209	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	needs_layer_selection,extra_navigation_data_needs_review	-
 302	23	210	93	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xinshoucun.poles	held_for_review	table_height_differs_by_more_than_one_grid_step,extra_navigation_data_needs_review	-
-303	23	211	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection	-
+303	23	211	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	static_grounded_candidate		-
 304	23	212	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	static_grounded_candidate		-
 305	23	213	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	static_grounded_candidate		-
 306	23	214	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	static_grounded_candidate		-
@@ -306,9 +306,9 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 317	23	233	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	static_grounded_candidate		-
 318	23	234	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 319	23	235	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	static_grounded_candidate		-
-320	23	236	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	held_for_review	needs_layer_selection	-
+320	23	236	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	static_grounded_candidate		-
 321	23	237	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	static_grounded_candidate		-
-322	23	238	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	held_for_review	needs_layer_selection	-
+322	23	238	34	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_zulongchengyewai.poles	static_grounded_candidate		-
 323	23	241	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	held_for_review	table_height_differs_by_more_than_one_grid_step	-
 324	23	242	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection,extra_navigation_data_needs_review,entry_region_requires_state	-
 325	14	244	-1	-1	ordinary_copy	scene/single/fb_fengminggu01_single.data	map/fb_fengminggu01.poles	static_grounded_candidate		-
@@ -345,9 +345,9 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 356	23	305	298	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_ciguzhidi.poles	static_grounded_candidate		-
 357	23	306	298	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_ciguzhidi.poles	static_grounded_candidate		20
 358	23	307	213	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_haishangchangjing.poles	held_for_review	needs_layer_selection,extra_navigation_data_needs_review	-
-359	26	308	235	-1	ordinary_copy	scene/single/fb_huanghunshengdian_new_single.data	map/fb_huanghunshengdian_new.poles	held_for_review	needs_layer_selection	-
+359	26	308	235	-1	ordinary_copy	scene/single/fb_huanghunshengdian_new_single.data	map/fb_huanghunshengdian_new.poles	static_grounded_candidate		-
 360	23	309	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
-361	23	310	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	held_for_review	needs_layer_selection	-
+361	23	310	92	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_xunmenggang.poles	static_grounded_candidate		-
 362	23	311	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	needs_layer_selection,entry_region_requires_state	-
 363	23	312	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	held_for_review	extra_navigation_data_needs_review	-
 364	37	0	-1	-1	ordinary_open	scene/single/fb_jiehun_zhong_single.data	map/fb_jiehun_zhong.poles	held_for_review	needs_layer_selection,extra_navigation_data_needs_review	-
@@ -369,7 +369,7 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 380	23	327	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	static_grounded_candidate		-
 381	23	328	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	static_grounded_candidate		-
 382	34	329	-1	-1	ordinary_copy	scene/single/fb_fututa01_single.data	map/fb_fututa01.poles	held_for_review	needs_layer_selection	-
-383	38	330	-1	-1	ordinary_copy	scene/single/fb_piaomiaoju_single.data	map/fb_piaomiaoju.poles	held_for_review	needs_layer_selection	-
+383	38	330	-1	-1	ordinary_copy	scene/single/fb_piaomiaoju_single.data	map/fb_piaomiaoju.poles	static_grounded_candidate		-
 384	38	330	-1	-1	ordinary_copy	scene/single/fb_piaomiaoju_single.data	map/fb_piaomiaoju.poles	held_for_review	needs_layer_selection	-
 385	48	331	-1	-1	battle_world	scene/single/fb_luoyuewuchang_single.data	map/fb_luoyuewuchang.poles	held_for_review	needs_mode_specific_entry_and_state	-
 386	17	332	-1	-1	ordinary_copy	scene/single/fb_yuanlingzhimen_single.data	map/fb_yuanlingzhimen.poles	static_grounded_candidate		-
@@ -435,9 +435,9 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 446	23	388	213	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_haishangchangjing.poles	held_for_review	extra_navigation_data_needs_review	-
 447	23	389	298	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_ciguzhidi.poles	static_grounded_candidate		-
 448	34	394	-1	-1	ordinary_copy	scene/single/fb_fututa01_single.data	map/fb_fututa01.poles	held_for_review	needs_layer_selection	-
-449	27	395	-1	-1	ordinary_copy	scene/single/fb_mibaoku_single.data	map/fb_mibaoku.poles	held_for_review	needs_layer_selection	-
+449	27	395	-1	-1	ordinary_copy	scene/single/fb_mibaoku_single.data	map/fb_mibaoku.poles	static_grounded_candidate		-
 450	38	396	-1	-1	ordinary_copy	scene/single/fb_piaomiaoju_single.data	map/fb_piaomiaoju.poles	held_for_review	needs_layer_selection	-
-451	51	397	-1	-1	ordinary_copy	scene/single/fb_ronghuoxin_single.data	map/fb_ronghuoxin.poles	held_for_review	needs_layer_selection	-
+451	51	397	-1	-1	ordinary_copy	scene/single/fb_ronghuoxin_single.data	map/fb_ronghuoxin.poles	static_grounded_candidate		-
 452	51	398	-1	-1	ordinary_copy	scene/single/fb_ronghuoxin_single.data	map/fb_ronghuoxin.poles	held_for_review	needs_layer_selection	-
 453	7	399	-1	-1	ordinary_copy	scene/single/fb_qiecuo_single.data	map/fb_qiecuo.poles	static_grounded_candidate		25
 454	50	400	-1	-1	ordinary_copy	scene/single/fb_heishaohao_01_single.data	map/fb_heishaohao_01.poles	static_grounded_candidate		26
@@ -452,15 +452,15 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 463	62	407	-1	-1	ordinary_copy	scene/single/fb_migonghuodong_single.data	map/fb_migonghuodong.poles	static_grounded_candidate		28
 464	60	411	-1	-1	ordinary_copy	scene/single/fb_qiuchang_01_single.data	map/fb_qiuchang_01.poles	static_grounded_candidate		29
 465	45	412	-1	-1	ordinary_copy	scene/single/fb_mofang03_single.data	map/fb_mofang03.poles	static_grounded_candidate		-
-466	23	413	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	held_for_review	needs_layer_selection	-
+466	23	413	11	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jianxiancheng.poles	static_grounded_candidate		-
 467	43	414	-1	-1	ordinary_copy	scene/single/fb_mofang01_single.data	map/fb_mofang01.poles	held_for_review	needs_layer_selection	-
 468	23	416	4	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/yw_tongtianhu.poles	static_grounded_candidate		-
 469	17	425	-1	-1	ordinary_copy	scene/single/fb_yuanlingzhimen_single.data	map/fb_yuanlingzhimen.poles	static_grounded_candidate		-
 470	45	426	-1	-1	ordinary_copy	scene/single/fb_mofang03_single.data	map/fb_mofang03.poles	static_grounded_candidate		30
-471	53	427	-1	-1	ordinary_copy	scene/single/fb_huanghunjitan_single.data	map/fb_huanghunjitan.poles	held_for_review	needs_layer_selection	-
+471	53	427	-1	-1	ordinary_copy	scene/single/fb_huanghunjitan_single.data	map/fb_huanghunjitan.poles	static_grounded_candidate		-
 472	43	428	-1	-1	ordinary_copy	scene/single/fb_mofang01_single.data	map/fb_mofang01.poles	static_grounded_candidate		31
 473	45	429	-1	-1	ordinary_copy	scene/single/fb_mofang03_single.data	map/fb_mofang03.poles	static_grounded_candidate		-
-474	23	430	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
+474	23	430	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	static_grounded_candidate		-
 475	45	431	-1	-1	ordinary_copy	scene/single/fb_mofang03_single.data	map/fb_mofang03.poles	static_grounded_candidate		-
 476	64	417	-1	-1	battle_world	scene/single/fb_zhonghundengta_single.data	map/fb_zhonghundengta.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection	-
 477	64	418	-1	-1	ordinary_copy	scene/single/fb_zhonghundengta_single.data	map/fb_zhonghundengta.poles	held_for_review	needs_layer_selection	-
@@ -476,7 +476,7 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 487	63	439	1305	0	big_world	scene/single/kf_00_3jie_single.data		held_for_review	selected_area_assets_incomplete,some_quality_slots_incomplete,needs_mode_specific_entry_and_state,no_poles_name	-
 488	7	0	-1	-1	ordinary_open	scene/single/fb_qiecuo_single.data	map/fb_qiecuo.poles	static_grounded_candidate		-
 489	7	0	-1	-1	ordinary_open	scene/single/fb_qiecuo_single.data	map/fb_qiecuo.poles	static_grounded_candidate		-
-490	38	440	-1	-1	ordinary_copy	scene/single/fb_piaomiaoju_single.data	map/fb_piaomiaoju.poles	held_for_review	needs_layer_selection	-
+490	38	440	-1	-1	ordinary_copy	scene/single/fb_piaomiaoju_single.data	map/fb_piaomiaoju.poles	static_grounded_candidate		-
 491	67	441	-1	-1	battle_world	scene/single/fb_xukongzhiyan_single.data	map/fb_xukongzhiyan.poles	held_for_review	needs_mode_specific_entry_and_state	-
 492	63	442	1305	1	big_world	scene/single/kf_00_3jie_single.data	map/kf_05_shenjitiangong.poles	held_for_review	selected_area_assets_incomplete,some_quality_slots_incomplete,needs_mode_specific_entry_and_state,needs_layer_selection	-
 493	63	443	1306	1	big_world	scene/single/kf_00_3jie_single.data	map/kf_06_moshenjvedouchang.poles	held_for_review	selected_area_assets_incomplete,some_quality_slots_incomplete,needs_mode_specific_entry_and_state,needs_layer_selection	-
@@ -562,7 +562,7 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 573	80	0	-1	-1	big_world	scene/single/fb_zhiyejingji_01_single.data	map/fb_zhiyejingji_01.poles	held_for_review	needs_mode_specific_entry_and_state	-
 574	80	499	-1	-1	big_world	scene/single/fb_zhiyejingji_01_single.data	map/fb_zhiyejingji_01.poles	held_for_review	needs_mode_specific_entry_and_state	-
 575	34	500	-1	-1	ordinary_copy	scene/single/fb_fututa01_single.data	map/fb_fututa01.poles	held_for_review	needs_layer_selection	-
-576	65	491	-1	-1	ordinary_copy	scene/single/fb_zhongmiaozhimen_single.data	map/fb_zhongmiaozhimen.poles	held_for_review	needs_layer_selection	-
+576	65	491	-1	-1	ordinary_copy	scene/single/fb_zhongmiaozhimen_single.data	map/fb_zhongmiaozhimen.poles	static_grounded_candidate		-
 577	81	503	-1	-1	ordinary_copy	scene/single/fb_yunnanchonggu_single.data	map/fb_yunnanchonggu.poles	static_grounded_candidate		34
 578	82	504	-1	-1	battle_world	scene/single/fb_shenjigudu_single.data	map/fb_shenjigudu.poles	held_for_review	needs_mode_specific_entry_and_state	-
 579	31	506	-1	-1	big_world	scene/single/fb_xianmohuantian_single.data	map/fb_xianmohuantian.poles	held_for_review	needs_mode_specific_entry_and_state	-
@@ -716,18 +716,18 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 728	113	666	-1	-1	battle_world	scene/single/fb_leixiezhihai_single.data	map/fb_leixiezhihai.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection	-
 729	102	668	-1	-1	ordinary_copy	scene/single/fb_xiuluoshendian_single.data	map/fb_xiuluoshendian.poles	held_for_review	needs_layer_selection	-
 730	70	688	-1	-1	ordinary_copy	scene/single/fb_huanhaiqitan_single.data	map/fb_huanhaiqitan.poles	static_grounded_candidate		40
-731	70	689	-1	-1	ordinary_copy	scene/single/fb_huanhaiqitan_single.data	map/fb_huanhaiqitan.poles	held_for_review	needs_layer_selection	-
+731	70	689	-1	-1	ordinary_copy	scene/single/fb_huanhaiqitan_single.data	map/fb_huanhaiqitan.poles	static_grounded_candidate		-
 732	90	690	-1	-1	ordinary_copy	scene/single/fb_shenyuegu_single.data	map/fb_shenyuegu.poles	static_grounded_candidate		-
 733	23	692	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	static_grounded_candidate		-
-734	84	693	-1	-1	ordinary_copy	scene/single/fb_shijianjiafeng_single.data	map/fb_shijianjiafeng.poles	held_for_review	needs_layer_selection	-
+734	84	693	-1	-1	ordinary_copy	scene/single/fb_shijianjiafeng_single.data	map/fb_shijianjiafeng.poles	static_grounded_candidate		-
 735	65	694	-1	-1	ordinary_copy	scene/single/fb_zhongmiaozhimen_single.data	map/fb_zhongmiaozhimen.poles	static_grounded_candidate		41
 736	23	695	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection,extra_navigation_data_needs_review	-
 737	23	696	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	extra_navigation_data_needs_review	-
-738	84	706	-1	-1	ordinary_copy	scene/single/fb_shijianjiafeng_single.data	map/fb_shijianjiafeng.poles	held_for_review	needs_layer_selection	-
+738	84	706	-1	-1	ordinary_copy	scene/single/fb_shijianjiafeng_single.data	map/fb_shijianjiafeng.poles	static_grounded_candidate		-
 739	119	707	-1	-1	ordinary_copy	scene/single/fb_shizhuangzhanshi_single.data	map/fb_shizhuangzhanshi.poles	held_for_review	missing_primary_scene_or_dependencies,selected_area_assets_incomplete,some_quality_slots_incomplete	-
-740	139	0	740	-1	ordinary_open	scene/single/fb_6zhounianhuodong_single.data	map/fb_6zhounianhuodong.poles	held_for_review	needs_layer_selection	-
-741	139	710	740	-1	ordinary_copy	scene/single/fb_6zhounianhuodong_single.data	map/fb_6zhounianhuodong.poles	held_for_review	needs_layer_selection	-
-742	126	713	-1	-1	ordinary_copy	scene/single/fb_fushengruomeng_single.data	map/fb_fushengruomeng.poles	held_for_review	needs_layer_selection	-
+740	139	0	740	-1	ordinary_open	scene/single/fb_6zhounianhuodong_single.data	map/fb_6zhounianhuodong.poles	static_grounded_candidate		-
+741	139	710	740	-1	ordinary_copy	scene/single/fb_6zhounianhuodong_single.data	map/fb_6zhounianhuodong.poles	static_grounded_candidate		-
+742	126	713	-1	-1	ordinary_copy	scene/single/fb_fushengruomeng_single.data	map/fb_fushengruomeng.poles	static_grounded_candidate		-
 743	126	714	-1	-1	big_world	scene/single/fb_fushengruomeng_single.data	map/fb_fushengruomeng.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection	-
 744	127	715	-1	-1	ordinary_copy	scene/single/fb_danmohuanjing_single.data	map/fb_danmohuanjing.poles	held_for_review	needs_layer_selection	-
 745	128	718	-1	-1	battle_world	scene/single/fb_yaolingjing_single.data	map/fb_yaolingjing.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection	-
@@ -1049,8 +1049,8 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 1254	23	151	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	held_for_review	needs_layer_selection	-
 1255	23	152	38	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_jiyucheng.poles	static_grounded_candidate		-
 1256	23	153	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	static_grounded_candidate		-
-1257	23	154	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
-1258	23	155	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	held_for_review	needs_layer_selection	-
+1257	23	154	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	static_grounded_candidate		-
+1258	23	155	6	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_zulongcheng.poles	static_grounded_candidate		-
 1259	23	157	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	static_grounded_candidate		43
 1260	23	158	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	static_grounded_candidate		-
 1261	23	159	91	0	ordinary_copy	scene/single/cj_3jie_yy_single.data	map/zc_wanhuacheng.poles	static_grounded_candidate		-
@@ -1397,8 +1397,8 @@ scene_class	scene_resource	copy_scene	source_scene_class	block_id	mode	root_bund
 2402	7	0	-1	-1	ordinary_open	scene/single/fb_qiecuo_single.data	map/fb_qiecuo.poles	static_grounded_candidate		-
 2403	7	0	-1	-1	ordinary_open	scene/single/fb_qiecuo_single.data	map/fb_qiecuo.poles	static_grounded_candidate		-
 2404	101	610	-1	-1	battle_world	scene/single/fb_duobaoqibing_single.data	map/fb_duobaoqibing.poles	held_for_review	needs_mode_specific_entry_and_state,needs_layer_selection,entry_region_requires_state	-
-2405	103	619	-1	-1	ordinary_copy	scene/single/fb_liuguangcaiyi_single.data	map/fb_liuguangcaiyi.poles	held_for_review	needs_layer_selection	-
-2406	103	625	-1	-1	ordinary_copy	scene/single/fb_liuguangcaiyi_single.data	map/fb_liuguangcaiyi.poles	held_for_review	needs_layer_selection	-
+2405	103	619	-1	-1	ordinary_copy	scene/single/fb_liuguangcaiyi_single.data	map/fb_liuguangcaiyi.poles	static_grounded_candidate		-
+2406	103	625	-1	-1	ordinary_copy	scene/single/fb_liuguangcaiyi_single.data	map/fb_liuguangcaiyi.poles	static_grounded_candidate		-
 2500	104	617	-1	-1	battle_world	scene/single/kf_chengzhan_01_single.data	map/kf_chengzhan_01.poles	held_for_review	needs_mode_specific_entry_and_state	-
 2501	104	617	-1	-1	battle_world	scene/single/kf_chengzhan_01_single.data	map/kf_chengzhan_01.poles	held_for_review	needs_mode_specific_entry_and_state	-
 2502	104	617	-1	-1	battle_world	scene/single/kf_chengzhan_01_single.data	map/kf_chengzhan_01.poles	held_for_review	needs_mode_specific_entry_and_state	-

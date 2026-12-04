@@ -110,7 +110,7 @@ class PoleGrid:
                      for index in range(main))
 
     def resolve_entry(self, position):
-        """Snap a map entry hint to its sole nearby, unconditional base surface."""
+        """Resolve an unconditional base surface using the original entry hint."""
         if not isinstance(position, (list, tuple)) or len(position) != 3 or not all(
             type(value) in (float, int) and abs(value) <= 1e7 for value in position
         ):
@@ -127,7 +127,10 @@ class PoleGrid:
         if not heights:
             raise ValueError("Entry cell has no base surface")
         if len(heights) != 1:
-            raise ValueError("Entry cell has multiple base surfaces")
+            hint = struct.pack("<f", y)
+            heights = {height for height in heights if struct.pack("<f", height) == hint}
+            if len(heights) != 1:
+                raise ValueError("Entry cell has multiple base surfaces without an exact height match")
         height, = heights
         if abs(height - y) > self.step:
             raise ValueError("Entry hint differs from the base surface by more than one grid step")

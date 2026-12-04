@@ -24,7 +24,8 @@ python3 -B experiments/local_world.py \
   --state "$lab/world.sqlite3" --allow-registration --port 8061 \
   --tls-cert "$world_cert" --tls-key "$world_key" \
   --game-port 3345 --game-send-mask-file "$lab/client-receive-mask.bin" \
-  --game-scene "$lab/scenes/11.json" --game-extra-scene "$lab/scenes/12.json"
+  --game-scene "$lab/scenes/11.json" --game-extra-scene "$lab/scenes/12.json" \
+  --game-world-chat-cooldown 0
 ```
 
 Профили собираются из `SceneClass_JD`, `DarkShadowCopyscene_JD`, реестра проверенных входов и оригинальных файлов POLE. Обычно сервер рассчитывает высоту из сетки. Профиль Archosaur City использует координаты из живого прогона, поскольку таблица сцены указывает на другой слой. Скорость 4,0 и профиль внешности `4:0 → 2` относятся к лабораторному персонажу. Возврат в Etherblade из подготовленных экземпляров служит маршрутом стенда. [Расчёт точки](../research/map-destinations.md#расчёт-точки-из-pole), [первый игровой вход](../research/client-entry.md#постоянный-локальный-вход).
@@ -41,6 +42,16 @@ mv "$lab/transfer.next" "$lab/transfer.json"
 ```
 
 Сверьте в серверном журнале `map_test_result` и `game_scene_acknowledged`. Перенос работает для активной роли её владельца и использует обычную валидацию профиля и POLE. [Приёмка карт и кадров](../research/map-acceptance.md).
+
+### Обновление галереи карт
+
+Генератор объединяет журналы и скриншоты из `research/`, файл `destinations.csv` из аудита и оригинальную таблицу `SceneClass_JD.txt` из English Update. Он проверяет наличие каждого файла, включённого в галерею. [Аудит точек](../research/map-destinations.md#воспроизведение-аудита), [галерея](../research/map-gallery.md).
+
+```sh
+python3 -B experiments/build_map_gallery.py --research research \
+  --audit /path/to/destinations.csv --scene-table /path/to/SceneClass_JD.txt \
+  --output out/map-gallery
+```
 
 ## Инструменты
 

@@ -18,4 +18,5 @@
 
 - [Журнал проекта и шкала паритета](research/progress.md)
 - [Карты, точки прибытия и критерии проверки](research/map-acceptance.md)
+- [Скриншоты карт до и после исправлений](research/map-gallery.md)
 - [Матрица игровых сценариев](research/apk-content-coverage.md)

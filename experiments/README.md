@@ -43,6 +43,16 @@ mv "$lab/transfer.next" "$lab/transfer.json"
 
 Сверьте в серверном журнале `map_test_result` и `game_scene_acknowledged`. Перенос работает для активной роли её владельца и использует обычную валидацию профиля и POLE. [Приёмка карт и кадров](../research/map-acceptance.md).
 
+Для съёмки входа, движения и ракурсов на копии базы используйте `capture_global_map_views.py`. Выберите тестовый ADB serial, убедитесь, что персонаж в игровом мире и активна камера 2.5D. Стенд пишет JSON-журнал сервера в файл, указанный через `--server-log`.
+
+```sh
+python3 -B experiments/capture_global_map_views.py 618 451 457 \
+  --account map-review --role 1 --serial emulator-5554 --look-around \
+  --server-log "$lab/world.log" --request "$lab/transfer.json" --out "$lab/map-frames"
+```
+
+На каждую сцену сохраняются кадры и JSON с назначением, принятыми и отклонёнными позициями. [Примеры кадров](../research/map-visual-rechecks.md).
+
 ### Обновление галереи карт
 
 Генератор объединяет журналы и скриншоты из `research/`, файл `destinations.csv` из аудита и оригинальную таблицу `SceneClass_JD.txt` из English Update. Он проверяет наличие каждого файла, включённого в галерею. [Аудит точек](../research/map-destinations.md#воспроизведение-аудита), [галерея](../research/map-gallery.md).

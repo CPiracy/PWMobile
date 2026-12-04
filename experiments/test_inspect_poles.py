@@ -44,6 +44,18 @@ class ReadPolesTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read_poles(payload)
 
+    def test_grounded_diagonal_step_checks_support_between_endpoints(self):
+        header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 98.0, 2, 2)
+        platform = struct.pack("<IBBHH", 0, 1, 0, 8552, 8490)
+        gap = struct.pack("<IBBHHHH", 0, 2, 0, 7526, 7500, 9786, 9760)
+        start, end = (0.8088, 85.52, 0.9033), (0.3321, 85.52, 0.3460)
+        for intermediate, expected in ((platform, True), (gap, False)):
+            with self.subTest(supported=expected):
+                grid = PoleGrid(header + platform + intermediate + platform + platform)
+                self.assertTrue(grid.on_surface(start))
+                self.assertTrue(grid.on_surface(end))
+                self.assertEqual(grid.supports_grounded_move(start, end), expected)
+
     def test_derives_entry_height_only_for_an_unambiguous_base_surface(self):
         empty = struct.pack("<IBB", 0, 0, 0)
         single = struct.pack("<IBBHH", 0, 1, 0, 243, 181)

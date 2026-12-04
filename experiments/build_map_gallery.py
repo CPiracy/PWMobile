@@ -14,6 +14,7 @@ GALLERY = "map-gallery.md"
 TRANSITIONS = "map-gallery-transitions.md"
 SCREENSHOTS = "screenshots/map-acceptance"
 WATER = f"{SCREENSHOTS}/height-controls/3553"
+RECHECK = f"{SCREENSHOTS}/recheck"
 AXES = ("x", "y", "z")
 LAYERED = {34: "Нижний слой POLE", 146: "Верхний слой POLE", 451: "Средний слой POLE"}
 FRAME_TABLE_HEADER = ("| Карта | Состояние с багом | После исправления |", "|---|---|---|")
@@ -106,6 +107,12 @@ def select_gallery(research, catalog, entries):
                            "Окружение по умолчанию · серый туман и бледная вода")
             after = Frame(f"{WATER}/normal.png", xyz,
                           "Окружение 232 · бирюзовый туман, видны вода и силуэты")
+        elif scene == 618:
+            before = Frame(first.path, xyz, "Чёрный грунт за круглой площадкой · SwiftShader")
+            after = Frame(f"{RECHECK}/618-entry.png", xyz, "Видны трава и тропа за площадкой · Mesa llvmpipe")
+        elif scene == 457:
+            before = Frame(first.path, xyz, "Бирюзовые пятна на траве и частично видимое оформление")
+            after = Frame(f"{RECHECK}/457-entry.png", xyz, "Повтор · видны постройки и вода в ограждённых бассейнах")
         elif scene == 5:
             before = None
             after = Frame(f"{SCREENSHOTS}/renderer/5-llvmpipe.png", xyz,
@@ -131,7 +138,11 @@ def select_gallery(research, catalog, entries):
         x, _, z = (catalog[scene][f"Entry_{axis}"] for axis in AXES)
         y = entries[scene]["exact_float32_y"]
         path = f"{SCREENSHOTS}/layered/{scene}.png"
-        captures[scene] = (None, Frame(path, f"{x} / {y} / {z}", f"{layer} · поверхность видна"))
+        caption = f"{layer} · поверхность видна"
+        if scene == 451:
+            path = f"{RECHECK}/451-side.png"
+            caption = "После движения к краю · видны стены и соседняя площадка"
+        captures[scene] = (None, Frame(path, f"{x} / {y} / {z}", caption))
     return captures, historical
 
 
@@ -146,8 +157,8 @@ def entry_documents(coverage, catalog, captures):
         subsets.append(f"[Классы {label}]({filename}) · {len(subset)} строк")
         lines = [
             f"# Справочные входы Global · классы {label}", "",
-            f"[Галерея карт]({GALLERY}) · [Порталы и переходы]({TRANSITIONS})", "",
-            "Класс соответствует ID строки `SceneClass.Entry`. Статус входа отражает оценку профиля. Назначенные XYZ показаны в галерее. [Статическая матрица](map-coverage.tsv)", "",
+            f"[Галерея карт]({GALLERY}) · [Порталы и переходы]({TRANSITIONS}) · [Повторная проверка трёх точек](map-visual-rechecks.md)", "",
+            "Класс соответствует ID строки `SceneClass.Entry`. Этот указатель включает точки без кадров. Статус входа отражает оценку профиля. XYZ точек со снимками показаны в галерее. Одноимённые классы оцениваются отдельно. [Статическая матрица](map-coverage.tsv)", "",
             *FRAME_TABLE_HEADER,
         ]
         for scene in subset:
@@ -179,12 +190,12 @@ def gallery_document(catalog, captures, historical, subsets, entry_count, transi
     paired = [scene for scene, (before, _) in captures.items() if before]
     unpaired = sorted(captures.keys() - set(paired))
     image_count = len(captures) + len(paired)
-    render_pairs = len(set(paired) - {12, 3553})
+    render_pairs = len(set(paired) - {12, 457, 3553})
     lines = [
         "# Карты Global до и после исправлений", "",
-        "Скриншоты из локального Global AppGallery 1.799.0 (17990), ASTC 3715. Они показывают поверхность у точки входа. В некоторых парах ракурс камеры различается. [Журнал назначения и кадров](map-evidence.md) · [Проверка отрисовки](terrain-rendering.md)", "",
-        f"В галерее {len(captures)} класса и {image_count} кадра. Из {len(paired)} пар у {render_pairs + 1} совпадают назначенные XYZ. Это {render_pairs} сравнений SwiftShader с Mesa и смена окружения Water Zone. Пара Archosaur City показывает коррекцию высоты входа. Для {len(unpaired)} классов есть кадр видимой поверхности, кадр с багом входа отсутствует.", "",
-        "[Реестр всех обследованных строк](#реестр) · [История координат и ограничения](#координаты-и-ограничения)", "",
+        "Скриншоты из локального Global AppGallery 1.799.0 (17990), ASTC 3715. Галерея показывает только точки с кадрами. Связанные таблицы `map-gallery-entries-*.md` перечисляют все справочные входы по ID класса. В некоторых парах ракурс камеры различается. [Журнал назначения и кадров](map-evidence.md) · [Проверка отрисовки](terrain-rendering.md)", "",
+        f"В галерее {len(captures)} класса и {image_count} кадров. Среди {len(paired)} пар есть {render_pairs} сравнений SwiftShader с Mesa, смена окружения Water Zone, коррекция высоты Archosaur City и повтор Design Preview. Одиночных кадров — {len(unpaired)}.", "",
+        "[Справочные входы и переходы](#реестр) · [История координат и ограничения](#координаты-и-ограничения) · [Повторная проверка трёх точек](map-visual-rechecks.md)", "",
         "## Сравнение кадров", "",
         *FRAME_TABLE_HEADER,
     ]
@@ -204,6 +215,7 @@ def gallery_document(catalog, captures, historical, subsets, entry_count, transi
         "- У Archosaur City класса 12 X/Z совпадают. На табличной Y 100.04 и на нижнем слое Y 300.01 сохранялся чёрный пол. На верхнем слое Y 353.06 видна площадка. [Замеры](navigation.md#высота-входа-в-archosaur-city)",
         f"- В Water Zone на одном `52.98 / 291.46 / 349.58` сравнивались окружения с одинаковым рендерером. В `8ca3dc8` добавлена проверка в рабочем окне на Mesa с десятью сохранёнными позициями и три контрольных ракурса с удержанием высоты. [Кадр Mesa]({WATER}/mesa.png) · [Ракурсы и замеры](terrain-rendering.md#контроль-с-удержанием-высоты)",
         f"- Crypt of Shadows (5) и Divine Realm (735) служат контролями. На ранних кадрах видны пол и водная поверхность соответственно. [Crypt of Shadows на SwiftShader]({SCREENSHOTS}/entry/5.png) · [Divine Realm на SwiftShader]({SCREENSHOTS}/swiftshader-repeat/735.png)",
+        "- У LG - Basic (618) сравнение показывает грунт за площадкой на тех же XYZ. У Bottom Plane (451) кадр сделан после движения от входа к краю. У Design Preview (457) повтор показывает воду в бассейнах и окружающие постройки. Причина неполной отрисовки раннего кадра 457 открыта. [Кадры и замеры](map-visual-rechecks.md)",
         "- У 85, 93 и 800 первый отчёт оставлял визуальную оценку открытой. На показанных парах вокруг площадок различимы чёрные области на SwiftShader и текстуры на Mesa. Счёт, словарь и отчёт режима 800 остаются открытыми. [Первый отчёт](map-evidence.md) · [Проверка режима 800](bug-evidence.md)",
         "- Названия взяты из Global EN. Для класса 694 в таблице указано Painting of No Return. Журнал повтора называет этот же ID Windy Meadow. [Журнал повтора](map-evidence.md#повтор-30-спорных-точек-на-swiftshader)",
         "- Каждая пара относится к указанному классу и точке. Штатные пути входа, другие фазы и маршруты остаются в приёмке. [Критерии прогона](map-acceptance.md#критерий-прогона)",

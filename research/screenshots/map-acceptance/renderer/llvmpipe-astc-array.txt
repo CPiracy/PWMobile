@@ -1,0 +1,4 @@
+GL_RENDERER=Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits))
+GL_KHR_texture_compression_astc_ldr=true
+RGBA8_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]
+ASTC_8X8_SRGB_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]

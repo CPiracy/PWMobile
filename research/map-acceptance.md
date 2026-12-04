@@ -70,7 +70,7 @@ APK подтвердил все 40 новых классов и возврат �
 
 На повторном входе в Crypt класса 5 выход через `Leave → Confirm` отправил `CG_LEAVE_COPYSCENE` 10449. В том же соединении сервер назначил Etherblade класса 11, экземпляр 1 и XYZ `206.42 / 323.463 / 201.0`. APK подтвердил сцену на видимой площадке. [Кадр точного возврата](screenshots/map-acceptance/crypt-exit-etherblade.png).
 
-Материалы земли у 4, 43, 44, 11 и 85 ссылаются на `WMSJ/Environment/FxF Terrain PBR Full` в `common/shaderpbr.data`. В проверенных пакетах используются массивы ASTC 8×8. MD5 файлов `deps_fashion.data` и `puf_deps_fashion.data` в Android совпал с локальным зеркалом. У Guide команды `Shader Lod 200` и `Shader Lod 500` сохранили чёрную поверхность. Эффективный LOD в опыте не измерялся. Для дальнейшего контроля нужны кадры с той же фазой, фактически выбранными материалами и подтверждённым графическим режимом.
+Материалы земли у 4, 43, 44, 11 и 85 ссылаются на `WMSJ/Environment/FxF Terrain PBR Full` в `common/shaderpbr.data`. В проверенных пакетах используются массивы ASTC 8×8. MD5 файлов `deps_fashion.data` и `puf_deps_fashion.data` в Android совпал с локальным зеркалом. У Guide команды `Shader Lod 200` и `Shader Lod 500` сохранили чёрную поверхность. Эффективный LOD в опыте не измерялся. Контрольные массивы ASTC 8×8 sRGB дали нули в SwiftShader и правильные цвета в llvmpipe. [Диагностика отрисовки](terrain-rendering.md)
 
 ## Источники и воспроизведение
 

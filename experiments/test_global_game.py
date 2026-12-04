@@ -269,6 +269,34 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role), start)
 
+    def test_applies_the_copy_environment_after_enter_and_clears_it_on_exit(self):
+        source = Scene(11, (206.5, 323.5, 201.0))
+        water = Scene(3553, (53.0, 291.5, 349.5), exit_to=11, environment_id=232)
+        with self.serve(source, extra_scenes=(water,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "WaterEnvironment")
+                self.assertEqual(self.read_scene(client, role), source.spawn)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+
+                self.assertTrue(game.transfer_role("local", role, water.class_id))
+                self.assertEqual(self.read_scene(client, role, class_id=water.class_id, include_config=False),
+                                 water.spawn)
+                client.send(10276, integer(1, 0))
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12908), {1: 232})
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+
+                client.send(10449)
+                self.assertEqual(self.take(client, 10167), {})
+                self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+
     def test_leaves_the_instance_and_reconnects_to_the_destination(self):
         source = Scene(12, (218.25, 353.0, 265.5), exit_to=11)
         destination = Scene(11, (206.5, 323.5, 201.0))

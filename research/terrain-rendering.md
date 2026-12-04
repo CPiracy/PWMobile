@@ -46,3 +46,20 @@
 На классе 735 точка попадает внутрь `BoxCollider[2013]` триггера `CopySceneCullTrigger[2448]`, который показывает верхний сектор `shangceng`. Вода находится в отдельной ветке `Scene/Water`. Класс 3553 носит имя Water Zone и входит в набор семи зон `CopyScene[709]`.
 
 SHA-256 пакета `fb_zhongmiaozhimen_single.data` равен `1af0e21aab69a12fd522c0af3159c790ede9a33e7e83c66bb8dba02e045cb8dc`, POLE равен `9a9b14a1155ecbfc3c19d6fa7fd47a539885e44bd58f44140328df11c0880b43`. Для `fb_anyingkuangchao_single.data` и его POLE это `3f0c9412a55b959a67d6c61e4832f04bbd39406810e32737d749c9cb2a30946c` и `281e31dcb0558cc5bdb7ddacbbdb6db31b3e4da52e851081cff7bfac3d4d2337`. Игровые фазы, допуск и активация событий остаются в приёмке экземпляров. [Точки и кадры](map-evidence.md#все-30-спорных-точек-на-mesa-llvmpipe)
+
+## Окружение Water Zone
+
+Таблица `DarkShadowCopyscene_JD[3]` указывает `m_SceneClassID=3553` и `m_EnviromentId=232`. Строка `[6]` связывает 235 с Chaos Zone (3556). В общем `fb_anyingkuangchao_Single` объект `WeatherSystem_HUNDUN` активен и задаёт `SceneEnvironment[5294].defaultDataId=235`. `WeatherSystem_SHUI` изначально выключен и задаёт `SceneEnvironment[5337].defaultDataId=232`. В `assets/ResData/common/environment.data` профиль 232 определяет бирюзовый туман `#92E9DB` на 25–65 м, а 235 — серый `#C1C5C8` на 15–35 м.
+
+В Global 17990 `GC_ENTER_COPY_SCENE_ENVIROMENT` (12908) передаёт `enviromentDataId` в varint-поле 1 (`Serialize` RVA `0x45E9AF4`). Обработчик по `0x58CF1BC` применяет ресурс с приоритетом 5. Сервер берёт значение из `environment_id` профиля сцены и отправляет пакет после первого успешного `CG_ENTER_SCENE_OK`. `GC_EXIT_COPY_SCENE_ENVIROMENT` (10167) без полей снимает приоритет 5 перед следующим `GC_ENTER_SCENE`. Профиль без `environment_id` продолжает использовать окружение сцены по умолчанию. [Реализация](../experiments/global_game.py), [регрессия](../experiments/test_global_game.py)
+
+Global AppGallery 1.799.0 (17990), ASTC 3715, SwiftShader, камера 2.5D, один персонаж и экземпляр 1 во всех четырёх случаях. Сервер подтвердил `CG_ENTER_SCENE_OK` в каждом случае. Кадры сняты с одинаковым ожиданием около 15 секунд после подтверждения. X/Z всех назначений `52.98 / 349.58`.
+
+| Назначение | Y от сервера | Профиль от сервера | Y первого движения из APK | Кадр и наблюдение |
+|---|---:|---|---:|---|
+| Профиль сцены по умолчанию | 291.46 | — | 291.45999 | [Серый фон и бледная поверхность](screenshots/map-acceptance/height-controls/3553/default.png) |
+| Штатная точка с окружением Water | 291.46 | 232 | 291.45999 | [Бирюзовый туман, различимы рябь и силуэты](screenshots/map-acceptance/height-controls/3553/normal.png) |
+| Контрольный вход на 20 м ниже | 271.46 | 232 | 291.45999 | [После коррекции APK](screenshots/map-acceptance/height-controls/3553/below.png) |
+| Контрольный вход на 20 м выше | 311.46 | 232 | 291.45999 | [После коррекции APK](screenshots/map-acceptance/height-controls/3553/above.png) |
+
+Оба контрольных входа на копии базы дали ту же высоту движения, что и штатный. Ранний кадр без модели встречается и у входа на `Y=291.46`. Для вывода о ракурсе с намеренно неправильной высоты требуется подтвердить, что клиент удерживал этот Y в момент снимка. Обычный профиль сцены с исходным POLE отвергает `271.46` и `311.46` при назначении точки, восстановлении координат и движении. Визуальный эффект окружения 232 подтверждён парой кадров на одном XYZ. Штатный вход и игровые фазы Water Zone остаются в приёмке.

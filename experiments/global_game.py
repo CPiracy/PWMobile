@@ -33,6 +33,8 @@ CREATE_PLAYER = 12507
 CREATE_NPC = 10870
 ENTER_SCENE_OK = 10276
 LEAVE_COPY_SCENE = 10449
+ENTER_COPY_ENVIRONMENT = 12908
+EXIT_COPY_ENVIRONMENT = 10167
 SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
 GAME_CONFIG = 12035
@@ -134,6 +136,7 @@ class Scene:
     require_ground_contact: bool = False
     exit_to: int | None = None
     npcs: tuple[SceneNpc, ...] = ()
+    environment_id: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -157,6 +160,10 @@ class Scene:
             type(self.exit_to) is not int or not 0 < self.exit_to < 2**31 or self.exit_to == self.class_id
         ):
             raise ValueError("Invalid scene exit destination")
+        if self.environment_id is not None and (
+            type(self.environment_id) is not int or not 0 < self.environment_id < 2**31
+        ):
+            raise ValueError("Invalid scene environment ID")
         if self.require_ground_contact:
             if self.ground is None or not self.ground.on_surface(self.spawn):
                 raise ValueError("Ground-contact scene requires a spawn on a base surface")
@@ -413,6 +420,11 @@ class GameHandler(BaseRequestHandler):
                     self.scene_acknowledged = True
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    environment_id = self.scene.environment_id
+                    if environment_id is not None:
+                        self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
+                        record("game_environment_sent", role_id=self.role_id, scene=self.scene.class_id,
+                               environment_id=environment_id)
                     for npc in self.scene.npcs:
                         if npc.server_id != self.role_id:
                             self.reply(CREATE_NPC, npc_message(npc))
@@ -553,6 +565,7 @@ class GameHandler(BaseRequestHandler):
 
     def enter_scene(self, role, *, destination=None):
         with self.send_lock:
+            clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
         saved_class = role["scene_class"]
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
@@ -568,6 +581,8 @@ class GameHandler(BaseRequestHandler):
                 record("game_position_restored", role_id=role["id"], previous=position, position=scene.spawn)
             position = scene.spawn
             role = dict(role) | dict(zip("xyz", position))
+        if clear_environment:
+            self.reply(EXIT_COPY_ENVIRONMENT, b"")
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
             if self.server.world_chat_cooldown is not None:

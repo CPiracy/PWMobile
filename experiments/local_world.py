@@ -511,6 +511,8 @@ def main():
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
     parser.add_argument("--game-port", type=int, help="loopback game TCP port for Global 1.799.0")
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
+    parser.add_argument("--game-extra-scene", type=Path, action="append", default=[],
+                        help="additional scene profile for the game listener")
     parser.add_argument("--game-send-mask-file", type=Path, help="receive-mask bytes from the local client")
     parser.add_argument("--game-world-id", type=int, default=9999, help="world ID from the local list")
     args = parser.parse_args()
@@ -519,7 +521,9 @@ def main():
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key are required together")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
-    if any(option is not None for option in game_options) and any(option is None for option in game_options):
+    if (args.game_extra_scene or any(option is not None for option in game_options)) and any(
+        option is None for option in game_options
+    ):
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
         parser.error("--game-port must be between 0 and 65535")
@@ -545,6 +549,7 @@ def main():
                 game = GlobalGameServer(
                     server, args.game_port, load_scene(args.game_scene), world_id=args.game_world_id,
                     send_mask=load_send_mask(args.game_send_mask_file),
+                    extra_scenes=[load_scene(path) for path in args.game_extra_scene],
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

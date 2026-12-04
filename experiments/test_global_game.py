@@ -68,9 +68,10 @@ class GlobalGameTest(unittest.TestCase):
         self.database = self.directory / "game.sqlite3"
 
     @contextmanager
-    def serve(self, scene=None):
+    def serve(self, scene=None, *, extra_scenes=()):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
-            with GlobalGameServer(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK) as game:
+            with GlobalGameServer(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
+                                  extra_scenes=extra_scenes) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -116,12 +117,13 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual(fields.get(10), 131)
         return fields[5]
 
-    def read_scene(self, client, role, level=1):
-        self.assertEqual(self.take(client, 12035), {587: 0})
+    def read_scene(self, client, role, level=1, *, class_id=11, include_config=True):
+        if include_config:
+            self.assertEqual(self.take(client, 12035), {587: 0})
         scene = self.take(client, 10954)
-        self.assertEqual((scene[1], scene[5]), (11, role))
+        self.assertEqual((scene[1], scene[5]), (class_id, role))
         player = self.take(client, 12507)
-        self.assertEqual((player[3], player[4]), (11, role))
+        self.assertEqual((player[3], player[4]), (class_id, role))
         self.assertEqual(dict(scalar_fields(player[1]))[11], level)
         self.assertEqual((player.get(29), player.get(44)), (17, 131))
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
@@ -242,6 +244,47 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role), start)
+
+    def test_leaves_the_instance_and_reconnects_to_the_destination(self):
+        source = Scene(12, (218.25, 353.0, 265.5), exit_to=11)
+        destination = Scene(11, (206.5, 323.5, 201.0))
+        walked = (207.0, 323.5, 201.5)
+        with self.serve(source, extra_scenes=(destination,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LeavesInstance")
+                self.assertEqual(self.read_scene(client, role, class_id=12), source.spawn)
+                client.send(10449)
+                client.send(10276, integer(1, 0))
+                client.send(10449)
+                client.send(1)
+                self.take(client, 2)
+                client.send(10276, integer(1, 1))
+                client.send(10449, integer(1, 11))
+                client.send(1)
+                self.take(client, 2)
+                client.send(10449)
+                self.assertEqual(self.read_scene(client, role, include_config=False), destination.spawn)
+                client.send(13032, position(source.spawn))
+                client.send(10449)
+                client.send(1)
+                self.take(client, 2)
+                row = game.role("local", role)
+                self.assertEqual((row["scene_class"], *(row[axis] for axis in "xyz")),
+                                 (11, *destination.spawn))
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(walked))
+                client.send(1)
+                self.take(client, 2)
+
+        with self.serve(source, extra_scenes=(destination,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), walked)
 
     def test_tickets_and_role_ownership_are_isolated(self):
         with self.serve() as (web, game):

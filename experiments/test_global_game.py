@@ -1,0 +1,188 @@
+from contextlib import closing, contextmanager
+from pathlib import Path
+import socket
+import struct
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+import zlib
+
+from global_game import GlobalGameServer, Scene
+from global_wire import HEADER, scalar_fields, transform, varint, xor_with_mask
+from local_world import LocalWorldServer
+from test_local_world import TEST_KEY, request
+
+
+OTHER_KEY = "second-account-test-key-for-native-protocol"
+SPAWN = (206.42, 323.463, 201.0)
+ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
+SERVER_MASK = b"separate-server-packet-mask-for-tests"
+
+
+def integer(field, value):
+    return varint(field << 3) + varint(value)
+
+
+def text(field, value):
+    data = value.encode("utf-8")
+    return varint(field << 3 | 2) + varint(len(data)) + data
+
+
+def position(values, start=1):
+    return b"".join(bytes(((field << 3) | 5,)) + struct.pack("<f", value)
+                    for field, value in enumerate(values, start))
+
+
+class Client:
+    def __init__(self, socket, stream):
+        self.socket = socket
+        self.stream = stream
+        self.sequence = 0
+        message, body = self.receive()
+        if message != 10001:
+            raise AssertionError(message)
+        self.nonce = dict(scalar_fields(body))[1]
+
+    def send(self, message, body=b""):
+        if message not in (1, 2, 10002):
+            body = transform(body, self.nonce)
+        counter = struct.pack("!II", self.sequence, zlib.crc32(body))
+        self.sequence += 1
+        self.socket.sendall(HEADER.pack(HEADER.size + len(counter) + len(body), message) + counter + body)
+
+    def receive(self):
+        header = self.stream.read(HEADER.size)
+        if not header:
+            return None
+        size, message = HEADER.unpack(header)
+        body = self.stream.read(size - HEADER.size)
+        if message not in (1, 2, 10001, 10003):
+            body = xor_with_mask(body, SERVER_MASK)
+        return message, body
+
+
+class GlobalGameTest(unittest.TestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        self.database = directory / "game.sqlite3"
+
+    @contextmanager
+    def serve(self):
+        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
+            with GlobalGameServer(web, 0, Scene(11, SPAWN), send_mask=SERVER_MASK) as game:
+                web.game = game
+                workers = [Thread(target=server.serve_forever) for server in (web, game)]
+                for worker in workers:
+                    worker.start()
+                try:
+                    yield web, game
+                finally:
+                    for server, worker in zip((web, game), workers):
+                        server.shutdown()
+                        worker.join()
+
+    def ticket(self, web, key):
+        status, session = request(web.server_port, "POST", "/session", key)
+        self.assertEqual(status, 201)
+        status, ticket = request(web.server_port, "POST", "/game/tickets", session["token"], {})
+        self.assertEqual(status, 201)
+        return session["token"], ticket["ticket"]
+
+    @contextmanager
+    def connect(self, game, ticket):
+        with socket.create_connection(("127.0.0.1", game.server_address[1]), timeout=3) as connection:
+            with connection.makefile("rb") as stream:
+                client = Client(connection, stream)
+                client.send(10002, text(6, ticket))
+                yield client
+
+    def take(self, client, message):
+        packet = client.receive()
+        while packet is not None and packet[0] == 1 and message != 1:
+            client.send(2)
+            packet = client.receive()
+        self.assertIsNotNone(packet)
+        actual, body = packet
+        self.assertEqual(actual, message)
+        return dict(scalar_fields(body))
+
+    def create(self, client, name):
+        client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1)
+                    + integer(4, 17) + integer(5, 23) + integer(6, 31)
+                    + integer(7, 42) + integer(7, 131))
+        fields = self.take(client, 10005)
+        self.assertEqual(fields[1], 0)
+        self.assertEqual(fields.get(10), 131)
+        return fields[5]
+
+    def read_scene(self, client, role):
+        self.assertEqual(self.take(client, 12035), {587: 0})
+        scene = self.take(client, 10954)
+        self.assertEqual((scene[1], scene[5]), (11, role))
+        player = self.take(client, 12507)
+        self.assertEqual((player[3], player[4]), (11, role))
+        self.assertEqual((player.get(29), player.get(44)), (17, 131))
+        return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
+
+    def test_create_walk_and_reconnect_after_server_restart(self):
+        destination = (207.0, 323.5, 202.0)
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003), {1: 0})
+                role = self.create(client, "LabRole")
+                self.assertAlmostEqual(self.read_scene(client, role)[0], SPAWN[0], places=4)
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(destination) + integer(4, 1))
+                client.send(1, integer(1, 7))
+                self.assertEqual(self.take(client, 2), {})
+                game.next_heartbeat = 0
+                self.assertGreater(self.take(client, 1)[1], 1_000_000_000)
+                client.send(2)
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute(
+                    "SELECT x, y, z FROM global_roles WHERE character_id = ?", (role,),
+                ).fetchone()), destination)
+
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                roles = self.take(client, 10003)
+                self.assertEqual((roles[6], roles[7], roles[11]), (role, b"LabRole", 17))
+                self.assertEqual(list(scalar_fields(roles[21])), [(1, 42), (1, 131)])
+                self.assertEqual(roles[22], b"")
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354)[1], 0)
+                self.assertEqual(self.read_scene(client, role), destination)
+
+    def test_tickets_and_role_ownership_are_isolated(self):
+        with self.serve() as (web, game):
+            _, first_ticket = self.ticket(web, TEST_KEY)
+            _, second_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, first_ticket) as first, self.connect(game, second_ticket) as second:
+                self.take(first, 10003)
+                self.take(second, 10003)
+                first_role = self.create(first, "FirstRole")
+                self.read_scene(first, first_role)
+                second.send(11271, integer(1, first_role))
+                self.assertNotEqual(self.take(second, 12354)[1], 0)
+                second.send(10004, text(1, "FirstRole") + integer(2, 0) + integer(3, 1))
+                self.assertEqual(self.take(second, 10005)[1], 2)
+                second_role = self.create(second, "SecondRole")
+                self.read_scene(second, second_role)
+                self.assertNotEqual(first_role, second_role)
+            with self.connect(game, first_ticket) as replay:
+                self.assertNotEqual(self.take(replay, 10003)[1], 0)
+
+    def test_new_web_session_revokes_the_previous_ticket(self):
+        with self.serve() as (web, game):
+            _, old_ticket = self.ticket(web, TEST_KEY)
+            _, new_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, old_ticket) as revoked:
+                self.assertNotEqual(self.take(revoked, 10003)[1], 0)
+            with self.connect(game, new_ticket) as allowed:
+                self.assertEqual(self.take(allowed, 10003), {1: 0})
+
+
+if __name__ == "__main__":
+    unittest.main()

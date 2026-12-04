@@ -1,0 +1,369 @@
+"""Persistent loopback game sessions for the isolated Global 1.799.0 client."""
+
+from contextlib import closing
+from dataclasses import dataclass, field
+import json
+import math
+import secrets
+import socket
+from socketserver import BaseRequestHandler, ThreadingTCPServer
+import sqlite3
+import struct
+from threading import Lock
+from time import monotonic, time
+
+from global_wire import (
+    CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
+    integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
+)
+from local_endpoints import record
+
+
+ENTER_SCENE = 10954
+CREATE_PLAYER = 12507
+ENTER_SCENE_OK = 10276
+SELECT_ROLE = 11271
+SELECT_ROLE_RESULT = 12354
+GAME_CONFIG = 12035
+OPEN_ZHIBO = 587
+MOVE = 13032
+HEARTBEAT = 1
+HEARTBEAT_RESULT = 2
+HEARTBEAT_SECONDS = 5
+TICKET_SECONDS = 120
+
+
+@dataclass(frozen=True)
+class Scene:
+    class_id: int
+    spawn: tuple[float, float, float]
+    instance: int = 1
+    player_data_ids: dict[str, int] = field(default_factory=dict)
+    move_speed: float | None = None
+
+    def __post_init__(self):
+        if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
+            raise ValueError("Invalid scene class or instance")
+        if len(self.spawn) != 3 or not all(type(value) in (float, int) and math.isfinite(value)
+                                          and abs(value) <= 1e7 for value in self.spawn):
+            raise ValueError("Invalid scene spawn")
+        if not isinstance(self.player_data_ids, dict) or not all(
+            type(value) is int and 0 <= value < 2**31 for value in self.player_data_ids.values()
+        ):
+            raise ValueError("Invalid player data IDs")
+        if self.move_speed is not None and (
+            type(self.move_speed) not in (float, int) or not 0 < self.move_speed <= 1e5
+        ):
+            raise ValueError("Invalid movement speed")
+
+
+def load_scene(path):
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(profile, dict):
+        raise ValueError("Expected a scene profile object")
+    try:
+        return Scene(**profile)
+    except TypeError as error:
+        raise ValueError("Invalid fields in scene profile") from error
+
+
+def world_position(role, first):
+    return b"".join(real(first + index, role[axis]) for index, axis in enumerate(("x", "y", "z")))
+
+
+def appearance_values(role):
+    return (value for (value,) in struct.iter_unpack("<I", role["appearance"]))
+
+
+def login_roles(roles):
+    body = bytearray(integer(1, 0))
+    for role in roles:
+        body.extend(integer(6, role["id"]) + blob(7, role["name"].encode("utf-8")))
+        for field, value in (
+            (8, role["profession"]), (9, 1), (10, role["sex"]), (11, role["hair"]),
+            (12, role["face"]), (13, 0), (14, role["body"]), (15, 0),
+        ):
+            body.extend(integer(field, value))
+        body.extend(blob(21, b"".join(integer(1, value) for value in appearance_values(role))) + blob(22, b""))
+    return body
+
+
+def scene_message(scene, role):
+    return (
+        integer(1, scene.class_id) + integer(2, scene.instance) + integer(3, 1)
+        + integer(5, role["id"]) + world_position(role, 6)
+    )
+
+
+def player_message(scene, role):
+    attributes = (
+        integer(1, role["id"]) + world_position(role, 3)
+        + blob(7, role["name"].encode("utf-8")) + integer(11, 1)
+    )
+    data_id = scene.player_data_ids.get(f"{role['profession']}:{role['sex']}")
+    if data_id is not None:
+        attributes += integer(2, data_id)
+    if scene.move_speed is not None:
+        attributes += real(10, scene.move_speed)
+    return (
+        blob(1, attributes) + integer(2, scene.instance) + integer(3, scene.class_id)
+        + integer(4, role["id"]) + integer(5, role["profession"]) + integer(10, role["sex"])
+        + integer(11, role["body"]) + integer(13, role["face"]) + integer(29, role["hair"])
+        + b"".join(integer(44, value) for value in appearance_values(role))
+    )
+
+
+class GameHandler(BaseRequestHandler):
+    def handle(self):
+        self.account = None
+        self.role_id = None
+        self.nonce = secrets.randbelow(2**30 - 1) + 1
+        self.request.settimeout(8)
+        try:
+            with self.request.makefile("rb") as stream:
+                self.reply(SESSION, integer(1, self.nonce) + integer(2, self.server.world_id))
+                if self.login(read_frame(stream)):
+                    self.request.settimeout(None)
+                    with self.server.connections_lock:
+                        self.server.connections.add(self)
+                    self.serve_session(stream)
+        except (IndexError, ValueError, OSError, struct.error, sqlite3.Error) as error:
+            record("game_session_closed", reason=type(error).__name__)
+        finally:
+            if self.account is not None:
+                with self.server.connections_lock:
+                    self.server.connections.discard(self)
+                with self.account.lock:
+                    if self.account.game_socket is self.request:
+                        self.account.game_socket = None
+
+    def reply(self, message, body):
+        if message not in (SESSION, LOGIN_RESULT, HEARTBEAT, HEARTBEAT_RESULT):
+            body = xor_with_mask(body, self.server.send_mask)
+        send_frame(self.request, message, body)
+
+    def login(self, frame):
+        if frame is None or frame[0] != LOGIN:
+            return False
+        ticket = dict(scalar_fields(frame[1])).get(6)
+        principal = self.server.redeem_ticket(ticket, self.request)
+        if principal is None:
+            self.reply(LOGIN_RESULT, integer(1, 1))
+            record("game_login_rejected")
+            return False
+        self.account, self.token = principal
+        roles = self.server.roles(self.account.id)
+        self.reply(LOGIN_RESULT, login_roles(roles))
+        record("game_login_accepted", roles=len(roles))
+        return True
+
+    def serve_session(self, stream):
+        while frame := read_frame(stream):
+            message, body = frame
+            with self.account.lock:
+                if (self.account.game_socket is not self.request or
+                        not self.server.session_valid(self.account, self.token)):
+                    return
+                self.dispatch(message, body)
+
+    def dispatch(self, message, body):
+        if message == HEARTBEAT:
+            self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if message not in (CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, MOVE):
+            return
+        payload = transform(body, self.nonce)
+        if message == CREATE_ROLE:
+            self.create_role(payload)
+        elif message == SELECT_ROLE:
+            self.select_role(dict(scalar_fields(payload)).get(1))
+        elif message == ENTER_SCENE_OK and self.role_id is not None:
+            record("game_scene_acknowledged", role_id=self.role_id)
+        elif message == MOVE and self.role_id is not None:
+            self.move(payload)
+
+    def create_role(self, payload):
+        try:
+            data = list(scalar_fields(payload))
+            fields = dict(data)
+            name = fields.get(1)
+            if not isinstance(name, bytes) or len(name) > 128:
+                raise ValueError("Invalid role name")
+            appearance = [value for field, value in data if field == 7]
+            if len(appearance) > 4096 or any(type(value) is not int or value >= 2**32 for value in appearance):
+                raise ValueError("Invalid role appearance")
+            role = self.server.create_role(self.account.id, name.decode("utf-8"), fields, appearance)
+        except sqlite3.IntegrityError:
+            self.reply(CREATE_ROLE_RESULT, integer(1, 2))
+            return
+        except ValueError:
+            self.reply(CREATE_ROLE_RESULT, integer(1, 1))
+            return
+        self.reply(CREATE_ROLE_RESULT, creation_result(role, fields, appearance))
+        record("game_role_created", role_id=role["id"], profession=role["profession"])
+        self.enter_scene(role)
+
+    def select_role(self, role_id):
+        if type(role_id) is not int or not 0 < role_id < 2**31:
+            self.reply(SELECT_ROLE_RESULT, integer(1, 1))
+            return
+        role = self.server.role(self.account.id, role_id)
+        if role is None:
+            self.reply(SELECT_ROLE_RESULT, integer(1, 1))
+            return
+        self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
+        record("game_role_selected", role_id=role_id)
+        self.enter_scene(role)
+
+    def enter_scene(self, role):
+        scene = self.server.scene
+        self.reply(GAME_CONFIG, integer(OPEN_ZHIBO, 0))
+        self.reply(ENTER_SCENE, scene_message(scene, role))
+        self.reply(CREATE_PLAYER, player_message(scene, role))
+        self.role_id = role["id"]
+        record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
+               position=[role[axis] for axis in ("x", "y", "z")])
+
+    def move(self, payload):
+        fields = dict(scalar_fields(payload))
+        encoded = tuple(fields.get(field) for field in (1, 2, 3))
+        if not all(isinstance(value, bytes) and len(value) == 4 for value in encoded):
+            return
+        position = tuple(struct.unpack("<f", value)[0] for value in encoded)
+        if all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
+            self.server.save_position(self.account.id, self.role_id, position)
+            record("game_position_saved", role_id=self.role_id, position=position)
+
+
+ROLE_COLUMNS = """
+SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance
+FROM characters c JOIN global_roles g ON c.id = g.character_id
+WHERE c.account_id = ?
+"""
+
+
+class GlobalGameServer(ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, world, port, scene, *, send_mask, world_id=9999):
+        if not 0 < world_id < 2**31:
+            raise ValueError("Invalid game world ID")
+        if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
+            raise ValueError("Invalid game packet send mask")
+        self.world = world
+        self.scene = scene
+        self.world_id = world_id
+        self.send_mask = send_mask
+        self.connections = set()
+        self.connections_lock = Lock()
+        self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
+        self.tickets = {}
+        self.tickets_lock = Lock()
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            database.execute("""
+                CREATE TABLE IF NOT EXISTS global_roles (
+                    character_id INTEGER PRIMARY KEY REFERENCES characters (id),
+                    sex INTEGER NOT NULL,
+                    profession INTEGER NOT NULL,
+                    hair INTEGER NOT NULL,
+                    face INTEGER NOT NULL,
+                    body INTEGER NOT NULL,
+                    x REAL NOT NULL,
+                    y REAL NOT NULL,
+                    z REAL NOT NULL,
+                    appearance BLOB NOT NULL DEFAULT X''
+                )
+            """)
+            columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
+            if "appearance" not in columns:
+                database.execute("ALTER TABLE global_roles ADD COLUMN appearance BLOB NOT NULL DEFAULT X''")
+        super().__init__(("127.0.0.1", port), GameHandler)
+
+    def service_actions(self):
+        now = monotonic()
+        if now < self.next_heartbeat:
+            return
+        self.next_heartbeat = now + HEARTBEAT_SECONDS
+        with self.connections_lock:
+            connections = tuple(self.connections)
+        for handler in connections:
+            account = handler.account
+            with account.lock:
+                if (handler.role_id is not None and account.game_socket is handler.request
+                        and self.session_valid(account, handler.token)):
+                    try:
+                        handler.reply(HEARTBEAT, integer(1, int(time())))
+                    except OSError:
+                        pass
+
+    @staticmethod
+    def session_valid(account, token):
+        return bool(account.token and monotonic() < account.deadline and
+                    secrets.compare_digest(account.token, token))
+
+    def issue_ticket(self, account):
+        now = monotonic()
+        ticket = secrets.token_hex(16)
+        deadline = min(account.deadline, now + TICKET_SECONDS)
+        with self.tickets_lock:
+            self.tickets = {key: value for key, value in self.tickets.items()
+                            if value[0] is not account and value[2] > now}
+            self.tickets[ticket.encode("ascii")] = (account, account.token, deadline)
+        return {"ticket": ticket, "expires_in": max(0, int(deadline - now))}
+
+    def redeem_ticket(self, ticket, connection):
+        if not isinstance(ticket, bytes) or len(ticket) != 32:
+            return None
+        with self.tickets_lock:
+            entry = self.tickets.pop(ticket, None)
+        if entry is None:
+            return None
+        account, token, deadline = entry
+        with account.lock:
+            if monotonic() >= deadline or not self.session_valid(account, token):
+                return None
+            previous = account.game_socket
+            account.game_socket = connection
+        if previous is not None:
+            try:
+                previous.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return account, token
+
+    def roles(self, account_id):
+        with closing(self.world.connect()) as database:
+            return database.execute(ROLE_COLUMNS + " ORDER BY c.id", (account_id,)).fetchall()
+
+    def role(self, account_id, role_id):
+        with closing(self.world.connect()) as database:
+            return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def create_role(self, account_id, name, fields, appearance):
+        if type(fields.get(2)) is not int or type(fields.get(3)) is not int:
+            raise ValueError("Missing role attributes")
+        attributes = [fields.get(field, 0) for field in range(2, 7)]
+        if any(type(value) is not int or 2**31 <= value < 2**64 - 2**31 for value in attributes):
+            raise ValueError("Invalid role attributes")
+        attributes = [value if value < 2**31 else value - 2**64 for value in attributes]
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            character = self.world.store_character(database, account_id, name)
+            role_id = character["id"]
+            if role_id >= 2**31:
+                raise ValueError("Role ID cannot be represented in the game protocol")
+            database.execute("""
+                INSERT INTO global_roles (character_id, sex, profession, hair, face, body, x, y, z, appearance)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (role_id, *attributes, *self.scene.spawn, struct.pack(f"<{len(appearance)}I", *appearance)))
+            return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def save_position(self, account_id, role_id, position):
+        with closing(self.world.connect()) as database:
+            database.execute("""
+                UPDATE global_roles SET x = ?, y = ?, z = ?
+                WHERE character_id = ?
+                    AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
+            """, (*position, role_id, role_id, account_id))

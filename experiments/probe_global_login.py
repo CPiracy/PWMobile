@@ -13,18 +13,12 @@ import struct
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic
-import zlib
 
+from global_wire import (
+    CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, creation_result,
+    load_send_mask, read_frame, scalar_fields, send_frame, transform, varint, xor_with_mask,
+)
 from local_world import LocalWorldServer
-
-
-HEADER = struct.Struct("!IH")
-SESSION = 10001
-LOGIN = 10002
-LOGIN_RESULT = 10003
-CREATE_ROLE = 10004
-CREATE_ROLE_RESULT = 10005
-MAX_FRAME = 256 * 1024
 
 
 def report(event, **details):
@@ -54,84 +48,6 @@ def request(port, tls, host, method, path, status, *, data=None, token=None):
         return json.load(response)
     finally:
         connection.close()
-
-
-def varint(number):
-    buffer = bytearray()
-    while number >= 128:
-        buffer.append((number & 127) | 128)
-        number >>= 7
-    buffer.append(number)
-    return bytes(buffer)
-
-
-def read_varint(payload, offset):
-    result = 0
-    for shift in range(0, 70, 7):
-        byte = payload[offset]
-        offset += 1
-        result |= (byte & 127) << shift
-        if byte < 128 and result < 2**64:
-            return result, offset
-    raise ValueError("Invalid varint")
-
-
-def scalar_fields(payload):
-    offset = 0
-    while offset < len(payload):
-        key, offset = read_varint(payload, offset)
-        field, wire = divmod(key, 8)
-        if not field:
-            raise ValueError("Invalid field number")
-        if wire == 0:
-            value, offset = read_varint(payload, offset)
-        elif wire in (1, 2, 5):
-            if wire == 2:
-                size, offset = read_varint(payload, offset)
-            else:
-                size = 8 if wire == 1 else 4
-            end = offset + size
-            if end > len(payload):
-                raise ValueError("Invalid field length")
-            value, offset = payload[offset:end], end
-        else:
-            raise ValueError("Unsupported field encoding")
-        yield field, value
-
-
-def read_frame(stream):
-    header = stream.read(HEADER.size)
-    if not header:
-        return None
-    length, message = HEADER.unpack(header)
-    if not 14 <= length <= MAX_FRAME:
-        raise ValueError("Invalid frame length")
-    data = stream.read(length - HEADER.size)
-    if len(data) != length - HEADER.size:
-        raise ValueError("Incomplete frame")
-    body = data[8:]
-    if zlib.crc32(body) != int.from_bytes(data[4:8], "big"):
-        raise ValueError("Invalid frame checksum")
-    return message, body
-
-
-def send_frame(connection, message, body):
-    connection.sendall(HEADER.pack(HEADER.size + len(body), message) + body)
-
-
-def transform(body, nonce):
-    key = str(nonce).encode("ascii")
-    return bytes(byte ^ key[index % len(key)] for index, byte in enumerate(body))
-
-
-def creation_result(role, fields):
-    name = role["name"].encode("utf-8")
-    result = bytearray(b"\x08\x00\x12" + varint(len(name)) + name)
-    result.extend(b"\x28" + varint(role["id"]))
-    for source, target in ((2, 3), (3, 4), (4, 6), (5, 7), (6, 8)):
-        if source in fields:
-            result.extend(varint(target << 3) + varint(fields[source]))
-    return result
 
 
 class GlobalControl(BaseRequestHandler):
@@ -190,7 +106,7 @@ class GlobalControl(BaseRequestHandler):
             if role not in roles:
                 raise ValueError("The created role is missing from this account")
             server.role_created = True
-            send_frame(self.request, CREATE_ROLE_RESULT, transform(creation_result(role, fields), nonce))
+            send_frame(self.request, CREATE_ROLE_RESULT, xor_with_mask(creation_result(role, fields), server.send_mask))
             report("character_created_and_read_back", roles=len(roles), response=CREATE_ROLE_RESULT)
             self.request.settimeout(8)
             try:
@@ -226,6 +142,7 @@ def run_probe(args, code):
                 report("local_account_registered_and_signed_in")
                 with GamePort(("127.0.0.1", args.port), GlobalControl) as game:
                     game.code = code
+                    game.send_mask = load_send_mask(args.server_mask_file)
                     game.world_id = args.world_id
                     game.deadline = monotonic() + args.wait_seconds
                     game.api = lambda method, path, status, **body: api(
@@ -245,6 +162,7 @@ def run_probe(args, code):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--code-file", type=Path, required=True, help="temporary test code set in the APK profile")
+    parser.add_argument("--server-mask-file", type=Path, required=True, help="receive-mask bytes from the local client")
     parser.add_argument("--tls-ca", type=Path, required=True, help="CA certificate for the local HTTPS service")
     parser.add_argument("--tls-cert", type=Path, required=True, help="local HTTPS leaf and intermediate certificates")
     parser.add_argument("--tls-key", type=Path, required=True, help="private key for the local HTTPS service")

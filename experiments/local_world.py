@@ -2,7 +2,7 @@
 """Run the local world prototype over its loopback JSON API."""
 
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -10,9 +10,10 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import sqlite3
 import ssl
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic, time
 from unicodedata import normalize
 
@@ -35,12 +36,19 @@ class LocalAccount:
         self.id = account_id
         self.access_key = access_key
         self.lock = Lock()
+        self.game_socket = None
         self.clear_session()
 
     def clear_session(self):
         self.token = ""
         self.deadline = 0
         self.character_id = None
+        if self.game_socket is not None:
+            try:
+                self.game_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.game_socket = None
 
 
 def account_profiles(access_key, credentials):
@@ -199,9 +207,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         if account is None:
             return
         with account.lock:
+            account.clear_session()
             account.token = f"{account.id}.{secrets.token_urlsafe(32)}"
             account.deadline = monotonic() + SESSION_SECONDS
-            account.character_id = None
             self.reply(201, {"account_id": account.id, "token": account.token, "expires_in": SESSION_SECONDS})
 
     def register_account(self):
@@ -239,6 +247,11 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path == "/accounts" and self.server.allow_registration:
             self.register_account()
             return
+        if self.path == "/game/tickets" and self.server.game is not None:
+            with self.account_session() as account:
+                if account is not None and self.read_body() is not None:
+                    self.reply(201, self.server.game.issue_ticket(account))
+            return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
             self.reply(404, {"error": "unknown_route"})
             return
@@ -270,21 +283,16 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "storage_unavailable"})
 
     def create_character(self, account, name):
-        if isinstance(name, str):
-            name = normalize("NFC", name.strip())
-        if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
+        try:
+            with closing(self.server.connect()) as database:
+                character = self.server.store_character(database, account.id, name)
+        except ValueError:
             self.reply(400, {"error": "invalid_name"})
             return
-        with closing(self.server.connect()) as database:
-            try:
-                cursor = database.execute(
-                    "INSERT INTO characters (name, name_key, account_id) VALUES (?, ?, ?)",
-                    (name, normalize("NFC", name.casefold()), account.id),
-                )
-            except sqlite3.IntegrityError:
-                self.reply(409, {"error": "name_in_use"})
-                return
-        self.reply(201, {"id": cursor.lastrowid, "name": name})
+        except sqlite3.IntegrityError:
+            self.reply(409, {"error": "name_in_use"})
+            return
+        self.reply(201, character)
 
     def owned_character(self, database, account, character_id):
         character = database.execute(
@@ -386,6 +394,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.accounts_lock = Lock()
         self.tls = tls
         self.clock = time
+        self.game = None
         with closing(self.connect()) as database:
             self.initialize_schema(database)
             registered = {row["id"] for row in database.execute("SELECT id FROM registered_accounts")}
@@ -458,6 +467,18 @@ class LocalWorldServer(ThreadingHTTPServer):
         with self.accounts_lock:
             return self.accounts.get(account_id)
 
+    @staticmethod
+    def store_character(database, account_id, name):
+        if isinstance(name, str):
+            name = normalize("NFC", name.strip())
+        if not isinstance(name, str) or not 1 <= len(name) <= 32 or not name.isprintable():
+            raise ValueError("Invalid character name")
+        cursor = database.execute(
+            "INSERT INTO characters (name, name_key, account_id) VALUES (?, ?, ?)",
+            (name, normalize("NFC", name.casefold()), account_id),
+        )
+        return {"id": cursor.lastrowid, "name": name}
+
     def connect(self):
         database = sqlite3.connect(self.state, timeout=1, isolation_level=None)
         database.row_factory = sqlite3.Row
@@ -488,11 +509,20 @@ def main():
     parser.add_argument("--allow-registration", action="store_true", help="accept new local password-based accounts")
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
+    parser.add_argument("--game-port", type=int, help="loopback game TCP port for Global 1.799.0")
+    parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
+    parser.add_argument("--game-send-mask-file", type=Path, help="receive-mask bytes from the local client")
+    parser.add_argument("--game-world-id", type=int, default=9999, help="world ID from the local list")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key are required together")
+    game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
+    if any(option is not None for option in game_options) and any(option is None for option in game_options):
+        parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
+    if args.game_port is not None and not 0 <= args.game_port <= 65535:
+        parser.error("--game-port must be between 0 and 65535")
     context = None
     try:
         if args.tls_cert:
@@ -506,12 +536,36 @@ def main():
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     with server:
-        scheme = "https" if context else "http"
-        print(f"{scheme}://localhost:{server.server_port}", flush=True)
+        game = nullcontext()
         try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            if args.game_port is not None:
+                from global_game import GlobalGameServer, load_scene
+                from global_wire import load_send_mask
+
+                game = GlobalGameServer(
+                    server, args.game_port, load_scene(args.game_scene), world_id=args.game_world_id,
+                    send_mask=load_send_mask(args.game_send_mask_file),
+                )
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
+        with game as listener:
+            server.game = listener
+            worker = None
+            if listener is not None:
+                worker = Thread(target=listener.serve_forever)
+                worker.start()
+            scheme = "https" if context else "http"
+            print(f"{scheme}://localhost:{server.server_port}", flush=True)
+            if listener is not None:
+                print(f"tcp://127.0.0.1:{listener.server_address[1]}", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                if listener is not None:
+                    listener.shutdown()
+                    worker.join()
 
 
 if __name__ == "__main__":

@@ -19,6 +19,13 @@ OTHER_KEY = "second-account-test-key-for-native-protocol"
 SPAWN = (206.42, 323.463, 201.0)
 ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
 SERVER_MASK = b"separate-server-packet-mask-for-tests"
+LAB_QUEST = {
+    "scene_class": 41,
+    "mission_id": 701,
+    "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 1},
+    "action": {"position": [3, 0, 0], "radius": 0.5},
+    "experience": 7,
+}
 
 
 def integer(field, value):
@@ -69,10 +76,10 @@ class GlobalGameTest(unittest.TestCase):
         self.database = self.directory / "game.sqlite3"
 
     @contextmanager
-    def serve(self, scene=None, *, extra_scenes=(), progression=None):
+    def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with GlobalGameServer(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
-                                  extra_scenes=extra_scenes, progression=progression) as game:
+                                  extra_scenes=extra_scenes, progression=progression, quest=quest) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -99,7 +106,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10002, text(6, ticket))
                 yield client
 
-    def take(self, client, message):
+    def take(self, client, message, *, repeated=False):
         packet = client.receive()
         while packet is not None and packet[0] == 1 and message != 1:
             client.send(2)
@@ -107,7 +114,8 @@ class GlobalGameTest(unittest.TestCase):
         self.assertIsNotNone(packet)
         actual, body = packet
         self.assertEqual(actual, message)
-        return dict(scalar_fields(body))
+        fields = scalar_fields(body)
+        return list(fields) if repeated else dict(fields)
 
     def create(self, client, name):
         client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1)
@@ -328,6 +336,35 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role, class_id=12), walked)
 
+    def test_scene_sends_configured_npc_only_after_first_ack(self):
+        profile = self.directory / "with-npc.json"
+        npc = {"server_id": 2000001, "data_id": 53, "position": [207, 323.5, 202],
+               "level": 9, "force": 1}
+        profile.write_text(json.dumps({"class_id": 11, "spawn": SPAWN, "npcs": [npc]}), encoding="utf-8")
+        with self.serve(load_scene(profile)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SeesGuide")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 0))
+                client.send(1)
+                self.take(client, 2)
+
+                client.send(10276, integer(1, 1))
+                packet = self.take(client, 10870)
+                body = dict(scalar_fields(packet[1]))
+                self.assertEqual(body, {1: 2000001, 2: 53, 3: struct.pack("<f", 207),
+                                        4: struct.pack("<f", 323.5), 5: struct.pack("<f", 202),
+                                        6: 1, 11: 9})
+                client.send(10276, integer(1, 1))
+                client.send(1)
+                self.take(client, 2)
+
+        profile.write_text(json.dumps({"class_id": 11, "spawn": SPAWN, "npcs": [npc, npc]}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate NPC ID"):
+            load_scene(profile)
+
     def test_tickets_and_role_ownership_are_isolated(self):
         with self.serve() as (web, game):
             _, first_ticket = self.ticket(web, TEST_KEY)
@@ -529,6 +566,90 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(sum(future.result() is not None for future in (first, second)), 1)
             saved = game.role("local", role)
             self.assertEqual(tuple(saved[key] for key in ("level", "experience", "strength")), (3, 0, 9))
+
+    def test_native_mission_requires_action_and_awards_once(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        mission = integer(1, LAB_QUEST["mission_id"])
+        with self.serve(scene, quest=LAB_QUEST) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LabCourier")
+                self.read_scene(client, role, class_id=scene.class_id)
+                self.seed_progression_role(web, role, 10)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[9], 10)
+                self.assertEqual(self.take(client, 11306, repeated=True), [(2, 0)] * 256)
+                client.send(11257, integer(1, 702))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(11257, mission)
+                accepted = self.take(client, 10482)
+                self.assertEqual(accepted[2], 1)
+                self.assertEqual(dict(scalar_fields(accepted[1])), {1: 701, 2: 1, 3: integer(1, 1)})
+                client.send(12040, mission + integer(2, 0) + integer(3, 2))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 0})
+                client.send(13032, position((3.0, 0.0, 0.0)))
+                self.assertEqual(self.take(client, 11827), {1: 701, 2: 0, 3: 2})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 0})
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 17)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 0})
+        with self.serve(scene, quest=LAB_QUEST) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[9], 17)
+                done_flags = [0] * 256
+                done_flags[21] = 1 << 29
+                self.assertEqual(self.take(client, 11306, repeated=True), [(2, flag) for flag in done_flags])
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+
+    def test_native_mission_reward_failure_preserves_completed_stage(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        mission = integer(1, LAB_QUEST["mission_id"])
+        with self.serve(scene, quest=LAB_QUEST) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LabRetry")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11306, repeated=True), [(2, 0)] * 256)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482)[2], 1)
+                client.send(13032, position((3.0, 0.0, 0.0)))
+                self.take(client, 11827)
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 0})
+        with self.serve(scene, quest=LAB_QUEST) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                snapshot = self.take(client, 11306)
+                self.assertEqual(dict(scalar_fields(snapshot[1])), {1: 701, 2: 1, 3: integer(1, 2)})
+                self.seed_progression_role(web, role, 3)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 10)
+                self.assertEqual(self.take(client, 11468), {1: 7})
 
 
 if __name__ == "__main__":

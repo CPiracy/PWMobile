@@ -15,6 +15,11 @@ import struct
 from threading import Lock
 from time import monotonic, time
 
+from global_missions import (
+    ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
+    MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, TURNED_IN,
+    parse_mission,
+)
 from global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
     integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
@@ -25,6 +30,7 @@ from local_endpoints import record
 
 ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
+CREATE_NPC = 10870
 ENTER_SCENE_OK = 10276
 LEAVE_COPY_SCENE = 10449
 SELECT_ROLE = 11271
@@ -58,7 +64,6 @@ LIVE_ATTRIBUTES = (
 )
 PROGRESSION_STATS = ("max_hp", "max_mp", "strength", "dexterity", "vitality", "magic")
 MAX_STAT = 2**31 - 1
-MAX_EXPERIENCE = 2**63 - 1
 STAT_FIELDS = json.loads(Path(__file__).with_name("global-stat-fields.json").read_text(encoding="utf-8"))
 
 
@@ -86,6 +91,30 @@ def parse_progression(config):
     return rules
 
 
+def valid_position(position):
+    return (isinstance(position, (list, tuple)) and len(position) == 3
+            and all(type(value) in (float, int) and math.isfinite(value) and abs(value) <= 1e7
+                    for value in position))
+
+
+@dataclass(frozen=True)
+class SceneNpc:
+    server_id: int
+    data_id: int
+    position: tuple[float, float, float]
+    level: int
+    force: int
+
+    def __post_init__(self):
+        if not all(type(value) is int and 0 < value < 2**31 for value in (self.server_id, self.data_id)):
+            raise ValueError("Invalid NPC ID")
+        if not valid_position(self.position):
+            raise ValueError("Invalid NPC position")
+        if not all(type(value) is int and 0 <= value < 2**31 for value in (self.level, self.force)):
+            raise ValueError("Invalid NPC level or force")
+        object.__setattr__(self, "position", tuple(self.position))
+
+
 @dataclass(frozen=True)
 class Scene:
     class_id: int
@@ -96,14 +125,16 @@ class Scene:
     ground: PoleGrid | None = None
     require_ground_contact: bool = False
     exit_to: int | None = None
+    npcs: tuple[SceneNpc, ...] = ()
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
         if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
             raise ValueError("Invalid scene class or instance")
-        if len(self.spawn) != 3 or not all(type(value) in (float, int) and math.isfinite(value)
-                                          and abs(value) <= 1e7 for value in self.spawn):
+        if not valid_position(self.spawn):
             raise ValueError("Invalid scene spawn")
+        if len({npc.server_id for npc in self.npcs}) != len(self.npcs):
+            raise ValueError("Duplicate NPC ID in scene profile")
         if not isinstance(self.player_data_ids, dict) or not all(
             type(value) is int and 0 <= value < 2**31 for value in self.player_data_ids.values()
         ):
@@ -143,11 +174,14 @@ def load_scene(path):
     if not isinstance(profile, dict):
         raise ValueError("Expected a scene profile object")
     poles = profile.pop("ground_poles", None)
+    npcs = profile.pop("npcs", [])
     if poles is not None and (not isinstance(poles, str) or not poles):
         raise ValueError("Expected a path for ground_poles")
+    if not isinstance(npcs, list):
+        raise ValueError("Expected an NPC list")
     ground = PoleGrid((path.parent / poles).read_bytes()) if poles is not None else None
     try:
-        return Scene(**profile, ground=ground)
+        return Scene(**profile, ground=ground, npcs=tuple(SceneNpc(**npc) for npc in npcs))
     except TypeError as error:
         raise ValueError("Invalid fields in scene profile") from error
 
@@ -217,6 +251,12 @@ def encode_attributes(values):
     return b"".join(integer(field, value) for field, value in values.items())
 
 
+def npc_message(npc):
+    return blob(1, integer(1, npc.server_id) + integer(2, npc.data_id)
+                + b"".join(real(field, value) for field, value in enumerate(npc.position, 3))
+                + integer(6, npc.force) + integer(11, npc.level))
+
+
 def role_view_message(role):
     return blob(1, encode_attributes(attribute_values(role, ROLE_VIEW_ATTRIBUTES)))
 
@@ -276,6 +316,7 @@ class GameHandler(BaseRequestHandler):
         self.account = None
         self.role_id = None
         self.scene_acknowledged = False
+        self.mission_list_sent = False
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
         try:
@@ -331,6 +372,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
+            MISSION_ACCEPT, MISSION_COMMIT,
         ):
             return
         payload = transform(body, self.nonce)
@@ -340,9 +382,20 @@ class GameHandler(BaseRequestHandler):
             self.select_role(dict(scalar_fields(payload)).get(1))
         elif message == ENTER_SCENE_OK and self.role_id is not None:
             if dict(scalar_fields(payload)).get(1) == 1:
+                first_ack = not self.scene_acknowledged
                 self.scene_acknowledged = True
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
-            self.sync_attributes(self.server.role(self.account.id, self.role_id))
+                if first_ack:
+                    for npc in self.scene.npcs:
+                        if npc.server_id != self.role_id:
+                            self.reply(CREATE_NPC, npc_message(npc))
+            role = self.server.role(self.account.id, self.role_id)
+            self.sync_attributes(role)
+            if (self.server.quest is not None and role is not None
+                    and self.scene_acknowledged and not self.mission_list_sent):
+                with closing(self.server.world.connect()) as database:
+                    self.reply(MISSION_LIST, self.server.quest.snapshot(database, self.role_id))
+                self.mission_list_sent = True
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
         elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
@@ -359,10 +412,41 @@ class GameHandler(BaseRequestHandler):
         elif (message == MOVE and self.role_id is not None
               and (self.scene_acknowledged or len(self.server.scenes) == 1)):
             self.move(payload)
+        elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.quest is not None:
+            self.mission_request(message, payload)
 
     def sync_attributes(self, role):
         if role is not None and (attributes := live_attributes(role)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+
+    def mission_request(self, message, payload):
+        fields = list(scalar_fields(payload))
+        if len(fields) != 1 or fields[0][0] != 1 or type(fields[0][1]) is not int:
+            return
+        mission_id = fields[0][1]
+        if not 0 < mission_id < 2**31:
+            return
+        quest = self.server.quest
+        commit = message == MISSION_COMMIT
+        role = None
+        if (mission_id == quest.mission_id and self.scene_acknowledged
+                and self.scene.class_id == quest.scene_class and quest.npc.contains(self.position)):
+            role = self.server.change_mission(self.account.id, self.role_id, commit=commit)
+        success = role is not None
+        if commit:
+            self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, success))
+            if success and quest.experience:
+                self.publish_experience(role, quest.experience)
+        else:
+            entry = blob(1, quest.entry(ACCEPTED)) if success else b""
+            self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, success))
+        if success:
+            record("game_mission_turned_in" if commit else "game_mission_accepted",
+                   role_id=self.role_id, mission_id=mission_id, npc_data_id=quest.npc_data_id)
+
+    def publish_experience(self, role, amount):
+        self.sync_attributes(role)
+        self.reply(GET_EXPERIENCE, integer(1, amount))
 
     def create_role(self, payload):
         try:
@@ -424,6 +508,7 @@ class GameHandler(BaseRequestHandler):
             role = dict(role) | dict(zip("xyz", position))
         if destination is None:
             self.reply(GAME_CONFIG, integer(OPEN_ZHIBO, 0))
+            self.mission_list_sent = False
         self.reply(ENTER_SCENE, scene_message(scene, role))
         self.reply(CREATE_PLAYER, player_message(scene, role))
         self.role_id = role["id"]
@@ -445,9 +530,16 @@ class GameHandler(BaseRequestHandler):
         if not scene.accepts_move(self.position, position):
             record("game_position_rejected", role_id=self.role_id, scene=scene.class_id, position=position)
             return
-        self.server.save_position(self.account.id, self.role_id, position,
-                                  scene=scene, ground_profile=scene.ground_profile)
+        quest = self.server.quest
+        mission_progress = (
+            quest is not None and self.scene_acknowledged and scene.class_id == quest.scene_class
+            and position != self.position and quest.action.contains(position)
+        )
+        completed = self.server.save_position(self.account.id, self.role_id, position, scene=scene,
+                                              ground_profile=scene.ground_profile, mission_progress=mission_progress)
         self.position = position
+        if completed:
+            self.reply(MISSION_STATE, integer(1, quest.mission_id) + integer(2, 0) + integer(3, COMPLETED))
         record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
 
 
@@ -462,11 +554,19 @@ WHERE c.account_id = ?
 """
 
 
+def credit_experience(database, role, amount):
+    experience = role["experience"] + amount
+    if experience > MAX_EXPERIENCE:
+        raise ValueError("Experience would exceed the storage limit")
+    database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?", (experience, role["id"]))
+    return dict(role, experience=experience)
+
+
 class GlobalGameServer(ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None):
+    def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -474,12 +574,15 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world = world
         self.scene = scene
         self.progression = parse_progression(progression)
+        self.quest = parse_mission(quest)
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
         if len(self.scenes) != len(profiles):
             raise ValueError("Duplicate scene class")
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
             raise ValueError("Scene exit destination is missing from the game profiles")
+        if self.quest is not None and self.quest.scene_class not in self.scenes:
+            raise ValueError("Mission scene is missing from the game profiles")
         self.world_id = world_id
         self.send_mask = send_mask
         self.connections = set()
@@ -534,6 +637,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     ALTER TABLE global_role_stats ADD COLUMN
                     luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
                 """)
+            if self.quest is not None:
+                database.execute(MISSION_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def service_actions(self):
@@ -622,6 +727,22 @@ class GlobalGameServer(ThreadingTCPServer):
             handler.enter_scene(role, destination=scene)
         return True
 
+    def change_mission(self, account_id, role_id, *, commit):
+        quest = self.quest
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None:
+                return None
+            if not commit:
+                return role if quest.accept(database, role_id) else None
+            if quest.experience and (role["experience"] is None
+                                     or role["experience"] > MAX_EXPERIENCE - quest.experience):
+                return None
+            if not quest.advance(database, role_id, COMPLETED, TURNED_IN):
+                return None
+            return credit_experience(database, role, quest.experience) if quest.experience else role
+
     def advance_level(self, account_id, role_id):
         if not self.progression:
             return None
@@ -658,17 +779,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
                 if role is None or role["experience"] is None:
                     return False
-                experience = role["experience"] + amount
-                if experience > MAX_EXPERIENCE:
-                    raise ValueError("Experience would exceed the storage limit")
-                database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
-                                 (experience, role_id))
+                updated = credit_experience(database, role, amount)
             if account is not None:
                 handler = self.active_handler(account, role_id)
                 if handler is not None:
                     try:
-                        handler.sync_attributes(dict(role, experience=experience))
-                        handler.reply(GET_EXPERIENCE, integer(1, amount))
+                        handler.publish_experience(updated, amount)
                     except OSError:
                         pass
         return True
@@ -694,10 +810,13 @@ class GlobalGameServer(ThreadingTCPServer):
                   self.scene.ground_profile, self.scene.class_id))
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
-    def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None):
-        with closing(self.world.connect()) as database:
-            database.execute("""
+    def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):
+        with closing(self.world.connect()) as database, database:
+            if mission_progress:
+                database.execute("BEGIN IMMEDIATE")
+            moved = database.execute("""
                 UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?
                 WHERE character_id = ?
                     AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
-            """, (*position, ground_profile, (scene or self.scene).class_id, role_id, role_id, account_id))
+            """, (*position, ground_profile, (scene or self.scene).class_id, role_id, role_id, account_id)).rowcount
+            return bool(moved and mission_progress and self.quest.advance(database, role_id, ACCEPTED, COMPLETED))

@@ -56,3 +56,42 @@
 | 3509 | 144.61 / 337.07 / 167.59 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/3509.png) |
 | 3553 | 52.98 / 291.46 / 349.58 | — | Нужна сверка фазы или кадра | [PNG](screenshots/map-acceptance/entry/3553.png) |
 | 3559 | 60.45 / 300.02 / 169.61 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/3559.png) |
+
+## Повтор 30 спорных точек на SwiftShader
+
+APK подтвердил все 30 повторных назначений. На 20 точках после джойстика сохранены как минимум две разные позиции. Для десяти точек такой повторяемости ещё нет. На 214, 800, 2300 и 2301 инструкции перекрывали часть прогона. У Windy Meadow (694) подтверждение второго входа пришло через 72 секунды после назначения. Нулевое число в таблице означает, что в выбранном интервале наблюдения запись не пришла.
+
+В Dreamweaver Port (280) короткая проверка показала фиолетовый фон без пола. На кадре первого прохода того же места видны площадка и чёрный грунт за ней. Для оценки отрисовки требуется дождаться появления площадки и проверить грунт вокруг неё.
+
+| Класс | XYZ из назначения | Сохранено позиций | Кадр повторного входа |
+|---|---|---:|---|
+| 4 | 58.37 / 303.84 / 36.28 | 4 | [PNG](screenshots/map-acceptance/swiftshader-repeat/4.png) |
+| 18 | 292.93 / 299.93 / 42.02 | 8 | [PNG](screenshots/map-acceptance/swiftshader-repeat/18.png) |
+| 43 | 39.09 / 300.01 / 30.66 | 7 | [PNG](screenshots/map-acceptance/swiftshader-repeat/43.png) |
+| 44 | 82.79 / 300.01 / 96.89 | 10 | [PNG](screenshots/map-acceptance/swiftshader-repeat/44.png) |
+| 85 | 33.72 / 164.69 / 64.43 | 8 | [PNG](screenshots/map-acceptance/swiftshader-repeat/85.png) |
+| 93 | 74.0 / 300.04 / 60.0 | 5 | [PNG](screenshots/map-acceptance/swiftshader-repeat/93.png) |
+| 127 | 59.59 / 102.41 / 6.4 | 8 | [PNG](screenshots/map-acceptance/swiftshader-repeat/127.png) |
+| 147 | 188.93 / 153.45 / 339.46 | 9 | [PNG](screenshots/map-acceptance/swiftshader-repeat/147.png) |
+| 190 | 235.1352 / 299.41 / 166.3865 | 4 | [PNG](screenshots/map-acceptance/swiftshader-repeat/190.png) |
+| 214 | 180.0 / 298.88 / 57.0 | 0 | [PNG](screenshots/map-acceptance/swiftshader-repeat/214.png) |
+| 280 | 173.55 / 319.78 / 316.1559 | 1 | [PNG](screenshots/map-acceptance/swiftshader-repeat/280.png) |
+| 351 | 285.17 / 301.2 / 197.63 | 4 | [PNG](screenshots/map-acceptance/swiftshader-repeat/351.png) |
+| 357 | 265.6 / 309.62 / 294.0 | 1 | [PNG](screenshots/map-acceptance/swiftshader-repeat/357.png) |
+| 398 | 359.9475 / 300.51 / 37.35522 | 7 | [PNG](screenshots/map-acceptance/swiftshader-repeat/398.png) |
+| 402 | 349.65 / 306.77 / 338.39 | 3 | [PNG](screenshots/map-acceptance/swiftshader-repeat/402.png) |
+| 454 | 50.13 / 299.6 / 85.94 | 5 | [PNG](screenshots/map-acceptance/swiftshader-repeat/454.png) |
+| 463 | 60.0 / 300.01 / 56.0 | 5 | [PNG](screenshots/map-acceptance/swiftshader-repeat/463.png) |
+| 577 | 18.8 / 80.69 / 43.6 | 1 | [PNG](screenshots/map-acceptance/swiftshader-repeat/577.png) |
+| 668 | 60.0 / 300.04 / 56.0 | 1 | [PNG](screenshots/map-acceptance/swiftshader-repeat/668.png) |
+| 694 | 173.15 / 300.01 / 23.18 | 2 | [PNG](screenshots/map-acceptance/swiftshader-repeat/694.png) |
+| 698 | 119.2 / 300.01 / 164.88 | 4 | [PNG](screenshots/map-acceptance/swiftshader-repeat/698.png) |
+| 735 | 202.26 / 265.78 / 216.96 | 2 | [PNG](screenshots/map-acceptance/swiftshader-repeat/735.png) |
+| 800 | 200.0 / 300.07 / 200.0 | 0 | [PNG](screenshots/map-acceptance/swiftshader-repeat/800.png) |
+| 1259 | 203.4766 / 302.85 / 246.462 | 0 | [PNG](screenshots/map-acceptance/swiftshader-repeat/1259.png) |
+| 1331 | 188.0 / 300.16 / 305.0 | 1 | [PNG](screenshots/map-acceptance/swiftshader-repeat/1331.png) |
+| 2300 | 150.0 / 300.01 / 280.0 | 0 | [PNG](screenshots/map-acceptance/swiftshader-repeat/2300.png) |
+| 2301 | 150.0 / 80.21 / 280.0 | 0 | [PNG](screenshots/map-acceptance/swiftshader-repeat/2301.png) |
+| 3505 | 72.01 / 300.01 / 64.98 | 2 | [PNG](screenshots/map-acceptance/swiftshader-repeat/3505.png) |
+| 3509 | 144.61 / 337.07 / 167.59 | 3 | [PNG](screenshots/map-acceptance/swiftshader-repeat/3509.png) |
+| 3553 | 52.98 / 291.46 / 349.58 | 6 | [PNG](screenshots/map-acceptance/swiftshader-repeat/3553.png) |

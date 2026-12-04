@@ -1,0 +1,58 @@
+# Кадры назначения карт Global
+
+Первый проход охватывает 50 назначений в локальном Global 1.799.0 с ASTC 3715 и OpenGL ES SwiftShader. Для каждой точки указаны назначенные сервером XYZ, позиции движения из журнала и кадр рядом со входом. Все назначения подтверждены APK.
+
+Кадр показывает видимость пола в одном месте. Для всей карты остаются переходы между областями, игровые фазы и маршруты. [Условия приёмки](map-acceptance.md#критерий-прогона)
+
+| Класс | XYZ точки входа | Сохранённые позиции движения | Наблюдение | Снимок |
+|---|---|---:|---|---|
+| 4 | 58.37 / 304.0 / 36.28 | 6 | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/4.png) |
+| 5 | 17.52 / 80.68 / 21.1 | 10 | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/5.png) |
+| 11 | 206.42 / 323.463 / 201.0 | 5 | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/11.png) |
+| 12 | 218.12 / 353.06 / 265.59 | 8 | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/12.png) |
+| 18 | 292.93 / 299.93 / 42.02 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/18.png) |
+| 43 | 39.09 / 300.0 / 30.66 | 12 | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/43.png) |
+| 44 | 82.79 / 300.0 / 96.89 | 9 | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/44.png) |
+| 85 | 33.72 / 164.6 / 64.43 | 11 | Нужна сверка фазы или кадра | [PNG](screenshots/map-acceptance/entry/85.png) |
+| 93 | 74 / 300 / 60 | 5 | Нужна сверка фазы или кадра | [PNG](screenshots/map-acceptance/entry/93.png) |
+| 127 | 59.59 / 102.41 / 6.4 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/127.png) |
+| 147 | 188.93 / 153.45 / 339.46 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/147.png) |
+| 190 | 235.1352 / 299.41 / 166.3865 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/190.png) |
+| 214 | 180.0 / 298.88 / 57.0 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/214.png) |
+| 217 | 24.07 / 95.83 / 232.6 | 10 | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/217.png) |
+| 280 | 173.55 / 319.78 / 316.1559 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/280.png) |
+| 297 | 177.62 / 80.86 / 361.53 | 8 | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/297.png) |
+| 341 | 190.56 / 110.39 / 398.51 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/341.png) |
+| 351 | 285.17 / 301.2 / 197.63 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/351.png) |
+| 353 | 35.1 / 10.21 / 20.3 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/353.png) |
+| 357 | 265.6 / 309.62 / 294.0 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/357.png) |
+| 391 | 41.61 / 7.97 / 38.05 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/391.png) |
+| 398 | 359.9475 / 300.51 / 37.35522 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/398.png) |
+| 402 | 349.65 / 306.77 / 338.39 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/402.png) |
+| 442 | 53.5 / 4.26 / 14.39 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/442.png) |
+| 453 | 49.82 / 50.06 / 26.78 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/453.png) |
+| 454 | 50.13 / 299.6 / 85.94 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/454.png) |
+| 457 | 60.0 / 299.99 / 56.0 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/457.png) |
+| 463 | 60.0 / 300.01 / 56.0 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/463.png) |
+| 464 | 51.25 / 50.06 / 32.16 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/464.png) |
+| 470 | 62.33 / 39.37 / 93.96 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/470.png) |
+| 472 | 32.87 / 37.65 / 14.13 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/472.png) |
+| 478 | 138.47 / 75.4 / 41.96 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/478.png) |
+| 557 | 124.5 / 62.87 / 149.4 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/557.png) |
+| 577 | 18.8 / 80.69 / 43.6 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/577.png) |
+| 618 | 162.86 / 255.36 / 129.45 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/618.png) |
+| 638 | 50.24 / 299.98 / 11.16 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/638.png) |
+| 668 | 60.0 / 300.04 / 56.0 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/668.png) |
+| 694 | 173.15 / 300.01 / 23.18 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/694.png) |
+| 698 | 119.2 / 300.01 / 164.88 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/698.png) |
+| 730 | 70.5 / 296.5 / 290.8 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/730.png) |
+| 735 | 202.26 / 265.78 / 216.96 | — | Нужна сверка фазы или кадра | [PNG](screenshots/map-acceptance/entry/735.png) |
+| 800 | 200.0 / 300.07 / 200.0 | — | Нужна сверка фазы или кадра | [PNG](screenshots/map-acceptance/entry/800.png) |
+| 1259 | 203.4766 / 302.85 / 246.462 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/1259.png) |
+| 1331 | 188.0 / 300.16 / 305.0 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/1331.png) |
+| 2300 | 150.0 / 300.01 / 280.0 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/2300.png) |
+| 2301 | 150.0 / 80.21 / 280.0 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/2301.png) |
+| 3505 | 72.01 / 300.01 / 64.98 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/3505.png) |
+| 3509 | 144.61 / 337.07 / 167.59 | — | Чёрная поверхность у входа | [PNG](screenshots/map-acceptance/entry/3509.png) |
+| 3553 | 52.98 / 291.46 / 349.58 | — | Нужна сверка фазы или кадра | [PNG](screenshots/map-acceptance/entry/3553.png) |
+| 3559 | 60.45 / 300.02 / 169.61 | — | Виден пол у входа | [PNG](screenshots/map-acceptance/entry/3559.png) |

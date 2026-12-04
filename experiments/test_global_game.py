@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from functools import partial
 import json
 from pathlib import Path
 import socket
@@ -78,11 +79,12 @@ class GlobalGameTest(unittest.TestCase):
         self.database = self.directory / "game.sqlite3"
 
     @contextmanager
-    def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, world_chat_cooldown=None):
+    def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, world_chat_cooldown=None,
+              game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
-            with GlobalGameServer(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
-                                  extra_scenes=extra_scenes, progression=progression, quest=quest,
-                                  world_chat_cooldown=world_chat_cooldown) as game:
+            with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
+                              extra_scenes=extra_scenes, progression=progression, quest=quest,
+                              world_chat_cooldown=world_chat_cooldown) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -296,6 +298,33 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
                 client.send(10276, integer(1, 1))
                 self.flush_commands(client)
+
+    def test_map_lab_loads_a_profile_and_transfers_the_owned_role(self):
+        from run_global_map_lab import MapLabServer
+
+        target = self.directory / "43.json"
+        target.write_text(json.dumps({"class_id": 43, "spawn": [39, 300, 30], "exit_to": 11}),
+                          encoding="utf-8")
+        control = self.directory / "transfer.json"
+        factory = partial(MapLabServer, profiles=self.directory, request_path=control)
+        source = Scene(11, (206.5, 323.5, 201.0))
+        with self.serve(source, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MapLab")
+                self.assertEqual(self.read_scene(client, role), source.spawn)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                pending = control.with_suffix(".pending")
+                pending.write_text(json.dumps({"account_id": "local", "role_id": role, "scene_class": 43}),
+                                   encoding="utf-8")
+                pending.replace(control)
+                self.assertEqual(self.read_scene(client, role, class_id=43, include_config=False), (39, 300, 30))
+                self.assertFalse(control.exists())
+                client.send(10276, integer(1, 1))
+                client.send(10449)
+                self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
 
     def test_leaves_the_instance_and_reconnects_to_the_destination(self):
         source = Scene(12, (218.25, 353.0, 265.5), exit_to=11)

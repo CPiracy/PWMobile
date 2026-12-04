@@ -522,7 +522,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             super().finish_request(client, client_address)
 
 
-def main():
+def main(argv=None, *, game_factory=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path, help="SQLite database file")
     parser.add_argument("--port", type=int, default=8060, help="loopback TCP port")
@@ -540,13 +540,13 @@ def main():
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored local mission")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key are required together")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
-    if (args.game_extra_scene or args.game_progression or args.game_quest
+    if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest
             or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -581,7 +581,7 @@ def main():
                     quest = json.loads(args.game_quest.read_text(encoding="utf-8"))
                     if quest is None:
                         raise ValueError("--game-quest requires a JSON object")
-                game = GlobalGameServer(
+                game = (game_factory or GlobalGameServer)(
                     server, args.game_port, load_scene(args.game_scene), world_id=args.game_world_id,
                     send_mask=load_send_mask(args.game_send_mask_file),
                     extra_scenes=[load_scene(path) for path in args.game_extra_scene],

@@ -2,6 +2,46 @@
 
 [Инвентаризация игровых таблиц, интерфейса и сообщений Global APK](../research/apk-content-inventory.md) описывает запуск `inspect_apk_content.py` и `audit_content_labels.py`, исходные данные и формат результата.
 
+## Локальный сервер Global
+
+В корне свежего клона нужны Python 3.11+, оригинальный APK Global AppGallery 1.799.0 (17990), соответствующий локальный `dump.cs` и зеркало ASTC 3715 с тремя пакетами `UpdateResPackage`, `SubResPackage` и `PufResPackage`. Для подготовки профилей используется `UnityPy==1.25.2`. Сам игровой процесс запускается на стандартной библиотеке Python. APK, кэш, база, сертификаты и производные локальные файлы хранятся вне отслеживаемых файлов Git. [Получение дампа](#опыт-01-карта-типов-и-методов-из-android-apk), [формат зеркала](../research/cdn-resources.md).
+
+Укажите свои пути к оригинальным материалам и локальным TLS-ключам. Команды запускаются из корня клона в Linux или WSL. Генератор записывает пути в формате системы, из которой его вызвали.
+
+```sh
+apk=/path/to/Global-AppGallery-C102114333.apk
+dump=/path/to/dump.cs
+assets=/path/to/ASTC-3715
+world_cert=/path/to/world-chain.pem
+world_key=/path/to/world.key
+lab="$PWD/out/global"
+mkdir -p "$lab"
+python3 -B experiments/prepare_global_scenes.py \
+  --apk "$apk" --dump "$dump" --resources "$assets" --out "$lab/scenes"
+python3 -B experiments/inspect_global_receive_mask.py \
+  --apk "$apk" --output "$lab/client-receive-mask.bin"
+python3 -B experiments/local_world.py \
+  --state "$lab/world.sqlite3" --allow-registration --port 8061 \
+  --tls-cert "$world_cert" --tls-key "$world_key" \
+  --game-port 3345 --game-send-mask-file "$lab/client-receive-mask.bin" \
+  --game-scene "$lab/scenes/11.json" --game-extra-scene "$lab/scenes/12.json"
+```
+
+Профили собираются из `SceneClass_JD`, `DarkShadowCopyscene_JD`, реестра проверенных входов и оригинальных файлов POLE. Обычно сервер рассчитывает высоту из сетки. Профиль Archosaur City использует координаты из живого прогона, поскольку таблица сцены указывает на другой слой. Скорость 4,0 и профиль внешности `4:0 → 2` относятся к лабораторному персонажу. Возврат в Etherblade из подготовленных экземпляров служит маршрутом стенда. [Расчёт точки](../research/map-destinations.md#расчёт-точки-из-pole), [первый игровой вход](../research/client-entry.md#постоянный-локальный-вход).
+
+Укажите игровой порт 3345 и ID мира 9999 в локальном списке миров для изолированного APK. Используйте [подготовку сертификата](../research/global-https-and-gameplay-data.md#подключение-релизного-global) и [раздачу кэша из репозитория](../research/cdn-resources.md#локальная-раздача). Локальный API выдаёт сессию и одноразовый билет через `POST /accounts`, `POST /session` и `POST /game/tickets`. Для входа используйте существующий диагностический маршрут APK. [Контракт локального API](../research/local-prototype.md#регистрация-и-вход).
+
+### Испытания точек прибытия
+
+Для отдельного стенда замените команду запуска сервера на `run_global_map_lab.py` с теми же аргументами и добавьте `--map-profiles "$lab/scenes" --map-request "$lab/transfer.json"`. После входа роли оператор может назначить сцену через локальный файл. Подставьте имя созданного аккаунта и ID его персонажа.
+
+```sh
+printf '%s\n' '{"account_id":"map-review","role_id":1,"scene_class":3553}' > "$lab/transfer.next"
+mv "$lab/transfer.next" "$lab/transfer.json"
+```
+
+Сверьте в серверном журнале `map_test_result` и `game_scene_acknowledged`. Перенос работает для активной роли её владельца и использует обычную валидацию профиля и POLE. [Приёмка карт и кадров](../research/map-acceptance.md).
+
 ## Инструменты
 
 | Инструмент | Для чего использовать | Статус |

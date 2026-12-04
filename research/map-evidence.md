@@ -95,3 +95,42 @@ APK подтвердил все 30 повторных назначений. На
 | 3505 | 72.01 / 300.01 / 64.98 | 2 | [PNG](screenshots/map-acceptance/swiftshader-repeat/3505.png) |
 | 3509 | 144.61 / 337.07 / 167.59 | 3 | [PNG](screenshots/map-acceptance/swiftshader-repeat/3509.png) |
 | 3553 | 52.98 / 291.46 / 349.58 | 6 | [PNG](screenshots/map-acceptance/swiftshader-repeat/3553.png) |
+
+## Все 30 спорных точек на Mesa llvmpipe
+
+Global подтвердил все 30 повторных назначений на Mesa. Видимая поверхность у точки подтверждена на 29 из 30. Ходьба на коротком маршруте подтверждена на 30 из 30 суммарно по двум рендерерам. Отдельно показан рендерер, на котором сохранены две или более разные позиции движения.
+
+Прямое назначение локальным сервером проверяет конкретные координаты, ресурсы и короткий маршрут. Штатные пути входа, цели экземпляров и сценарии по фазам входят в последующие проверки. [Условия приёмки карт](map-acceptance.md#критерий-прогона), [причина чёрного грунта](terrain-rendering.md)
+
+| Класс | XYZ из назначения | Наблюдение рядом с ролью | Движение | Кадр Mesa |
+|---|---|---|---|---|
+| 4 | 58.37 / 303.84 / 36.28 | Видны трава и дорога | SwiftShader, 4 | [PNG](screenshots/map-acceptance/mesa/4.png) |
+| 18 | 292.93 / 299.93 / 42.02 | Видны берег и настил | SwiftShader, 8 | [PNG](screenshots/map-acceptance/mesa/18.png) |
+| 43 | 39.09 / 300.01 / 30.66 | Видны трава и дорога | Mesa, 15 | [PNG](screenshots/map-acceptance/renderer/43-llvmpipe.png) |
+| 44 | 82.79 / 300.01 / 96.89 | Видна грунтовая тропа | SwiftShader, 10 | [PNG](screenshots/map-acceptance/mesa/44.png) |
+| 85 | 33.72 / 164.69 / 64.43 | Виден грунт вокруг круга | SwiftShader, 8 | [PNG](screenshots/map-acceptance/mesa/85.png) |
+| 93 | 74.0 / 300.04 / 60.0 | Видна земля вокруг помоста | Mesa, 12 | [PNG](screenshots/map-acceptance/renderer/93-llvmpipe.png) |
+| 127 | 59.59 / 102.41 / 6.4 | Виден грунт, сценарий боя открыт | SwiftShader, 8 | [PNG](screenshots/map-acceptance/mesa/127.png) |
+| 147 | 188.93 / 153.45 / 339.46 | Виден грунт, счётчик времени режима неверен | SwiftShader, 9 | [PNG](screenshots/map-acceptance/mesa/147.png) |
+| 190 | 235.1352 / 299.41 / 166.3865 | Видны трава и мостовая | SwiftShader, 4 | [PNG](screenshots/map-acceptance/mesa/190.png) |
+| 214 | 180.0 / 298.88 / 57.0 | Видны трава и грунт после закрытия обучения | Mesa, 15 | [PNG](screenshots/map-acceptance/mesa/214.png) |
+| 280 | 173.55 / 319.78 / 316.1559 | Видны трава и дорога рядом с площадкой | Mesa, 15 | [PNG](screenshots/map-acceptance/renderer/280-llvmpipe.png) |
+| 351 | 285.17 / 301.2 / 197.63 | Видна снежная поверхность у входа | SwiftShader, 4 | [PNG](screenshots/map-acceptance/mesa/351.png) |
+| 357 | 265.6 / 309.62 / 294.0 | Видны снег и грунт у точки с фиолетовым кадром | Mesa, 10 | [PNG](screenshots/map-acceptance/mesa/357.png) |
+| 398 | 359.9475 / 300.51 / 37.35522 | Виден каменистый грунт | SwiftShader, 7 | [PNG](screenshots/map-acceptance/mesa/398.png) |
+| 402 | 349.65 / 306.77 / 338.39 | Виден мшистый грунт и корни | SwiftShader, 3 | [PNG](screenshots/map-acceptance/mesa/402.png) |
+| 454 | 50.13 / 299.6 / 85.94 | Видны трава и каменистая тропа | SwiftShader, 5 | [PNG](screenshots/map-acceptance/mesa/454.png) |
+| 463 | 60.0 / 300.01 / 56.0 | Виден травяной грунт у бамбука | SwiftShader, 5 | [PNG](screenshots/map-acceptance/mesa/463.png) |
+| 577 | 18.8 / 80.69 / 43.6 | Виден каменный пол со светом и тенями | Mesa, 16 | [PNG](screenshots/map-acceptance/mesa/577.png) |
+| 668 | 60.0 / 300.04 / 56.0 | Видны трава, листья и мощение | Mesa, 11 | [PNG](screenshots/map-acceptance/mesa/668.png) |
+| 694 | 173.15 / 300.01 / 23.18 | Видна дорога в сцене с живописным шейдером | SwiftShader, 2 | [PNG](screenshots/map-acceptance/mesa/694.png) |
+| 698 | 119.2 / 300.01 / 164.88 | Видны трава и дорога | SwiftShader, 4 | [PNG](screenshots/map-acceptance/mesa/698.png) |
+| 735 | 202.26 / 265.78 / 216.96 | Видна штатная водная поверхность, её коллизия подтверждена | SwiftShader, 2 | [PNG](screenshots/map-acceptance/mesa/735.png) |
+| 800 | 200.0 / 300.07 / 200.0 | Видны площадка и грунт, счёт и отчёт режима требуют исправления | Mesa, 15 | [PNG](screenshots/map-acceptance/mesa/800.png) |
+| 1259 | 203.4766 / 302.85 / 246.462 | Виден песчаный грунт | Mesa, 16 | [PNG](screenshots/map-acceptance/mesa/1259.png) |
+| 1331 | 188.0 / 300.16 / 305.0 | Видны травяной берег и вода | Mesa, 16 | [PNG](screenshots/map-acceptance/mesa/1331.png) |
+| 2300 | 150.0 / 300.01 / 280.0 | Видны мощение и лестница | Mesa, 14 | [PNG](screenshots/map-acceptance/mesa/2300.png) |
+| 2301 | 150.0 / 80.21 / 280.0 | Видно мощение на нижнем входе | Mesa, 11 | [PNG](screenshots/map-acceptance/mesa/2301.png) |
+| 3505 | 72.01 / 300.01 / 64.98 | Видны дорожки и грунт, правила этажей оставлены в списке проверки | SwiftShader, 2 | [PNG](screenshots/map-acceptance/mesa/3505.png) |
+| 3509 | 144.61 / 337.07 / 167.59 | Видны трава и каменистая тропа | SwiftShader, 3 | [PNG](screenshots/map-acceptance/mesa/3509.png) |
+| 3553 | 52.98 / 291.46 / 349.58 | Туман закрывает поверхность. Водная коллизия подтверждена исходным мешем | SwiftShader, 6 | [PNG](screenshots/map-acceptance/mesa/3553.png) |

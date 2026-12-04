@@ -89,25 +89,44 @@ class PoleGrid:
         self.width, self.depth = layout["world_size"]
         self.nx, self.nz = layout["grid"]
 
-    def base_surface(self, x, z):
-        """Return the lowest base surface height, if present."""
+    def surfaces_at(self, x, z):
+        """Return the upper edges of the base intervals in a grid cell."""
         if not (0 <= x < self.width and 0 <= z < self.depth):
-            return None
+            return ()
         ix, iz = int(x / self.step), int(z / self.step)
         if ix >= self.nx or iz >= self.nz:
-            return None
+            return ()
         offset = self.offsets[ix * self.nz + iz]
         main, _ = CELL.unpack_from(self.payload, offset)
-        if not main:
-            return None
-        return min(INTERVAL_TOP.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)[0]
-                   for index in range(main)) / 100
+        return tuple(INTERVAL_TOP.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)[0] / 100
+                     for index in range(main))
+
+    def base_surface(self, x, z):
+        """Return the lowest base surface height, if present."""
+        return min(self.surfaces_at(x, z), default=None)
 
     def allows_walk(self, position):
         """Allow positions at or above the lowest base surface, with one cell of tolerance."""
         x, y, z = position
         floor = self.base_surface(x, z)
         return floor is not None and math.isfinite(y) and y + self.step >= floor
+
+    def on_surface(self, position):
+        """Check whether a position is within one cell of a base surface height."""
+        x, y, z = position
+        return any(abs(y - height) <= self.step for height in self.surfaces_at(x, z))
+
+    def supports_grounded_move(self, start, end):
+        """Check a straight walking segment for continuous ground contact."""
+        if not self.on_surface(start) or not self.on_surface(end):
+            return False
+        dx, dy, dz = (target - origin for origin, target in zip(start, end))
+        steps = max(1, math.ceil(max(abs(dx), abs(dz)) / self.step * 2))
+        if abs(dy) > self.step * steps:
+            return False
+        x, y, z = start
+        return all(self.on_surface((x + dx * fraction, y + dy * fraction, z + dz * fraction))
+                   for fraction in (index / steps for index in range(1, steps)))
 
 
 def record_poles(entries, payloads, name, payload):

@@ -3,5 +3,6 @@
   "spawn": [218.12, 353.06, 265.59],
   "player_data_ids": {"4:0": 2},
   "move_speed": 4.0,
+  "require_ground_contact": true,
   "ground_poles": "Zc_Zulongcheng.poles"
 }

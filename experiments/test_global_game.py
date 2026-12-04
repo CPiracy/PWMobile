@@ -199,6 +199,50 @@ class GlobalGameTest(unittest.TestCase):
                 attributes = game.role("local", role)
                 self.assertEqual(tuple(attributes[axis] for axis in "xyz"), start)
 
+    def test_keeps_the_verified_layer_across_movement_and_restart(self):
+        start = (0.25, 6.0, 0.25)
+        same_layer = (0.75, 6.25, 0.25)
+        lower_layer = (0.75, 2.0, 0.25)
+        across_gap = (1.75, 6.25, 0.25)
+        two_surfaces = struct.pack("<IBBHHHH", 0, 2, 0, 200, 190, 625, 620)
+        (self.directory / "test.poles").write_bytes(
+            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 0.0, 4, 1)
+            + struct.pack("<IBBHHHH", 0, 2, 0, 200, 190, 600, 590)
+            + two_surfaces + struct.pack("<IBB", 0, 0, 0) + two_surfaces
+        )
+        profile = self.directory / "scene.json"
+        profile.write_text(json.dumps({
+            "class_id": 11, "spawn": start, "ground_poles": "test.poles", "require_ground_contact": True,
+        }), encoding="utf-8")
+        scene = load_scene(profile)
+        with self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "VerifiedLayer")
+                self.assertEqual(self.read_scene(client, role), start)
+                for destination in (same_layer, lower_layer, across_gap, (0.75, 9.0, 0.25)):
+                    with self.subTest(destination=destination):
+                        client.send(13032, position(destination))
+                        client.send(1)
+                        self.take(client, 2)
+                        self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), same_layer)
+
+        with self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), same_layer)
+            game.save_position("local", role, lower_layer)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), start)
+
     def test_tickets_and_role_ownership_are_isolated(self):
         with self.serve() as (web, game):
             _, first_ticket = self.ticket(web, TEST_KEY)

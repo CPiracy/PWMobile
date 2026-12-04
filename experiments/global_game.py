@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from dataclasses import dataclass, field
+from hashlib import sha256
 import json
 import math
 import secrets
@@ -58,6 +59,8 @@ class Scene:
     player_data_ids: dict[str, int] = field(default_factory=dict)
     move_speed: float | None = None
     ground: PoleGrid | None = None
+    require_ground_contact: bool = False
+    ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
         if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
@@ -73,8 +76,26 @@ class Scene:
             type(self.move_speed) not in (float, int) or not 0 < self.move_speed <= 1e5
         ):
             raise ValueError("Invalid movement speed")
-        if self.ground is not None and not self.ground.allows_walk(self.spawn):
+        if type(self.require_ground_contact) is not bool:
+            raise ValueError("Invalid ground contact setting")
+        if self.require_ground_contact:
+            if self.ground is None or not self.ground.on_surface(self.spawn):
+                raise ValueError("Ground-contact scene requires a spawn on a base surface")
+            digest = sha256(self.ground.payload)
+            digest.update(struct.pack("<ii3d", self.class_id, self.instance, *self.spawn))
+            object.__setattr__(self, "ground_profile", digest.hexdigest())
+        elif self.ground is not None and not self.ground.allows_walk(self.spawn):
             raise ValueError("Scene spawn is outside the ground or below it")
+
+    def accepts_saved_position(self, position, ground_profile):
+        if self.require_ground_contact:
+            return ground_profile == self.ground_profile and self.ground.on_surface(position)
+        return self.ground is None or self.ground.allows_walk(position)
+
+    def accepts_move(self, start, end):
+        if self.require_ground_contact:
+            return self.ground.supports_grounded_move(start, end)
+        return self.ground is None or self.ground.allows_walk(end)
 
 
 def load_scene(path):
@@ -273,16 +294,19 @@ class GameHandler(BaseRequestHandler):
     def enter_scene(self, role):
         scene = self.server.scene
         position = tuple(role[axis] for axis in "xyz")
-        if scene.ground is not None and not scene.ground.allows_walk(position):
-            self.server.save_position(self.account.id, role["id"], scene.spawn)
-            role = dict(role) | dict(zip("xyz", scene.spawn))
+        if not scene.accepts_saved_position(position, role["ground_profile"]):
+            self.server.save_position(self.account.id, role["id"], scene.spawn,
+                                      ground_profile=scene.ground_profile)
             record("game_position_restored", role_id=role["id"], previous=position, position=scene.spawn)
+            position = scene.spawn
+            role = dict(role) | dict(zip("xyz", position))
         self.reply(GAME_CONFIG, integer(OPEN_ZHIBO, 0))
         self.reply(ENTER_SCENE, scene_message(scene, role))
         self.reply(CREATE_PLAYER, player_message(scene, role))
         self.role_id = role["id"]
+        self.position = position
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
-               position=[role[axis] for axis in ("x", "y", "z")])
+               position=position)
 
     def move(self, payload):
         fields = dict(scalar_fields(payload))
@@ -292,16 +316,18 @@ class GameHandler(BaseRequestHandler):
         position = tuple(struct.unpack("<f", value)[0] for value in encoded)
         if not all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
             return
-        ground = self.server.scene.ground
-        if ground is not None and not ground.allows_walk(position):
+        scene = self.server.scene
+        if not scene.accepts_move(self.position, position):
             record("game_position_rejected", role_id=self.role_id, position=position)
             return
-        self.server.save_position(self.account.id, self.role_id, position)
+        self.server.save_position(self.account.id, self.role_id, position, ground_profile=scene.ground_profile)
+        self.position = position
         record("game_position_saved", role_id=self.role_id, position=position)
 
 
 ROLE_COLUMNS = """
 SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
+       g.ground_profile,
        COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
        s.strength, s.dexterity, s.vitality, s.magic, s.luck
 FROM characters c JOIN global_roles g ON c.id = g.character_id
@@ -341,12 +367,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     x REAL NOT NULL,
                     y REAL NOT NULL,
                     z REAL NOT NULL,
-                    appearance BLOB NOT NULL DEFAULT X''
+                    appearance BLOB NOT NULL DEFAULT X'',
+                    ground_profile TEXT
                 )
             """)
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
             if "appearance" not in columns:
                 database.execute("ALTER TABLE global_roles ADD COLUMN appearance BLOB NOT NULL DEFAULT X''")
+            if "ground_profile" not in columns:
+                database.execute("ALTER TABLE global_roles ADD COLUMN ground_profile TEXT")
             database.execute("""
                 CREATE TABLE IF NOT EXISTS global_role_stats (
                     character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -445,15 +474,17 @@ class GlobalGameServer(ThreadingTCPServer):
             if role_id >= 2**31:
                 raise ValueError("Role ID cannot be represented in the game protocol")
             database.execute("""
-                INSERT INTO global_roles (character_id, sex, profession, hair, face, body, x, y, z, appearance)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (role_id, *attributes, *self.scene.spawn, struct.pack(f"<{len(appearance)}I", *appearance)))
+                INSERT INTO global_roles (character_id, sex, profession, hair, face, body, x, y, z, appearance,
+                                          ground_profile)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (role_id, *attributes, *self.scene.spawn, struct.pack(f"<{len(appearance)}I", *appearance),
+                  self.scene.ground_profile))
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
-    def save_position(self, account_id, role_id, position):
+    def save_position(self, account_id, role_id, position, *, ground_profile=None):
         with closing(self.world.connect()) as database:
             database.execute("""
-                UPDATE global_roles SET x = ?, y = ?, z = ?
+                UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?
                 WHERE character_id = ?
                     AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
-            """, (*position, role_id, role_id, account_id))
+            """, (*position, ground_profile, role_id, role_id, account_id))

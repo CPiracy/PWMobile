@@ -6,7 +6,8 @@
   "pixel_offset": 6,
   "regions": [
     {"label": "courtyard_gate", "box": [394, 146, 556, 209], "min_score": 0.55},
-    {"label": "courtyard_wall", "box": [553, 142, 738, 211], "min_score": 0.55}
+    {"label": "courtyard_wall", "box": [553, 142, 738, 211], "min_score": 0.55},
+    {"label": "courtyard_bed", "box": [85, 223, 390, 268], "min_score": 0.55}
   ],
   "lighting": {
     "max_luma_delta": 8,

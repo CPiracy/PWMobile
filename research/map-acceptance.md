@@ -90,6 +90,15 @@ APK подтвердил все 40 новых классов и возврат �
 
 Материалы земли у 4, 43, 44, 11 и 85 ссылаются на `WMSJ/Environment/FxF Terrain PBR Full` в `common/shaderpbr.data`. В проверенных пакетах используются массивы ASTC 8×8. MD5 файлов `deps_fashion.data` и `puf_deps_fashion.data` в Android совпал с локальным зеркалом. У Guide команды `Shader Lod 200` и `Shader Lod 500` сохранили чёрную поверхность. Эффективный LOD в опыте не измерялся. Контрольные массивы ASTC 8×8 sRGB дали нули в SwiftShader и правильные цвета в llvmpipe. [Диагностика отрисовки](terrain-rendering.md)
 
+### Выход из Abyssal Realm
+
+Из классов 3504 и 3505 нажали `Leave → Confirm` в Global AppGallery 17990 на Mesa llvmpipe. Для обоих выходов журнал содержит переход, назначение Etherblade (11), экземпляр 1 и XYZ `206.42 / 323.463 / 201.0`, затем подтверждение APK. На кадрах назначения видна площадка. Etherblade задан профилем локального стенда. Штатный вход и возврат из активного этажа надо записать в игровом сценарии.
+
+| Точка перед выходом | Подтверждение в APK | Приземление |
+|---|---|---|
+| 3504, мост и деревянные дома | [Диалог](screenshots/map-acceptance/abyssal-realm/3504-exit-confirm.png) | [Etherblade](screenshots/map-acceptance/abyssal-realm/3504-exit-target.png) |
+| 3505, двор с клумбами | [Диалог](screenshots/map-acceptance/abyssal-realm/3505-exit-confirm.png) | [Etherblade](screenshots/map-acceptance/abyssal-realm/3505-exit-etherblade.png) |
+
 ## Перепроверка на Mesa
 
 На Mesa перепроверены все 30 спорных точек. Повторный вход и короткая ходьба подтверждены по всем 30 в суммарном журнале двух рендереров. Снимки показывают грунт и полы рядом с ролью. Для двух водных точек геометрия входа сопоставлена с MeshCollider. [Итог по точкам](map-evidence.md#все-30-спорных-точек-на-mesa-llvmpipe), [проверка водной поверхности](terrain-rendering.md#водная-поверхность-в-divine-realm-и-классе-3553)

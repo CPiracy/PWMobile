@@ -46,7 +46,7 @@ def vertical_hit(x, z, a, b, c):
     return None
 
 
-def intersections(bundle, scene, kind, object_match, coordinates, dependencies=()):
+def intersections(bundle, scene, kind, object_match, coordinates, dependencies=(), object_id=None):
     archive = UnityPy.load(bundle.read_bytes())
     for path in dependencies:
         archive.load_file(str(path))
@@ -57,6 +57,8 @@ def intersections(bundle, scene, kind, object_match, coordinates, dependencies=(
         component = reader.read()
         if not component.m_Mesh or not getattr(component, 'm_Enabled', True):
             continue
+        if object_id is not None and component.m_GameObject.m_PathID != object_id:
+            continue
         game_object = component.m_GameObject.read()
         if not object_match.search(game_object.m_Name):
             continue
@@ -64,15 +66,32 @@ def intersections(bundle, scene, kind, object_match, coordinates, dependencies=(
         handler = MeshHandler(source.read())
         handler.process()
         transforms = tuple(transform_chain(game_object))
-        vertices = [world_position(vertex, transforms) for vertex in handler.m_Vertices]
-        faces = [face for submesh in handler.get_triangles() for face in submesh]
+        submeshes = handler.get_triangles()
+        first, count = 0, len(submeshes)
+        if kind == 'MeshFilter':
+            renderer = next((entry.component.read() for entry in game_object.m_Component
+                             if entry.component and entry.component.type.name == 'MeshRenderer'), None)
+            batch = getattr(renderer, 'm_StaticBatchInfo', None)
+            if batch and batch.subMeshCount:
+                first, count = batch.firstSubMesh, batch.subMeshCount
+                root = renderer.m_StaticBatchRoot
+                transforms = tuple(transform_chain(root.read().m_GameObject.read())) if root else ()
+        faces = [face for submesh in submeshes[first:first + count] for face in submesh]
+        indices = {index for face in faces for index in face}
+        vertices = {index: world_position(handler.m_Vertices[index], transforms) for index in indices}
+        if not vertices:
+            continue
+        bounds = [[round(bound(vertex[axis] for vertex in vertices.values()), 6) for axis in range(3)]
+                  for bound in (min, max)]
         for x, z in coordinates:
             heights = {round(height, 6) for i, j, k in faces
                        if (height := vertical_hit(x, z, vertices[i], vertices[j], vertices[k])) is not None}
             if heights:
                 records.append({'xz': [x, z], 'heights': sorted(heights), 'object': game_object.m_Name,
                                 'component_id': reader.path_id, 'serialized_file': source.assets_file.name,
-                                'mesh_id': source.path_id, 'mesh': handler.src.m_Name})
+                                'mesh_id': source.path_id, 'mesh': handler.src.m_Name,
+                                'object_id': component.m_GameObject.m_PathID, 'bounds': bounds,
+                                'submesh_range': [first, count]})
     return records
 
 
@@ -82,10 +101,11 @@ def main():
     parser.add_argument('--scene', required=True, help='serialized scene name inside the bundle')
     parser.add_argument('--component', choices=('MeshCollider', 'MeshFilter'), default='MeshCollider')
     parser.add_argument('--object', type=re.compile, default=re.compile(''), help='GameObject name pattern')
+    parser.add_argument('--object-id', type=int, help='GameObject PathID in the selected serialized scene')
     parser.add_argument('--xz', type=float, nargs=2, action='append', required=True)
     parser.add_argument('--dependency', type=Path, action='append', default=[])
     args = parser.parse_args()
-    result = intersections(args.bundle, args.scene, args.component, args.object, args.xz, args.dependency)
+    result = intersections(args.bundle, args.scene, args.component, args.object, args.xz, args.dependency, args.object_id)
     print(json.dumps(result, indent=2))
 
 

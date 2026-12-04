@@ -36,6 +36,18 @@ class SceneFramesTest(unittest.TestCase):
         light = results[-1]['observations']
         self.assertEqual([item['state'] for item in light], ['stable', 'uniform_brightness_shift'])
 
+    def test_abyssal_realm_flags_disappearing_bed_without_affecting_gate_or_wall(self):
+        profile = json.loads((PROFILE.parent / 'abyssal-realm-3505.json').read_text(encoding='utf-8'))
+        reference = load_frame(FRAMES / 'structures/3505-entry.png')
+        missing_bed = reference.copy()
+        x0, y0, x1, y1 = profile['regions'][2]['box']
+        offset = profile['pixel_offset']
+        missing_bed.paste(reference.getpixel((x0, y0)), (x0 - offset, y0 - offset, x1 + offset, y1 + offset))
+        results = compare(reference, [missing_bed, missing_bed], profile)
+        self.assertEqual({result['label']: result['status'] for result in results[:-1]}, {
+            'courtyard_gate': 'matched', 'courtyard_wall': 'matched', 'courtyard_bed': 'mismatch',
+        })
+
     def test_persistent_local_darkening_is_a_lighting_mismatch(self):
         profile = json.loads((PROFILE.parent / 'cuju-464.json').read_text(encoding='utf-8'))
         reference = load_frame(FRAMES / 'structures/464-entry.png')

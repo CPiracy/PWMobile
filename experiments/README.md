@@ -53,6 +53,8 @@ python3 -B experiments/capture_global_map_views.py 618 451 457 \
 
 На каждую сцену сохраняются кадры и JSON с назначением, принятыми и отклонёнными позициями. [Примеры кадров](../research/map-visual-rechecks.md).
 
+Для проверки выхода из экземпляра укажите оба параметра `--expect-exit-to` и `--expect-exit-position`, например `--expect-exit-to 11 --expect-exit-position 206.42 323.463 201.0` для лабораторных 3504 и 3505. Скрипт нажимает `Leave → Confirm` в APK и проверяет последовательность перехода, назначения и подтверждения от той же роли. В отчёт входят кадры диалога и прибытия. Эта команда рассчитана на расположение кнопок Abyssal Realm в ландшафтном режиме 960×540 и пропорциональных разрешениях.
+
 ### Обновление галереи карт
 
 Генератор объединяет журналы и скриншоты из `research/`, файл `destinations.csv` из аудита и оригинальную таблицу `SceneClass_JD.txt` из English Update. Он проверяет наличие каждого файла, включённого в галерею. [Аудит точек](../research/map-destinations.md#воспроизведение-аудита), [галерея](../research/map-gallery.md).
@@ -78,6 +80,14 @@ python3 -B experiments/inspect_map_meshes.py --apk "$apk" --resources "$assets" 
 python3 -B experiments/probe_mesh_surfaces.py /path/to/fb_ronghuoxin_single.data \
   --scene BuildPlayer-fb_ronghuoxin_Single --object "^Scene$" \
   --xz 146.30880737 290.40328979 --xz 145.99101766 290.03176880 --xz 145.83212280 289.84600830
+```
+
+Для клумбы Abyssal Realm используйте исходный `fb_hongmengjing_single.data` из Sub. Ключ `--object-id` выбирает нужную копию объекта, а `MeshFilter` учитывает подмеш и корневой `Transform` статического батча.
+
+```sh
+python3 -B experiments/probe_mesh_surfaces.py /path/to/fb_hongmengjing_single.data \
+  --scene BuildPlayer-fb_hongmengjing_Single --component MeshFilter --object-id 2510 \
+  --xz 63.31 76.96 --xz 61.8 75.4 --xz 64.8 78.5
 ```
 
 ### Повторяемая проверка построек

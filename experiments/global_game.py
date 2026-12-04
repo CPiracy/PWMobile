@@ -1,7 +1,7 @@
 """Persistent loopback game sessions for the isolated Global 1.799.0 client."""
 
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -34,6 +34,9 @@ OPEN_ZHIBO = 587
 ASK_SELF_ROLE_VIEW = 12356
 SELF_ROLE_VIEW = 10333
 SYNC_ATTRIBUTES = 12432
+MANUAL_LEVEL_UP = 10381
+BROADCAST_ATTRIBUTES = 10716
+GET_EXPERIENCE = 11468
 MOVE = 13032
 HEARTBEAT = 1
 HEARTBEAT_RESULT = 2
@@ -53,7 +56,34 @@ ROLE_VIEW_ATTRIBUTES = (
 LIVE_ATTRIBUTES = (
     (1, "id"), (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
 )
+PROGRESSION_STATS = ("max_hp", "max_mp", "strength", "dexterity", "vitality", "magic")
+MAX_STAT = 2**31 - 1
+MAX_EXPERIENCE = 2**63 - 1
 STAT_FIELDS = json.loads(Path(__file__).with_name("global-stat-fields.json").read_text(encoding="utf-8"))
+
+
+def parse_progression(config):
+    if config is None:
+        return {}
+    if not isinstance(config, dict) or not config:
+        raise ValueError("Progression requires a nonempty object keyed by level")
+    rules = {}
+    for level, rule in config.items():
+        if (not isinstance(level, str) or not level.isascii() or not level.isdecimal()
+                or not 1 <= len(level) <= 10 or level.startswith("0") or not 1 <= int(level) < MAX_STAT):
+            raise ValueError("Invalid progression level")
+        if not isinstance(rule, dict) or rule.keys() != {"exp_required", "stat_increases"}:
+            raise ValueError("A progression rule requires exp_required and stat_increases")
+        needed, increases = rule["exp_required"], rule["stat_increases"]
+        if type(needed) is not int or not 1 <= needed <= MAX_EXPERIENCE:
+            raise ValueError("Invalid progression experience threshold")
+        if not isinstance(increases, dict) or not all(
+            name in PROGRESSION_STATS and type(value) is int and 0 <= value <= MAX_STAT
+            for name, value in increases.items()
+        ):
+            raise ValueError("Invalid progression stat increases")
+        rules[int(level)] = needed, increases.copy()
+    return rules
 
 
 @dataclass(frozen=True)
@@ -299,7 +329,9 @@ class GameHandler(BaseRequestHandler):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
-        if message not in (CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE):
+        if message not in (
+            CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
+        ):
             return
         payload = transform(body, self.nonce)
         if message == CREATE_ROLE:
@@ -310,18 +342,27 @@ class GameHandler(BaseRequestHandler):
             if dict(scalar_fields(payload)).get(1) == 1:
                 self.scene_acknowledged = True
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
-            role = self.server.role(self.account.id, self.role_id)
-            if role is not None and (attributes := live_attributes(role)) is not None:
-                self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+            self.sync_attributes(self.server.role(self.account.id, self.role_id))
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
         elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
             role = self.server.role(self.account.id, self.role_id)
             if role is not None:
                 self.reply(SELF_ROLE_VIEW, role_view_message(role))
+        elif (message == MANUAL_LEVEL_UP and payload == integer(1, 0)
+              and self.role_id is not None and self.scene_acknowledged):
+            role = self.server.advance_level(self.account.id, self.role_id)
+            if role is not None:
+                record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
+                self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(20, role["level"]))
+                self.sync_attributes(role)
         elif (message == MOVE and self.role_id is not None
               and (self.scene_acknowledged or len(self.server.scenes) == 1)):
             self.move(payload)
+
+    def sync_attributes(self, role):
+        if role is not None and (attributes := live_attributes(role)) is not None:
+            self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
     def create_role(self, payload):
         try:
@@ -425,13 +466,14 @@ class GlobalGameServer(ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=()):
+    def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
             raise ValueError("Invalid game packet send mask")
         self.world = world
         self.scene = scene
+        self.progression = parse_progression(progression)
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
         if len(self.scenes) != len(profiles):
@@ -557,6 +599,60 @@ class GlobalGameServer(ThreadingTCPServer):
     def client_properties(self, account_id, role_id):
         role = self.role(account_id, role_id)
         return role_property_report(role) if role is not None else None
+
+    def advance_level(self, account_id, role_id):
+        if not self.progression:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or role["experience"] is None or role["level"] not in self.progression:
+                return None
+            needed, increases = self.progression[role["level"]]
+            if role["experience"] < needed:
+                return None
+            grown = {name: role[name] + increases.get(name, 0) for name in PROGRESSION_STATS}
+            if any(value > MAX_STAT for value in grown.values()):
+                return None
+            updated = dict(role, level=role["level"] + 1, experience=role["experience"] - needed, **grown)
+            database.execute("""
+                UPDATE global_role_stats SET level = :level, experience = :experience,
+                    max_hp = :max_hp, max_mp = :max_mp, strength = :strength, dexterity = :dexterity,
+                    vitality = :vitality, magic = :magic
+                WHERE character_id = :id
+            """, updated)
+            return updated
+
+    def grant_experience(self, account_id, role_id, amount):
+        """Credit an explicit server-side award and publish committed experience to the owner."""
+        if type(amount) is not int or not 1 <= amount <= MAX_EXPERIENCE:
+            raise ValueError("Invalid experience amount")
+        if not self.progression:
+            return False
+        account = self.world.account_for_session(account_id)
+        with (account.lock if account is not None else nullcontext()):
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                if role is None or role["experience"] is None:
+                    return False
+                experience = role["experience"] + amount
+                if experience > MAX_EXPERIENCE:
+                    raise ValueError("Experience would exceed the storage limit")
+                database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
+                                 (experience, role_id))
+            if account is not None:
+                with self.connections_lock:
+                    handler = next((item for item in self.connections if item.account is account
+                                    and item.request is account.game_socket and item.role_id == role_id
+                                    and item.scene_acknowledged and self.session_valid(account, item.token)), None)
+                if handler is not None:
+                    try:
+                        handler.sync_attributes(dict(role, experience=experience))
+                        handler.reply(GET_EXPERIENCE, integer(1, amount))
+                    except OSError:
+                        pass
+        return True
 
     def create_role(self, account_id, name, fields, appearance):
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:

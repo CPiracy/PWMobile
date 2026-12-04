@@ -1,10 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import socket
 import struct
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Barrier, Thread
 import unittest
 import zlib
 
@@ -68,10 +69,10 @@ class GlobalGameTest(unittest.TestCase):
         self.database = self.directory / "game.sqlite3"
 
     @contextmanager
-    def serve(self, scene=None, *, extra_scenes=()):
+    def serve(self, scene=None, *, extra_scenes=(), progression=None):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with GlobalGameServer(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
-                                  extra_scenes=extra_scenes) as game:
+                                  extra_scenes=extra_scenes, progression=progression) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -420,6 +421,73 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role, level=2)
                 client.send(12356)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1])), expected)
+
+
+    def seed_progression_role(self, web, role, experience):
+        with closing(web.connect()) as database:
+            database.execute("""
+                INSERT INTO global_role_stats (
+                    character_id, level, hp, max_hp, mp, max_mp, experience,
+                    strength, dexterity, vitality, magic
+                ) VALUES (?, 2, 31, 49, 60, 61, ?, 7, 9, 8, 6)
+            """, (role, experience))
+
+    def test_manual_level_up_spends_experience_and_updates_role(self):
+        rules = {"2": {"exp_required": 25, "stat_increases": {"max_hp": 11, "max_mp": 4, "strength": 2}}}
+        with self.serve(progression=rules) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Progression")
+                self.read_scene(client, role)
+                self.seed_progression_role(web, role, 17)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[9], 17)
+                client.send(10381, integer(1, 0))
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[3], 2)
+                self.assertFalse(game.grant_experience("second", role, 12))
+                with web.account_for_session("local").lock:
+                    self.assertTrue(game.grant_experience("local", role, 12))
+                self.assertEqual(self.take(client, 12432)[9], 29)
+                self.assertEqual(self.take(client, 11468), {1: 12})
+                client.send(10381, integer(1, 1))
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[3], 2)
+                client.send(10381, integer(1, 0))
+                client.send(12356)
+                self.assertEqual(self.take(client, 10716), {1: role, 20: 3})
+                self.assertEqual(self.take(client, 12432), {1: role, 2: 31, 3: 60, 5: 60, 6: 65, 9: 4})
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual(tuple(view[tag] for tag in (3, 7, 9, 12, 13)), (3, 60, 65, 4, 9))
+                client.send(10381, integer(1, 0))
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1])), view)
+        with self.serve() as (web, game):
+            saved = game.role("local", role)
+            self.assertEqual(tuple(saved[key] for key in ("level", "experience", "strength")), (3, 4, 9))
+            self.assertFalse(game.grant_experience("local", role, 12))
+
+    def test_concurrent_level_up_consumes_experience_once(self):
+        rules = {
+            "2": {"exp_required": 25, "stat_increases": {"strength": 2}},
+            "3": {"exp_required": 25, "stat_increases": {"strength": 9}},
+        }
+        with self.serve(progression=rules) as (web, game):
+            role = game.create_role("local", "Concurrent", {2: 0, 3: 1}, [])["id"]
+            self.seed_progression_role(web, role, 25)
+            ready = Barrier(2)
+
+            def advance():
+                ready.wait(timeout=3)
+                return game.advance_level("local", role)
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                first = workers.submit(advance)
+                second = workers.submit(advance)
+                self.assertEqual(sum(future.result() is not None for future in (first, second)), 1)
+            saved = game.role("local", role)
+            self.assertEqual(tuple(saved[key] for key in ("level", "experience", "strength")), (3, 0, 9))
 
 
 if __name__ == "__main__":

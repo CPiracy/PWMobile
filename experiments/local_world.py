@@ -13,7 +13,7 @@ import secrets
 import socket
 import sqlite3
 import ssl
-from threading import Lock, Thread
+from threading import Lock, RLock, Thread
 from time import monotonic, time
 from unicodedata import normalize
 
@@ -35,7 +35,7 @@ class LocalAccount:
     def __init__(self, account_id, access_key=None):
         self.id = account_id
         self.access_key = access_key
-        self.lock = Lock()
+        self.lock = RLock()
         self.game_socket = None
         self.clear_session()
 
@@ -535,13 +535,14 @@ def main():
                         help="additional scene profile for the game listener")
     parser.add_argument("--game-send-mask-file", type=Path, help="receive-mask bytes from the local client")
     parser.add_argument("--game-world-id", type=int, default=9999, help="world ID from the local list")
+    parser.add_argument("--game-progression", type=Path, help="JSON file with local experience thresholds and stat increases")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key are required together")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
-    if (args.game_extra_scene or any(option is not None for option in game_options)) and any(
+    if (args.game_extra_scene or args.game_progression or any(option is not None for option in game_options)) and any(
         option is None for option in game_options
     ):
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -566,10 +567,16 @@ def main():
                 from global_game import GlobalGameServer, load_scene
                 from global_wire import load_send_mask
 
+                progression = None
+                if args.game_progression is not None:
+                    progression = json.loads(args.game_progression.read_text(encoding="utf-8"))
+                    if progression is None:
+                        raise ValueError("--game-progression requires a JSON object")
                 game = GlobalGameServer(
                     server, args.game_port, load_scene(args.game_scene), world_id=args.game_world_id,
                     send_mask=load_send_mask(args.game_send_mask_file),
                     extra_scenes=[load_scene(path) for path in args.game_extra_scene],
+                    progression=progression,
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

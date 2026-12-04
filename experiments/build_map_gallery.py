@@ -143,6 +143,14 @@ def select_gallery(research, catalog, entries):
             path = f"{RECHECK}/451-side.png"
             caption = "После движения к краю · видны стены и соседняя площадка"
         captures[scene] = (None, Frame(path, f"{x} / {y} / {z}", caption))
+
+    structure_entries = research / "map-structure-entries.tsv"
+    if structure_entries.is_file():
+        for row in read_table(structure_entries, "\t"):
+            scene = int(row["scene_class"])
+            if scene in captures:
+                raise ValueError(f"Duplicate scene {scene} in the structure entry evidence")
+            captures[scene] = (None, Frame(row["capture"], coordinates(row), row["caption"]))
     return captures, historical
 
 
@@ -193,7 +201,7 @@ def gallery_document(catalog, captures, historical, subsets, entry_count, transi
     render_pairs = len(set(paired) - {12, 457, 3553})
     lines = [
         "# Карты Global до и после исправлений", "",
-        "Скриншоты из локального Global AppGallery 1.799.0 (17990), ASTC 3715. Галерея показывает только точки с кадрами. Связанные таблицы `map-gallery-entries-*.md` перечисляют все справочные входы по ID класса. В некоторых парах ракурс камеры различается. [Журнал назначения и кадров](map-evidence.md) · [Проверка отрисовки](terrain-rendering.md)", "",
+        "Скриншоты из локального Global AppGallery 1.799.0 (17990), ASTC 3715. Галерея показывает только точки с кадрами. Связанные таблицы `map-gallery-entries-*.md` перечисляют все справочные входы по ID класса. В некоторых парах ракурс камеры различается. [Журнал назначения и кадров](map-evidence.md) · [Проверка отрисовки](terrain-rendering.md) · [Проверка построек](map-structure-checks.md)", "",
         f"В галерее {len(captures)} класса и {image_count} кадров. Среди {len(paired)} пар есть {render_pairs} сравнений SwiftShader с Mesa, смена окружения Water Zone, коррекция высоты Archosaur City и повтор Design Preview. Одиночных кадров — {len(unpaired)}.", "",
         "[Справочные входы и переходы](#реестр) · [История координат и ограничения](#координаты-и-ограничения) · [Повторная проверка трёх точек](map-visual-rechecks.md)", "",
         "## Сравнение кадров", "",

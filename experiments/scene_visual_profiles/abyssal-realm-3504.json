@@ -1,0 +1,18 @@
+{
+  "scene_class": 3504,
+  "camera": "2.5D entry, 960x540, laboratory Floor 0",
+  "renderer": "Mesa llvmpipe",
+  "reference": "research/screenshots/map-acceptance/structures/3504-entry.png",
+  "pixel_offset": 6,
+  "regions": [
+    {"label": "village_house", "box": [277, 87, 427, 210], "min_score": 0.55},
+    {"label": "village_canopy", "box": [528, 82, 695, 220], "min_score": 0.55}
+  ],
+  "lighting": {
+    "max_luma_delta": 8,
+    "regions": [
+      {"label": "village_wall", "box": [299, 159, 417, 200]},
+      {"label": "canopy_shadow", "box": [566, 145, 689, 199]}
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "scene_class": 3505,
+  "camera": "2.5D entry, 960x540, laboratory Floor 0",
+  "renderer": "Mesa llvmpipe",
+  "reference": "research/screenshots/map-acceptance/structures/3505-entry.png",
+  "pixel_offset": 6,
+  "regions": [
+    {"label": "courtyard_gate", "box": [394, 146, 556, 209], "min_score": 0.55},
+    {"label": "courtyard_wall", "box": [553, 142, 738, 211], "min_score": 0.55}
+  ],
+  "lighting": {
+    "max_luma_delta": 8,
+    "regions": [
+      {"label": "sunlit_courtyard", "box": [223, 237, 344, 280]},
+      {"label": "courtyard_shadow", "box": [627, 272, 739, 317]}
+    ]
+  }
+}

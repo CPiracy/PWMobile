@@ -410,7 +410,7 @@
 | **Abyssal Realm**<br>Класс 3501<br>Нужна проверка | Кадра с багом нет | Подтверждённого кадра нет |
 | **Abyssal Realm**<br>Класс 3502<br>Нужна проверка | Кадра с багом нет | Подтверждённого кадра нет |
 | **Abyssal Realm**<br>Класс 3503<br>Статический кандидат | Кадра с багом нет | Подтверждённого кадра нет |
-| **Abyssal Realm**<br>Класс 3504<br>Статический кандидат | Кадра с багом нет | Подтверждённого кадра нет |
+| **Abyssal Realm**<br>Класс 3504<br>Статический кандидат | Кадра с багом нет | Видны дома, фонари и мост · Mesa llvmpipe<br><img src="screenshots/map-acceptance/structures/3504-entry.png" width="360" alt="Видны дома, фонари и мост · Mesa llvmpipe"> |
 | **Abyssal Realm**<br>Класс 3505<br>Статический кандидат | Чёрный грунт у точки входа · SwiftShader<br><img src="screenshots/map-acceptance/entry/3505.png" width="360" alt="Чёрный грунт у точки входа · SwiftShader"> | Видны дорожки и грунт · Mesa llvmpipe<br><img src="screenshots/map-acceptance/mesa/3505.png" width="360" alt="Видны дорожки и грунт · Mesa llvmpipe"> |
 | **Abyssal Realm**<br>Класс 3506<br>Статический кандидат | Кадра с багом нет | Подтверждённого кадра нет |
 | **CC Lounge**<br>Класс 3507<br>Статический кандидат | Кадра с багом нет | Подтверждённого кадра нет |

@@ -1,0 +1,18 @@
+{
+  "scene_class": 464,
+  "camera": "2.5D entry, 960x540",
+  "renderer": "Mesa llvmpipe",
+  "reference": "research/screenshots/map-acceptance/structures/464-entry.png",
+  "pixel_offset": 6,
+  "regions": [
+    {"label": "arena_stairs", "box": [408, 27, 653, 64], "min_score": 0.55},
+    {"label": "arena_relief", "box": [697, 21, 812, 72], "min_score": 0.55}
+  ],
+  "lighting": {
+    "max_luma_delta": 8,
+    "regions": [
+      {"label": "lit_stairs", "box": [467, 33, 632, 63]},
+      {"label": "stone_shadow", "box": [700, 28, 787, 65]}
+    ]
+  }
+}

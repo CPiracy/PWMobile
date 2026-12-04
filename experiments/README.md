@@ -80,6 +80,22 @@ python3 -B experiments/probe_mesh_surfaces.py /path/to/fb_ronghuoxin_single.data
   --xz 146.30880737 290.40328979 --xz 145.99101766 290.03176880 --xz 145.83212280 289.84600830
 ```
 
+### Повторяемая проверка построек
+
+Снимайте один ракурс в несколько моментов после подтверждения входа. Для профиля Design Preview используйте стандартную камеру 2.5D, Mesa llvmpipe и 960×540. Инструмент сравнения использует Pillow. [Условия и результаты](../research/map-structure-checks.md).
+
+```sh
+python3 -B experiments/capture_global_map_views.py 457 \
+  --account map-review --role 1 --serial emulator-5554 \
+  --server-log "$lab/world.log" --request "$lab/transfer.json" --out "$lab/map-frames" \
+  --settle-seconds 18 --sample-at 5 12 --walk-count 0
+python3 -B experiments/compare_scene_frames.py \
+  --profile experiments/scene_visual_profiles/design-preview-457.json \
+  --reference research/screenshots/map-acceptance/recheck/457-entry.png \
+  --frames "$lab/map-frames/457-settle-5s.png" "$lab/map-frames/457-settle-12s.png" \
+  "$lab/map-frames/457-entry.png"
+```
+
 ## Инструменты
 
 | Инструмент | Для чего использовать | Статус |

@@ -51,8 +51,12 @@ def place(args, destination):
 
 def capture(args, command, destination):
     start = place(args, destination)
-    sleep(args.settle_seconds)
+    acknowledged = monotonic()
     prefix = args.out / str(destination)
+    for seconds in args.sample_at:
+        sleep(max(0, acknowledged + seconds - monotonic()))
+        image(command, prefix.with_name(f"{destination}-settle-{seconds}s.png"))
+    sleep(max(0, acknowledged + args.settle_seconds - monotonic()))
     width, height = image(command, prefix.with_name(f"{destination}-entry.png"))
 
     def point(x, y):
@@ -96,13 +100,18 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--ack-timeout", type=int, default=120)
     parser.add_argument("--settle-seconds", type=int, default=15)
+    parser.add_argument("--sample-at", type=int, nargs="+", default=[],
+                        help="extra screenshot times after the ACK and before the entry frame")
     parser.add_argument("--walk-ms", type=int, default=4900)
-    parser.add_argument("--walk-count", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument("--walk-count", type=int, choices=(0, 1, 2, 3), default=3)
     parser.add_argument("--look-around", action="store_true", help="capture additional 3D camera angles")
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--serial", help="ADB serial of the isolated Android")
     target.add_argument("--device-wrapper", type=Path, help="Bash script forwarding ADB to the isolated Android")
     args = parser.parse_args()
+    timeline = [0, *args.sample_at, args.settle_seconds]
+    if args.settle_seconds < 0 or (args.sample_at and any(a >= b for a, b in zip(timeline, timeline[1:]))):
+        parser.error("Sample times must be increasing and between 0 and --settle-seconds")
     command = ["bash", str(args.device_wrapper.resolve())] if args.device_wrapper else ["adb", "-s", args.serial]
     args.out.mkdir(parents=True, exist_ok=True)
     for destination in args.classes:

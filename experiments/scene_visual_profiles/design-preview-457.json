@@ -1,0 +1,12 @@
+{
+  "scene_class": 457,
+  "entry_xyz": [60, 299.99, 56],
+  "camera": "2.5D entry, 960x540",
+  "renderer": "Mesa llvmpipe",
+  "pixel_offset": 6,
+  "regions": [
+    {"label": "pavilion_roof", "box": [280, 47, 580, 128], "min_score": 0.55},
+    {"label": "pavilion_columns", "box": [302, 123, 487, 207], "min_score": 0.55},
+    {"label": "pool_balustrade", "box": [570, 198, 786, 256], "min_score": 0.55}
+  ]
+}

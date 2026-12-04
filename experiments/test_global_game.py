@@ -230,9 +230,16 @@ class GlobalGameTest(unittest.TestCase):
             + two_surfaces + struct.pack("<IBB", 0, 0, 0) + two_surfaces
         )
         profile = self.directory / "scene.json"
-        profile.write_text(json.dumps({
+        settings = {
             "class_id": 11, "spawn": start, "ground_poles": "test.poles", "require_ground_contact": True,
-        }), encoding="utf-8")
+        }
+        for control_y in (0.0, 12.0):
+            with self.subTest(control_y=control_y):
+                control = (start[0], control_y, start[2])
+                profile.write_text(json.dumps(settings | {"spawn": control}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "spawn on a base surface"):
+                    load_scene(profile)
+        profile.write_text(json.dumps(settings), encoding="utf-8")
         scene = load_scene(profile)
         with self.serve(scene) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

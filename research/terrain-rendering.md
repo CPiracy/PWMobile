@@ -27,5 +27,7 @@
 |---|---|---|---|
 | Phoenix Vale (43) | 39.09 / 300.01 / 30.66 | [Чёрный грунт](screenshots/map-acceptance/renderer/43-swiftshader.png) | [Видны трава и дорога](screenshots/map-acceptance/renderer/43-llvmpipe.png). Сохранены 15 позиций, все на ожидаемой поверхности |
 | Crypt (5) | 17.52 / 80.68 / 21.10 | [Виден каменный пол](screenshots/map-acceptance/entry/5.png) | [Виден каменный пол](screenshots/map-acceptance/renderer/5-llvmpipe.png). Сохранены 15 позиций |
+| Celestial Vale (93) | 74.00 / 300.04 / 60.00 | [Чёрный грунт вокруг помоста](screenshots/map-acceptance/swiftshader-repeat/93.png) | [Вокруг помоста видны грунт и дорожка](screenshots/map-acceptance/renderer/93-llvmpipe.png). Сохранены 12 позиций |
+| Dreamweaver Port (280) | 173.55 / 319.78 / 316.1559 | [Фиолетовый ранний кадр](screenshots/map-acceptance/swiftshader-repeat/280.png) и [поздний чёрный грунт](screenshots/map-acceptance/entry/280.png) | [У площадки видны трава, камень и дорожка](screenshots/map-acceptance/renderer/280-llvmpipe.png). Сохранены 15 позиций |
 
 В кадрах 960×540 до ввода с джойстика область Phoenix Vale `x=320…639, y=330…419` содержит 26 638 чёрных RGB-пикселей из 28 800 на SwiftShader и ноль на llvmpipe. В этой среде запуск AVD с `-gpu host` дал работающий Mesa llvmpipe, подтверждённый GLES. При низкой скорости рендеринга APK может предложить открыть настройки. [Графические режимы](https://developer.android.com/studio/run/emulator-acceleration)

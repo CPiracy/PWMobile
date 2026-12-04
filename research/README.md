@@ -4,6 +4,7 @@
 
 - [Журнал проверок и работ до полного запуска](progress.md)
 - [Матрица приёмки интерфейса Android](ui-acceptance.md)
+- [Голосовой чат в группах и подземельях](voice-chat.md)
 - [Инвентаризация игровых данных Global APK](apk-content-inventory.md)
 - [Матрица проверок по игровым системам APK](apk-content-coverage.md)
 - [Клиенты, хэши и каналы получения](clients.md)

@@ -14,6 +14,14 @@
 
 В `cgame/gs/playerteam.cpp` версии PW 1.7.6 есть условия приёма в группу и выхода из неё. В `cgame/gs`, `cnet/gamed` и `cnet/rpcalls.xml` этого снимка совпадений по `GCloudVoice`, `JoinTeamRoom`, `VoiceChat` и `real time voice` не найдено. Состав и жизненный цикл группы дают точки сравнения, маршрутизацию голоса подтверждаем по Mobile. [Классический PW, исходный код группы](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/playerteam.cpp#L222).
 
+## Проверка настроек в живом APK
+
+В Etherblade на Windows открылись `Chat Settings`. Переключатели `Voice Auto-play → Party` и `Real-time Party/Group MSG` изменили состояние и сохранили его при повторном открытии панели. Передача между участниками пока открыта.
+
+| Экран | До | После повторного открытия |
+|---|---|---|
+| Настройки Global, Etherblade | [Оба включены](screenshots/windows-android-pilot/chat-settings.png) | [Оба выключены](screenshots/windows-android-pilot/chat-settings-reopened.png) |
+
 ## Приёмка на локальном сервере
 
 1. Создать группу из двух аккаунтов в оригинальных APK и зайти в один экземпляр подземелья обычным маршрутом. Третий аккаунт остаётся вне группы, затем проверяет соседний экземпляр.

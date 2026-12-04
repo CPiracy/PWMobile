@@ -23,6 +23,7 @@
 - [Данные для сюжетного сервера и проверенная цепочка](world-data.md)
 - [Скопированные каталоги Android CDN и покрытие ресурсов](cdn-resources.md)
 - [Вклад Update, Sub и Puffer в покрытие подземелий](cache-layers.md)
+- [Windows Android Emulator и готовый кэш Global](windows-android-pilot.md)
 - [Установка полного кэша и первый игровой вход Global](global-runtime.md)
 - [Код динамической загрузки трёх клиентов](dynamic-resources.md)
 - [Покрытие всего каталога подземелий](dungeon-coverage.md)

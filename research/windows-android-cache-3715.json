@@ -1,0 +1,47 @@
+{
+  "UpdateResPackage": {
+    "publisher_index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618",
+    "publisher_index_files": 2292,
+    "publisher_index_bytes": 2136338674,
+    "device_version": "3715",
+    "device_index_sha256": "fc0dc744ceb48a97a7366f8b548a0269736376149fd05ec21adb469f1e0afc94",
+    "device_index_files": 65,
+    "device_index_verified": 65,
+    "index_records_changed": [],
+    "device_index_keys_without_publisher_record": [],
+    "cache_files_verified": 2292,
+    "cache_bytes_verified": 2136338674,
+    "cache_files_missing": 0,
+    "cache_present_but_unverified": []
+  },
+  "SubResPackage": {
+    "publisher_index_sha256": "af569d80e7ae1a1368eefc208835be2a14566977e75e7df4339968bf2e99c6fb",
+    "publisher_index_files": 1124,
+    "publisher_index_bytes": 3860172324,
+    "device_version": "-1",
+    "device_index_sha256": "4b94e26ea3a32c098c24d26886ab30715a8b0de386f7b5c8d0113fac2ea8e2d8",
+    "device_index_files": 1124,
+    "device_index_verified": 1124,
+    "index_records_changed": [],
+    "device_index_keys_without_publisher_record": [],
+    "cache_files_verified": 1124,
+    "cache_bytes_verified": 3860172324,
+    "cache_files_missing": 0,
+    "cache_present_but_unverified": []
+  },
+  "PufResPackage": {
+    "publisher_index_sha256": "283b6d61b1c60c75fe49c3c6c21116bef66f8c316c9d7d42c99ca917ad9e1bb0",
+    "publisher_index_files": 286,
+    "publisher_index_bytes": 2893910483,
+    "device_version": "-1",
+    "device_index_sha256": "3bacec45babd85668330fb960f6752f8cd2e6610be44d342579c5b82bdee7e4d",
+    "device_index_files": 286,
+    "device_index_verified": 286,
+    "index_records_changed": [],
+    "device_index_keys_without_publisher_record": [],
+    "cache_files_verified": 286,
+    "cache_bytes_verified": 2893910483,
+    "cache_files_missing": 0,
+    "cache_present_but_unverified": []
+  }
+}

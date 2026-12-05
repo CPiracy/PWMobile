@@ -273,6 +273,20 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 
 В классическом PW 1.7.6 персональный переносной и общий склады хранятся отдельно. Сервер проверяет тип предмета, индексы ячеек и доступ при обмене между складом и рюкзаком. Условия общего склада в Global нужно подтвердить на двух ролях одного аккаунта и на отдельном аккаунте. [Переносной склад](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L4110) · [Общий склад](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L4169) · [Обмен слотов](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L4323)
 
+### Быстрый Deposit в Global 17990
+
+На копии LabForger первого уровня в Tellus City использован Windows `emulator-5582`, Global AppGallery 17990 и ASTC 3715. Стенд передал временный срок переносного склада через `GC_MOVABLE_STORAGEPACK_INFO` 12565. В обычной Bag открылись два стака, включая четыре Healing Pill с GUID 3 и привязкой. Таблица `CommonItem[6000]` разрешает хранение (`IsCanStorage=1`).
+
+Нажатие `Bag → Deposit` в 17:28:14 UTC отправило `CG_REQ_QUICK_STORAGEITEM` 11541 с пустым телом. Это соответствует `KnapsackWindow.OnClickQuickStorage` (`0x32C1548`) и сериализатору `0x4D63D68`. Справка `StrDictionary[46833]` связывает действие с включёнными категориями автопереноса и доступом к Depot. На стенде число занятых ячеек осталось `2/60`, в подсказке Healing Pill отображались `Use`, `Quick-Equip` и `Sell`. [Bag после Deposit](screenshots/inventory/labforger-quick-deposit.png) · [Подсказка Healing Pill](screenshots/inventory/labforger-quick-deposit-item.png)
+
+### Вход в ручной Depot через Bank Clerk
+
+`SceneNpc[710]` размещает Bank Clerk (`NpcAttr[3419]`) в Archosaur City, `SceneClass[6]`. Шаблон задаёт уровень 10, фракцию 1 и радиус диалога 2. Позиция NPC `(188.430, 300.040, 182.040)` совпала с поверхностью `Zc_Zulongcheng.poles`. Соседняя точка входа для лабораторной роли `(186.930, 300.010, 182.040)` также стоит на поверхности, в 1,50 единицы от NPC.
+
+В `NpcDialog[381]` у NPC есть `Open the Depot` (`DIALOGID_STORAGEPACK_OPEN`). `OptionLogic.OnStoragePackOpen` (`0x4394A3C`) выставляет `ShowStoragePack` и открывает окно. `KnapsackWindow.Click_Item_BelongStoragePack` (`0x32BEC1C`) и `WareHouseWindow.OnClickStoragePackItem` (`0x32E8350`) формируют ручные запросы 10404 и 12535. `Item.CanStorage` (`0x4E06F20`) читает `CommonItem.IsCanStorage`. Сериализаторы `0x4181890` и `0x4182194` пишут только varint с тегом 1 и GUID стака.
+
+Для приёмки нужно выбрать `Speak → Open the Depot`, нажать допустимый стак в Bag, затем выбрать его в Depot. В захвате сверить оба GUID, обновления контейнеров 0 и 3, количество, привязку и состояние после входа. При заполненном принимающем контейнере проверить ответ и сохранность исходного стака. В Classic 1.7.6 запросы этих направлений передают исходный слот, целевой слот и количество. Сервер проверяет доступ и ограничения склада и отвечает фактически перенесённым количеством. [Обмен в Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L4371-L4433)
+
 ## Sack и состояние KitPack
 
 Предметы Sack относятся к экипировке класса `1/7`. Все 205 записей имеют минимальный уровень от 109. Значения из `CommonItem` определяют отдельные маршруты хранения и кандидатов на продажу.

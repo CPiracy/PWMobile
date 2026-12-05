@@ -69,6 +69,8 @@ WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
 SEND_WORLD_CHAT = 10879
 RECEIVE_WORLD_CHAT = 12560
+REQUEST_CHAT_PLAYER_INFO = 11926
+CHAT_PLAYER_INFO = 11820
 WORLD_CHAT_CHANNEL = 1
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
 MAX_WORLD_CHAT_BYTES = 512
@@ -427,6 +429,7 @@ class GameHandler(BaseRequestHandler):
         self.account = None
         self.role_id = None
         self.scene_acknowledged = False
+        self.world_chat_author = None
         self.mission_list_sent = False
         self.bag_slots = set()
         self.buyback_slots = set()
@@ -497,6 +500,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message == SEND_WORLD_CHAT and self.server.world_chat_cooldown is not None:
             return self.prepare_world_chat(transform(body, self.nonce))
+        if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
+            self.send_chat_player_info(transform(body, self.nonce))
+            return
         if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
             self.trade_at_shop(message, transform(body, self.nonce))
             return
@@ -865,8 +871,34 @@ class GameHandler(BaseRequestHandler):
         message = blob(1, content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, actor)
         if style is not None:
             message += integer(9, style)
+        self.world_chat_author = (role["id"], role["level"])
         self.account.world_chat_deadline = now + cooldown
         return message
+
+    def send_chat_player_info(self, payload):
+        if not self.scene_acknowledged:
+            return
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0}))
+        except (IndexError, ValueError):
+            return
+        if len(fields) != 1:
+            return
+        _, target = fields[0]
+        if target == self.role_id:
+            return
+
+        with self.server.connections_lock:
+            connections = tuple(self.server.connections)
+        for peer in connections:
+            author = peer.world_chat_author
+            if (author is not None and author[0] == target and peer.role_id == target
+                    and peer.scene_acknowledged and peer.account.game_socket is peer.request
+                    and self.server.session_valid(peer.account, peer.token)):
+                self.reply(CHAT_PLAYER_INFO, encode_attributes({
+                    1: target, 2: -1, 3: -1, 4: author[1], 13: -1, 16: 1, 17: 1, 18: 1,
+                }))
+                return
 
     def create_role(self, payload):
         try:
@@ -918,6 +950,8 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
+            if role["id"] != self.role_id:
+                self.world_chat_author = None
         saved_class = role["scene_class"]
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
         position = tuple(role[axis] for axis in "xyz")
@@ -1157,8 +1191,9 @@ class GlobalGameServer(ThreadingTCPServer):
 
     @staticmethod
     def session_valid(account, token):
-        return bool(account.token and monotonic() < account.deadline and
-                    secrets.compare_digest(account.token, token))
+        active_token = account.token
+        return bool(active_token and monotonic() < account.deadline and
+                    secrets.compare_digest(active_token, token))
 
     def issue_ticket(self, account):
         now = monotonic()

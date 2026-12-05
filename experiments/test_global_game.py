@@ -2801,6 +2801,58 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(received, {b"Alpha": (role_a, b"CourierA"), b"Bravo": (role_b, b"CourierB")})
                     self.flush_commands(client)
 
+    def test_chat_player_info_requires_ready_sessions_and_a_public_world_author(self):
+        config = {223: 1, 587: 0, 592: 0, 733: 0}
+        with self.serve(world_chat_cooldown=0) as (web, game):
+            token_a, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                self.take(a, 10003)
+                self.take(b, 10003)
+                author = self.create(a, "PublicAuthor")
+                reader = self.create(b, "QuietReader")
+                self.read_scene(a, author, config=config)
+                self.read_scene(b, reader, config=config)
+
+                a.send(10276, integer(1, 1))
+                self.flush_commands(a)
+                a.send(10879, text(1, "First message") + integer(2, 1))
+                self.take(a, 12560)
+                b.send(11926, integer(1, author))
+                self.flush_commands(b)
+
+                b.send(10276, integer(1, 1))
+                self.flush_commands(b)
+                a.send(10879, text(1, "Visible to both") + integer(2, 1))
+                for client in (a, b):
+                    message = self.take(client, 12560)
+                    self.assertEqual(dict(scalar_fields(message[5]))[1], author)
+
+                with web.account_for_session("local").lock:
+                    b.send(11926, integer(1, author))
+                    b.send(1)
+                    no_group = 2**64 - 1
+                    self.assertEqual(self.take(b, 11820), {
+                        1: author, 2: no_group, 3: no_group, 4: 1,
+                        13: no_group, 16: 1, 17: 1, 18: 1,
+                    })
+                    self.take(b, 2)
+
+                for client, payload in (
+                    (a, integer(1, reader)),
+                    (b, integer(1, 10000)),
+                    (b, integer(1, author) + integer(1, author)),
+                    (b, text(1, str(author))),
+                ):
+                    with self.subTest(payload=payload):
+                        client.send(11926, payload)
+                        self.flush_commands(client)
+
+                status, _ = request(web.server_port, "DELETE", "/session", token_a)
+                self.assertEqual(status, 200)
+                b.send(11926, integer(1, author))
+                self.flush_commands(b)
+
     def test_world_chat_rejects_malformed_input_and_keeps_cooldown_on_reconnect(self):
         config = {223: 1, 587: 0, 592: 0, 733: 10}
         world = integer(2, 1)

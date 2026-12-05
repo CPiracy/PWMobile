@@ -1,0 +1,2 @@
+32221 openat(AT_FDCWD, "/storage/emulated/0/Android/data/com.pwrd.pwm/files/ResData/EN/Table/StrDictionary_JD.txt", O_RDWR) = 171
+32221 openat(AT_FDCWD, "/storage/emulated/0/Android/data/com.pwrd.pwm/files/ResData/EN/Table/StrDictionary_JD.txt", O_RDWR) = 188

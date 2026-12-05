@@ -1,0 +1,506 @@
+{
+  "APK": "Global AppGallery 1.799.0 (17990)",
+  "texture": "ASTC",
+  "scene": 11,
+  "role": "LabMint",
+  "level": 7,
+  "revision": 3715,
+  "languages": {
+    "EN": {
+      "published_locale_records": 64,
+      "passes": {
+        "first": {
+          "selected_locale": "EN",
+          "revision": 3715,
+          "index": {
+            "locale": "EN",
+            "revision": 3715,
+            "published_locale_records": 64,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "786e57c8ef7764f3d30f15c314fd4f9bf73f0f362c9f7a7bd8b705c7add3de6b"
+        },
+        "again": {
+          "selected_locale": "EN",
+          "revision": 3715,
+          "index": {
+            "locale": "EN",
+            "revision": 3715,
+            "published_locale_records": 64,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "8e8b09b31da738b3197a69ea934a20a530b708d6e090252117ae27c29ac38194"
+        }
+      },
+      "reentry_region_comparison": {
+        "home": {
+          "error": 0.028572,
+          "consistent": true
+        },
+        "roles": {
+          "error": 0.010852,
+          "consistent": true
+        },
+        "hud": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "quest": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "details": {
+          "error": 5.3e-05,
+          "consistent": true
+        },
+        "title": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "pill": {
+          "error": 0.001599,
+          "consistent": true
+        },
+        "skill": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "shop": {
+          "error": 0.0,
+          "consistent": true
+        }
+      },
+      "CDN_body_requests_observed": 0,
+      "test_device": "Android Emulator Mesa"
+    },
+    "CN": {
+      "published_locale_records": 405,
+      "passes": {
+        "first": {
+          "selected_locale": "CN",
+          "revision": 3715,
+          "index": {
+            "published_locale_records": 405,
+            "index_records": 470,
+            "index_sha256": "dc753d07d2b9c9173e647b17e8318eaa8b619207b276310c1de11bddcd5e228f"
+          },
+          "captures": 9,
+          "contact_sha256": "fab8303b43adfcf53cc85a6b6a22af5385e39aff019067b0509c9c0d8688b11d"
+        },
+        "again": {
+          "selected_locale": "CN",
+          "revision": 3715,
+          "index": {
+            "published_locale_records": 405,
+            "index_records": 470,
+            "index_sha256": "dc753d07d2b9c9173e647b17e8318eaa8b619207b276310c1de11bddcd5e228f"
+          },
+          "captures": 9,
+          "contact_sha256": "4d9639028c3a03d04e06bcdbfb0acb16a42f21a019c1cb4830e75ec9e7f1c921"
+        }
+      },
+      "reentry_region_comparison": {
+        "home": {
+          "error": 0.049805,
+          "consistent": true
+        },
+        "roles": {
+          "error": 0.009632,
+          "consistent": true
+        },
+        "hud": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "quest": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "details": {
+          "error": 0.000101,
+          "consistent": true
+        },
+        "title": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "pill": {
+          "error": 0.004953,
+          "consistent": true
+        },
+        "skill": {
+          "error": 2.5e-05,
+          "consistent": true
+        },
+        "shop": {
+          "error": 0.0,
+          "consistent": true
+        }
+      },
+      "CDN_body_requests_observed": 405,
+      "test_device": "Android Emulator Mesa"
+    },
+    "GER": {
+      "published_locale_records": 317,
+      "passes": {
+        "first": {
+          "selected_locale": "GER",
+          "revision": 3715,
+          "index": {
+            "published_locale_records": 317,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "52a32fc067b51acb883b3ecfedbb661a0ad0fe8680ebbff1c81fb2fd4039ffbb"
+        },
+        "again": {
+          "selected_locale": "GER",
+          "revision": 3715,
+          "index": {
+            "locale": "GER",
+            "revision": 3715,
+            "published_locale_records": 317,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "5fd822cff7e29a2c17946d8798b528a31f115ef4c449b2d03a4e90bd5bed85c1"
+        }
+      },
+      "reentry_region_comparison": {
+        "home": {
+          "error": 0.061699,
+          "consistent": true
+        },
+        "roles": {
+          "error": 0.013632,
+          "consistent": true
+        },
+        "hud": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "quest": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "details": {
+          "error": 5.9e-05,
+          "consistent": true
+        },
+        "title": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "pill": {
+          "error": 0.005633,
+          "consistent": true
+        },
+        "skill": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "shop": {
+          "error": 0.0,
+          "consistent": true
+        }
+      },
+      "CDN_body_requests_observed": 0,
+      "test_device": "Android Emulator Mesa"
+    },
+    "FR": {
+      "published_locale_records": 375,
+      "passes": {
+        "first": {
+          "selected_locale": "FR",
+          "revision": 3715,
+          "index": {
+            "locale": "FR",
+            "revision": 3715,
+            "published_locale_records": 375,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "b143af1a572948e191f28cbbd3eeee467dd20211c691e24f75b312048b8b484e"
+        },
+        "again": {
+          "selected_locale": "FR",
+          "revision": 3715,
+          "index": {
+            "locale": "FR",
+            "revision": 3715,
+            "published_locale_records": 375,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "852cca167c1567519a8f7e534fd91902e3e1939728768bd2d842a0ab4d496ff0"
+        }
+      },
+      "reentry_region_comparison": {
+        "home": {
+          "error": 0.05811,
+          "consistent": true
+        },
+        "roles": {
+          "error": 0.003614,
+          "consistent": true
+        },
+        "hud": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "quest": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "details": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "title": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "pill": {
+          "error": 0.006144,
+          "consistent": true
+        },
+        "skill": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "shop": {
+          "error": 0.0,
+          "consistent": true
+        }
+      },
+      "CDN_body_requests_observed": 0,
+      "test_device": "Android Emulator Mesa"
+    },
+    "ES": {
+      "published_locale_records": 371,
+      "passes": {
+        "first": {
+          "selected_locale": "ES",
+          "revision": 3715,
+          "index": {
+            "locale": "ES",
+            "revision": 3715,
+            "published_locale_records": 371,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "5a654d998c54f826b616426fbbb14c5d5f016b1162ad42110fca85e41cac46ae"
+        },
+        "again": {
+          "selected_locale": "ES",
+          "revision": 3715,
+          "index": {
+            "locale": "ES",
+            "revision": 3715,
+            "published_locale_records": 371,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "76654ba58a8904acec042e285d99c92d7a69d17b619809a5c1948d627735ff12"
+        }
+      },
+      "reentry_region_comparison": {
+        "home": {
+          "error": 0.09987,
+          "consistent": true
+        },
+        "roles": {
+          "error": 0.00966,
+          "consistent": true
+        },
+        "hud": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "quest": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "details": {
+          "error": 7.1e-05,
+          "consistent": true
+        },
+        "title": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "pill": {
+          "error": 0.003033,
+          "consistent": true
+        },
+        "skill": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "shop": {
+          "error": 0.0,
+          "consistent": true
+        }
+      },
+      "CDN_body_requests_observed": 0,
+      "test_device": "Android Emulator Mesa"
+    },
+    "PT": {
+      "published_locale_records": 365,
+      "passes": {
+        "first": {
+          "selected_locale": "PT",
+          "revision": 3715,
+          "index": {
+            "locale": "PT",
+            "revision": 3715,
+            "published_locale_records": 365,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "10f7a6be00410eeb35431db882b507084f990139721bd6a5783ea4dde579c7af"
+        },
+        "again": {
+          "selected_locale": "PT",
+          "revision": 3715,
+          "index": {
+            "locale": "PT",
+            "revision": 3715,
+            "published_locale_records": 365,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "6b98c9f886d9f0af601c7f438a247411c7b24e52e1898974041590dc801bd731"
+        }
+      },
+      "reentry_region_comparison": {
+        "home": {
+          "error": 0.038761,
+          "consistent": true
+        },
+        "roles": {
+          "error": 0.003696,
+          "consistent": true
+        },
+        "hud": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "quest": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "details": {
+          "error": 2.6e-05,
+          "consistent": true
+        },
+        "title": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "pill": {
+          "error": 0.001978,
+          "consistent": true
+        },
+        "skill": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "shop": {
+          "error": 0.0,
+          "consistent": true
+        }
+      },
+      "CDN_body_requests_observed": 0,
+      "test_device": "Android Emulator Mesa"
+    },
+    "KR": {
+      "published_locale_records": 394,
+      "passes": {
+        "first": {
+          "selected_locale": "KR",
+          "revision": 3715,
+          "index": {
+            "locale": "KR",
+            "revision": 3715,
+            "published_locale_records": 394,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "de265979d0ce80d0a05da3714330d1d29c399cd6e44d2c3a0611b2b9340ad9aa"
+        },
+        "again": {
+          "selected_locale": "KR",
+          "revision": 3715,
+          "index": {
+            "locale": "KR",
+            "revision": 3715,
+            "published_locale_records": 394,
+            "index_records": 2292,
+            "index_sha256": "9d8b38f665952a49f74e73275f9b8b61a7b49047463a0b0d97e32f744e955618"
+          },
+          "captures": 9,
+          "contact_sha256": "c03fc933be0f1a312525f0853fcab6014df46a9c75a05982458e80a9bfa80bd6"
+        }
+      },
+      "reentry_region_comparison": {
+        "home": {
+          "error": 0.063256,
+          "consistent": true
+        },
+        "roles": {
+          "error": 0.015191,
+          "consistent": true
+        },
+        "hud": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "quest": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "details": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "title": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "pill": {
+          "error": 0.003293,
+          "consistent": true
+        },
+        "skill": {
+          "error": 0.0,
+          "consistent": true
+        },
+        "shop": {
+          "error": 0.0,
+          "consistent": true
+        }
+      },
+      "CDN_body_requests_observed": 0,
+      "test_device": "Android Emulator Mesa"
+    }
+  },
+  "EN_resource_reads": {
+    "file": "ResData/EN/Table/StrDictionary_JD.txt",
+    "read_calls": 2822,
+    "bytes_read": 11555332
+  }
+}

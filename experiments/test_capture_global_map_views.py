@@ -1,6 +1,11 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from capture_global_map_views import copy_exit_result
+from capture_global_map_views import capture, copy_exit_result
 
 
 class CopySceneExitTest(unittest.TestCase):
@@ -31,6 +36,57 @@ class CopySceneExitTest(unittest.TestCase):
         for position in ([206.42, 300.0, 201.0], [206.42, 323.463]):
             with self.subTest(position=position), self.assertRaisesRegex(ValueError, "Unexpected exit position"):
                 self.result([{**self.transition, "position": position}, {**self.assignment, "position": position}])
+
+
+class WalkEvidenceTest(unittest.TestCase):
+    def test_pairs_each_walk_frame_with_only_its_own_server_positions(self):
+        def event(name, position, *, role=2, scene=11, **fields):
+            return {"event": name, "role_id": role, "scene": scene, "position": position, **fields}
+
+        entry = [206.42, 323.46, 201.0]
+        settled = [206.39, 323.46, 201.1]
+        accepted = [206.0, 323.5, 201.4]
+        rejected = [205.3, 322.0, 202.0]
+        passes = iter((
+            [event("game_position_saved", accepted),
+             event("game_position_saved", [207.0, 323.0, 201.0], role=1),
+             event("game_position_saved", [208.0, 323.0, 201.0], scene=12)],
+            [event("game_position_rejected", rejected)],
+        ))
+        with TemporaryDirectory() as output:
+            output = Path(output)
+            log = output / "world.log"
+
+            def append(events):
+                with log.open("a", encoding="utf-8") as writer:
+                    for recorded in events:
+                        writer.write(json.dumps(recorded) + "\n")
+
+            append([event("game_scene_assigned", entry, instance=3),
+                    event("game_position_saved", settled)])
+            args = SimpleNamespace(out=output, server_log=log, role=2, sample_at=[],
+                                   settle_seconds=0, walk_count=2, walk_ms=1,
+                                   look_around=False, expect_exit_to=None)
+
+            def send_swipe(*unused):
+                append(next(passes))
+
+            with patch("capture_global_map_views.place", return_value=0), \
+                    patch("capture_global_map_views.image", return_value=(960, 540)), \
+                    patch("capture_global_map_views.adb", side_effect=send_swipe), \
+                    patch("capture_global_map_views.sleep"):
+                capture(args, [], 11)
+
+            evidence = json.loads((output / "11.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(evidence["saved_positions"], [settled, accepted])
+        self.assertEqual(evidence["rejected_positions"], [rejected])
+        self.assertEqual(evidence["walk_probes"], [
+            {"frame": "11-walk-1.png", "start_position": settled,
+             "last_saved_position": accepted, "saved_count": 1, "rejected_count": 0},
+            {"frame": "11-walk-2.png", "start_position": accepted,
+             "last_saved_position": None, "saved_count": 0, "rejected_count": 1},
+        ])
 
 
 if __name__ == "__main__":

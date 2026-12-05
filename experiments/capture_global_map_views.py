@@ -13,10 +13,13 @@ from time import monotonic, sleep
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 
 
-def events_since(log, start):
+def events_since(log, start, end=None):
+    if end is not None and end < start:
+        raise ValueError("Invalid server log range")
     with log.open("rb") as stream:
         stream.seek(start)
-        return [json.loads(line) for line in stream if line.startswith(b"{") and line.endswith(b"}\n")]
+        lines = stream if end is None else stream.read(end - start).splitlines(keepends=True)
+        return [json.loads(line) for line in lines if line.startswith(b"{") and line.endswith(b"}\n")]
 
 
 def adb(command, *args):
@@ -109,11 +112,30 @@ def capture(args, command, destination):
     def point(x, y):
         return round(x * width / 960), round(y * height / 540)
 
+    def changes_since(offset, end=None):
+        return [event for event in events_since(args.server_log, offset, end)
+                if event.get("role_id") == args.role and event.get("scene") == destination]
+
+    assignment = next(event for event in changes_since(start) if event["event"] == "game_scene_assigned")
+    walk_probes = []
     directions = ((83, 390), (89, 429), (103, 467))
     for index, (x, y) in enumerate(directions[:args.walk_count], 1):
+        offset = args.server_log.stat().st_size
+        before = next((event["position"] for event in reversed(changes_since(start, offset))
+                       if event["event"] == "game_position_saved"), assignment["position"])
         adb(command, "shell", "input", "touchscreen", "swipe", *point(121, 431), *point(x, y), args.walk_ms)
         sleep(2)
-        image(command, prefix.with_name(f"{destination}-walk-{index}.png"))
+        frame = prefix.with_name(f"{destination}-walk-{index}.png")
+        image(command, frame)
+        motion = changes_since(offset, args.server_log.stat().st_size)
+        saved = [event["position"] for event in motion if event["event"] == "game_position_saved"]
+        walk_probes.append({
+            "frame": frame.name,
+            "start_position": before,
+            "last_saved_position": saved[-1] if saved else None,
+            "saved_count": len(saved),
+            "rejected_count": sum(event["event"] == "game_position_rejected" for event in motion),
+        })
 
     if args.look_around:
         camera = point(483, 443)
@@ -125,13 +147,11 @@ def capture(args, command, destination):
             image(command, prefix.with_name(f"{destination}-{name}.png"))
         adb(command, "shell", "input", "tap", *camera)
 
-    changes = [event for event in events_since(args.server_log, start)
-               if event.get("role_id") == args.role and event.get("scene") == destination]
-    assignment = next(event for event in changes if event["event"] == "game_scene_assigned")
+    changes = changes_since(start)
     saved = [event["position"] for event in changes if event["event"] == "game_position_saved"]
     rejected = [event["position"] for event in changes if event["event"] == "game_position_rejected"]
     result = {"class_id": destination, "instance": assignment["instance"], "entry": assignment["position"],
-              "saved_positions": saved, "rejected_positions": rejected}
+              "saved_positions": saved, "rejected_positions": rejected, "walk_probes": walk_probes}
     if args.expect_exit_to is not None:
         result["exit"] = leave_copy_scene(args, command, destination, point)
     prefix.with_suffix(".json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

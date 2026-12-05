@@ -1,9 +1,12 @@
 """Read Global JD item parameters from local text tables."""
 
 import csv
+from dataclasses import replace
+
+from global_inventory import BagProfile, parse_bag
 
 
-def read_selected_rows(directory, table, fields, wanted):
+def read_selected_rows(directory, table, fields, wanted, *, optional=()):
     if not wanted:
         return {}
 
@@ -14,6 +17,7 @@ def read_selected_rows(directory, table, fields, wanted):
         header = rows.fieldnames or ()
         if len(set(header)) != len(header) or not {"Id", *fields}.issubset(header):
             raise ValueError(f"{name} has unexpected columns")
+        fields += tuple(field for field in optional if field in header)
         for row in rows:
             key = row["Id"]
             if key not in wanted:
@@ -45,7 +49,7 @@ def backpack_from_tables(directory, selection):
 
     common_fields = ("MaxStackSize", "CanUse", "MinLevelRequire", "MaxLevelRequire",
                      "NeedXiuZhenLv", "IsSeasonLimit", "ProfessionRequire", "SexReq")
-    common = read_selected_rows(directory, "CommonItem", common_fields, items)
+    common = read_selected_rows(directory, "CommonItem", common_fields, items, optional=("BindType",))
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
     uses = read_selected_rows(directory, "UsableItem", use_fields, items)
@@ -72,4 +76,9 @@ def backpack_from_tables(directory, selection):
             item.update(cooldown_id=int(cooldown_id), cooldown_ms=int(cooldowns[cooldown_id]["CDTime"]),
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         result[key] = item
-    return {"slots": selection["slots"], "items": result}
+    profile = parse_bag({"slots": selection["slots"], "items": result})
+    pickup_binding = {"0": False, "1": True}
+    return BagProfile(profile.slots, {
+        item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")))
+        for item_id, item in profile.items.items()
+    })

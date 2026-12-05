@@ -373,6 +373,137 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def pickup_bag_from_tables(self):
+        from global_item_data import backpack_from_tables
+
+        common = (
+            "Id\tMaxStackSize\tBindType\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+            "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\n"
+            "5000\t1\t0\t0\t1\t999\t-1\t0\t-1\t-1\n"
+            "6000\t5\t1\t0\t1\t999\t-1\t0\t-1\t-1\n"
+            "36179\t1\t2\t0\t1\t999\t-1\t0\t-1\t-1\n"
+        )
+        uses = "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+        (self.directory / "CommonItem_JD.txt").write_text(common, encoding="utf-8")
+        (self.directory / "UsableItem_JD.txt").write_text(uses, encoding="utf-8")
+        items = {str(item): {"bound": False} for item in (5000, 6000, 36179)}
+        return backpack_from_tables(self.directory, {"slots": 1, "items": items})
+
+    def test_private_drop_pickup_retries_after_full_bag_and_disconnect(self):
+        bag = self.pickup_bag_from_tables()
+        ground = (SPAWN[0] + 6, SPAWN[1], SPAWN[2])
+
+        def pickup(client, obj_id, *, result=1):
+            client.send(10483, integer(1, obj_id))
+            client.send(1)
+            if result == 0:
+                update = self.take(client, 10408)
+                self.assertEqual((update[1], update[2], update[4]), (0, 0, 0))
+                item = dict(scalar_fields(update[3]))
+                self.assertGreater(item.pop(2), 0)
+                self.assertEqual(item, {1: 6000, 3: 1, 4: 2})
+            self.assertEqual(self.take(client, 12749), {1: obj_id, 2: result})
+            self.assertEqual(self.take(client, 2), {})
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "DropOwner")
+                self.read_scene(client, role)
+                client.send(10483, integer(1, 123))
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for body in (b"", bytes((8, 128)), bytes((10, 1, 123)), integer(1, 2**31),
+                             integer(1, 123) + integer(1, 124), integer(1, 123) + integer(2, 1)):
+                    client.send(10483, body)
+                    self.flush_commands(client)
+                pickup(client, 123)
+
+                self.assertIsNone(game.spawn_bag_drop("second", role, 6000, 2))
+                self.assertIsNone(game.spawn_bag_drop("local", role, 6000, 6))
+                self.assertIsNone(game.spawn_bag_drop("local", role, 36179, 1))
+                obj_id = game.spawn_bag_drop("local", role, 6000, 2, position=ground)
+                self.assertIsNotNone(obj_id)
+                coordinates = {4 + index: struct.pack("<f", axis) for index, axis in enumerate(ground)}
+                expected = {1: obj_id, 2: role, 3: 6000, 7: 1, 8: 2, **coordinates,
+                            **{field + 5: value for field, value in coordinates.items()}}
+                self.assertEqual(self.take(client, 11292), expected)
+
+                _, other_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, other_ticket) as other:
+                    self.take(other, 10003)
+                    other_role = self.create(other, "DropVisitor")
+                    self.read_scene(other, other_role)
+                    other.send(10276, integer(1, 1))
+                    self.take(other, 11606)
+                    other.send(13032, position(ground) + integer(4, 1))
+                    self.flush_commands(other)
+                    pickup(other, obj_id)
+
+                pickup(client, obj_id)
+                self.assertTrue(game.grant_item("local", role, 5000, 1))
+                self.take(client, 10408)
+                client.send(13032, position(ground) + integer(4, 1))
+                self.flush_commands(client)
+                pickup(client, obj_id)
+
+            with closing(web.connect()) as database:
+                database.execute("DELETE FROM global_bag WHERE character_id = ? AND item_id = 5000", (role,))
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 11292), expected)
+                pickup(client, obj_id, result=0)
+                pickup(client, obj_id)
+            with closing(web.connect()) as database:
+                row = database.execute("""
+                    SELECT item_id, bound, quantity FROM global_bag WHERE character_id = ? AND slot = 0
+                """, (role,)).fetchone()
+                self.assertEqual(tuple(row), (6000, 1, 2))
+
+    def test_private_drop_rolls_back_if_claim_write_fails(self):
+        bag = self.pickup_bag_from_tables()
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "DropRollback")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                client.send(10483, integer(1, 123))
+                client.send(1)
+                self.assertEqual(self.take(client, 12749), {1: 123, 2: 1})
+                self.assertEqual(self.take(client, 2), {})
+
+                obj_id = game.spawn_bag_drop("local", role, 6000, 2)
+                self.assertEqual(self.take(client, 11292)[1], obj_id)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_pickup BEFORE DELETE ON global_ground_drops
+                        BEGIN SELECT RAISE(FAIL, 'test claim write failure'); END
+                    """)
+                client.send(10483, integer(1, obj_id))
+                try:
+                    self.assertIsNone(client.receive())
+                except TimeoutError:
+                    self.fail("Pickup did not reach the rejected claim")
+
+            with closing(web.connect()) as database:
+                self.assertIsNone(database.execute("SELECT guid FROM global_bag WHERE character_id = ?",
+                                                   (role,)).fetchone())
+                self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id = ?",
+                                                  (obj_id,)).fetchone()[0], 2)
+
     def test_bag_merge_keeps_bound_stack_and_survives_restart(self):
         bag = {"slots": 7, "items": {str(item): {"max_stack": 5, "bound": True} for item in (5000, 6000, 6001)}}
         before = (
@@ -625,11 +756,11 @@ class GlobalGameTest(unittest.TestCase):
 
         tables = {
             "CommonItem": (
-                "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+                "Id\tMaxStackSize\tBindType\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
                 "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\n"
-                "70001\t2\t1\t1\t9\t-1\t0\t-1\t-1\n"
-                "70002\t9\t1\t2\t9\t-1\t0\t-1\t-1\n"
-                "70003\t9\t1\t1\t9\t-1\t0\t-1\t-1\n"
+                "70001\t2\t1\t1\t1\t9\t-1\t0\t-1\t-1\n"
+                "70002\t9\t1\t1\t2\t9\t-1\t0\t-1\t-1\n"
+                "70003\t9\t1\t1\t1\t9\t-1\t0\t-1\t-1\n"
             ),
             "UsableItem": (
                 "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"

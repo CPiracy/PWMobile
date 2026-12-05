@@ -15,6 +15,10 @@ import struct
 from threading import Lock
 from time import monotonic, time, time_ns
 
+from global_ground_items import (
+    DROP_ITEM_INFO, GROUND_DROP_SCHEMA, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, load_ground_drops,
+    pickup_object_id, place_ground_drop,
+)
 from global_inventory import (
     BAG_SCHEMA, COOLDOWN_SCHEMA, MERGE_ITEM, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_guid,
@@ -476,7 +480,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
-            MISSION_ACCEPT, MISSION_COMMIT, MISSION_STATE_REQUEST, SORT_BAG, MERGE_ITEM, USE_ITEM,
+            MISSION_ACCEPT, MISSION_COMMIT, MISSION_STATE_REQUEST, SORT_BAG, MERGE_ITEM, USE_ITEM, PICKUP_ITEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -542,6 +546,8 @@ class GameHandler(BaseRequestHandler):
             self.merge_bag_item(payload)
         elif message == USE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.use_bag_item(payload)
+        elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.pickup_item(payload)
 
     def trade_at_shop(self, message, payload):
         shop = self.server.shop
@@ -571,12 +577,15 @@ class GameHandler(BaseRequestHandler):
         with closing(self.server.world.connect()) as database:
             slots = load_bag(database, self.role_id)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
+            drops = load_ground_drops(database, self.role_id, self.scene)
         capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
         self.reply(RESIZE_BAG, resize_message(capacity))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
         self.publish_bag_slots(slots)
         for cooldown_id, milliseconds in cooldowns:
             self.reply(UPDATE_COOLDOWN, cooldown_message(cooldown_id, milliseconds))
+        for drop in drops:
+            self.reply(DROP_ITEM_INFO, drop.packet())
 
     def publish_bag_slots(self, slots):
         for slot, stack in sorted(slots.items()):
@@ -621,6 +630,20 @@ class GameHandler(BaseRequestHandler):
         if slots is not None:
             record("game_bag_merged", role_id=self.role_id, guid=guid, slots=sorted(slots))
             self.publish_bag_slots(slots)
+
+    def pickup_item(self, payload):
+        if (obj_id := pickup_object_id(payload)) is None:
+            return
+        slots = None
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is not None:
+                slots = claim_ground_drop(database, self.role_id, self.scene, self.position, self.server.bag, obj_id)
+        if slots is not None:
+            record("game_bag_drop_picked_up", role_id=self.role_id, obj_id=obj_id, slots=sorted(slots))
+            self.publish_bag_slots(slots)
+        self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, slots is None))
 
     def use_bag_item(self, payload):
         if (guid := item_use_guid(payload)) is None:
@@ -943,6 +966,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
+                database.execute(GROUND_DROP_SCHEMA)
             if self.shop is not None:
                 self.shop.initialize(database)
         super().__init__(("127.0.0.1", port), GameHandler)
@@ -1130,6 +1154,37 @@ class GlobalGameServer(ThreadingTCPServer):
                     except OSError:
                         pass
         return True
+
+    def spawn_bag_drop(self, account_id, role_id, item_id, quantity, *, position=None):
+        """Place an owned ground item from server code and return its object ID."""
+        if not all(map(positive_item_integer, (role_id, item_id, quantity))):
+            raise ValueError("Invalid role, item or quantity")
+        if position is not None and not valid_position(position):
+            raise ValueError("Invalid ground item position")
+        item = self.bag.items.get(item_id) if self.bag is not None else None
+        if item is None or item.pickup_bound is None or quantity > item.max_stack:
+            return None
+        account = self.world.account_for_session(account_id)
+        with (account.lock if account is not None else nullcontext()):
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                if role is None:
+                    return None
+                scene = self.scenes.get(role["scene_class"] or self.scene.class_id)
+                drop_position = tuple(role[axis] for axis in "xyz") if position is None else tuple(position)
+                if scene is None or not scene.accepts_saved_position(drop_position, scene.ground_profile):
+                    return None
+                drop = place_ground_drop(database, role_id, scene, item_id, item.pickup_bound, quantity, drop_position)
+                if drop is None:
+                    return None
+            if account is not None and (handler := self.active_handler(account, role_id)) is not None:
+                try:
+                    handler.reply(DROP_ITEM_INFO, drop.packet())
+                except OSError:
+                    pass
+        record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
+        return drop.obj_id
 
     def grant_item(self, account_id, role_id, item_id, quantity):
         """Grant a configured item from server code and publish only committed slot changes."""

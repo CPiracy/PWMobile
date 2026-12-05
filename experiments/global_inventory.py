@@ -45,6 +45,7 @@ class BagItem:
     cooldown_ms: int = 0
     min_level: int = 0
     max_level: int = MAX_ITEM_INTEGER
+    pickup_bound: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -69,8 +70,8 @@ def positive_item_integer(value):
 
 
 def parse_bag(config):
-    if config is None:
-        return None
+    if config is None or isinstance(config, BagProfile):
+        return config
     if not isinstance(config, dict) or config.keys() != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
@@ -250,10 +251,12 @@ def consume_restorative(database, role, profile, guid, now_ms):
     return {slot: stack}, item, min(current + item.restore_amount, maximum)
 
 
-def add_items(database, role_id, profile, item_id, quantity):
+def add_items(database, role_id, profile, item_id, quantity, *, bound=None):
     """Add an entire grant inside the caller's write transaction if it fits."""
     item = profile.items[item_id]
-    limit, bound = item.max_stack, item.bound
+    limit = item.max_stack
+    if bound is None:
+        bound = item.bound
     occupied = load_bag(database, role_id)
     merges = ((slot, stack) for slot, stack in occupied.items()
               if slot < profile.slots and stack.item_id == item_id and stack.bound == bound and stack.quantity < limit)

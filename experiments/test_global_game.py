@@ -13,7 +13,7 @@ from unittest.mock import patch
 import zlib
 
 from global_game import GlobalGameServer, Scene, SceneNpc, load_scene
-from global_wire import HEADER, scalar_fields, transform, varint, xor_with_mask
+from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer
 from test_local_world import TEST_KEY, request
 
@@ -396,6 +396,59 @@ class GlobalGameTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 self.assertEqual(tuple(database.execute("SELECT guid, quantity FROM global_bag").fetchone()), (guid, 1))
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag_cooldowns").fetchone()[0], 0)
+
+    def test_bag_consumable_restores_committed_use_when_reply_is_lost(self):
+        def lose_update(connection, message, body):
+            if message == 10408:
+                connection.shutdown(socket.SHUT_RDWR)
+                raise ConnectionAbortedError("Lost committed backpack update")
+            send_frame(connection, message, body)
+
+        stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
+        with patch("global_game.record") as events:
+            with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "LostHealingReply")
+                    self.read_scene(client, role)
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET hp = 200 WHERE character_id = ?", (role,))
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    self.assertEqual(self.take(client, 12432)[2], 200)
+                    self.assertTrue(game.grant_item("local", role, 6000, 3))
+                    guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                    use = integer(1, 0) + integer(2, guid) + integer(3, 1)
+                    with patch("global_game.send_frame", side_effect=lose_update):
+                        client.send(10894, use)
+                        self.assertIsNone(client.receive())
+
+            with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual(stack, {1: 6000, 2: guid, 3: 1, 4: 2})
+                    cooldown = self.take(client, 10241)
+                    self.assertEqual(cooldown[1], 7)
+                    self.assertTrue(0 < cooldown[2] <= 90000)
+                    self.assertEqual(self.take(client, 12432)[2], 1200)
+                    client.send(10894, use)
+                    self.flush_commands(client)
+
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?",
+                                                      (guid,)).fetchone()[0], 2)
+                self.assertEqual(game.role("local", role)["hp"], 1200)
+
+        uses = [event.kwargs for event in events.call_args_list if event.args == ("game_item_used",)]
+        self.assertEqual(uses, [{"role_id": role, "guid": guid, "hp": 1200, "slots": [0]}])
 
     def test_create_walk_and_reconnect_after_server_restart(self):
         destination = (207.0, 323.5, 202.0)

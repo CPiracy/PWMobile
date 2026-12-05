@@ -596,10 +596,10 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         role, slots, item = result
+        record("game_item_used", role_id=self.role_id, guid=guid, hp=role["hp"], slots=list(slots))
         self.publish_bag_slots(slots)
         self.sync_attributes(role)
         self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
-        record("game_item_used", role_id=self.role_id, guid=guid, hp=role["hp"], slots=list(slots))
 
     def mission_request(self, message, payload):
         fields = list(scalar_fields(payload))

@@ -1,0 +1,38 @@
+{
+  "committed_inventory": {
+    "name": "LabChain",
+    "level": 2,
+    "hp": 60,
+    "max_hp": 60,
+    "slot": 0,
+    "guid": 5,
+    "item_id": 6000,
+    "quantity": 2,
+    "cooldown_id": 7,
+    "cooldown_expires_ms": 1796480918257,
+    "cooldown_remaining_ms": 85426
+  },
+  "game_item_used": {
+    "time": "2026-12-05T14:27:08+00:00",
+    "event": "game_item_used",
+    "role_id": 2,
+    "guid": 5,
+    "hp": 60,
+    "slots": [
+      0
+    ]
+  },
+  "cut": {
+    "time": "2026-12-05T14:27:08+00:00",
+    "event": "lab_backpack_reply_disconnected",
+    "role_id": 2,
+    "message_id": 10408
+  },
+  "reentry": {
+    "time": "2026-12-05T14:28:47+00:00",
+    "event": "game_scene_acknowledged",
+    "role_id": 2,
+    "scene": 11
+  },
+  "cooldown_expired_at_capture": true
+}

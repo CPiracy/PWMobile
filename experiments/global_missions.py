@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from math import dist
 
+from global_inventory import positive_item_integer
 from global_wire import blob, integer
 
 
@@ -62,6 +63,7 @@ class MissionProfile:
     action: MissionArea
     experience: int
     prerequisite_id: int | None
+    items: tuple[tuple[int, int], ...] = ()
 
     def entry(self, state):
         parameters = integer(2, 0) * 5
@@ -119,7 +121,7 @@ def parse_missions(profile):
 
 
 def parse_mission(profile, prerequisite_id):
-    if not isinstance(profile, dict) or profile.keys() - {"experience"} != {
+    if not isinstance(profile, dict) or profile.keys() - {"experience", "items"} != {
         "scene_class", "mission_id", "npc", "action",
     }:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
@@ -138,6 +140,12 @@ def parse_mission(profile, prerequisite_id):
         raise ValueError("Invalid mission NPC data ID")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
+    items = profile.get("items", [])
+    if not isinstance(items, list) or not all(
+        isinstance(item, dict) and item.keys() == {"item_id", "quantity"}
+        and all(map(positive_item_integer, item.values())) for item in items
+    ):
+        raise ValueError("Mission items require positive item_id and quantity")
     return MissionProfile(scene_class, mission_id, npc["data_id"],
                           parse_area(npc["position"], npc["radius"]), parse_area(**action),
-                          experience, prerequisite_id)
+                          experience, prerequisite_id, tuple((item["item_id"], item["quantity"]) for item in items))

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 from time import monotonic
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 import zlib
 
 from global_game import GlobalGameServer, Scene, SceneNpc, load_scene
@@ -1283,6 +1283,110 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: 701, 2: 1})
                 self.assertEqual(self.take(client, 12432)[9], 10)
                 self.assertEqual(self.take(client, 11468), {1: 7})
+
+    def test_native_mission_item_award_rolls_back_and_survives_restart(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        quest = dict(LAB_QUEST, mission_id=8189, items=[
+            {"item_id": 70001, "quantity": 4}, {"item_id": 70002, "quantity": 1},
+        ])
+        mission_id = quest["mission_id"]
+        mission = integer(1, mission_id)
+        bag = {"slots": 2, "items": {
+            "70001": {"max_stack": 5, "bound": True},
+            "70002": {"max_stack": 1, "bound": False},
+            "70003": {"max_stack": 1, "bound": False},
+        }}
+        options = dict(quest=quest, bag=bag, starting_stats=LAB_STARTING_STATS)
+        capacity = {1: 0, 2: 2, 3: 0}
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LabBagPrize")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), capacity)
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                self.take(client, 11306)
+                self.assertTrue(game.grant_item("local", role, 70001, 1))
+                first = self.take(client, 10408)
+                first_guid = dict(scalar_fields(first[3]))[2]
+                self.assertTrue(game.grant_item("local", role, 70003, 1))
+                filler_guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+                client.send(13032, position((3.0, 0.0, 0.0)))
+                self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 0})
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["experience"], 0)
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT stage FROM global_missions").fetchone()[0], 2)
+                    stacks = database.execute("SELECT slot, guid, quantity FROM global_bag ORDER BY slot")
+                    self.assertEqual([tuple(stack) for stack in stacks], [(0, first_guid, 1), (1, filler_guid, 1)])
+                    database.execute("DELETE FROM global_bag WHERE guid = ?", (filler_guid,))
+                    database.execute("""
+                        CREATE TRIGGER reject_reward_experience BEFORE UPDATE OF experience ON global_role_stats
+                        BEGIN SELECT RAISE(FAIL, 'test reward write failure'); END
+                    """)
+                client.send(12895, mission)
+                self.assertIsNone(client.receive())
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER reject_reward_experience")
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), capacity)
+                self.assertEqual(self.take(client, 10408), first)
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                self.assert_mission_entry(self.take(client, 11306)[1], mission_id, 2)
+                events = Mock()
+                with patch("global_game.record") as audit, patch("global_game.send_frame", wraps=send_frame) as packets:
+                    events.attach_mock(audit, "record")
+                    events.attach_mock(packets, "send")
+                    client.send(12895, mission)
+                    self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+                    self.assertEqual(self.take(client, 12432)[9], 7)
+                    self.assertEqual(self.take(client, 11468), {1: 7})
+                    updated, added = (self.take(client, 10408) for _ in range(2))
+                self.assertEqual(events.mock_calls[0], call.record(
+                    "game_mission_turned_in", role_id=role, mission_id=mission_id, npc_data_id=quest["npc"]["data_id"]))
+                self.assertEqual([(fields[1], fields[2], fields[4]) for fields in (updated, added)],
+                                 [(0, 0, 0), (0, 1, 0)])
+                self.assertEqual(dict(scalar_fields(updated[3])), {1: 70001, 2: first_guid, 3: 1, 4: 5})
+                added_stack = dict(scalar_fields(added[3]))
+                self.assertGreater(added_stack[2], filler_guid)
+                self.assertEqual(added_stack, {1: 70002, 2: added_stack[2], 3: 0, 4: 1})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 0})
+                self.flush_commands(client)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), capacity)
+                self.assertEqual([self.take(client, 10408) for _ in range(2)], [updated, added])
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                word, bit = divmod(mission_id, 32)
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assertEqual(snapshot, [(2, 1 << bit if index == word else 0) for index in range(256)])
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 0})
+                self.flush_commands(client)
 
     def assert_mission_entry(self, payload, mission_id, state):
         fields = list(scalar_fields(payload))

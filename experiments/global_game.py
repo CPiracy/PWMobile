@@ -610,21 +610,24 @@ class GameHandler(BaseRequestHandler):
             return
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
-        role = None
+        result = None
         if (quest is not None and self.scene_acknowledged
                 and self.scene.class_id == quest.scene_class and quest.npc.contains(self.position)):
-            role = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
-        success = role is not None
-        if commit:
-            self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, success))
-            if success and quest.experience:
-                self.publish_experience(role, quest.experience)
-        else:
-            entry = blob(1, quest.entry(ACCEPTED)) if success else b""
-            self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, success))
+            result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
+        success = result is not None
         if success:
             record("game_mission_turned_in" if commit else "game_mission_accepted",
                    role_id=self.role_id, mission_id=mission_id, npc_data_id=quest.npc_data_id)
+        if commit:
+            self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, success))
+            if result is not None:
+                role, slots = result
+                if quest.experience:
+                    self.publish_experience(role, quest.experience)
+                self.publish_bag_slots(slots)
+        else:
+            entry = blob(1, quest.entry(ACCEPTED)) if success else b""
+            self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, success))
 
     def publish_experience(self, role, amount):
         self.sync_attributes(role)
@@ -814,6 +817,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.missions = parse_missions(quest)
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.bag = parse_bag(bag)
+        bag_items = self.bag.items if self.bag is not None else {}
+        if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
+            raise ValueError("Mission reward item is missing from the backpack catalogue")
         self.shop = parse_shop(shop, self.bag)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
@@ -1009,13 +1015,22 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None:
                 return None
             if not commit:
-                return role if quest.accept(database, role_id) else None
+                return (role, {}) if quest.accept(database, role_id) else None
             if quest.experience and (role["experience"] is None
                                      or role["experience"] > MAX_EXPERIENCE - quest.experience):
                 return None
             if not quest.advance(database, role_id, COMPLETED, TURNED_IN):
                 return None
-            return credit_experience(database, role, quest.experience) if quest.experience else role
+            slots = {}
+            for item_id, quantity in quest.items:
+                updated = add_items(database, role_id, self.bag, item_id, quantity)
+                if updated is None:
+                    database.rollback()
+                    return None
+                slots.update(updated)
+            if quest.experience:
+                role = credit_experience(database, role, quest.experience)
+            return role, slots
 
     def advance_level(self, account_id, role_id):
         if not self.progression:

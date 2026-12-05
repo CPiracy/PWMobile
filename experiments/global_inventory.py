@@ -54,6 +54,7 @@ class EquipmentRule:
     min_level: int
     max_level: int
     profession: int
+    visual_id: int | None = None
 
 
 @dataclass(frozen=True)

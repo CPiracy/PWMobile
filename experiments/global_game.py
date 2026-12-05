@@ -16,7 +16,8 @@ from threading import Lock
 from time import monotonic, time, time_ns
 
 from global_equipment import (
-    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, equipment_guid, load_equipment, move_equipment,
+    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
+    equipment_guid, load_equipment, move_equipment, weapon_visual_id,
 )
 from global_ground_items import (
     DROP_ITEM_INFO, GROUND_DROP_SCHEMA, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, load_ground_drops,
@@ -70,6 +71,7 @@ SELF_ROLE_VIEW = 10333
 SYNC_ATTRIBUTES = 12432
 MANUAL_LEVEL_UP = 10381
 BROADCAST_ATTRIBUTES = 10716
+BROADCAST_WEAPON_VISUAL = 9
 GET_EXPERIENCE = 11468
 MOVE = 13032
 UPDATE_POSITION = 10049
@@ -297,15 +299,16 @@ def visual_ids(role):
     return hair, face, body
 
 
-def login_roles(roles):
+def login_roles(roles, *, weapon_visuals=None):
     """Encode a successful GC_LOGIN_RET for the local home world."""
     body = bytearray(integer(1, 0))
+    weapon_visuals = weapon_visuals or {}
     for role in roles:
         hair, face, outfit = visual_ids(role)
         body.extend(integer(6, role["id"]) + blob(7, role["name"].encode("utf-8")))
         for field, value in (
             (8, role["profession"]), (9, role["level"]), (10, role["sex"]), (11, hair),
-            (12, face), (13, NO_WEAPON_VISUAL), (14, outfit), (15, 0),
+            (12, face), (13, weapon_visuals.get(role["id"], NO_WEAPON_VISUAL)), (14, outfit), (15, 0),
         ):
             body.extend(integer(field, value))
         body.extend(blob(21, b"".join(integer(1, value) for value in appearance_values(role))) + blob(22, b""))
@@ -320,7 +323,7 @@ def scene_message(scene, role):
     )
 
 
-def player_message(scene, role):
+def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL):
     hair, face, body = visual_ids(role)
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
@@ -334,7 +337,7 @@ def player_message(scene, role):
     return (
         blob(1, attributes) + integer(2, scene.instance) + integer(3, scene.class_id)
         + integer(4, role["id"]) + integer(5, role["profession"]) + integer(10, role["sex"])
-        + integer(11, body) + integer(12, NO_WEAPON_VISUAL) + integer(13, face) + integer(29, hair)
+        + integer(11, body) + integer(12, weapon_visual) + integer(13, face) + integer(29, hair)
         + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
         + integer(46, NO_TRANSFORMATION)
         + b"".join(integer(44, value) for value in appearance_values(role))
@@ -461,7 +464,8 @@ class GameHandler(BaseRequestHandler):
             return False
         self.account, self.token = principal
         roles = self.server.roles(self.account.id)
-        self.reply(LOGIN_RESULT, login_roles(roles))
+        visuals = {role["id"]: self.server.weapon_visual(role["id"]) for role in roles}
+        self.reply(LOGIN_RESULT, login_roles(roles, weapon_visuals=visuals))
         record("game_login_accepted", roles=len(roles))
         return True
 
@@ -629,14 +633,19 @@ class GameHandler(BaseRequestHandler):
             change = move_equipment(database, self.server.bag, role, guid, equip=equip)
         if change is not None:
             source, destination, stack = change
+            equip_slot = destination if equip else source
             record("game_equipment_changed", role_id=self.role_id, guid=guid,
-                   operation="equip" if equip else "unequip", slot=destination if equip else source)
+                   operation="equip" if equip else "unequip", slot=equip_slot)
             if equip:
                 self.publish_bag_slots({source: None})
                 self.publish_equipment_slot(destination, stack)
             else:
                 self.publish_equipment_slot(source, None)
                 self.publish_bag_slots({destination: stack})
+            if equip_slot == WEAPON_SLOT and (visual := weapon_visual_id(self.server.bag, stack.item_id)) is not None:
+                self.reply(BROADCAST_ATTRIBUTES, encode_attributes({
+                    1: self.role_id, BROADCAST_WEAPON_VISUAL: visual if equip else NO_WEAPON_VISUAL,
+                }))
 
     def send_role_view(self, role):
         level_fields = None
@@ -856,7 +865,8 @@ class GameHandler(BaseRequestHandler):
             self.reply(GAME_CONFIG, config)
             self.mission_list_sent = False
         self.reply(ENTER_SCENE, scene_message(scene, role))
-        self.reply(CREATE_PLAYER, player_message(scene, role))
+        visual = self.server.weapon_visual(role["id"])
+        self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual))
         self.role_id = role["id"]
         self.scene = scene
         self.position = position
@@ -1102,6 +1112,14 @@ class GlobalGameServer(ThreadingTCPServer):
     def role(self, account_id, role_id):
         with closing(self.world.connect()) as database:
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def weapon_visual(self, role_id):
+        if self.bag is not None and self.bag.equipment:
+            with closing(self.world.connect()) as database:
+                weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
+            if weapon is not None:
+                return weapon_visual_id(self.bag, weapon.item_id) or NO_WEAPON_VISUAL
+        return NO_WEAPON_VISUAL
 
     def client_properties(self, account_id, role_id):
         role = self.role(account_id, role_id)

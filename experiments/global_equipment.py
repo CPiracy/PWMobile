@@ -34,6 +34,14 @@ def equipment_guid(payload, *, equip):
     return None
 
 
+def weapon_visual_id(profile, item_id):
+    """Resolve the character weapon visual for a catalogued item."""
+    rule = profile.equipment.get(item_id)
+    if rule is not None and rule.slot == WEAPON_SLOT:
+        return rule.visual_id
+    return None
+
+
 def load_equipment(database, role_id):
     """Load equipment for the initial client snapshot."""
     return {slot: Stack(item_id, guid, bool(bound), quantity)

@@ -143,7 +143,8 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual(fields.get(10), 131)
         return fields[5]
 
-    def read_scene(self, client, role, level=1, *, class_id=11, include_config=True, config=None):
+    def read_scene(self, client, role, level=1, *, class_id=11, include_config=True, config=None,
+                   weapon_visual=None):
         if include_config:
             self.assertEqual(self.take(client, 12035), {587: 0} if config is None else config)
         scene = self.take(client, 10954)
@@ -152,6 +153,8 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual((player[3], player[4]), (class_id, role))
         self.assertEqual(dict(scalar_fields(player[1]))[11], level)
         self.assertEqual((player.get(29), player.get(44)), (17, 131))
+        if weapon_visual is not None:
+            self.assertEqual(player[12], weapon_visual)
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
 
@@ -947,6 +950,68 @@ class GlobalGameTest(unittest.TestCase):
             "71001": {"bound": True}, "71002": {"bound": True}, "71003": {"bound": False},
         }}
         return backpack_from_tables(self.directory, selection)
+
+    def test_weapon_visual_follows_equipment_and_reconnects(self):
+        (self.directory / "EquipAttr_JD.txt").write_text(
+            "Id\tVisualId\n71001\t1801\n71003\t2402\n", encoding="utf-8"
+        )
+        bag = self.equipment_catalog()
+        no_weapon = 2**64 - 2
+
+        def slot(client):
+            fields = self.take(client, 10408)
+            return (fields[1], fields[2]), dict(scalar_fields(fields[3]))
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "WeaponVisual")
+                self.read_scene(client, role, weapon_visual=no_weapon)
+                for item in (71001, 71003):
+                    self.assertTrue(game.grant_item("local", role, item, 1))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                _, first = slot(client)
+                _, second = slot(client)
+                client.send(11816, integer(1, first[2]))
+                self.assertEqual(slot(client)[0], (0, 0))
+                self.assertEqual(slot(client), ((1, 0), first))
+                self.assertEqual(self.take(client, 10716), {1: role, 9: 1801})
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003)[13], 1801)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, weapon_visual=1801)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(slot(client), ((0, 1), second))
+                self.assertEqual(slot(client), ((1, 0), first))
+
+                client.send(10657, integer(1, first[2]))
+                self.assertEqual(slot(client)[0], (1, 0))
+                self.assertEqual(slot(client), ((0, 0), first))
+                self.assertEqual(self.take(client, 10716), {1: role, 9: no_weapon})
+
+                client.send(11816, integer(1, second[2]))
+                self.assertEqual(slot(client)[0], (0, 1))
+                self.assertEqual(slot(client), ((1, 0), second))
+                self.assertEqual(self.take(client, 10716), {1: role, 9: 2402})
+                client.send(10657, integer(1, second[2]))
+                self.assertEqual(slot(client)[0], (1, 0))
+                self.assertEqual(slot(client), ((0, 1), second))
+                self.assertEqual(self.take(client, 10716), {1: role, 9: no_weapon})
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003)[13], no_weapon)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, weapon_visual=no_weapon)
 
     def test_equipment_transfer_survives_lost_reply_and_reconnect(self):
         bag = self.equipment_catalog()

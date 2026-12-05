@@ -4,7 +4,7 @@ import csv
 from dataclasses import replace
 
 from global_equipment import WEAPON_SLOT
-from global_inventory import EquipmentRule, parse_bag
+from global_inventory import EquipmentRule, parse_bag, positive_item_integer
 
 
 def read_selected_rows(directory, table, fields, wanted, *, optional=()):
@@ -96,4 +96,14 @@ def backpack_from_tables(directory, selection):
         profession = int(row["ProfessionRequire"])
         if 0 <= minimum <= maximum and profession >= -1:
             equipment[int(key)] = EquipmentRule(WEAPON_SLOT, minimum, maximum, profession)
+    if equipment and (directory / "EquipAttr_JD.txt").is_file():
+        visuals = read_selected_rows(directory, "EquipAttr", ("VisualId",), {str(item) for item in equipment})
+        for key, row in visuals.items():
+            visual_id = int(row["VisualId"])
+            if visual_id in (-1, 0):
+                continue
+            if not positive_item_integer(visual_id):
+                raise ValueError(f"Invalid visual ID for EquipAttr item {key}")
+            item_id = int(key)
+            equipment[item_id] = replace(equipment[item_id], visual_id=visual_id)
     return replace(profile, items=bound_items, equipment=equipment)

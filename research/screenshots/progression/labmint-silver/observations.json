@@ -1,0 +1,134 @@
+{
+  "client": {
+    "version_code": 17990,
+    "asset_revision": 3715,
+    "renderer": "Mesa",
+    "scene": 11
+  },
+  "rewards": [
+    {
+      "mission": 105,
+      "silver": 29,
+      "experience": 16
+    },
+    {
+      "mission": 254,
+      "silver": 47,
+      "experience": 27
+    }
+  ],
+  "before_restart": {
+    "character_id": 3,
+    "name": "LabMint",
+    "stats": {
+      "level": 2,
+      "experience": 2,
+      "hp": 49,
+      "max_hp": 60,
+      "mp": 61,
+      "max_mp": 61,
+      "strength": 9,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    },
+    "missions": {
+      "105": 3,
+      "254": 3
+    },
+    "silver": 76
+  },
+  "after_restart": {
+    "character_id": 3,
+    "name": "LabMint",
+    "stats": {
+      "level": 2,
+      "experience": 2,
+      "hp": 49,
+      "max_hp": 60,
+      "mp": 61,
+      "max_mp": 61,
+      "strength": 9,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    },
+    "missions": {
+      "105": 3,
+      "254": 3
+    },
+    "silver": 76
+  },
+  "events": [
+    {
+      "time": "2026-12-05T17:42:31+00:00",
+      "event": "game_role_created",
+      "role_id": 3,
+      "profession": 4
+    },
+    {
+      "time": "2026-12-05T17:42:45+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 3,
+      "scene": 11
+    },
+    {
+      "time": "2026-12-05T17:45:42+00:00",
+      "event": "game_mission_accepted",
+      "role_id": 3,
+      "mission_id": 105,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T17:46:16+00:00",
+      "event": "game_mission_completed",
+      "role_id": 3,
+      "mission_id": 105
+    },
+    {
+      "time": "2026-12-05T17:48:23+00:00",
+      "event": "game_mission_turned_in",
+      "role_id": 3,
+      "mission_id": 105,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T17:48:37+00:00",
+      "event": "game_mission_accepted",
+      "role_id": 3,
+      "mission_id": 254,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T17:50:57+00:00",
+      "event": "game_mission_completed",
+      "role_id": 3,
+      "mission_id": 254
+    },
+    {
+      "time": "2026-12-05T17:51:33+00:00",
+      "event": "game_mission_turned_in",
+      "role_id": 3,
+      "mission_id": 254,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T17:52:51+00:00",
+      "event": "game_level_advanced",
+      "role_id": 3,
+      "level": 2,
+      "experience": 2
+    },
+    {
+      "time": "2026-12-05T17:55:44+00:00",
+      "event": "game_role_selected",
+      "role_id": 3
+    },
+    {
+      "time": "2026-12-05T17:55:54+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 3,
+      "scene": 11
+    }
+  ]
+}

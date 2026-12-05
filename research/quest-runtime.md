@@ -171,6 +171,30 @@ TCP-регрессия принимает авторское задание в �
 за 20, продаёт стак за 6 и получает баланс 15. При отказе записи в SQLite
 сохраняются прежние опыт, сумка и завершённая стадия до сдачи. [TCP-тесты](../experiments/test_global_game.py) · [Живая приёмка #113](https://github.com/CPiracy/PWMobile/issues/113)
 
+### Начисление на новой роли LabMint
+
+В Global AppGallery 17990, EN/JD, ASTC 3715 на Mesa создана новая роль
+LabMint (Blademaster, серверный ID 3). В Etherblade трекер, движение и
+диалог Guide провели её через 105 и 254. Зоны целей, пороги и прирост
+характеристик заданы лабораторным профилем. Суммы наград 29 и 47 сервер
+получил из `MisBonus.Money` через профиль запуска.
+
+| Шаг на той же роли | Состояние в Global | Кадр |
+|---|---|---|
+| Первый вход | 0 серебра, уровень 1 | [Исходная Bag](screenshots/progression/labmint-silver/before.png) |
+| Сдача 105 | 29 серебра и 16 EXP | [Bag после 105](screenshots/progression/labmint-silver/after-105.png) |
+| Сдача 254 | 76 серебра, 43/41 EXP | [Stats после 254](screenshots/progression/labmint-silver/after-254.png) |
+| Обычный Promote | Уровень 2, 2/105 EXP, 49/60 HP, сила 9, 76 серебра | [Stats после повышения](screenshots/progression/labmint-silver/after-promote.png) |
+| Перезапуск GS и APK | Те же характеристики и баланс. В SQLite обе стадии сдачи сохранены | [Stats после входа](screenshots/progression/labmint-silver/after-reentry.png) |
+
+[События сервера и снимки SQLite](screenshots/progression/labmint-silver/observations.json)
+· [Серебро #113](https://github.com/CPiracy/PWMobile/issues/113)
+
+Покупка и продажа после повторного входа подтверждены в TCP на тестовой
+витрине. На LabMint следующим связанным действием остаётся первая
+подтверждённая покупка у NPC за заработанное серебро и продажа
+в той же сессии.
+
 ## Боевая цель после 254
 
 В Global 17990 `MisBase[321]` задаёт `LogicType=6` (`LOOTITEM`)

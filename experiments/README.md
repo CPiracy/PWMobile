@@ -34,6 +34,8 @@ python3 -B experiments/local_world.py \
 
 Для прокачки новых ролей передайте профиль профессий и пола через `--game-starting-stats` и правила уровня через `--game-progression`. [Формат начальных характеристик и порогов](../research/progression.md)
 
+Для проверки сумки подайте профиль через `--game-bag`. Предмет из каталога выдаётся вызовом `GlobalGameServer.grant_item` из кода стенда. [Формат и прогон сумки](../research/inventory.md)
+
 ### Windows Android Emulator
 
 Локальный сервер можно оставить в WSL, а Android запускать на Windows. После первой инициализации APK базовый AVD сохраняет проверенный кэш. [Подготовка, повторный запуск и проверка рендера](../research/windows-android-pilot.md).

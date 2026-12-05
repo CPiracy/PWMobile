@@ -15,6 +15,10 @@ import struct
 from threading import Lock
 from time import monotonic, time
 
+from global_inventory import (
+    BAG_SCHEMA, RESIZE_BAG, UPDATE_ITEM, add_items, item_message, load_bag, parse_bag, positive_item_integer,
+    resize_message,
+)
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, TURNED_IN,
@@ -361,6 +365,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = None
         self.scene_acknowledged = False
         self.mission_list_sent = False
+        self.bag_slots = set()
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
@@ -450,6 +455,8 @@ class GameHandler(BaseRequestHandler):
                     for npc in self.scene.npcs:
                         if npc.server_id != self.role_id:
                             self.reply(CREATE_NPC, npc_message(npc))
+                    if self.server.bag is not None:
+                        self.sync_bag()
             role = self.server.role(self.account.id, self.role_id)
             self.sync_attributes(role)
             if (self.server.quest is not None and role is not None
@@ -475,6 +482,22 @@ class GameHandler(BaseRequestHandler):
             self.move(payload)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.quest is not None:
             self.mission_request(message, payload)
+
+    def sync_bag(self):
+        with closing(self.server.world.connect()) as database:
+            slots = load_bag(database, self.role_id)
+        capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
+        self.reply(RESIZE_BAG, resize_message(capacity))
+        slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
+        self.publish_bag_slots(slots)
+
+    def publish_bag_slots(self, slots):
+        for slot, stack in sorted(slots.items()):
+            self.reply(UPDATE_ITEM, item_message(slot, stack))
+            if stack is None:
+                self.bag_slots.discard(slot)
+            else:
+                self.bag_slots.add(slot)
 
     def sync_attributes(self, role):
         if role is not None and (attributes := live_attributes(role)) is not None:
@@ -677,7 +700,7 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None):
+                 starting_stats=None, world_chat_cooldown=None, bag=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -691,6 +714,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
         self.quest = parse_mission(quest)
+        self.bag = parse_bag(bag)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
@@ -758,6 +782,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.initialize_missing_stats(database, profession, sex)
             if self.quest is not None:
                 database.execute(MISSION_SCHEMA)
+            if self.bag is not None:
+                database.execute(BAG_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
@@ -929,6 +955,30 @@ class GlobalGameServer(ThreadingTCPServer):
                         handler.publish_experience(updated, amount)
                     except OSError:
                         pass
+        return True
+
+    def grant_item(self, account_id, role_id, item_id, quantity):
+        """Grant a configured item from server code and publish only committed slot changes."""
+        if not all(map(positive_item_integer, (role_id, item_id, quantity))):
+            raise ValueError("Invalid role, item or quantity")
+        if self.bag is None or item_id not in self.bag.items:
+            return False
+        account = self.world.account_for_session(account_id)
+        with (account.lock if account is not None else nullcontext()):
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                if role is None:
+                    return False
+                slots = add_items(database, role_id, self.bag, item_id, quantity)
+                if slots is None:
+                    return False
+            if account is not None and (handler := self.active_handler(account, role_id)) is not None:
+                try:
+                    handler.publish_bag_slots(slots)
+                except OSError:
+                    pass
+        record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
         return True
 
     def create_role(self, account_id, name, fields, appearance):

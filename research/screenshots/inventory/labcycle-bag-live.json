@@ -1,0 +1,89 @@
+{
+  "apk": "Global AppGallery 1.799.0 (17990)",
+  "resource_revision": "ASTC 3715",
+  "device": "emulator-5582",
+  "role": {
+    "id": 1,
+    "name": "LabCycle"
+  },
+  "scene_class": 11,
+  "initial_occupied_slots": 0,
+  "first_grant": {
+    "server": {
+      "time": "2026-12-05T10:28:15+00:00",
+      "event": "game_item_granted",
+      "role_id": 1,
+      "item_id": 6000,
+      "quantity": 3,
+      "slots": [
+        0
+      ]
+    },
+    "stored": {
+      "guid": 1,
+      "slot": 0,
+      "item_id": 6000,
+      "bound": 1,
+      "quantity": 3
+    },
+    "displayed_quantity": 3
+  },
+  "stale_open_bag": {
+    "server": {
+      "time": "2026-12-05T10:31:03+00:00",
+      "event": "game_item_granted",
+      "role_id": 1,
+      "item_id": 6000,
+      "quantity": 3,
+      "slots": [
+        0
+      ]
+    },
+    "packdirty": 1,
+    "displayed_quantity": 3
+  },
+  "reentry_after_restart": {
+    "server": {
+      "time": "2026-12-05T10:43:14+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 11
+    },
+    "stored": {
+      "guid": 1,
+      "slot": 0,
+      "item_id": 6000,
+      "bound": 1,
+      "quantity": 6
+    },
+    "displayed_quantity": 6
+  },
+  "update_while_open": {
+    "server": {
+      "time": "2026-12-05T10:45:16+00:00",
+      "event": "game_item_granted",
+      "role_id": 1,
+      "item_id": 6000,
+      "quantity": 3,
+      "slots": [
+        0
+      ]
+    },
+    "packdirty": 0,
+    "stored": {
+      "guid": 1,
+      "slot": 0,
+      "item_id": 6000,
+      "bound": 1,
+      "quantity": 9
+    },
+    "displayed_quantity": 9
+  },
+  "frames": [
+    "labcycle-bag-before.png",
+    "labcycle-healing-pill.png",
+    "labcycle-stale-stack.png",
+    "labcycle-restored-stack.png",
+    "labcycle-live-stack.png"
+  ]
+}

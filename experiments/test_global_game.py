@@ -83,11 +83,12 @@ class GlobalGameTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
-              world_chat_cooldown=None, game_factory=GlobalGameServer):
+              world_chat_cooldown=None, bag=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
-                              starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown) as game:
+                              starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown,
+                              bag=bag) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -149,6 +150,59 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual((player.get(29), player.get(44)), (17, 131))
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
+
+    def test_bag_grants_fill_stacks_atomically_and_survive_restart(self):
+        bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "BagOwner")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 0})
+
+                self.assertFalse(game.grant_item("second", role, 6000, 1))
+                self.assertFalse(game.grant_item("local", role, 6100, 1))
+                self.assertTrue(game.grant_item("local", role, 6000, 3))
+                first = self.take(client, 10408)
+                self.assertEqual((first[1], first[2], first[4]), (0, 0, 0))
+                first_item = dict(scalar_fields(first[3]))
+                first_guid = first_item[2]
+                self.assertGreater(first_guid, 0)
+                self.assertEqual(first_item, {1: 6000, 2: first_guid, 3: 1, 4: 3})
+
+                self.assertTrue(game.grant_item("local", role, 6000, 3))
+                filled, remainder = (self.take(client, 10408) for _ in range(2))
+                self.assertEqual((filled[2], remainder[2], filled[4], remainder[4]), (0, 1, 0, 0))
+                self.assertEqual(dict(scalar_fields(filled[3])), {1: 6000, 2: first_guid, 3: 1, 4: 5})
+                remainder_item = dict(scalar_fields(remainder[3]))
+                self.assertEqual((remainder_item[1], remainder_item[3], remainder_item[4]), (6000, 1, 1))
+                self.assertNotEqual(remainder_item[2], first_guid)
+                self.assertFalse(game.grant_item("local", role, 6000, 5))
+                self.flush_commands(client)
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 0})
+                self.assertEqual(self.take(client, 10408), filled)
+                self.assertEqual(self.take(client, 10408), remainder)
+
+                alternate = self.create(client, "BagAlternate")
+                self.read_scene(client, alternate)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for slot in (0, 1):
+                    cleared = self.take(client, 10408)
+                    self.assertEqual((cleared[1], cleared[2], cleared[4]), (0, slot, 0))
+                    self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
+                self.flush_commands(client)
 
     def test_create_walk_and_reconnect_after_server_restart(self):
         destination = (207.0, 323.5, 202.0)

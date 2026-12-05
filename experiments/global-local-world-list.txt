@@ -4,3 +4,27 @@
 1	9999	Local Lab	10.0.2.2	3345	2	0	10.0.2.2	3345
 [testlist]
 [forceupdate]
+
+[openlanguage]
+1
+
+[defaultlanguage]
+EN	167102	167111
+
+[languageconfig]
+CN	167101	167110
+
+[languageconfig]
+GER	167106	167113
+
+[languageconfig]
+FR	167108	167115
+
+[languageconfig]
+ES	167109	167116
+
+[languageconfig]
+PT	167107	167114
+
+[languageconfig]
+KR	167118	167119

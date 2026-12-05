@@ -255,6 +255,44 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 36, 11: 1})
                 self.flush_commands(client)
 
+    def test_forger_catalog_delivers_blade_soul_weapon_and_charges_silver(self):
+        forger = SceneNpc(2006627, 22505, (247.87, 308.01, 122.97), 1, 0)
+        scene = Scene(592, (245.87, 308.19, 122.97), npcs=(forger,))
+        bag = {"slots": 1, "items": {"96568": {"max_stack": 1, "bound": True}}}
+        shop = {
+            "shop_id": 8, "scene_class": 592, "npc_data_id": 22505, "radius": 5,
+            "starting_balances": {"0": 100},
+            "offers": {"0": {"item_id": 96568, "profession": 9, "buy_currency": 0,
+                             "buy_price": 50, "sell_currency": 0, "sell_price": 0}},
+        }
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ForgeBuyer", profession=9)
+                self.read_scene(client, role, class_id=592)
+                client.send(10276, integer(1, 1))
+                npc = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((npc[1], npc[2]), (2006627, 22505))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 100})
+
+                client.send(12131, integer(1, 8) + integer(2, 0) + integer(3, 1))
+                slot = self.take(client, 10408)
+                self.assertEqual((slot[1], slot[2]), (0, 0))
+                item = dict(scalar_fields(slot[3]))
+                self.assertEqual((item[1], item[3], item[4]), (96568, 1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 50})
+
+            with closing(web.connect()) as database:
+                items = database.execute(
+                    "SELECT item_id, bound, quantity FROM global_bag WHERE character_id = ?", (role,),
+                ).fetchall()
+                self.assertEqual([tuple(item) for item in items], [(96568, 1, 1)])
+                self.assertEqual(database.execute(
+                    "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,),
+                ).fetchone()[0], 50)
+
     def test_shop_catalogs_and_buyback_settle_once_and_expire_on_logout(self):
         pill = {"item_id": 6000, "buy_currency": 0, "buy_price": 400, "sell_currency": 0, "sell_price": 1}
         firework = {"item_id": 25105, "buy_currency": 1, "buy_price": 500, "sell_currency": 0, "sell_price": 1}

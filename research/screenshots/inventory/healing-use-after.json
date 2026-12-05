@@ -1,0 +1,11 @@
+{
+  "role": "LabCycle",
+  "hp": 49,
+  "max_hp": 49,
+  "slot": 0,
+  "guid": 1,
+  "item_id": 6000,
+  "quantity": 8,
+  "cooldown_id": 7,
+  "cooldown_expires_ms": 1796477425552
+}

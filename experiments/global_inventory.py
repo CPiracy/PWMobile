@@ -3,11 +3,13 @@
 from dataclasses import dataclass
 from itertools import chain
 
-from global_wire import blob, integer
+from global_wire import blob, integer, scalar_fields
 
 
 UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
+USE_ITEM = 10894
+UPDATE_COOLDOWN = 10241
 BACKPACK = 0
 MAX_ITEM_INTEGER = 2**31 - 1
 BAG_SCHEMA = """
@@ -21,12 +23,29 @@ BAG_SCHEMA = """
         UNIQUE (character_id, slot)
     )
 """
+COOLDOWN_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_bag_cooldowns (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        cooldown_id INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (character_id, cooldown_id)
+    )
+"""
+
+
+@dataclass(frozen=True)
+class BagItem:
+    max_stack: int
+    bound: bool
+    restore_hp: int = 0
+    cooldown_id: int = 0
+    cooldown_ms: int = 0
 
 
 @dataclass(frozen=True)
 class BagProfile:
     slots: int
-    items: dict[int, tuple[int, bool]]
+    items: dict[int, BagItem]
 
 
 @dataclass(frozen=True)
@@ -52,17 +71,21 @@ def parse_bag(config):
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
         raise ValueError("Invalid backpack capacity or item catalogue")
     items = {}
+    required = {"max_stack", "bound"}
+    restorative = {"restore_hp", "cooldown_id", "cooldown_ms"}
     for key, entry in config["items"].items():
         if not isinstance(key, str) or not key.isascii() or not key.isdecimal():
             raise ValueError("Backpack item IDs must be positive integers")
         item_id = int(key)
         if not positive_item_integer(item_id) or str(item_id) != key:
             raise ValueError("Invalid backpack item ID")
-        if not isinstance(entry, dict) or entry.keys() != {"max_stack", "bound"}:
-            raise ValueError("A backpack item requires max_stack and bound")
+        if not isinstance(entry, dict) or entry.keys() not in (required, required | restorative):
+            raise ValueError("A backpack item requires max_stack and bound, with optional healing and cooldown")
         if not positive_item_integer(entry["max_stack"]) or type(entry["bound"]) is not bool:
             raise ValueError("Invalid backpack item stack limit or binding")
-        items[item_id] = (entry["max_stack"], entry["bound"])
+        if "restore_hp" in entry and not all(positive_item_integer(entry[key]) for key in restorative):
+            raise ValueError("Invalid healing amount or item cooldown")
+        items[item_id] = BagItem(**entry)
     return BagProfile(config["slots"], items)
 
 
@@ -83,9 +106,63 @@ def item_message(slot, stack):
     return integer(1, BACKPACK) + integer(2, slot) + blob(3, item.packet()) + integer(4, 0)
 
 
+def item_use_guid(payload):
+    """Read a single direct backpack use request."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    guid = values.get(2, 0)
+    if (len(values) == len(fields) and values.get(1) == BACKPACK and 0 < guid < 2**63
+            and values.get(3) == 1 and values.get(4, 0) == 0):
+        return guid
+    return None
+
+
+def cooldown_message(cooldown_id, milliseconds):
+    return integer(1, cooldown_id) + integer(2, milliseconds)
+
+
+def load_cooldowns(database, role_id, now_ms):
+    return database.execute("""
+        SELECT cooldown_id, expires_at - ? FROM global_bag_cooldowns
+        WHERE character_id = ? AND expires_at > ? ORDER BY cooldown_id
+    """, (now_ms, role_id, now_ms)).fetchall()
+
+
+def consume_restorative(database, role_id, profile, guid, now_ms):
+    """Consume one stack unit and start its cooldown inside the caller's write transaction."""
+    entry = database.execute("""
+        SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
+    """, (role_id, guid)).fetchone()
+    if entry is None:
+        return None
+    slot, item_id, bound, quantity = entry
+    item = profile.items.get(item_id)
+    if item is None or not item.restore_hp:
+        return None
+    cooldown = database.execute("""
+        INSERT INTO global_bag_cooldowns (character_id, cooldown_id, expires_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT (character_id, cooldown_id) DO UPDATE SET expires_at = excluded.expires_at
+        WHERE expires_at <= ?
+    """, (role_id, item.cooldown_id, now_ms + item.cooldown_ms, now_ms))
+    if not cooldown.rowcount:
+        return None
+    stack = None
+    if quantity == 1:
+        database.execute("DELETE FROM global_bag WHERE guid = ?", (guid,))
+    else:
+        stack = Stack(item_id, guid, bool(bound), quantity - 1)
+        database.execute("UPDATE global_bag SET quantity = ? WHERE guid = ?", (stack.quantity, guid))
+    return {slot: stack}, item
+
+
 def add_items(database, role_id, profile, item_id, quantity):
     """Add an entire grant inside the caller's write transaction if it fits."""
-    limit, bound = profile.items[item_id]
+    item = profile.items[item_id]
+    limit, bound = item.max_stack, item.bound
     occupied = load_bag(database, role_id)
     merges = ((slot, stack) for slot, stack in occupied.items()
               if slot < profile.slots and stack.item_id == item_id and stack.bound == bound and stack.quantity < limit)

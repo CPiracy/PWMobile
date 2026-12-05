@@ -13,10 +13,11 @@ from socketserver import BaseRequestHandler, ThreadingTCPServer
 import sqlite3
 import struct
 from threading import Lock
-from time import monotonic, time
+from time import monotonic, time, time_ns
 
 from global_inventory import (
-    BAG_SCHEMA, RESIZE_BAG, UPDATE_ITEM, add_items, item_message, load_bag, parse_bag, positive_item_integer,
+    BAG_SCHEMA, COOLDOWN_SCHEMA, RESIZE_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM, add_items, consume_restorative,
+    cooldown_message, item_message, item_use_guid, load_bag, load_cooldowns, parse_bag, positive_item_integer,
     resize_message,
 )
 from global_missions import (
@@ -436,7 +437,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
-            MISSION_ACCEPT, MISSION_COMMIT,
+            MISSION_ACCEPT, MISSION_COMMIT, USE_ITEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -492,6 +493,8 @@ class GameHandler(BaseRequestHandler):
             self.move(payload)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
             self.mission_request(message, payload)
+        elif message == USE_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.use_bag_item(payload)
 
     def trade_at_shop(self, message, payload):
         shop = self.server.shop
@@ -519,10 +522,13 @@ class GameHandler(BaseRequestHandler):
     def sync_bag(self):
         with closing(self.server.world.connect()) as database:
             slots = load_bag(database, self.role_id)
+            cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
         capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
         self.reply(RESIZE_BAG, resize_message(capacity))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
         self.publish_bag_slots(slots)
+        for cooldown_id, milliseconds in cooldowns:
+            self.reply(UPDATE_COOLDOWN, cooldown_message(cooldown_id, milliseconds))
 
     def publish_bag_slots(self, slots):
         for slot, stack in sorted(slots.items()):
@@ -535,6 +541,18 @@ class GameHandler(BaseRequestHandler):
     def sync_attributes(self, role):
         if role is not None and (attributes := live_attributes(role)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+
+    def use_bag_item(self, payload):
+        if (guid := item_use_guid(payload)) is None:
+            return
+        result = self.server.use_restorative(self.account.id, self.role_id, guid)
+        if result is None:
+            return
+        role, slots, item = result
+        self.publish_bag_slots(slots)
+        self.sync_attributes(role)
+        self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
+        record("game_item_used", role_id=self.role_id, guid=guid, hp=role["hp"], slots=list(slots))
 
     def mission_request(self, message, payload):
         fields = list(scalar_fields(payload))
@@ -820,6 +838,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(MISSION_SCHEMA)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
+                database.execute(COOLDOWN_SCHEMA)
             if self.shop is not None:
                 database.execute(SHOP_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
@@ -1017,6 +1036,21 @@ class GlobalGameServer(ThreadingTCPServer):
                     pass
         record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
         return True
+
+    def use_restorative(self, account_id, role_id, guid):
+        """Apply a configured healing consumable and commit its stack, cooldown and HP together."""
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or role["hp"] is None or not 0 < role["hp"] < role["max_hp"]:
+                return None
+            change = consume_restorative(database, role_id, self.bag, guid, time_ns() // 1_000_000)
+            if change is None:
+                return None
+            slots, item = change
+            hp = min(role["hp"] + item.restore_hp, role["max_hp"])
+            database.execute("UPDATE global_role_stats SET hp = ? WHERE character_id = ?", (hp, role_id))
+            return dict(role, hp=hp), slots, item
 
     def create_role(self, account_id, name, fields, appearance):
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:

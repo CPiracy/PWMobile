@@ -25,6 +25,9 @@ SERVER_MASK = b"separate-server-packet-mask-for-tests"
 LAB_STARTING_STATS = {
     "1:0": {"max_hp": 49, "max_mp": 61, "strength": 7, "dexterity": 9, "vitality": 8, "magic": 6},
 }
+HEALING_BAG = {"slots": 2, "items": {"6000": {
+    "max_stack": 5, "bound": True, "restore_hp": 1000, "cooldown_id": 7, "cooldown_ms": 90000,
+}}}
 LAB_QUEST = {
     "scene_class": 41,
     "mission_id": 701,
@@ -301,6 +304,97 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual((cleared[1], cleared[2], cleared[4]), (0, slot, 0))
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
+
+    def test_bag_consumable_restores_hp_and_persists_cooldown(self):
+        stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
+        with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "HealingOwner")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET hp = 200 WHERE character_id = ?", (role,))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432)[2], 200)
+                self.assertTrue(game.grant_item("local", role, 6000, 3))
+                granted = self.take(client, 10408)
+                guid = dict(scalar_fields(granted[3]))[2]
+                use = integer(1, 0) + integer(2, guid) + integer(3, 1)
+
+                for rejected in (use + integer(4, 1), use + integer(2, guid),
+                                 integer(1, 1) + integer(2, guid) + integer(3, 1),
+                                 integer(1, 0) + integer(2, guid) + integer(3, 2)):
+                    client.send(10894, rejected)
+                    self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["hp"], 200)
+
+                client.send(10894, use)
+                client.send(1)
+                updated = self.take(client, 10408)
+                self.assertEqual((updated[1], updated[2], updated[4]), (0, 0, 0))
+                self.assertEqual(dict(scalar_fields(updated[3])), {1: 6000, 2: guid, 3: 1, 4: 2})
+                self.assertEqual(self.take(client, 12432)[2], 1200)
+                self.assertEqual(self.take(client, 10241), {1: 7, 2: 90000})
+                self.assertEqual(self.take(client, 2), {})
+                client.send(10894, use)
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["hp"], 1200)
+
+        with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10408), updated)
+                cooldown = self.take(client, 10241)
+                self.assertEqual(cooldown[1], 7)
+                self.assertTrue(0 < cooldown[2] <= 90000)
+                self.assertEqual(self.take(client, 12432)[2], 1200)
+                client.send(10894, use)
+                self.flush_commands(client)
+
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_bag_cooldowns SET expires_at = 0")
+                    database.execute("UPDATE global_bag SET quantity = 1 WHERE guid = ?", (guid,))
+                client.send(10894, use)
+                cleared = self.take(client, 10408)
+                self.assertEqual((cleared[1], cleared[2], cleared[4]), (0, 0, 0))
+                self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
+                self.assertEqual(self.take(client, 12432)[2], 1500)
+                self.assertEqual(self.take(client, 10241), {1: 7, 2: 90000})
+                self.flush_commands(client)
+
+    def test_bag_consumable_rolls_back_if_hp_write_fails(self):
+        with self.serve(bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "HealingOwner")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET hp = 12 WHERE character_id = ?", (role,))
+                    database.execute("""
+                        CREATE TRIGGER reject_healing BEFORE UPDATE OF hp ON global_role_stats
+                        BEGIN SELECT RAISE(FAIL, 'test healing write failure'); END
+                    """)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                self.assertTrue(game.grant_item("local", role, 6000, 1))
+                guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                self.assertIsNone(client.receive())
+
+            self.assertEqual(game.role("local", role)["hp"], 12)
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute("SELECT guid, quantity FROM global_bag").fetchone()), (guid, 1))
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag_cooldowns").fetchone()[0], 0)
 
     def test_create_walk_and_reconnect_after_server_restart(self):
         destination = (207.0, 323.5, 202.0)

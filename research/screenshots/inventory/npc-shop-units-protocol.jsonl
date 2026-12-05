@@ -1,0 +1,16 @@
+{"event": "sqlite_snapshot", "time": "2026-12-05T19:24:39+00:00", "stage": "before", "wallet": [[0, 4000], [1, 500]], "bag": [[0, 96568, 2, 1, 1], [1, 6000, 3, 1, 8], [2, 6100, 4, 1, 1], [3, 25105, 5, 1, 2], [4, 16100, 6, 1, 1]], "buyback": []}
+{"time": "2026-12-05T19:35:40+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-05T19:35:40+00:00", "event": "shop_lab_slot", "message_id": 10408, "pack": 0, "slot": 0, "item_id": 96568, "guid": 2, "bound": 1, "quantity": 1}
+{"time": "2026-12-05T19:35:40+00:00", "event": "shop_lab_slot", "message_id": 10408, "pack": 0, "slot": 1, "item_id": 6000, "guid": 3, "bound": 1, "quantity": 8}
+{"time": "2026-12-05T19:35:40+00:00", "event": "shop_lab_slot", "message_id": 10408, "pack": 0, "slot": 2, "item_id": 6100, "guid": 4, "bound": 1, "quantity": 1}
+{"time": "2026-12-05T19:35:40+00:00", "event": "shop_lab_slot", "message_id": 10408, "pack": 0, "slot": 3, "item_id": 25105, "guid": 5, "bound": 1, "quantity": 2}
+{"time": "2026-12-05T19:35:40+00:00", "event": "shop_lab_slot", "message_id": 10408, "pack": 0, "slot": 4, "item_id": 16100, "guid": 6, "bound": 1, "quantity": 1}
+{"time": "2026-12-05T19:35:40+00:00", "event": "shop_lab_wallet", "message_id": 12432, "fields": {"10": 4000, "11": 500}}
+{"event": "sqlite_snapshot", "time": "2026-12-05T19:38:34+00:00", "stage": "before_amount_attempt", "wallet": [[0, 4000], [1, 500]], "bag": [[0, 96568, 2, 1, 1], [1, 6000, 3, 1, 8], [2, 6100, 4, 1, 1], [3, 25105, 5, 1, 2], [4, 16100, 6, 1, 1]], "buyback": []}
+{"event": "sqlite_snapshot", "time": "2026-12-05T19:41:12+00:00", "stage": "after_amount_cancel", "wallet": [[0, 4000], [1, 500]], "bag": [[0, 96568, 2, 1, 1], [1, 6000, 3, 1, 8], [2, 6100, 4, 1, 1], [3, 25105, 5, 1, 2], [4, 16100, 6, 1, 1]], "buyback": []}
+{"time": "2026-12-05T19:42:07+00:00", "event": "shop_lab_request", "message_id": 11596, "fields": [0, 4]}
+{"time": "2026-12-05T19:42:07+00:00", "event": "game_shop_trade", "role_id": 1, "shop_id": 8, "operation": "sell", "slots": [2]}
+{"time": "2026-12-05T19:42:07+00:00", "event": "shop_lab_slot", "message_id": 10408, "pack": 0, "slot": 2, "item_id": -1, "guid": 0, "bound": 0, "quantity": 0}
+{"time": "2026-12-05T19:42:07+00:00", "event": "shop_lab_slot", "message_id": 10408, "pack": 2, "slot": 0, "item_id": 6100, "guid": 4, "bound": 1, "quantity": 1}
+{"time": "2026-12-05T19:42:07+00:00", "event": "shop_lab_wallet", "message_id": 12432, "fields": {"10": 4001}}
+{"event": "sqlite_snapshot", "time": "2026-12-05T19:42:18+00:00", "stage": "after_single_sale", "wallet": [[0, 4001], [1, 500]], "bag": [[0, 96568, 2, 1, 1], [1, 6000, 3, 1, 8], [3, 25105, 5, 1, 2], [4, 16100, 6, 1, 1]], "buyback": [[0, 6100, 4, 1, 1]]}

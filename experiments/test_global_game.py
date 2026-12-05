@@ -385,6 +385,65 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT quantity FROM global_bag").fetchone()[0], 1)
                 self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 43)
 
+    def test_shop_recovers_committed_purchase_and_accepts_a_new_buy(self):
+        shop = {
+            "shop_id": 1, "scene_class": 11, "npc_data_id": 612, "radius": 2,
+            "starting_balances": {"0": 850},
+            "offers": {"62": {"item_id": 6000, "buy_currency": 0, "buy_price": 400,
+                              "sell_currency": 0, "sell_price": 1}},
+        }
+        bag = {"slots": 2, "items": {"6000": {"max_stack": 9999, "bound": True}}}
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
+        order = integer(1, 1) + integer(2, 62) + integer(3, 1)
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ShopReplyLost")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 850})
+                with patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError) as publish:
+                    client.send(12131, order)
+                    self.assertIsNone(client.receive())
+                publish.assert_called_once()
+            with closing(web.connect()) as database:
+                guid, item_id, bound, quantity = database.execute("""
+                    SELECT guid, item_id, bound, quantity FROM global_bag WHERE character_id = ?
+                """, (role,)).fetchone()
+                self.assertEqual((item_id, bound, quantity), (6000, 1, 1))
+                self.assertEqual(database.execute("""
+                    SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0
+                """, (role,)).fetchone()[0], 450)
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {1: 6000, 2: guid, 3: 1, 4: 1})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 450})
+                client.send(12131, order)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {1: 6000, 2: guid, 3: 1, 4: 2})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 50})
+                client.send(12131, order)
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute("""
+                    SELECT guid, quantity FROM global_bag WHERE character_id = ?
+                """, (role,))], [(guid, 2)])
+                self.assertEqual(database.execute("""
+                    SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0
+                """, (role,)).fetchone()[0], 50)
+
     def test_ged_coin_wallet_rejects_amounts_outside_int32(self):
         maximum = 2**31 - 1
         shop = {

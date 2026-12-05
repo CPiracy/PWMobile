@@ -24,6 +24,7 @@ from global_missions import (
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, TURNED_IN,
     parse_mission,
 )
+from global_shop import SHOP_BUY, SHOP_SCHEMA, SHOP_SELL, UPDATE_CURRENCY, parse_shop, shop_arguments
 from global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
     integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
@@ -430,6 +431,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message == SEND_WORLD_CHAT and self.server.world_chat_cooldown is not None:
             return self.prepare_world_chat(transform(body, self.nonce))
+        if message in (SHOP_BUY, SHOP_SELL) and self.server.shop is not None:
+            self.trade_at_shop(message, transform(body, self.nonce))
+            return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT,
@@ -457,6 +461,12 @@ class GameHandler(BaseRequestHandler):
                             self.reply(CREATE_NPC, npc_message(npc))
                     if self.server.bag is not None:
                         self.sync_bag()
+                    if (shop := self.server.shop) is not None:
+                        with closing(self.server.world.connect()) as database:
+                            balances = {currency: shop.balance(database, self.role_id, currency)
+                                        for currency in sorted(shop.starting_balances)}
+                        for currency, balance in balances.items():
+                            self.publish_currency(currency, balance)
             role = self.server.role(self.account.id, self.role_id)
             self.sync_attributes(role)
             if (self.server.quest is not None and role is not None
@@ -482,6 +492,29 @@ class GameHandler(BaseRequestHandler):
             self.move(payload)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.quest is not None:
             self.mission_request(message, payload)
+
+    def trade_at_shop(self, message, payload):
+        shop = self.server.shop
+        if not self.scene_acknowledged or not shop.nearby(self.scene, self.position):
+            return
+        arguments = shop_arguments(message, payload)
+        if arguments is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if message == SHOP_BUY:
+                result = shop.buy(database, self.role_id, self.server.bag, *arguments)
+            else:
+                result = shop.sell(database, self.role_id, *arguments)
+        if result is not None:
+            slots, currency, balance = result
+            self.publish_bag_slots(slots)
+            self.publish_currency(currency, balance)
+            record("game_shop_trade", role_id=self.role_id, shop_id=shop.shop_id,
+                   operation="buy" if message == SHOP_BUY else "sell", slots=list(slots))
+
+    def publish_currency(self, currency, balance):
+        self.reply(UPDATE_CURRENCY, integer(1, currency) + integer(2, balance))
 
     def sync_bag(self):
         with closing(self.server.world.connect()) as database:
@@ -700,7 +733,7 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None, bag=None):
+                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -715,6 +748,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.quest = parse_mission(quest)
         self.bag = parse_bag(bag)
+        self.shop = parse_shop(shop, self.bag)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
@@ -724,6 +758,10 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Scene exit destination is missing from the game profiles")
         if self.quest is not None and self.quest.scene_class not in self.scenes:
             raise ValueError("Mission scene is missing from the game profiles")
+        if self.shop is not None:
+            vendor_scene = self.scenes.get(self.shop.scene_class)
+            if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
+                raise ValueError("Shop vendor is missing from the game scene")
         self.world_id = world_id
         self.send_mask = send_mask
         self.connections = set()
@@ -784,6 +822,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(MISSION_SCHEMA)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
+            if self.shop is not None:
+                database.execute(SHOP_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):

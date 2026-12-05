@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from global_game import GlobalGameServer, Scene, load_scene
+from global_game import GlobalGameServer, Scene, SceneNpc, load_scene
 from global_wire import HEADER, scalar_fields, transform, varint, xor_with_mask
 from local_world import LocalWorldServer
 from test_local_world import TEST_KEY, request
@@ -83,12 +83,12 @@ class GlobalGameTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
-              world_chat_cooldown=None, bag=None, game_factory=GlobalGameServer):
+              world_chat_cooldown=None, bag=None, shop=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
                               starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown,
-                              bag=bag) as game:
+                              bag=bag, **({"shop": shop} if shop is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -150,6 +150,104 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual((player.get(29), player.get(44)), (17, 131))
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
+
+    def test_local_shop_settles_goods_and_balance_only_for_authorized_trades(self):
+        shop = {
+            "shop_id": 91, "scene_class": 11, "npc_data_id": 612, "radius": 2,
+            "starting_balances": {"0": 50, "1": 12},
+            "offers": {
+                "62": {"item_id": 6000, "buy_currency": 0, "buy_price": 7, "sell_currency": 1, "sell_price": 2},
+                "64": {"item_id": 6001, "buy_currency": 1, "buy_price": 15, "sell_currency": 1, "sell_price": 0},
+            },
+        }
+        bag = {"slots": 1, "items": {
+            "6000": {"max_stack": 2, "bound": False}, "6001": {"max_stack": 1, "bound": False},
+        }}
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
+        buy = integer(1, 91) + integer(2, 62)
+        buy_second_offer = integer(1, 91) + integer(2, 64) + integer(3, 1)
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ShopBuyer")
+                self.read_scene(client, role)
+                client.send(12131, buy + integer(3, 1))
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10791), {1: 0, 2: 50})
+                self.assertEqual(self.take(client, 10791), {1: 1, 2: 12})
+
+                client.send(13032, position((3, 0, 0)))
+                client.send(12131, buy + integer(3, 1))
+                self.flush_commands(client)
+                client.send(13032, position((0, 0, 0)))
+                refused = (
+                    buy_second_offer,
+                    integer(1, 91) + integer(2, 61) + integer(3, 1),
+                    integer(1, 92) + integer(2, 62) + integer(3, 1),
+                    buy + integer(3, 0),
+                    buy + integer(3, 1) + integer(3, 2),
+                    buy + b"\x18",
+                )
+                for request_body in refused:
+                    client.send(12131, request_body)
+                    self.flush_commands(client)
+
+                client.send(12131, buy + integer(3, 2))
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                guid = item[2]
+                self.assertEqual(item, {1: 6000, 2: guid, 3: 0, 4: 2})
+                self.assertEqual(self.take(client, 10791), {1: 0, 2: 36})
+
+                client.send(12131, buy + integer(3, 1))
+                self.flush_commands(client)
+
+                _, visitor_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, visitor_ticket) as visitor:
+                    self.take(visitor, 10003)
+                    visitor_role = self.create(visitor, "ShopVisitor")
+                    self.read_scene(visitor, visitor_role)
+                    visitor.send(10276, integer(1, 1))
+                    self.take(visitor, 10870)
+                    self.take(visitor, 11606)
+                    self.assertEqual(self.take(visitor, 10791), {1: 0, 2: 50})
+                    self.assertEqual(self.take(visitor, 10791), {1: 1, 2: 12})
+                    visitor.send(11596, integer(1, 0) + integer(2, guid))
+                    self.flush_commands(visitor)
+
+                for pack, candidate in ((1, guid), (0, guid + 1), (0, 2**64 - 1)):
+                    client.send(11596, integer(1, pack) + integer(2, candidate))
+                    self.flush_commands(client)
+
+                client.send(11596, integer(1, 0) + integer(2, guid))
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 2**64 - 1)
+                self.assertEqual(self.take(client, 10791), {1: 1, 2: 16})
+                client.send(11596, integer(1, 0) + integer(2, guid))
+                self.flush_commands(client)
+
+                client.send(12131, buy_second_offer)
+                replacement = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((replacement[1], replacement[4]), (6001, 1))
+                self.assertNotEqual(replacement[2], guid)
+                self.assertEqual(self.take(client, 10791), {1: 1, 2: 1})
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), replacement)
+                self.assertEqual(self.take(client, 10791), {1: 0, 2: 36})
+                self.assertEqual(self.take(client, 10791), {1: 1, 2: 1})
+                self.flush_commands(client)
 
     def test_bag_grants_fill_stacks_atomically_and_survive_restart(self):
         bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}

@@ -1,0 +1,183 @@
+{
+  "build": {
+    "version_code": 17990,
+    "asset_revision": 3715,
+    "emulator": "emulator-5582",
+    "scene": 592
+  },
+  "server_commit": "44f80ab02e1d6884996b94c39a8a45f3079da338",
+  "verified_visual": {
+    "item_id": 96568,
+    "visual_id": 203,
+    "model_id": 789,
+    "model_name": "Dajian_020"
+  },
+  "events": [
+    {
+      "time": "2026-12-05T17:34:19+00:00",
+      "event": "visual_lab_reply",
+      "message_id": 10003,
+      "tag": 13,
+      "visual": -2
+    },
+    {
+      "time": "2026-12-05T17:35:38+00:00",
+      "event": "visual_lab_reply",
+      "message_id": 12507,
+      "tag": 12,
+      "visual": -2
+    },
+    {
+      "time": "2026-12-05T17:36:30+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-05T17:39:22+00:00",
+      "event": "game_position_saved",
+      "role_id": 1,
+      "scene": 592,
+      "position": [
+        247.99542236328125,
+        308.010009765625,
+        121.73008728027344
+      ]
+    },
+    {
+      "time": "2026-12-05T17:41:18+00:00",
+      "event": "visual_lab_request",
+      "message_id": 11816,
+      "fields": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          0
+        ]
+      ]
+    },
+    {
+      "time": "2026-12-05T17:41:18+00:00",
+      "event": "game_equipment_changed",
+      "role_id": 1,
+      "guid": 2,
+      "operation": "equip",
+      "slot": 0
+    },
+    {
+      "time": "2026-12-05T17:41:18+00:00",
+      "event": "visual_lab_slot",
+      "pack": 1,
+      "slot": 0,
+      "item_id": 96568,
+      "guid": 2,
+      "quantity": 1
+    },
+    {
+      "time": "2026-12-05T17:41:18+00:00",
+      "event": "visual_lab_reply",
+      "message_id": 10716,
+      "tag": 9,
+      "visual": 203
+    },
+    {
+      "time": "2026-12-05T17:43:38+00:00",
+      "event": "visual_lab_request",
+      "message_id": 10657,
+      "fields": [
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "time": "2026-12-05T17:43:38+00:00",
+      "event": "game_equipment_changed",
+      "role_id": 1,
+      "guid": 2,
+      "operation": "unequip",
+      "slot": 0
+    },
+    {
+      "time": "2026-12-05T17:43:38+00:00",
+      "event": "visual_lab_slot",
+      "pack": 1,
+      "slot": 0,
+      "item_id": -1,
+      "guid": 0,
+      "quantity": 0
+    },
+    {
+      "time": "2026-12-05T17:43:38+00:00",
+      "event": "visual_lab_slot",
+      "pack": 0,
+      "slot": 0,
+      "item_id": 96568,
+      "guid": 2,
+      "quantity": 1
+    },
+    {
+      "time": "2026-12-05T17:43:38+00:00",
+      "event": "visual_lab_reply",
+      "message_id": 10716,
+      "tag": 9,
+      "visual": -2
+    }
+  ],
+  "sqlite": [
+    {
+      "time": "2026-12-05T17:31:49+00:00",
+      "stage": "before",
+      "role_id": 1,
+      "profession": 9,
+      "stack": {
+        "pack": 0,
+        "slot": 0,
+        "guid": 2,
+        "item": 96568,
+        "bound": 1,
+        "quantity": 1
+      }
+    },
+    {
+      "time": "2026-12-05T17:41:56+00:00",
+      "stage": "equipped",
+      "role_id": 1,
+      "profession": 9,
+      "stack": {
+        "pack": 1,
+        "slot": 0,
+        "guid": 2,
+        "item": 96568,
+        "bound": 1,
+        "quantity": 1
+      }
+    },
+    {
+      "time": "2026-12-05T17:44:14+00:00",
+      "stage": "unequipped",
+      "role_id": 1,
+      "profession": 9,
+      "stack": {
+        "pack": 0,
+        "slot": 0,
+        "guid": 2,
+        "item": 96568,
+        "bound": 1,
+        "quantity": 1
+      }
+    }
+  ],
+  "screenshots": {
+    "bag-before": "labforger-weapon-visual-bag-before.png",
+    "bag-equipped": "labforger-weapon-visual-bag-equipped.png",
+    "bag-unequipped": "labforger-weapon-visual-bag-unequipped.png",
+    "world-before": "labforger-weapon-visual-world-before.png",
+    "world-equipped": "labforger-weapon-visual-world-equipped.png",
+    "world-unequipped": "labforger-weapon-visual-world-unequipped.png"
+  }
+}

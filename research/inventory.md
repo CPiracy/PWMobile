@@ -243,9 +243,21 @@ python experiments/prepare_global_equip_visuals.py \
 
 `GC_BROADCAST_ATTR` находит роль по ID и через `Obj_MainPlayer.UpdateBroadcastAttr` вызывает `Obj_Player.ChangeWeaponVisual`. Сериализатор находится по `0x41AB08C`, применение поля 9 по `0x55B6EB0`, выбор модели по `0x54F1B7C`. Для пустого слота используется значение −2, ведущее к удалению модели оружия. GS отправляет изменение внешности после фиксации переноса и обновления двух слотов. При новом входе и переходе в сцену он читает визуал из сохранённого оружейного слота.
 
-TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` проверяет разные визуалы двух предметов, очистку при снятии и поля списка ролей и появления после перезапуска GS. Для обновлённого тракта ещё предстоит проверить модель на аватаре в живом APK. [Модель и характеристики #112](https://github.com/CPiracy/PWMobile/issues/112)
+TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` проверяет разные визуалы двух предметов, очистку при снятии и поля списка ролей и появления после перезапуска GS. Модель в живом APK проверена отдельным прогоном ниже. [Модель и характеристики #112](https://github.com/CPiracy/PWMobile/issues/112)
 
 Отдельный TCP-прогон использовал таблицы AppGallery 17990 для River Journey на роли профессии 9 и Moonglow на роли профессии 10. Пакеты надевания, повторного входа и появления в сцене передали 203 и 201 соответственно. При снятии для обоих предметов поле 9 вернулось к −2. SQLite зафиксировала перенос каждого GUID в экипировку и обратно в Bag.
+
+### Проверка модели в Global 17990
+
+В штатном Global AppGallery 17990 на Windows Android Emulator один вход LabForger первого уровня использовал River Journey, ранее купленный у Forger в Tellus City. `ItemVisual[203]` выбирает модель 789 для Blade Soul. В `AvatarModel` модель 789 ссылается на `Dajian_020`.
+
+Кнопка `Equip` перенесла GUID 2 из Bag в EquipPack 1, слот 0. Сервер отправил `GC_BROADCAST_ATTR` с полем 9 равным 203. Меч появился в открытой Bag и у персонажа в мире. В той же сессии `Unequip` вернул GUID 2 в слот 0 Bag и отправил значение −2. Меч исчез из открытого предпросмотра и из сцены. SQLite показала по одной привязанной единице до надевания, в слоте и после снятия. [Пакеты и снимки SQLite](screenshots/inventory/labforger-weapon-visual-live.json)
+
+| Состояние | Bag | Tellus City |
+|---|---|---|
+| До надевания | [Аватар и предмет в сумке](screenshots/inventory/labforger-weapon-visual-bag-before.png) | [LabForger с пустыми руками](screenshots/inventory/labforger-weapon-visual-world-before.png) |
+| После Equip | [Меч в открытом предпросмотре](screenshots/inventory/labforger-weapon-visual-bag-equipped.png) | [Меч у персонажа](screenshots/inventory/labforger-weapon-visual-world-equipped.png) |
+| После Unequip | [Пустые руки и предмет в Bag](screenshots/inventory/labforger-weapon-visual-bag-unequipped.png) | [Персонаж после снятия](screenshots/inventory/labforger-weapon-visual-world-unequipped.png) |
 
 ### Боевые параметры оружия
 

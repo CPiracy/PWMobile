@@ -72,3 +72,11 @@
 python experiments/inspect_dungeon_catalog.py --region Global --version 1.799.0 --apk /path/to/Global.apk --dump /path/to/global-dump --profile ASTC /path/to/astc --profile PVRETC /path/to/pvretc --inspect-primary-bundles --out /path/to/report
 python experiments/inspect_cn_dungeons.py --apk /path/to/CN.apk --reference-schema /path/to/global-dump/out/dump.cs --output-dir /path/to/cn-report
 ```
+
+## Подбор группы и ограничения состава
+
+В Global 17990 таблица `CopyScene` задаёт `EnterMode`, а `CopySceneOpenCheck` содержит `MinNum`, `TankMinNum`, `FuZhuMinNum`, `ShuChuMinNum` и `CombatVal`. В клиенте есть `CopySceneMatchNotice` и `TeamMatchTimeOut`. `CG_BEGIN_GLOBALTEAM_MATCH` передаёт `targetID`, а к изменениям подбора относятся `GC_GTEAM_MATCH_CHANGE` и `GC_ASK_CHANGE_GLOBALTEAM_MATCH`. Фактический максимум группы и применимость каждого условия надо установить для доступных режимов.
+
+При приёмке сравнить ручную группу и автоматический подбор. Проверить состав ниже порога, ровно на пороге, на подтверждённом максимуме и выше него, если интерфейс допускает такую попытку. Для очереди проверить ожидание, отказ, выход, тайм-аут, повторный вход и одну выдачу экземпляра после согласования. Состав и состояние должны совпадать у всех его участников. Правила подбора сверить с кодом классики и подтвердить по Global. [Автоподбор групп в классическом PW 1.7.6](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/autoteamman.cpp)
+
+После подтверждения паритета настройка минимального состава для оператора относится к отдельным работам панели управления.

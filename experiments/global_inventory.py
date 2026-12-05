@@ -8,6 +8,7 @@ from global_wire import blob, integer, scalar_fields
 
 UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
+SORT_BAG = 10562
 USE_ITEM = 10894
 UPDATE_COOLDOWN = 10241
 BACKPACK = 0
@@ -95,6 +96,34 @@ def load_bag(database, role_id):
                 SELECT slot, item_id, guid, bound, quantity FROM global_bag
                 WHERE character_id = ? ORDER BY slot
             """, (role_id,))}
+
+
+def is_backpack_sort(payload):
+    """Match the regular backpack sort request with automatic actions disabled."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
+    except (IndexError, ValueError):
+        return False
+    return len(fields) == 3 and dict(fields) == {1: BACKPACK, 2: 1, 4: 2**64 - 1}
+
+
+def sort_bag(database, role_id):
+    """Compact whole stacks by item ID inside the caller's write transaction."""
+    before = load_bag(database, role_id)
+    ordered = sorted(before.values(), key=lambda stack: stack.item_id)
+    after = dict(enumerate(ordered))
+    changes = {slot: after.get(slot) for slot in before.keys() | after.keys()
+               if before.get(slot) != after.get(slot)}
+    if not changes:
+        return changes
+
+    moves = [(slot, stack.guid) for slot, stack in changes.items() if stack is not None]
+    temporary_slot = max(before) + 1
+    update = "UPDATE global_bag SET slot = ? WHERE character_id = ? AND guid = ?"
+    database.executemany(update, ((temporary_slot + index, role_id, guid)
+                                  for index, (_, guid) in enumerate(moves)))
+    database.executemany(update, ((slot, role_id, guid) for slot, guid in moves))
+    return changes
 
 
 def resize_message(slots):

@@ -306,6 +306,117 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def test_bag_sort_compacts_whole_stacks_and_survives_restart(self):
+        bag = {"slots": 5, "items": {}}
+        before = (
+            (0, 5000, 41, 1, 9), (1, 36179, 42, 0, 1), (2, 6000, 44, 1, 2), (4, 6000, 43, 1, 1),
+        )
+        after = (
+            before[0], (1, 6000, 44, 1, 2), (2, 6000, 43, 1, 1), (3, 36179, 42, 0, 1),
+        )
+        no_auto_sell = integer(4, 2**64 - 1)
+        sort_request = integer(1, 0) + integer(2, 1) + no_auto_sell
+
+        def read_slot(client):
+            packet = self.take(client, 10408)
+            self.assertEqual((packet[1], packet[4]), (0, 0))
+            item = dict(scalar_fields(packet[3]))
+            return (packet[2], item[1], item[2], item[3], item[4])
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SortOwner")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.executemany("""
+                        INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, ((role, *stack) for stack in before))
+
+                _, other_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, other_ticket) as other:
+                    self.take(other, 10003)
+                    other.send(11271, integer(1, role))
+                    self.assertEqual(self.take(other, 12354), {1: 1})
+                    other.send(10562, sort_request)
+                    self.flush_commands(other)
+
+                client.send(10562, sort_request)
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 5, 3: 0})
+                self.assertEqual(tuple(read_slot(client) for _ in before), before)
+
+                for payload in (
+                    b"", sort_request[:-1], integer(1, 10) + integer(2, 1) + no_auto_sell,
+                    integer(1, 0) + integer(2, 2) + no_auto_sell,
+                    integer(1, 0) + integer(2, 1) + integer(4, 0),
+                    sort_request + integer(3, 1), sort_request + integer(5, role),
+                    sort_request + integer(1, 0),
+                ):
+                    with self.subTest(payload=payload.hex()):
+                        client.send(10562, payload)
+                        self.flush_commands(client)
+
+                client.send(10562, sort_request)
+                client.send(1)
+                changes = after[1:] + ((4, 2**64 - 1, 0, 0, 0),)
+                self.assertEqual(tuple(read_slot(client) for _ in changes), changes)
+                self.assertEqual(self.take(client, 2), {})
+
+                client.send(10562, sort_request)
+                self.flush_commands(client)
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 5, 3: 0})
+                self.assertEqual(tuple(read_slot(client) for _ in after), after)
+                self.flush_commands(client)
+
+    def test_bag_sort_rolls_back_if_slot_write_fails(self):
+        bag = {"slots": 2, "items": {}}
+        before = ((0, 6000, 31, 1, 4), (1, 5000, 32, 0, 1))
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SortRollback")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.executemany("""
+                        INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, ((role, *stack) for stack in before))
+                    database.execute("""
+                        CREATE TRIGGER reject_sort BEFORE UPDATE OF slot ON global_bag
+                        WHEN NEW.slot = 1
+                        BEGIN SELECT RAISE(FAIL, 'test sort write failure'); END
+                    """)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for _ in before:
+                    self.take(client, 10408)
+                client.send(10562, integer(1, 0) + integer(2, 1) + integer(4, 2**64 - 1))
+                try:
+                    self.assertIsNone(client.receive())
+                except TimeoutError:
+                    self.fail("Sort did not complete after the rejected slot write")
+
+            with closing(web.connect()) as database:
+                rows = database.execute("""
+                    SELECT slot, item_id, guid, bound, quantity FROM global_bag
+                    WHERE character_id = ? ORDER BY slot
+                """, (role,))
+                self.assertEqual(tuple(map(tuple, rows)), before)
+
     def test_bag_consumable_restores_hp_and_persists_cooldown(self):
         stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
         with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):

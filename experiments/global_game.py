@@ -16,9 +16,9 @@ from threading import Lock
 from time import monotonic, time, time_ns
 
 from global_inventory import (
-    BAG_SCHEMA, COOLDOWN_SCHEMA, RESIZE_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM, add_items, consume_restorative,
-    cooldown_message, item_message, item_use_guid, load_bag, load_cooldowns, parse_bag, positive_item_integer,
-    resize_message,
+    BAG_SCHEMA, COOLDOWN_SCHEMA, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM, add_items,
+    consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_guid, load_bag,
+    load_cooldowns, parse_bag, positive_item_integer, resize_message, sort_bag,
 )
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
@@ -473,7 +473,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
-            MISSION_ACCEPT, MISSION_COMMIT, USE_ITEM,
+            MISSION_ACCEPT, MISSION_COMMIT, SORT_BAG, USE_ITEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -531,6 +531,9 @@ class GameHandler(BaseRequestHandler):
             self.move(payload)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
             self.mission_request(message, payload)
+        elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
+              and is_backpack_sort(payload)):
+            self.sort_backpack()
         elif message == USE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.use_bag_item(payload)
 
@@ -588,6 +591,16 @@ class GameHandler(BaseRequestHandler):
             if (gate := self.server.level_gate) is not None:
                 attributes.update({8: gate.max_auto_level, 79: gate.server_level})
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+
+    def sort_backpack(self):
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            slots = sort_bag(database, self.role_id)
+        self.publish_bag_slots(slots)
+        record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
 
     def use_bag_item(self, payload):
         if (guid := item_use_guid(payload)) is None:

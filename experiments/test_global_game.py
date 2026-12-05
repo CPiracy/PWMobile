@@ -86,12 +86,13 @@ class GlobalGameTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
-              world_chat_cooldown=None, bag=None, shop=None, game_factory=GlobalGameServer):
+              world_chat_cooldown=None, bag=None, shop=None, level_gate=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
                               starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown,
-                              bag=bag, **({"shop": shop} if shop is not None else {})) as game:
+                              bag=bag, **({"shop": shop} if shop is not None else {}),
+                              **({"level_gate": level_gate} if level_gate is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -1026,6 +1027,70 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12356)
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 7, 12, 13)), (2, 60, 0, 9))
+
+    def test_manual_level_gate_matches_client_fields_and_enforces_mission_and_time(self):
+        mission = integer(1, LAB_QUEST["mission_id"])
+        scene = Scene(41, (0, 0, 0))
+        rules = {"1": {"exp_required": 41, "stat_increases": {"max_hp": 11, "strength": 2}}}
+        gate = {"max_auto_level": 1, "server_level": 2, "season_prepare_start_level": 2,
+                "unlock_time": 100, "required_mission": LAB_QUEST["mission_id"]}
+        with self.serve(scene, quest=LAB_QUEST, progression=rules,
+                        starting_stats=LAB_STARTING_STATS, level_gate=gate) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ManualPromotion")
+                self.read_scene(client, role, class_id=scene.class_id, config={587: 0, 2084: 2})
+                client.send(10276, integer(1, 1))
+                initial = self.take(client, 12432)
+                self.assertEqual((initial[8], initial[79]), (1, 2))
+                self.take(client, 11306)
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual(tuple(view[tag] for tag in (35, 37, 112, 116, 117, 118)),
+                                 (2, 2, 1, 100, LAB_QUEST["mission_id"], 0))
+
+                self.assertTrue(game.grant_experience("local", role, 43))
+                self.assertEqual(self.take(client, 12432)[9], 43)
+                self.take(client, 11468)
+                client.send(10381, integer(1, 0))
+                self.flush_commands(client)
+
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482)[2], 1)
+                client.send(13032, position((3, 0, 0)))
+                self.assertEqual(self.take(client, 11827)[3], 2)
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550)[2], 1)
+                self.assertEqual(self.take(client, 12432)[9], 50)
+                self.take(client, 11468)
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[118], 1)
+
+                with patch("global_game.time", return_value=99):
+                    client.send(10381, integer(1, 0))
+                    self.flush_commands(client)
+                client.send(10381, integer(1, 0))
+                self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                updated = self.take(client, 12432)
+                self.assertEqual((updated[5], updated[8], updated[9]), (60, 1, 9))
+                updated_view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual(tuple(updated_view[tag] for tag in (3, 7, 12, 13)), (2, 60, 9, 9))
+                client.send(10381, integer(1, 0))
+                self.flush_commands(client)
+
+        with self.serve(scene, quest=LAB_QUEST, progression=rules,
+                        starting_stats=LAB_STARTING_STATS, level_gate=gate) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, class_id=scene.class_id, config={587: 0, 2084: 2})
+                client.send(12356)
+                restored = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual(tuple(restored[tag] for tag in (3, 7, 12, 13, 118)), (2, 60, 9, 9, 1))
 
     def test_native_mission_chain_requires_previous_turn_in_and_restores_progress(self):
         scene = Scene(41, (0.0, 0.0, 0.0))

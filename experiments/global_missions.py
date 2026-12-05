@@ -47,6 +47,12 @@ def parse_area(position, radius):
     return MissionArea(tuple(position), radius)
 
 
+def mission_is_turned_in(database, role_id, mission_id):
+    return database.execute("""
+        SELECT 1 FROM global_missions WHERE character_id = ? AND mission_id = ? AND stage = ?
+    """, (role_id, mission_id, TURNED_IN)).fetchone() is not None
+
+
 @dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
@@ -64,9 +70,7 @@ class MissionProfile:
         return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
 
     def accept(self, database, role_id):
-        if self.prerequisite_id is not None and database.execute("""
-            SELECT 1 FROM global_missions WHERE character_id = ? AND mission_id = ? AND stage = ?
-        """, (role_id, self.prerequisite_id, TURNED_IN)).fetchone() is None:
+        if self.prerequisite_id is not None and not mission_is_turned_in(database, role_id, self.prerequisite_id):
             return False
         return database.execute("""
             INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)

@@ -1,0 +1,18 @@
+{
+  "character_id": 2,
+  "name": "LabChain",
+  "level": 2,
+  "experience": 2,
+  "hp": 49,
+  "max_hp": 60,
+  "mp": 61,
+  "max_mp": 61,
+  "strength": 9,
+  "dexterity": 9,
+  "vitality": 8,
+  "magic": 6,
+  "missions": {
+    "105": 3,
+    "254": 3
+  }
+}

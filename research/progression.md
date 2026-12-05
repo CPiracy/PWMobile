@@ -1,6 +1,6 @@
 # Прогрессия персонажа Global
 
-Локальный игровой сервер умеет начислять опыт из доверенного серверного действия, проводить обычное ручное повышение и сохранять результат. Серверный профиль задаёт порог опыта и прибавки. Для штатных наград за бой и квесты, автоматического повышения и оригинальных формул роста ещё нужны подтверждённые правила.
+Локальный игровой сервер умеет начислять опыт после лабораторных квестов, проводить ручное повышение и сохранять результат. Серверный профиль задаёт порог опыта и прибавки. Для автоматического повышения, боевого опыта и оригинальных формул роста ещё нужны подтверждённые правила.
 
 ## Правила локального профиля
 
@@ -52,4 +52,53 @@
 
 На Mesa в Global 17990 (AppGallery, EN/JD, ASTC 3715) свежий Blademaster LabChain сдал 105 и 254 в [настроенной цепочке](quest-runtime.md#цепочка-заданий-105--254). Stats показал 16/41 после 105 и 43/41 после 254 при уровне 1. После перезапуска APK клиент вернулся в Etherblade. SQLite сохранила обе стадии сдачи, 43 EXP, уровень и характеристики. [16/41](screenshots/progression/labchain-exp-sixteen.png) · [43/41](screenshots/progression/labchain-exp-forty-three.png) · [Повторный вход](screenshots/progression/labchain-exp-after-reentry.png) · [Снимки и события сервера](screenshots/progression/labchain-first-quests.json)
 
-Кнопка повышения на просмотренных экранах не появилась. Подсказка Stats показала `Current Server Level Lv.0`. В TCP-регрессии запрос `10381` при 43 EXP привёл к уровню 2 с остатком 2 EXP. В таблице JD у `MisBonus[105]`, `MisBonus[254]` и `MisBonus[321]` все слоты `ItemID`, `ItemNum` и `ProItemID` заполнены значениями `-1`. Для [#47](https://github.com/CPiracy/PWMobile/issues/47) остаются повышение из интерфейса, подтверждённый источник предмета, его применение и торговля на той же роли.
+В первом прогоне кнопка повышения на просмотренных экранах не появилась. Подсказка Stats показала `Current Server Level Lv.0`. В TCP-регрессии запрос `10381` при 43 EXP привёл к уровню 2 с остатком 2 EXP. В таблице JD у `MisBonus[105]`, `MisBonus[254]` и `MisBonus[321]` все слоты `ItemID`, `ItemNum` и `ProItemID` заполнены значениями `-1`. Для [#47](https://github.com/CPiracy/PWMobile/issues/47) остаются подтверждённый источник предмета, его применение и торговля на той же роли. [Повышение в следующем прогоне](#повышение-через-promote-в-global).
+
+## Повышение через Promote в Global
+
+Профиль `--game-level-gate` задаёт условия ручного повышения в лаборатории.
+`max_auto_level` задаёт уровень ручного перехода. `server_level` задаёт
+доступный уровень сервера. `season_prepare_start_level` участвует в
+показе кнопки в Stats. `unlock_time` задаётся в секундах Unix.
+`required_mission` содержит ID задания из `--game-quest` или `null`.
+Сервер сверяет в одной транзакции уровень, время, опыт и сдачу задания.
+Уровень, расход опыта и прибавки фиксируются до отправки обновлений UI.
+
+Профиль подтверждённого прогона LabChain выглядел так.
+
+```json
+{
+  "max_auto_level": 1,
+  "server_level": 2,
+  "season_prepare_start_level": 2,
+  "unlock_time": 1796478184,
+  "required_mission": 254
+}
+```
+
+| Сообщение Global 17990 | Поля |
+| --- | --- |
+| `GC_SYNC_GAMECONFIG` (12035) | 2084 `SeasonPrepareStartLevel`. В Stats кнопка видна при значении выше `ServerLevelMaxAutoLevel`. |
+| `GC_SYN_ATTR` (12432) | 8 `MaxAutoLevel`, 9 `CurExp`, 79 `OpenServerLevel`. Тег 8 определяет уровень, на котором клиент проверяет наличие полного опыта для ручного действия. |
+| `GC_RET_SELFROLEVIEWINFO` (10333), вложенный тег 1 | 35 `serverLevelMaxLevel`, 37 `todayMaxLevel`, 112 `ServerLevelMaxAutoLevel`, 116 `TuPoUnlockTime`, 117 `TuPoNeedMissionId`, 118 `TuPoNeedMissionDone`. При нулевом времени локальный APK ответил `Level capped. Unable to level up.` |
+| `CG_PLAYER_LEVELUP_MANUAL` (10381) | Обычное нажатие отправляет тег 1 с `isforce=false`. После успешной записи клиент получает уровень по 10716, опыт по 12432 и актуальный снимок Stats по 10333. |
+
+В классическом PW 1.7.6 `IncExp()` вызывает повышение при достижении порога.
+В Global проверена отдельная ручная ветка. [Классический код](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L3328) · [Приёмка #12](https://github.com/CPiracy/PWMobile/issues/12)
+
+На копии LabChain после сдачи 105 и 254 обычная кнопка Promote повысила роль
+с первого до второго уровня. В игровом журнале записан остаток 2 EXP.
+Открытый Stats показал 2/105 опыта, HP 49/60 и силу 9. Лабораторный профиль
+задавал прибавки максимального HP с 49 до 60 и силы с 7 до 9.
+
+| Этап | Кадр |
+| --- | --- |
+| Контроль без времени открытия, кнопка показывает `Level capped` | ![Закрытый доступ](screenshots/progression/labchain-promote-capped.png) |
+| Проверка до повышения, 43/41 опыта | ![Stats до повышения](screenshots/progression/labchain-promote-before.png) |
+| Диалог после передачи открытого времени и сданного задания | ![Диалог Promote](screenshots/progression/labchain-promote-ready.png) |
+| Уровень 2 и обновлённые характеристики. [Состояние SQLite](screenshots/progression/labchain-promote-after.json) | ![Stats после повышения](screenshots/progression/labchain-promote-after.png) |
+| Повторный вход после рестарта сервера и APK. SQLite подтвердила те же характеристики и две сдачи | ![Stats после повторного входа](screenshots/progression/labchain-promote-reentry.png) |
+
+Формулы оригинального роста по классам, автоматическое повышение, остальные
+пороги и условия умений требуют отдельных проверок. В контрольном диалоге
+часть умений отображалась неизученной, обычный Promote отправил запрос.

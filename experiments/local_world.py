@@ -537,6 +537,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-send-mask-file", type=Path, help="receive-mask bytes from the local client")
     parser.add_argument("--game-world-id", type=int, default=9999, help="world ID from the local list")
     parser.add_argument("--game-progression", type=Path, help="JSON file with local experience thresholds and stat increases")
+    parser.add_argument("--game-level-gate", type=Path, help="JSON file with the local manual promotion gate")
     parser.add_argument("--game-starting-stats", type=Path,
                         help="JSON file with initial stats by profession and sex")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
@@ -551,7 +552,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--tls-cert and --tls-key are required together")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest
-            or args.game_starting_stats or args.game_bag or args.game_shop or args.game_world_chat_cooldown is not None
+            or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
+            or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
@@ -580,6 +582,11 @@ def main(argv=None, *, game_factory=None):
                     progression = json.loads(args.game_progression.read_text(encoding="utf-8"))
                     if progression is None:
                         raise ValueError("--game-progression requires a JSON object")
+                level_gate = None
+                if args.game_level_gate is not None:
+                    level_gate = json.loads(args.game_level_gate.read_text(encoding="utf-8"))
+                    if level_gate is None:
+                        raise ValueError("--game-level-gate requires a JSON object")
                 starting_stats = None
                 if args.game_starting_stats is not None:
                     starting_stats = json.loads(args.game_starting_stats.read_text(encoding="utf-8"))
@@ -607,6 +614,7 @@ def main(argv=None, *, game_factory=None):
                     progression=progression, quest=quest, starting_stats=starting_stats,
                     world_chat_cooldown=args.game_world_chat_cooldown, bag=bag,
                     **({"shop": shop} if shop is not None else {}),
+                    **({"level_gate": level_gate} if level_gate is not None else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

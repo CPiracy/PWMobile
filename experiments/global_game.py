@@ -23,7 +23,7 @@ from global_inventory import (
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, TURNED_IN,
-    mission_snapshot, parse_missions,
+    mission_is_turned_in, mission_snapshot, parse_missions,
 )
 from global_shop import SHOP_BUY, SHOP_SCHEMA, SHOP_SELL, UPDATE_CURRENCY, parse_shop, shop_arguments
 from global_wire import (
@@ -44,6 +44,7 @@ EXIT_COPY_ENVIRONMENT = 10167
 SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
 GAME_CONFIG = 12035
+SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
 OPEN_WORLD_CHAT = 223
 WORLD_CHAT_ENERGY_COST = 592
@@ -82,6 +83,40 @@ LIVE_ATTRIBUTES = (
 PROGRESSION_STATS = ("max_hp", "max_mp", "strength", "dexterity", "vitality", "magic")
 MAX_STAT = 2**31 - 1
 STAT_FIELDS = json.loads(Path(__file__).with_name("global-stat-fields.json").read_text(encoding="utf-8"))
+
+
+@dataclass(frozen=True)
+class ManualLevelGate:
+    max_auto_level: int
+    server_level: int
+    season_prepare_start_level: int
+    unlock_time: int
+    required_mission: int | None
+
+    @classmethod
+    def parse(cls, config, progression, missions):
+        if config is None:
+            return None
+        fields = {"max_auto_level", "server_level", "season_prepare_start_level", "unlock_time", "required_mission"}
+        if not isinstance(config, dict) or config.keys() != fields:
+            raise ValueError("A manual level gate requires three levels, an unlock time and an optional mission ID")
+        auto, server, season = (config[field] for field in ("max_auto_level", "server_level",
+                                                           "season_prepare_start_level"))
+        unlock = config["unlock_time"]
+        mission = config["required_mission"]
+        if (not all(type(level) is int and 0 < level <= MAX_STAT for level in (auto, server, season))
+                or not auto < min(server, season) or auto not in progression
+                or type(unlock) is not int or not 1 <= unlock <= MAX_EXPERIENCE
+                or (mission is not None and (type(mission) is not int or mission not in missions))):
+            raise ValueError("Invalid manual level gate")
+        return cls(**config)
+
+    def is_mission_complete(self, database, role_id):
+        return self.required_mission is None or mission_is_turned_in(database, role_id, self.required_mission)
+
+    def view_fields(self, database, role_id):
+        return {35: self.server_level, 37: self.server_level, 112: self.max_auto_level,
+                116: self.unlock_time, 117: self.required_mission or 0, 118: self.is_mission_complete(database, role_id)}
 
 
 def parse_starting_stats(config):
@@ -307,8 +342,9 @@ def npc_message(npc):
                 + integer(6, npc.force) + integer(11, npc.level))
 
 
-def role_view_message(role):
-    return blob(1, encode_attributes(attribute_values(role, ROLE_VIEW_ATTRIBUTES)))
+def role_view_message(role, level_fields=None):
+    attributes = attribute_values(role, ROLE_VIEW_ATTRIBUTES)
+    return blob(1, encode_attributes(attributes if level_fields is None else attributes | level_fields))
 
 
 def live_attributes(role):
@@ -480,7 +516,7 @@ class GameHandler(BaseRequestHandler):
         elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
             role = self.server.role(self.account.id, self.role_id)
             if role is not None:
-                self.reply(SELF_ROLE_VIEW, role_view_message(role))
+                self.send_role_view(role)
         elif (message == MANUAL_LEVEL_UP and payload == integer(1, 0)
               and self.role_id is not None and self.scene_acknowledged):
             role = self.server.advance_level(self.account.id, self.role_id)
@@ -488,6 +524,8 @@ class GameHandler(BaseRequestHandler):
                 record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
                 self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(20, role["level"]))
                 self.sync_attributes(role)
+                if self.server.level_gate is not None:
+                    self.send_role_view(role)
         elif (message == MOVE and self.role_id is not None
               and (self.scene_acknowledged or len(self.server.scenes) == 1)):
             self.move(payload)
@@ -538,8 +576,17 @@ class GameHandler(BaseRequestHandler):
             else:
                 self.bag_slots.add(slot)
 
+    def send_role_view(self, role):
+        level_fields = None
+        if (gate := self.server.level_gate) is not None:
+            with closing(self.server.world.connect()) as database:
+                level_fields = gate.view_fields(database, role["id"])
+        self.reply(SELF_ROLE_VIEW, role_view_message(role, level_fields))
+
     def sync_attributes(self, role):
         if role is not None and (attributes := live_attributes(role)) is not None:
+            if (gate := self.server.level_gate) is not None:
+                attributes.update({8: gate.max_auto_level, 79: gate.server_level})
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
     def use_bag_item(self, payload):
@@ -684,6 +731,8 @@ class GameHandler(BaseRequestHandler):
             if self.server.world_chat_cooldown is not None:
                 config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
                 config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
+            if (gate := self.server.level_gate) is not None:
+                config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             self.reply(GAME_CONFIG, config)
             self.mission_list_sent = False
         self.reply(ENTER_SCENE, scene_message(scene, role))
@@ -749,7 +798,7 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None):
+                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -763,6 +812,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
         self.missions = parse_missions(quest)
+        self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.bag = parse_bag(bag)
         self.shop = parse_shop(shop, self.bag)
         self.world_chat_cooldown = world_chat_cooldown
@@ -974,6 +1024,11 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["experience"] is None or role["level"] not in self.progression:
+                return None
+            if (gate := self.level_gate) is not None and (
+                role["level"] != gate.max_auto_level or int(time()) < gate.unlock_time
+                or not gate.is_mission_complete(database, role_id)
+            ):
                 return None
             needed, increases = self.progression[role["level"]]
             if role["experience"] < needed:

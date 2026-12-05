@@ -78,6 +78,27 @@ MAX_STAT = 2**31 - 1
 STAT_FIELDS = json.loads(Path(__file__).with_name("global-stat-fields.json").read_text(encoding="utf-8"))
 
 
+def parse_starting_stats(config):
+    if config is None:
+        return {}
+    if not isinstance(config, dict) or not config:
+        raise ValueError("Starting stats require a nonempty object keyed by profession and sex")
+    profiles = {}
+    for key, stats in config.items():
+        parts = key.split(":") if isinstance(key, str) else []
+        if len(parts) != 2 or not all(part.isascii() and part.isdecimal() and len(part) <= 10 for part in parts):
+            raise ValueError("Invalid profession and sex in starting stats")
+        profile = tuple(map(int, parts))
+        if list(map(str, profile)) != parts or any(value > MAX_STAT for value in profile):
+            raise ValueError("Invalid profession and sex in starting stats")
+        if (not isinstance(stats, dict) or stats.keys() != set(PROGRESSION_STATS)
+                or any(type(value) is not int or not 0 <= value <= MAX_STAT for value in stats.values())
+                or stats["max_hp"] == 0):
+            raise ValueError("Invalid starting stats for profile " + key)
+        profiles[profile] = stats.copy()
+    return profiles
+
+
 def parse_progression(config):
     if config is None:
         return {}
@@ -656,7 +677,7 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 world_chat_cooldown=None):
+                 starting_stats=None, world_chat_cooldown=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -668,6 +689,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world = world
         self.scene = scene
         self.progression = parse_progression(progression)
+        self.starting_stats = parse_starting_stats(starting_stats)
         self.quest = parse_mission(quest)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
@@ -732,9 +754,25 @@ class GlobalGameServer(ThreadingTCPServer):
                     ALTER TABLE global_role_stats ADD COLUMN
                     luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
                 """)
+            for profession, sex in self.starting_stats:
+                self.initialize_missing_stats(database, profession, sex)
             if self.quest is not None:
                 database.execute(MISSION_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
+
+    def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
+        stats = self.starting_stats.get((profession, sex))
+        if stats is None:
+            return
+        database.execute("""
+            INSERT INTO global_role_stats (
+                character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
+            )
+            SELECT character_id, 1, :max_hp, :max_hp, :max_mp, :max_mp, 0, :strength, :dexterity, :vitality, :magic
+            FROM global_roles
+            WHERE profession = :profession AND sex = :sex AND (:role_id IS NULL OR character_id = :role_id)
+            ON CONFLICT (character_id) DO NOTHING
+        """, dict(stats, profession=profession, sex=sex, role_id=role_id))
 
     def broadcast_world_chat(self, payload):
         with self.connections_lock:
@@ -912,6 +950,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (role_id, *attributes, *self.scene.spawn, struct.pack(f"<{len(appearance)}I", *appearance),
                   self.scene.ground_profile, self.scene.class_id))
+            self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
     def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):

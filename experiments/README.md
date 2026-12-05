@@ -32,6 +32,8 @@ python3 -B experiments/local_world.py \
 
 Укажите игровой порт 3345 и ID мира 9999 в локальном списке миров для изолированного APK. Используйте [подготовку сертификата](../research/global-https-and-gameplay-data.md#подключение-релизного-global) и [раздачу кэша из репозитория](../research/cdn-resources.md#локальная-раздача). Локальный API выдаёт сессию и одноразовый билет через `POST /accounts`, `POST /session` и `POST /game/tickets`. Для входа используйте существующий диагностический маршрут APK. [Контракт локального API](../research/local-prototype.md#регистрация-и-вход).
 
+Для прокачки новых ролей передайте профиль профессий и пола через `--game-starting-stats` и правила уровня через `--game-progression`. [Формат начальных характеристик и порогов](../research/progression.md)
+
 ### Windows Android Emulator
 
 Локальный сервер можно оставить в WSL, а Android запускать на Windows. После первой инициализации APK базовый AVD сохраняет проверенный кэш. [Подготовка, повторный запуск и проверка рендера](../research/windows-android-pilot.md).

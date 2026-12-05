@@ -22,6 +22,9 @@ OTHER_KEY = "second-account-test-key-for-native-protocol"
 SPAWN = (206.42, 323.463, 201.0)
 ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
 SERVER_MASK = b"separate-server-packet-mask-for-tests"
+LAB_STARTING_STATS = {
+    "1:0": {"max_hp": 49, "max_mp": 61, "strength": 7, "dexterity": 9, "vitality": 8, "magic": 6},
+}
 LAB_QUEST = {
     "scene_class": 41,
     "mission_id": 701,
@@ -79,12 +82,12 @@ class GlobalGameTest(unittest.TestCase):
         self.database = self.directory / "game.sqlite3"
 
     @contextmanager
-    def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, world_chat_cooldown=None,
-              game_factory=GlobalGameServer):
+    def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
+              world_chat_cooldown=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
-                              world_chat_cooldown=world_chat_cooldown) as game:
+                              starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -697,6 +700,62 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11306, repeated=True), [(2, flag) for flag in done_flags])
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
+
+    def test_new_role_levels_up_with_experience_from_its_first_quest(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        mission = integer(1, LAB_QUEST["mission_id"])
+        rules = {"1": {"exp_required": LAB_QUEST["experience"], "stat_increases": {"max_hp": 11, "strength": 2}}}
+        options = dict(quest=LAB_QUEST, progression=rules, starting_stats=LAB_STARTING_STATS)
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "NewCourier")
+                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), scene.spawn)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 2: 49, 3: 61, 5: 49, 6: 61, 9: 0})
+                self.take(client, 11306)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482)[2], 1)
+                client.send(13032, position((3.0, 0.0, 0.0)))
+                self.assertEqual(self.take(client, 11827)[3], 2)
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                client.send(10381, integer(1, 0))
+                self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                self.assertEqual(self.take(client, 12432), {1: role, 2: 49, 3: 61, 5: 60, 6: 61, 9: 0})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 701, 2: 0})
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003)[9], 2)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, class_id=scene.class_id)
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual(tuple(view[tag] for tag in (3, 7, 12, 13)), (2, 60, 0, 9))
+
+    def test_initializes_only_legacy_roles_missing_stats_for_the_configured_profile(self):
+        with self.serve() as (web, game):
+            uninitialized = game.create_role("local", "First", {2: 0, 3: 1}, [])["id"]
+            initialized = game.create_role("local", "Second", {2: 0, 3: 1}, [])["id"]
+            unknown_class = game.create_role("local", "Third", {2: 0, 3: 2}, [])["id"]
+            unknown_sex = game.create_role("local", "Fourth", {2: 1, 3: 1}, [])["id"]
+            self.seed_progression_role(web, initialized, 17)
+        with self.serve(starting_stats=LAB_STARTING_STATS) as (_, game):
+            keys = ("level", "hp", "mp", "experience", "strength")
+            first = game.role("local", uninitialized)
+            self.assertEqual(tuple(first[key] for key in keys), (1, 49, 61, 0, 7))
+            second = game.role("local", initialized)
+            self.assertEqual(tuple(second[key] for key in keys), (2, 31, 60, 17, 7))
+            self.assertIsNone(game.role("local", unknown_class)["hp"])
+            self.assertIsNone(game.role("local", unknown_sex)["hp"])
 
     def test_native_mission_reward_failure_preserves_completed_stage(self):
         scene = Scene(41, (0.0, 0.0, 0.0))

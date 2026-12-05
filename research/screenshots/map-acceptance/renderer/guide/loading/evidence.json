@@ -1,0 +1,157 @@
+{
+  "scene": {
+    "class": 11,
+    "instance": 1,
+    "name": "Etherblade"
+  },
+  "role": "LabCycle",
+  "client": "Global AppGallery 1.799.0 (17990), ASTC 3715",
+  "purple_sample_predicate": "45 <= R < 142 and G < 95 and B > 209",
+  "archived_frame": {
+    "file": "windows-reported.png",
+    "assigned_xyz": [
+      121.65559387207031,
+      299.4800109863281,
+      72.69310760498047
+    ],
+    "acknowledgement_utc": "2026-12-05T10:43:14+00:00",
+    "captured_utc": "2026-12-05T10:43:52.820+00:00",
+    "seconds_after_acknowledgement": 38.821,
+    "sample": {
+      "bounds": [
+        645,
+        252,
+        798,
+        413
+      ],
+      "purple_pixels": 21793,
+      "pixels": 24633
+    },
+    "sha256": "064372f98c3ef382486b474873f9e5ee5ba85b43cd9aa85ae287cd7bcee79621"
+  },
+  "mesa_replay": {
+    "renderer": "Mesa llvmpipe",
+    "camera": "2.5D",
+    "scene_assignment_and_ack": [
+      {
+        "time": "2026-12-05T11:46:47+00:00",
+        "event": "game_scene_assigned",
+        "role_id": 1,
+        "scene": 11,
+        "instance": 1,
+        "position": [
+          114.9787826538086,
+          299.4800109863281,
+          69.28433990478516
+        ]
+      },
+      {
+        "time": "2026-12-05T11:47:04+00:00",
+        "event": "game_scene_acknowledged",
+        "role_id": 1,
+        "scene": 11
+      }
+    ],
+    "movement_or_scene_change_after_assignment": false,
+    "sole_pole_surface_y": 299.48,
+    "distance_from_archived_frame_m": 7.497,
+    "gles_control": [
+      "GL_RENDERER=Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits))",
+      "GL_KHR_texture_compression_astc_ldr=true",
+      "RGBA8_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]",
+      "ASTC_8X8_SRGB_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]"
+    ],
+    "bundle_read_failures_before_scene_assignment": [
+      {
+        "bundle": "deps_scene_block.data",
+        "status": "read_failed",
+        "utc": "2026-12-05T11:46:02.077+00:00"
+      },
+      {
+        "bundle": "deps_scene_block.data",
+        "status": "read_failed",
+        "utc": "2026-12-05T11:46:02.088+00:00"
+      },
+      {
+        "bundle": "deps_scene_single.data",
+        "status": "read_failed",
+        "utc": "2026-12-05T11:46:02.100+00:00"
+      },
+      {
+        "bundle": "deps_scene_single.data",
+        "status": "read_failed",
+        "utc": "2026-12-05T11:46:02.109+00:00"
+      }
+    ],
+    "frames": [
+      {
+        "file": "scene-30.png",
+        "captured_utc": "2026-12-05T11:47:18.564063+00:00",
+        "seconds_after_acknowledgement": 14.564,
+        "observation": "purple background with role, NPC and HUD",
+        "sample": {
+          "bounds": [
+            645,
+            252,
+            798,
+            413
+          ],
+          "purple_pixels": 20236,
+          "pixels": 24633
+        },
+        "sha256": "9fb7a91a4c3be3914bc423bede12ec955950610479290ddbd4b3de1b1b857eaf"
+      },
+      {
+        "file": "scene-35.png",
+        "captured_utc": "2026-12-05T11:47:24.040642+00:00",
+        "seconds_after_acknowledgement": 20.041,
+        "observation": "water, vegetation and fences, ground not yet visible",
+        "sample": {
+          "bounds": [
+            645,
+            252,
+            798,
+            413
+          ],
+          "purple_pixels": 0,
+          "pixels": 24633
+        },
+        "sha256": "268d4223c86a00504edd629f86d5395747859dbc4554b1dfd3c11da5ccba9abd"
+      },
+      {
+        "file": "scene-40.png",
+        "captured_utc": "2026-12-05T11:47:29.151051+00:00",
+        "seconds_after_acknowledgement": 25.151,
+        "observation": "road, ground, grass, building and fences visible",
+        "sample": {
+          "bounds": [
+            645,
+            252,
+            798,
+            413
+          ],
+          "purple_pixels": 0,
+          "pixels": 24633
+        },
+        "sha256": "02d5de9fb8dc249cbe16b188b138b6d5914fc044c2af257304542ac7d0aae10a"
+      },
+      {
+        "file": "scene-80.png",
+        "captured_utc": "2026-12-05T11:48:09.128263+00:00",
+        "seconds_after_acknowledgement": 65.128,
+        "observation": "same ground and surroundings remain visible",
+        "sample": {
+          "bounds": [
+            645,
+            252,
+            798,
+            413
+          ],
+          "purple_pixels": 0,
+          "pixels": 24633
+        },
+        "sha256": "14a593550faac1be6b7de5d16ed5144e4e07c59c639ce29d961c7c40c9edf69a"
+      }
+    ]
+  }
+}

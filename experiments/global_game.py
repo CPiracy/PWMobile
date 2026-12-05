@@ -35,8 +35,8 @@ from global_missions import (
     TURNED_IN, interaction_mission_id, mission_is_turned_in, mission_snapshot, parse_missions,
 )
 from global_shop import (
-    MAX_BALANCE, SHOP_BUY, SHOP_SELL, SILVER_COIN, WALLET_FIELDS, initialize_wallet, parse_shop,
-    save_wallet_balance, shop_arguments, wallet_balance,
+    BUYBACK_PACK, BUYBACK_SCHEMA, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
+    WALLET_FIELDS, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
@@ -420,6 +420,7 @@ class GameHandler(BaseRequestHandler):
         self.scene_acknowledged = False
         self.mission_list_sent = False
         self.bag_slots = set()
+        self.buyback_slots = set()
         self.equipment_slots = set()
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
@@ -486,7 +487,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == SEND_WORLD_CHAT and self.server.world_chat_cooldown is not None:
             return self.prepare_world_chat(transform(body, self.nonce))
-        if message in (SHOP_BUY, SHOP_SELL) and self.server.shop is not None:
+        if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
             self.trade_at_shop(message, transform(body, self.nonce))
             return
         if message not in (
@@ -572,34 +573,48 @@ class GameHandler(BaseRequestHandler):
         arguments = shop_arguments(message, payload)
         if arguments is None:
             return
+        operation = {SHOP_BUY: "buy", SHOP_SELL: "sell", SHOP_BUYBACK: "buyback"}[message]
+        shop_id = shop.shop_id if message == SHOP_SELL else arguments[0]
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             if message == SHOP_BUY:
-                result = shop.buy(database, self.role_id, self.server.bag, *arguments)
-            else:
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                result = shop.buy(database, role, self.server.bag, *arguments)
+            elif message == SHOP_SELL:
                 result = shop.sell(database, self.role_id, *arguments)
+            else:
+                result = shop.repurchase(database, self.role_id, self.server.bag, *arguments)
         if result is not None:
-            slots, currency, balance = result
-            record("game_shop_trade", role_id=self.role_id, shop_id=shop.shop_id,
-                   operation="buy" if message == SHOP_BUY else "sell", slots=list(slots))
-            self.publish_bag_slots(slots)
-            self.publish_wallet({currency: balance})
+            record("game_shop_trade", role_id=self.role_id, shop_id=shop_id,
+                   operation=operation, slots=list(result.bag_slots))
+            self.publish_bag_slots(result.bag_slots)
+            if result.buyback_slots is not None:
+                self.publish_buyback_slots(result.buyback_slots)
+            self.publish_wallet({result.currency: result.balance})
 
     def publish_wallet(self, balances):
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
 
     def sync_bag(self):
+        buyback = None
         with closing(self.server.world.connect()) as database:
             database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
             equipment = load_equipment(database, self.role_id)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
             drops = load_ground_drops(database, self.role_id, self.scene)
+            if self.server.shop is not None and self.server.shop.buyback:
+                buyback = load_buyback(database, self.role_id)
         capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
         self.reply(RESIZE_BAG, resize_message(capacity))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
         self.publish_bag_slots(slots)
+        if buyback is not None:
+            buyback.update(dict.fromkeys(self.buyback_slots - buyback.keys()))
+            self.publish_buyback_slots(buyback)
         for slot in sorted(self.equipment_slots | equipment.keys()):
             self.publish_equipment_slot(slot, equipment.get(slot))
         for cooldown_id, milliseconds in cooldowns:
@@ -621,6 +636,14 @@ class GameHandler(BaseRequestHandler):
             self.equipment_slots.discard(slot)
         else:
             self.equipment_slots.add(slot)
+
+    def publish_buyback_slots(self, slots):
+        for slot, stack in sorted(slots.items()):
+            self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=BUYBACK_PACK))
+            if stack is None:
+                self.buyback_slots.discard(slot)
+            else:
+                self.buyback_slots.add(slot)
 
     def change_equipment(self, payload, *, equip):
         if (guid := equipment_guid(payload, equip=equip)) is None:
@@ -824,6 +847,9 @@ class GameHandler(BaseRequestHandler):
         if role is None:
             self.reply(SELECT_ROLE_RESULT, integer(1, 1))
             return
+        if self.server.shop is not None and self.server.shop.buyback:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
         self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
         record("game_role_selected", role_id=role_id)
         self.enter_scene(role)
@@ -1028,6 +1054,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(EQUIPMENT_SCHEMA)
             if self.wallet_defaults:
                 initialize_wallet(database, self.wallet_defaults)
+            if self.shop is not None and self.shop.buyback:
+                database.execute(BUYBACK_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):

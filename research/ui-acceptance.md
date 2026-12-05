@@ -235,3 +235,112 @@ Source → Sys-Store` снова показал приглашение верн�
 
 Открыты другие продавцы и профессии Forger, поштучная продажа, выкуп,
 ограниченные витрины и сверка с целевой сборкой на оригинальном сервере.
+
+### Витрины и выкуп в Global 17990
+
+В Global AppGallery 17990 для JD таблица `StaticSystemshop` содержит четыре
+открытые вкладки обычного Store. Ниже указаны все исходные индексы предложений
+до фильтрации по уровню и профессии. Валюта берётся из строки предложения.
+
+| Вкладка | ID | Предложения | Валюта | Пример |
+| --- | ---: | ---: | --- | --- |
+| Apothecary | 1 | 64 | 8 за Silver Coin, 56 за Gold Coin | Индекс 62, Healing Pill (6000), 400 Silver Coin |
+| Grocer | 4 | 11 | 7 за Silver Coin, 4 за Gold Coin | Индекс 0, Firework: Heart (25105), 500 Gold Coin. Индекс 4, Lv.1 Attack Charm (6600), 10 Silver Coin |
+| Homestead | 7 | 30 | Silver Coin | Индекс 0, Frostfall Seedling (16100), 1000 Silver Coin |
+| Forge Store | 8 | 4 | Silver Coin | Индекс 0, River Journey (96568), 50 Silver Coin, профессия 9 |
+
+У `StaticSystemshop[3]` (Perfuse) и `[6]` (Groceries) `IsOpen=0` и
+`Pnum=0`. Grocer и Homestead доступны как вкладки обычного окна Store.
+`InitLeftBtnList` (0x37E5B34) читает `StaticSystemshop`;
+`OnLoadShopItem` сверяет `Level`, а `BuyItem` ограничивает количество до
+999. У Grocer индекс 10 требует уровень 121. У Forger
+`OptionLogic.OnOpenSpecialSystemShop` (0x439ACA8) подставляет предложение по
+профессии. Для второго отдельного продавца Jaxon найдены `NpcAttr[1567]`
+и `NpcDialog[645]` с `Open Store`, размещение в `SceneNpc` или
+`ClientNpc` Global JD пока не установлено.
+
+`--game-shop` принимает дополнительные вкладки в `catalogs`, где ключ
+обозначает ID витрины, а значения сохраняют формат предложений из `offers`.
+Дополнительные поля предложения `min_level` и `profession` ограничивают
+допуск, если заданы. `resale` задаёт цены с полями `currency` и `price` для
+разрешённых к продаже предметов из профиля сумки вне витрины. У всех вкладок
+профиля сохраняется одна проверка сцены, радиуса и заданного NPC.
+Генератор `experiments/build_global_shop_profile.py` читает предложения
+из APK, а привязку покупки, допуск профессии и цену продажи из сохранённого
+`CommonItem_JD.txt`. Профиль проверенного продавца и дополнительные ID
+витрин передаются явно. Поле `backpack_selection` результата применяется
+через `--game-bag-data`, поле `shop` через `--game-shop`.
+
+`CG_STATICSYSTEMSHOP_SELL` (11596) передаёт тип сумки и GUID. Встроенный
+`ItemClickLogic.OnClickSellOK` (0x36C194C) вызывает `SystemShopWindow.SellItem`
+(0x37EB500) с этими двумя значениями. Поля количества в ветке обычной
+продажи нет. У Classic 1.7.6 `purchase_executor::player_request` имеет
+явное количество для каждой позиции. Отдельный маршрут частичной продажи
+в обычном Store Global ещё не установлен. ARM64-вызов другого запроса
+`CG_SYSTEMTRADE_SELL` (11363) с количеством проходит через
+`FirmSell.DoSellClick` (0x349B31C) и `StallData.SystemTradeSell`
+(0x3CCEDF0). Это самостоятельный сценарий Firm. [Продажа в Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/serviceprovider.cpp#L600-L666)
+
+`CG_STATICSYSTEMSHOP_BUYBACK` (12393) передаёт ID витрины и GUID проданного
+стека. Цена выкупа в `UpdateItemCost_BuyBack` (0x37E9DB8) вычисляется как
+`CommonItem.SellPrice × StackCount` в валюте `SellMoneyType`.
+`GC_UPDATEITEM` (10408) обновляет сумку (pack 0) и список выкупа (pack 2),
+`GC_SYN_ATTR` (12432) передаёт остаток валюты. Лабораторный профиль
+`buyback: true` сохраняет до восьми последних продаж и возвращает
+выкупленный стек целиком в свободную ячейку с прежним GUID и привязкой.
+Цена, инвентарь и история выкупа изменяются в одной транзакции.
+Вкладка показывает предупреждение `Cannot repurchase after logout or getting offline.`
+При следующем выборе роли её невыкупленные позиции очищаются, а уже
+сохранённые сделки остаются. Вытеснение старейшей записи при заполнении
+восьми ячеек и требование свободной ячейки приняты для локального стенда.
+Их соответствие оригинальному серверу пока открыто.
+
+#### Прогон APK на локальном сервере
+
+Обычный Store открыли через `Forger → Speak → Buy Weapon` в Tellus City.
+Начальная копия SQLite содержала LabForger первого уровня профессии Blade
+Soul, 5000 Silver Coin, 1500 Gold Coin, Healing Pill ×8 и Mana Pill ×1.
+На `emulator-5582` работал неизменённый APK Global AppGallery 17990.
+
+| Действие | Запрос | APK и SQLite | Кадр |
+| --- | --- | --- | --- |
+| Grocer, Firework: Heart ×2 | 12131, витрина 4, индекс 0, количество 2 | Gold Coin 1500 → 500. В сумке два фейерверка | [Покупка за Gold Coin](screenshots/inventory/npc-shop-grocer-purchase.png) |
+| Повтор той же покупки | Клиент отклонил до второго запроса | `Insufficient Gold Coins`. Остались 500 Gold Coin и два фейерверка | [Отказ](screenshots/inventory/npc-shop-grocer-refusal.png) |
+| Homestead, Frostfall Seedling ×1 | 12131, витрина 7, индекс 0, количество 1 | Silver Coin 5000 → 4000, Gold Coin 500. В сумке один саженец | [Покупка за Silver Coin](screenshots/inventory/npc-shop-homestead-purchase.png) |
+| Bag, Healing Pill ×8, Sell | 11596, сумка 0, GUID 3 | Диалог предлагает `Cancel` и `Confirm`. Silver Coin 4000 → 4008, стек переехал в pack 2 | [Подтверждение](screenshots/inventory/npc-shop-stack-sale-confirm.png) · [Сумка после продажи](screenshots/inventory/npc-shop-stack-sold.png) |
+| Mana Pill, Source, Sys-Store, Repurchase | 12393, витрина 1, GUID 3 | На витрине Healing Pill ×8 за 8 Silver Coin. После оплаты 4000 Silver Coin, стек вернулся в сумку, история пуста | [Предложение и предупреждение](screenshots/inventory/npc-shop-repurchase-offer.png) · [История после выкупа](screenshots/inventory/npc-shop-repurchase-paid.png) · [Итоговая сумка](screenshots/inventory/npc-shop-repurchase-bag.png) |
+
+В итоговой сумке видны Healing Pill ×8, Firework: Heart ×2 и Frostfall
+Seedling ×1. SQLite сохранила исходный GUID 3 и привязку Healing Pill.
+[Запросы APK и снимки SQLite](screenshots/inventory/npc-shop-catalogs-repurchase.jsonl)
+
+#### Другие входы к витринам
+
+В исходном Global 17990 проверены 1 677 записей `NpcDialog`, 15 365 шаблонов `NpcAttr`, 7 518 размещений `SceneNpc` и 3 610 записей `ClientNpc` варианта JD, а также соответствующие таблицы HJ. `NpcDialog[1408]` у Forger даёт кнопку `Buy Weapon` и вызывает `SystemShopWindow.SetCurShopNewGuide` для обычного Store.
+
+| Кандидат | Действие в штатном клиенте |
+| --- | --- |
+| Jaxon, `NpcAttr[1567]`, `NpcDialog[645]` | Кнопка `Open Store` вызывает `OnOpenBlackMarket` от регистрации по `0x43A0EB8` и открывает `BlackMarketRoot`. Размещение в проверенных JD/HJ таблицах не найдено. |
+| Astral Alchemist, `NpcAttr[20357]`, `SceneNpc[2760]` | В Guild Base (1000) вторая опция `NpcDialog[1386]` по `0x43A5688` вызывает `StarFallInterface.OpenStarFallShop`. `ItemSourceLogic[183]` с `tabExchange=16` ведёт к обмену Spirit Dust. |
+| Featherkin Chief, `NpcAttr[5550]`, `SceneNpc[2052]` | Для `NpcDialog[217]` в Dreamweaver Port (92) поля `OptionText` в JD/HJ пусты. Обработчик карточки обычного Store в разобранных регистрациях `OptionLogic` отсутствует. |
+
+В доступных штатных данных подтверждена одна карточка NPC для обычного Store. Четыре сохранённые записи соединения с оригинальным сервером покрывают вход и характеристики. Разобранные сообщения торговли в них отсутствуют. Серверное размещение за пределами проверенных источников и поведение транзакций оригинала остаются открытыми.
+
+#### Отказы, повторы и открытые проверки
+
+TCP-регрессия `test_shop_catalogs_and_buyback_settle_once_and_expire_on_logout`
+проверяет запреты для профессии и уровня, покупку больше 999, продажу с
+лишним полем количества, повтор продажи того же GUID, нехватку средств и
+полную сумку при выкупе. Разрыв после сохранения выкупа и до отправки
+кошелька оставляет ровно один возвращённый стек и одно списание.
+После перезапуска и входа невыкупленная запись исчезает, а повтор
+12393 с обоими GUID сохраняет уже полученные предметы и баланс.
+У 12131 есть ID витрины, индекс и количество. Правило повторной отправки
+покупки после потерянного ответа пока не установлено.
+
+Для полной приёмки остаются живой вход через другого физически
+размещённого продавца, частичная продажа из одного стека штатным
+маршрутом, повторы покупки и сопоставимый прогон на оригинальном сервере
+Global. Цены, валюты, индексы и клиентский допуск здесь сверены с
+ресурсами оригинального APK. Живой обмен предметами и валютой проверен на
+локальном сервере.

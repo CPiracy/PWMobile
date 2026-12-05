@@ -253,6 +253,108 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 36, 11: 1})
                 self.flush_commands(client)
 
+    def test_shop_catalogs_and_buyback_settle_once_and_expire_on_logout(self):
+        pill = {"item_id": 6000, "buy_currency": 0, "buy_price": 400, "sell_currency": 0, "sell_price": 1}
+        firework = {"item_id": 25105, "buy_currency": 1, "buy_price": 500, "sell_currency": 0, "sell_price": 1}
+        charm = {"item_id": 6600, "buy_currency": 0, "buy_price": 10, "sell_currency": 0, "sell_price": 1}
+        recipe = {"item_id": 2071, "buy_currency": 0, "buy_price": 10000, "sell_currency": 0, "sell_price": 1}
+        weapon = {"item_id": 96568, "buy_currency": 0, "buy_price": 50, "sell_currency": 0, "sell_price": 0}
+        shop = {
+            "shop_id": 1, "scene_class": 11, "npc_data_id": 612, "radius": 2, "buyback": True,
+            "starting_balances": {"0": 11000, "1": 1500}, "offers": {"62": pill},
+            "catalogs": {
+                "4": {"0": firework, "4": charm, "10": {**recipe, "min_level": 121}},
+                "8": {"0": {**weapon, "profession": 9}},
+            },
+        }
+        bag = {"slots": 1, "items": {
+            str(item["item_id"]): {"max_stack": 9999, "bound": True}
+            for item in (pill, firework, charm, recipe, weapon)
+        }}
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
+
+        def purchase(client, catalog, offer, quantity):
+            client.send(12131, integer(1, catalog) + integer(2, offer) + integer(3, quantity))
+
+        def slot(client):
+            fields = self.take(client, 10408)
+            return fields[1], fields[2], dict(scalar_fields(fields[3]))
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ShopHistory")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 11000, 11: 1500})
+                for args in ((4, 10, 1), (8, 0, 1), (4, 4, 1000)):
+                    purchase(client, *args)
+                    self.flush_commands(client)
+                purchase(client, 1, 62, 2)
+                pack, index, pill_stack = slot(client)
+                self.assertEqual((pack, index, pill_stack[1], pill_stack[3], pill_stack[4]), (0, 0, 6000, 1, 2))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 10200})
+                sell = integer(1, 0) + integer(2, pill_stack[2])
+                repurchase = integer(1, 4) + integer(2, pill_stack[2])
+                client.send(11596, sell + integer(3, 1))
+                self.flush_commands(client)
+                client.send(11596, sell)
+                self.assertEqual(slot(client), (0, 0, {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
+                self.assertEqual(slot(client), (2, 0, pill_stack))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 10202})
+                client.send(11596, sell)
+                self.flush_commands(client)
+                purchase(client, 4, 0, 1)
+                pack, index, firework_stack = slot(client)
+                self.assertEqual((pack, index, firework_stack[1], firework_stack[4]), (0, 0, 25105, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 11: 1000})
+                client.send(12393, repurchase)
+                self.flush_commands(client)
+                client.send(11596, integer(1, 0) + integer(2, firework_stack[2]))
+                self.assertEqual(slot(client)[0], 0)
+                self.assertEqual(slot(client), (2, 1, firework_stack))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 10203})
+                for invalid in (integer(1, 3) + integer(2, pill_stack[2]), integer(1, 4) + integer(2, 0)):
+                    client.send(12393, invalid)
+                    self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_wallet SET balance = 1 WHERE character_id = ? AND currency_type = 0",
+                                     (role,))
+                client.send(12393, repurchase)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_shop_buyback").fetchone()[0], 2)
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+                    self.assertEqual(database.execute("SELECT balance FROM global_wallet WHERE currency_type = 0")
+                                     .fetchone()[0], 1)
+                    database.execute("UPDATE global_wallet SET balance = 10203 WHERE currency_type = 0")
+                with patch("global_game.GameHandler.publish_wallet", side_effect=BrokenPipeError):
+                    client.send(12393, repurchase)
+                    self.assertEqual(slot(client), (0, 0, pill_stack))
+                    self.assertEqual(slot(client), (2, 0, {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
+                    self.assertIsNone(client.receive())
+
+        with self.serve(scene, bag={**bag, "slots": 2}, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(slot(client), (0, 0, pill_stack))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 10201, 11: 1000})
+                for guid in (pill_stack[2], firework_stack[2]):
+                    client.send(12393, integer(1, 4) + integer(2, guid))
+                    self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_shop_buyback").fetchone()[0], 0)
+
     def test_shop_records_committed_purchase_when_wallet_reply_fails(self):
         shop = {
             "shop_id": 1, "scene_class": 11, "npc_data_id": 612, "radius": 2,

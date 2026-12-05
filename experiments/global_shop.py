@@ -3,12 +3,15 @@
 from dataclasses import dataclass
 from math import dist
 
-from global_inventory import BACKPACK, add_items, positive_item_integer
+from global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
 from global_wire import scalar_fields
 
 
 SHOP_BUY = 12131
 SHOP_SELL = 11596
+SHOP_BUYBACK = 12393
+BUYBACK_PACK = 2
+BUYBACK_CAPACITY = 8
 MAX_BALANCE = 2**63 - 1
 MAX_PURCHASE_QUANTITY = 999
 WALLET_FIELDS = (10, 11, 12, 13, 51, 143)
@@ -23,6 +26,18 @@ WALLET_SCHEMA = """
         currency_type INTEGER NOT NULL,
         balance INTEGER NOT NULL CHECK (balance >= 0),
         PRIMARY KEY (character_id, currency_type)
+    )
+"""
+BUYBACK_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_shop_buyback (
+        sale_id INTEGER PRIMARY KEY,
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 7),
+        guid INTEGER NOT NULL UNIQUE,
+        item_id INTEGER NOT NULL,
+        bound INTEGER NOT NULL,
+        quantity INTEGER NOT NULL,
+        UNIQUE (character_id, slot)
     )
 """
 
@@ -49,6 +64,14 @@ def save_wallet_balance(database, role_id, currency, balance):
     """, (role_id, currency, balance))
 
 
+def load_buyback(database, role_id):
+    return {slot: Stack(item_id, guid, bool(bound), quantity)
+            for slot, item_id, guid, bound, quantity in database.execute("""
+                SELECT slot, item_id, guid, bound, quantity FROM global_shop_buyback
+                WHERE character_id = ? ORDER BY sale_id
+            """, (role_id,))}
+
+
 @dataclass(frozen=True)
 class Offer:
     item_id: int
@@ -56,6 +79,16 @@ class Offer:
     buy_price: int
     sell_currency: int
     sell_price: int
+    min_level: int = 0
+    profession: int = -1
+
+
+@dataclass(frozen=True)
+class Trade:
+    bag_slots: dict[int, Stack | None]
+    currency: int
+    balance: int
+    buyback_slots: dict[int, Stack | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -65,18 +98,22 @@ class Shop:
     npc_data_id: int
     radius: float
     starting_balances: dict[int, int]
-    offers: dict[int, Offer]
+    catalogs: dict[int, dict[int, Offer]]
+    resale: dict[int, tuple[int, int]]
+    buyback: bool
 
     def nearby(self, scene, position):
         return scene.class_id == self.scene_class and any(
             npc.data_id == self.npc_data_id and dist(npc.position, position) <= self.radius for npc in scene.npcs
         )
 
-    def buy(self, database, role_id, bag, shop_id, offer_index, count):
+    def buy(self, database, role, bag, shop_id, offer_index, count):
         """Debit the wallet and grant the whole purchase within the caller's transaction."""
-        offer = self.offers.get(offer_index)
-        if shop_id != self.shop_id or offer is None or not 1 <= count <= MAX_PURCHASE_QUANTITY:
+        offer = self.catalogs.get(shop_id, {}).get(offer_index)
+        if (offer is None or not 1 <= count <= MAX_PURCHASE_QUANTITY or role["level"] < offer.min_level
+                or offer.profession not in (-1, role["profession"])):
             return None
+        role_id = role["id"]
         currency = offer.buy_currency
         balance = wallet_balance(database, role_id, currency, self.starting_balances[currency])
         balance -= offer.buy_price * count
@@ -86,36 +123,78 @@ class Shop:
         if slots is None:
             return None
         save_wallet_balance(database, role_id, currency, balance)
-        return slots, currency, balance
+        return Trade(slots, currency, balance)
 
     def sell(self, database, role_id, pack, guid):
         """Sell a whole owned backpack stack within the caller's transaction."""
         if pack != BACKPACK or not 0 < guid <= MAX_BALANCE:
             return None
         row = database.execute("""
-            SELECT slot, item_id, quantity FROM global_bag WHERE character_id = ? AND guid = ?
+            SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
         """, (role_id, guid)).fetchone()
         if row is None:
             return None
-        slot, item_id, quantity = row
-        offer = next((offer for offer in self.offers.values() if offer.item_id == item_id), None)
-        if offer is None or not offer.sell_price:
+        slot, item_id, bound, quantity = row
+        currency, price = self.resale.get(item_id, (0, 0))
+        if not price:
             return None
-        currency = offer.sell_currency
+        payment = price * quantity
         balance = wallet_balance(database, role_id, currency, self.starting_balances[currency])
-        balance += offer.sell_price * quantity
+        balance += payment
         if balance > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
             return None
         database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, guid))
         save_wallet_balance(database, role_id, currency, balance)
-        return {slot: None}, currency, balance
+        updates = None
+        if self.buyback and positive_item_integer(payment):
+            recent = load_buyback(database, role_id)
+            buyback_slot = next((index for index in range(BUYBACK_CAPACITY) if index not in recent), None)
+            if buyback_slot is None:
+                buyback_slot = next(iter(recent))
+                database.execute(
+                    "DELETE FROM global_shop_buyback WHERE character_id = ? AND slot = ?", (role_id, buyback_slot)
+                )
+            database.execute("""
+                INSERT INTO global_shop_buyback (character_id, slot, guid, item_id, bound, quantity)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (role_id, buyback_slot, guid, item_id, bound, quantity))
+            updates = {buyback_slot: Stack(item_id, guid, bool(bound), quantity)}
+        return Trade({slot: None}, currency, balance, updates)
+
+    def repurchase(self, database, role_id, bag, shop_id, guid):
+        """Restore the sold stack and debit its resale value within the caller's transaction."""
+        if not self.buyback or shop_id not in self.catalogs or not 0 < guid <= MAX_BALANCE:
+            return None
+        row = database.execute("""
+            SELECT slot, item_id, bound, quantity FROM global_shop_buyback WHERE character_id = ? AND guid = ?
+        """, (role_id, guid)).fetchone()
+        if row is None:
+            return None
+        buyback_slot, item_id, bound, quantity = row
+        currency, unit_price = self.resale.get(item_id, (0, 0))
+        price = unit_price * quantity
+        item = bag.items.get(item_id)
+        if item is None or quantity > item.max_stack or not positive_item_integer(price):
+            return None
+        balance = wallet_balance(database, role_id, currency, self.starting_balances[currency]) - price
+        occupied = load_bag(database, role_id)
+        slot = next((index for index in range(bag.slots) if index not in occupied), None)
+        if balance < 0 or slot is None:
+            return None
+        database.execute("""
+            INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, ?)
+        """, (guid, role_id, slot, item_id, bound, quantity))
+        database.execute("DELETE FROM global_shop_buyback WHERE character_id = ? AND guid = ?", (role_id, guid))
+        save_wallet_balance(database, role_id, currency, balance)
+        return Trade({slot: Stack(item_id, guid, bool(bound), quantity)}, currency, balance, {buyback_slot: None})
 
 
 def parse_shop(config, bag):
     if config is None:
         return None
     required = {"shop_id", "scene_class", "npc_data_id", "radius", "starting_balances", "offers"}
-    if not isinstance(config, dict) or config.keys() != required or bag is None:
+    if (not isinstance(config, dict) or not required <= config.keys()
+            or config.keys() - required - {"catalogs", "buyback", "resale"} or bag is None):
         raise ValueError("A local shop requires a backpack profile, one vendor, a wallet and offers")
     if not all(positive_item_integer(config[field]) for field in ("shop_id", "scene_class", "npc_data_id")):
         raise ValueError("Invalid local shop, scene or NPC ID")
@@ -129,25 +208,65 @@ def parse_shop(config, bag):
     ):
         raise ValueError("Invalid shop currencies or initial balances")
     balances = {int(currency): balance for currency, balance in balances.items()}
-    if not isinstance(config["offers"], dict) or not config["offers"]:
+    buyback, catalogs, resale_entries = config.get("buyback", False), config.get("catalogs", {}), config.get("resale", {})
+    if type(buyback) is not bool or not isinstance(catalogs, dict) or not isinstance(resale_entries, dict):
+        raise ValueError("Invalid shop catalogs, resale prices or buyback setting")
+    shop_id = config["shop_id"]
+    if str(shop_id) in catalogs:
+        raise ValueError("Duplicate primary shop in additional catalogs")
+    resale = {}
+    for key, entry in resale_entries.items():
+        item_id = configured_id(key)
+        if (item_id not in bag.items or not isinstance(entry, dict)
+                or entry.keys() != {"currency", "price"} or not valid_resale(entry["currency"], entry["price"], balances)):
+            raise ValueError("Invalid shop resale item, currency or price")
+        resale[item_id] = entry["currency"], entry["price"]
+    parsed_catalogs = {}
+    for key, entries in {str(shop_id): config["offers"], **catalogs}.items():
+        catalog = configured_id(key)
+        parsed_catalogs[catalog] = parse_offers(entries, bag, balances)
+        for offer in parsed_catalogs[catalog].values():
+            price = offer.sell_currency, offer.sell_price
+            if resale.setdefault(offer.item_id, price) != price:
+                raise ValueError("Conflicting resale price for one item")
+    return Shop(shop_id, config["scene_class"], config["npc_data_id"], config["radius"], balances,
+                parsed_catalogs, resale, buyback)
+
+
+def configured_id(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 10:
+        number = int(value)
+        if positive_item_integer(number) and str(number) == value:
+            return number
+    raise ValueError("Shop catalog and resale item IDs must be positive integers")
+
+
+def valid_resale(currency, price, balances):
+    return type(currency) is int and currency in balances and type(price) is int and 0 <= price < 2**31
+
+
+def parse_offers(entries, bag, balances):
+    if not isinstance(entries, dict) or not entries:
         raise ValueError("Shop offers must be a nonempty object keyed by offer index")
     offers, item_ids = {}, set()
-    for index, entry in config["offers"].items():
+    required = {"item_id", "buy_currency", "buy_price", "sell_currency", "sell_price"}
+    for index, entry in entries.items():
         if index not in OFFER_INDICES:
             raise ValueError("Invalid shop offer index")
-        offer_fields = {"item_id", "buy_currency", "buy_price", "sell_currency", "sell_price"}
-        if not isinstance(entry, dict) or entry.keys() != offer_fields:
+        if (not isinstance(entry, dict) or not required <= entry.keys()
+                or entry.keys() - required - {"min_level", "profession"}):
             raise ValueError("Each shop offer requires an item ID, prices and currencies")
         offer = Offer(**entry)
         if (not positive_item_integer(offer.item_id) or offer.item_id not in bag.items or offer.item_id in item_ids
-                or not positive_item_integer(offer.buy_price) or type(offer.sell_price) is not int
-                or not 0 <= offer.sell_price < 2**31
-                or any(type(currency) is not int or currency not in balances
-                       for currency in (offer.buy_currency, offer.sell_currency))):
+                or not positive_item_integer(offer.buy_price)
+                or type(offer.buy_currency) is not int or offer.buy_currency not in balances
+                or not valid_resale(offer.sell_currency, offer.sell_price, balances)
+                or type(offer.min_level) is not int or not 0 <= offer.min_level < 2**31
+                or type(offer.profession) is not int or not -1 <= offer.profession < 2**31):
             raise ValueError("Invalid shop offer or duplicate item ID")
         offers[int(index)] = offer
         item_ids.add(offer.item_id)
-    return Shop(**dict(config, starting_balances=balances, offers=offers))
+    return offers
 
 
 def shop_arguments(message, payload):

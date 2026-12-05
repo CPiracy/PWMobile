@@ -1,0 +1,54 @@
+# Прямой обмен в Global 17990
+
+Проверены Global AppGallery 1.799.0 (17990), ARM64, и ресурсы ASTC 3715. В меню выбранного игрока найдены взаимодействия, но нет действия, через которое обе роли могли бы выставить предметы или валюту и подтвердить один обмен. Отдельный штатный вход в такой обмен и связанные запросы пока не установлены. [Критерий #57](https://github.com/CPiracy/PWMobile/issues/57)
+
+## Меню другого игрока
+
+В сцене нажатие на портрет выбранной роли вызывает `TargetWindow.OnClickFrame` (`0x37F2A4C`), затем `PopMenuController.ShowTargetMenu` (`0x2DD97C0`). Нажатие на отправителя в чате проходит через `ChatInfoController.OnChatItemClick` (`0x2BB33D0`) и `ShowTargetMenu_Chat` (`0x2DD9F14`) в тот же `ShowTargetMenu`. Список друзей, заявки и панели группы также используют `ShowTargetMenu`.
+
+Вход из чата проверяет ID, имя, профессию и пол отправителя и исключает собственную роль. Вариант из сцены проверяет, что выбрана другая роль, и учитывает режим сцены. `UpdatePopMenuInfo` (`0x2DDA270`) использует тип меню, мир, статус цели, членство в группе и отряде, а также флаги режима для выбора кнопок. По релокациям ELF и метаданным v31 разрешены 55 мест создания обработчиков в этом методе и ещё 4 в `_TryAddPopMenu_FriendOp` (`0x2DDDF9C`). Они указывают на 46 разных методов. Среди них просмотр роли, чат, друзья, приглашения, дуэль, жесты и предусмотренные событиями подарки. Условия уровня или состава группы для прямого обмена подтвердить не удалось.
+
+`OnClickOpenInteract` открывает `PopMenuEmotionController`. `OnClickMakeInteract` вызывает `InteractController.OnClickMakeInteract` (`0x3710F04`), читает `Tab_CharInteract` и отправляет `CG_REQUEST_INTERACT` (11342) с `inviteeServerID`, `interactType`, `objType` и `isMissionInteract`. `InteractData.OnClickAccept` и `OnClickCancel` отправляют `CG_REPLY_INTERACT` (12849) с `inviteeServerID` и `isAgree`. Это приглашение выполнить действие персонажей.
+
+Для выбора второго персонажа в сцене нужен его объект. Нативный `GC_CREATE_PLAYER_Handler.ExecutePacket` (`0x58BE498`) создаёт его через `ObjManager.NewCharacterObj` → `CreateOtherPlayer`. Текущий лабораторный `enter_scene` посылает `12507` только владельцу роли. Мировой чат показывает автора через `GC_CHAT` отдельно от объекта в сцене.
+
+## Торговые и почтовые действия
+
+| Действие | Потребитель и данные |
+|---|---|
+| Personal Stall | `NpcAttr[3788]` указывает на Vanya `[Riverside Market]` с Open Stall в `NpcDialog[1426]`. `P2PSaleUI_SetupMarket.OnPaySuccess` открывает лавку по имени через `10974`. `P2PSaleUI_FloatOnShelfItem.OnPaySuccess` (`0x4708418`) выставляет товар через `10223` с `itemGuid`, `price` и `customCount`. `P2PSaleUI_FloatBuy.OnPaySuccess` (`0x4705E6C`) покупает выставленный лот через `11762` с `marketId`, `customGuid` и `customCount`. Кнопка Contact Seller открывает `BeginPrivateChat` через `0x4703CE4`. Параметры открытия и квоты приходят в `GC_P2PSALE_MINE_INFO` (12599). EN 3715 `StrDictionary[24403]` описывает A1 Lv.79, часы, Dragon Finder и Stall Value именно для этой лавки. |
+| Firm | `FirmSell.DoSellClick` (`0x349B31C`) вызывает `StallData.SystemTradeSell` и посылает `CG_SYSTEMTRADE_SELL` (11363) с GUID предмета и количеством. Пакет адресован системной скупке. [Проверка Firm](ui-acceptance.md#другие-входы-к-витринам) |
+| Рынок и аукцион | `StallData.Sell` (`0x3CCD368`) выставляет товар через `12773` с `sellguid`, `selltype`, `sellprice` и `sellcount`. `StallData.DoBuy` (`0x3CCCEBC`) посылает `10605` с `stallguid`. `AuctionData.AuctionInfo.Buy_Bid` (`0x3B8E47C`) посылает `12500` с `auctionGuid` и `bidPrice`. Строки EN 3715 `155682`–`155683` со словами `trade request` принадлежат интерфейсу аукциона. |
+| Почта | `ReadMailLogic.ExtractAttchment` (`0x30C1AF0`) использует `CG_MAIL_OPERATION` (10210) с типом операции и списком GUID писем. |
+| Обмен валют | `UICurrencyExchange.OnExchangeBtnCLick` (`0x3B2F728`) использует `12878` с типами двух валют и суммой для кошелька своей роли. |
+| Статус продажи персонажа | `GC_SYNC_ROLE_TRADE_STATUS` (10342) обновляет `LoginData.RoleData.roleTradeStatus` в списке входа (`0x5981044`). `UICommunityEntry.OnClickRoleTradeTx` (`0x3162490`) открывает URL сообщества. В справочнике EN 3715 эти статусы идут под Character Trade (`184176`–`184181`). |
+
+В классическом PW 1.7.6 объявлены отдельные запросы `TradeStart`, `TradeAddGoods`, `TradeSubmit`, `TradeConfirm` и `TradeDiscard`. `StartTrade` переводит роль в `PLAYER_WAITING_TRADE`, а `TradeComplete` проверяет состояние и сверяет итог у участников. Этот цикл задаёт контрольные точки для будущей проверки Mobile. [Пакеты 1.7.6](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cnet/rpcalls.xml#L4339), [начало обмена](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/playertrade.cpp#L327), [завершение](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/playertrade.cpp#L434)
+
+## Воспроизведение проверки
+
+Команды выполняются из корня репозитория и используют ARM64-библиотеку и соответствующий дамп. SHA-256 `libil2cpp.so` — `73e7165c0e4fd4f12fe324f46e025334ab12e031da2e4ce348c70afc8517b6bf`. MD5 тела `ResData/IFix/Assembly-CSharp.patch.bytes` совпал с индексом 3715 (`A86D458B0E097E24B950D0D67C371440`). Имена `PopMenuController` и `TargetWindow` в открытых ссылках этого патча не обнаружены. [Получение дампа](../experiments/README.md#опыт-01-карта-типов-и-методов-из-android-apk)
+
+```sh
+native=/path/to/libil2cpp.so
+dump=/path/to/dump.cs
+python3 experiments/trace_il2cpp_arm64.py "$native" "$dump" \
+  0x37F2A4C 0x2BB33D0 0x2DD9F14 0x2DDA270 0x2DDDF9C \
+  0x2DE12C8 0x2DE1364 0x3710F04 0x3C04D94 > /tmp/global-player-menu.txt
+grep -Ec 'bl[[:space:]]+#0x2de3f24[[:space:]]' /tmp/global-player-menu.txt
+grep -E 'PACKETID_(CG|GC)_[A-Z0-9_]*(TRADE|EXCHANG|DEAL|STALL|P2PSALE)' "$dump"
+```
+
+У места `0x2DDA924` третий аргумент конструктора делегата загружается через `0x70ED7E8`. `readelf -rW` показывает `R_AARCH64_RELATIVE` на `0x74B99F0`. Индекс метода получается из находящегося там значения `(value & 0x1ffffffe) >> 1` при виде ссылки `value >> 29 == 3`. В таблице методов v31 записи имеют длину 36 байт. Первые два поля задают смещение имени в таблице строк и индекс объявившего типа. Для примера разрешается `PopMenuController.OnClick_ViewOtherPlayerInfo`. Другие вызовы конструктора проверяются так же.
+
+Для проверки транспорта запустите регрессию мирового чата из `experiments/`. Она создаёт две роли с разными аккаунтами, подтверждает обе сцены и проверяет ID авторов в доставленных сообщениях. Эта регрессия прошла на локальном сервере. [Мировой чат Global](world-chat.md)
+
+```sh
+cd experiments
+python3 -B -m unittest -v \
+  test_global_game.GlobalGameTest.test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock
+```
+
+Для контроля интерфейса используйте копию базы, локальный игровой адрес и `--game-world-chat-cooldown 0`. Две роли отправляют различимые сообщения в World. На каждом клиенте нажмите имя или портрет другой роли в доставленной строке и снимите открытое меню. Если стенд показывает объект второй роли в сцене, повторите проверку через портрет выбранной цели. Фиксируйте пакетные ID и ID роли на входе `GameHandler.dispatch`, без содержимого билета или сообщений. При одном APK роль TCP-клиента позволяет проверить меню со стороны APK через World Chat. Такой проход охватывает только этот вход и состояние этих ролей.
+
+Живой контроль меню двух ролей и проверка состава сделки, отмены, разрыва и повторного входа ещё открыты. Для приёмки нужен штатный маршрут с предложениями обеих сторон и снимками двух инвентарей и кошельков после каждого исхода. [Матрица приёмки](self-hosted-acceptance.md#сквозные-сценарии)

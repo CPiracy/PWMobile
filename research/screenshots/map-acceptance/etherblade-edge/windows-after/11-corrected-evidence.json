@@ -1,0 +1,97 @@
+{
+  "class_id": 11,
+  "role_id": 2,
+  "walk_probes": [
+    {
+      "frame": "11-corrected-ahead.png",
+      "joystick": [
+        121,
+        431,
+        121,
+        320,
+        6500
+      ],
+      "start_position": [
+        182.5480194091797,
+        323.75982666015625,
+        197.32098388671875
+      ],
+      "saved_count": 16,
+      "last_saved_position": [
+        182.5399932861328,
+        324.1000061035156,
+        197.02000427246094
+      ],
+      "rejected_count": 17,
+      "last_rejected_position": [
+        182.53587341308594,
+        323.83868408203125,
+        196.96707153320312
+      ],
+      "corrected_count": 17,
+      "last_correction": [
+        182.5399932861328,
+        324.1000061035156,
+        197.02000427246094
+      ]
+    },
+    {
+      "frame": "11-corrected-left.png",
+      "joystick": [
+        121,
+        431,
+        25,
+        431,
+        5000
+      ],
+      "start_position": [
+        182.5399932861328,
+        324.1000061035156,
+        197.02000427246094
+      ],
+      "saved_count": 12,
+      "last_saved_position": [
+        182.5399932861328,
+        324.1000061035156,
+        197.02000427246094
+      ],
+      "rejected_count": 19,
+      "last_rejected_position": [
+        183.1271209716797,
+        323.876708984375,
+        196.79672241210938
+      ],
+      "corrected_count": 19,
+      "last_correction": [
+        182.5399932861328,
+        324.1000061035156,
+        197.02000427246094
+      ]
+    },
+    {
+      "frame": "11-corrected-return.png",
+      "joystick": [
+        121,
+        431,
+        121,
+        532,
+        4000
+      ],
+      "start_position": [
+        182.5399932861328,
+        324.1000061035156,
+        197.02000427246094
+      ],
+      "saved_count": 25,
+      "last_saved_position": [
+        183.2778778076172,
+        325.260009765625,
+        206.50689697265625
+      ],
+      "rejected_count": 0,
+      "last_rejected_position": null,
+      "corrected_count": 0,
+      "last_correction": null
+    }
+  ]
+}

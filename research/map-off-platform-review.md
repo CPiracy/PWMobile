@@ -21,6 +21,30 @@
 
 В двух режимах Windows исправный контрольный массив RGBA8 отображался, а синтетический массив ASTC давал чёрные пиксели. В режиме host альфа сохранилась, в режиме lavapipe GLES использовал SwiftShader и вернул нулевые значения всех каналов. Причину чёрной области на конкретном кадре проверяем сравнением одной и той же точки в одной фазе на Windows и на рендерере, прошедшем контроль ASTC. [Пилот Windows](windows-android-pilot.md) · [Проверка отрисовки](terrain-rendering.md)
 
+### Двор и внешний край Etherblade
+
+Лабораторный LabPath вышел за центральный круг к внешней стене класса 11, экземпляр 1. Windows Android использовал SwiftShader и камеру 2.5D, Global 17990 и ASTC 3715. Серверный журнал отсчитывается отдельно для каждого жеста.
+
+| Участок | Последняя принятая точка XYZ | Принято / отклонено | Кадр |
+|---|---|---:|---|
+| Мощение за центральным кругом | `184.949 / 325.260 / 206.512` | 31 / 0 | <img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-right.png" width="360" alt="Мощение за центральным кругом"> |
+| Подход к внешней стене | `182.548 / 323.760 / 197.321` | 25 / 8 | <img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-ahead.png" width="360" alt="Подход к внешней стене"> |
+| Попытка пройти прямо | `182.548 / 323.760 / 197.321` | 0 / 27 | <img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-ahead-2.png" width="360" alt="Попытка пройти прямо"> |
+| Попытка пройти левее | `182.548 / 323.760 / 197.321` | 0 / 22 | <img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-left.png" width="360" alt="Попытка пройти левее"> |
+
+На двух последних кадрах видна чёрная поверхность. Сервер сохранил точку подхода, хотя видимая позиция и ракурс изменились. Кадры воспроизводят симптом на Windows. Для оценки текстур нужен тот же участок на рендерере с рабочим ASTC. [Журнал координат](screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-evidence.json)
+
+### Коррекция после отклонения шага
+
+В повторе Windows APK вошёл в начальные координаты той же серии у края, `182.548 / 323.760 / 197.321`. Использованы тот же класс 11, экземпляр 1 и камера 2.5D. Сервер послал `GC_UPDATE_POS` при каждом из 36 отклонённых шагов. Видимая позиция оставалась у стены. Затем роль прошла обратно во двор с 25 принятыми позициями в той же сессии.
+
+| Карта и проход | До коррекции | После коррекции |
+|---|---|---|
+| 11 · Etherblade, вперёд | Клиент показывает роль внизу у воды<br><img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-ahead-2.png" width="360" alt="Клиент показывает роль внизу у воды"> | Роль у стены на высоте последней принятой позиции<br><img src="screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-ahead.png" width="360" alt="Роль у стены на высоте последней принятой позиции"> |
+| 11 · Etherblade, влево | Камера у воды и вблизи стены<br><img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-left.png" width="360" alt="Камера у воды и вблизи стены"> | Положение у стены сохранилось при попытке движения<br><img src="screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-left.png" width="360" alt="Положение у стены сохранилось при попытке движения"> |
+
+На кадрах после коррекции всё ещё виден тёмный силуэт за стеной. Его текстуры требуют отдельного сравнения на Mesa. [Позиции и число коррекций](screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-evidence.json) · [Кадр возвращения во двор](screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-return.png) · [Коммит коррекции](https://github.com/CPiracy/PWMobile/commit/121675822d238f1d5a3a08f3018f0da2d8da415e)
+
 ## Правило повторного прогона
 
 1. Определить ожидаемое продолжение по навигации, поддерживаемому режиму движения и фазе сцены. Для края платформы искать связную поверхность или действующий штатный переход.

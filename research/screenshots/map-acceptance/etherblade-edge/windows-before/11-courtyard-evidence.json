@@ -1,0 +1,112 @@
+{
+  "class_id": 11,
+  "role_id": 2,
+  "walk_probes": [
+    {
+      "frame": "11-courtyard-right.png",
+      "joystick": [
+        121,
+        431,
+        230,
+        431,
+        5000
+      ],
+      "start_position": [
+        196.70468139648438,
+        322.8699951171875,
+        203.44175720214844
+      ],
+      "saved_count": 31,
+      "last_saved_position": [
+        184.94859313964844,
+        325.260009765625,
+        206.51206970214844
+      ],
+      "rejected_count": 0,
+      "first_rejected_position": null,
+      "rejection_reasons": {}
+    },
+    {
+      "frame": "11-courtyard-ahead.png",
+      "joystick": [
+        121,
+        431,
+        121,
+        320,
+        5000
+      ],
+      "start_position": [
+        184.94859313964844,
+        325.260009765625,
+        206.51206970214844
+      ],
+      "saved_count": 25,
+      "last_saved_position": [
+        182.5480194091797,
+        323.75982666015625,
+        197.32098388671875
+      ],
+      "rejected_count": 8,
+      "first_rejected_position": [
+        182.5177764892578,
+        323.3781433105469,
+        197.2052001953125
+      ],
+      "rejection_reasons": {
+        "unspecified": 8
+      }
+    },
+    {
+      "frame": "11-courtyard-ahead-2.png",
+      "joystick": [
+        121,
+        431,
+        121,
+        320,
+        6500
+      ],
+      "start_position": [
+        182.5480194091797,
+        323.75982666015625,
+        197.32098388671875
+      ],
+      "saved_count": 0,
+      "last_saved_position": null,
+      "rejected_count": 27,
+      "first_rejected_position": [
+        181.77267456054688,
+        322.9151916503906,
+        194.35235595703125
+      ],
+      "rejection_reasons": {
+        "unspecified": 27
+      }
+    },
+    {
+      "frame": "11-courtyard-left.png",
+      "joystick": [
+        121,
+        431,
+        25,
+        431,
+        5000
+      ],
+      "start_position": [
+        182.5480194091797,
+        323.75982666015625,
+        197.32098388671875
+      ],
+      "saved_count": 0,
+      "last_saved_position": null,
+      "rejected_count": 22,
+      "first_rejected_position": [
+        180.96783447265625,
+        301.6353759765625,
+        190.97500610351562
+      ],
+      "rejection_reasons": {
+        "unspecified": 22
+      }
+    }
+  ]
+}

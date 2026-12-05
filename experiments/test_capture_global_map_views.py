@@ -1,12 +1,72 @@
+from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from capture_global_map_views import PointDeclined, capture, capture_points, copy_exit_result
+from PIL import Image
 
+from capture_global_map_views import PointDeclined, capture, capture_points, copy_exit_result, main
+
+
+class ScreenshotEvidenceTest(unittest.TestCase):
+    def test_map_capture_keeps_the_source_and_labels_the_reported_gles_renderer(self):
+        cases = (
+            ("Google (Mesa), Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits)), OpenGL ES 3.1",
+             "GLES · Mesa llvmpipe"),
+            ("Google (Google), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0",
+             "GLES · SwiftShader"),
+            ("Qualcomm, Adreno (TM) 740, OpenGL ES 3.2", "GLES · Adreno (TM) 740"),
+            (None, "GLES · unknown"),
+        )
+        original = Image.new("RGBA", (640, 360), (55, 96, 123, 240))
+        stream = BytesIO()
+        original.save(stream, format="PNG")
+        frame = stream.getvalue()
+
+        for info, label in cases:
+            with self.subTest(renderer=label), TemporaryDirectory() as output:
+                output = Path(output)
+                log = output / "world.log"
+                event = {"event": "game_scene_assigned", "role_id": 2, "scene": 11,
+                         "instance": 1, "position": [206.42, 323.46, 201.0]}
+                log.write_text(json.dumps(event) + "\n", encoding="utf-8")
+                argv = ["capture_global_map_views.py", "11", "--serial", "emulator-5554",
+                        "--out", str(output), "--account", "map-review", "--role", "2",
+                        "--server-log", str(log), "--request", str(output / "transfer.json"),
+                        "--settle-seconds", "0", "--walk-count", "0"]
+                dumpsys = f"SurfaceFlinger\n  GLES: {info}\n".encode() if info else b"SurfaceFlinger\n"
+                replies = {
+                    ("shell", "dumpsys", "SurfaceFlinger"): dumpsys,
+                    ("exec-out", "screencap", "-p"): frame,
+                }
+
+                def adb_reply(command, **options):
+                    self.assertEqual(command[:3], ["adb", "-s", "emulator-5554"])
+                    return subprocess.CompletedProcess(command, 0, stdout=replies[tuple(command[3:])])
+
+                with patch.object(sys, "argv", argv), \
+                        patch("capture_global_map_views.place", return_value=0), \
+                        patch.object(subprocess, "run", side_effect=adb_reply):
+                    main()
+
+                raw = output / "11-entry.png"
+                self.assertEqual(raw.read_bytes(), frame)
+                self.assertEqual(json.loads((output / "11.json").read_text(encoding="utf-8"))["gles"], info)
+                review = output / "review" / raw.name
+                self.assertTrue(review.exists(), "Missing screenshot with the renderer label")
+                with Image.open(review) as annotated:
+                    width, height = original.size
+                    self.assertEqual(annotated.width, width)
+                    self.assertGreater(annotated.height, height)
+                    self.assertEqual(annotated.crop((0, 0, width, height)).tobytes(), original.tobytes())
+                    self.assertEqual(annotated.info["GLES"], info or "unknown")
+                    self.assertEqual(annotated.info["Description"], label)
+                    self.assertGreater(len(annotated.crop((0, height, width, annotated.height)).getcolors()), 1)
 
 class CopySceneExitTest(unittest.TestCase):
     position = [206.4199981689453, 323.4630126953125, 201.0]
@@ -66,7 +126,7 @@ class WalkEvidenceTest(unittest.TestCase):
                     event("game_position_saved", settled)])
             args = SimpleNamespace(out=output, server_log=log, role=2, sample_at=[],
                                    settle_seconds=0, walk_count=2, walk_ms=1,
-                                   look_around=False, expect_exit_to=None)
+                                   look_around=False, expect_exit_to=None, gles=None)
 
             def send_swipe(*unused):
                 append(next(passes))
@@ -96,7 +156,7 @@ class WalkEvidenceTest(unittest.TestCase):
             requested = [0.75, 2.75, 0.25]
             resolved = [0.75, 2.5, 0.25]
             args = SimpleNamespace(out=output, server_log=log, role=2, sample_at=[],
-                                   settle_seconds=0, walk_count=0, look_around=False, expect_exit_to=None)
+                                   settle_seconds=0, walk_count=0, look_around=False, expect_exit_to=None, gles=None)
             received = [0.75, 2.500001, 0.25]
             events = (
                 {"event": "map_test_point", "role_id": 2, "scene": 11, "instance": 3, "position": resolved},
@@ -109,7 +169,7 @@ class WalkEvidenceTest(unittest.TestCase):
                     patch("capture_global_map_views.sleep"):
                 capture(args, [], 11, point=requested, label="11-point-001")
             place.assert_called_once_with(args, 11, requested)
-            snapshot.assert_called_once_with([], output / "11-point-001-entry.png")
+            snapshot.assert_called_once_with([], output / "11-point-001-entry.png", gles=None)
             evidence = json.loads((output / "11-point-001.json").read_text(encoding="utf-8"))
             self.assertEqual(evidence["entry"], resolved)
             self.assertEqual(evidence["instance"], 3)

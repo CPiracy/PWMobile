@@ -106,3 +106,29 @@ ID предметов задаются в `--game-bag`, а торговец до
 
 Для приёмки остались штатное открытие NPC-витрины в Global, проверка цен и
 отказов в интерфейсе, выкуп и сверка подтверждённых вариантов с оригиналом.
+
+
+### Запрос из сумки в живом APK
+
+На Windows Android с Global 17990 пункт `Sell` для Healing Pill (6000)
+открыл подтверждение. После `Confirm` лабораторный игровой порт получил
+`CG_STATICSYSTEMSHOP_SELL` (11596) в 13:48:10 UTC. Этот контрольный запуск
+использовал запись входящих сообщений. В сумке остались восемь предметов. [Журнал запроса](screenshots/inventory/npc-shop-sell-packet.jsonl)
+
+`CommonItem[6000].SourceId=94` ведёт к `ItemSource[94]`. Запись
+`ItemSourceLogic[0]` открывает `ShoppingMallType.SYSTEM_SHOP`. В живом
+Global путь `Bag → Healing Pill → Source → Sys-Store` показал
+`Please return to your server to do this (tap [Own Server])`.
+Открытие витрины и запрос покупки 12131 остаются в приёмке.
+
+В APK также найдены вызовы `ShowSystemShop(1, …)` из
+`FunctionButtonController.OnClickBuyDrug` и кнопок HP/MP при отсутствии
+выбранного препарата. В Global JD `StaticSystemshop[1]` предлагает
+Healing Pill по индексу 62 с ценой 400 в валюте 0. В `CommonItem[6000]`
+задана цена продажи 1 в валюте 0.
+
+| Действие | Кадр |
+| --- | --- |
+| Sell перед подтверждением запроса 11596 | ![Подтверждение продажи](screenshots/inventory/npc-shop-sell-confirm.png) |
+| Source в описании Healing Pill | ![Sys-Store и Alchemy](screenshots/inventory/npc-shop-pill-source.png) |
+| Переход через Sys-Store упёрся в Own Server | ![Требование Own Server](screenshots/inventory/npc-shop-own-server.png) |

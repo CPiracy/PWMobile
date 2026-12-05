@@ -1,0 +1,62 @@
+{
+  "class_id": 11,
+  "instance": 1,
+  "position": [
+    182.5480194091797,
+    323.75982666015625,
+    197.32098388671875
+  ],
+  "acknowledged": "2026-12-05T03:58:09+00:00",
+  "shots": [
+    {
+      "frame": "11-mesa-settled-1.png",
+      "seconds_after_ack": 64.94
+    },
+    {
+      "frame": "11-mesa-settled-2.png",
+      "seconds_after_ack": 74.84
+    },
+    {
+      "frame": "11-mesa-settled-3.png",
+      "seconds_after_ack": 84.02
+    }
+  ],
+  "early_sample": {
+    "frame": "11-mesa-after-hms.png",
+    "seconds_after_ack": 13.9
+  },
+  "camera": "2.5D",
+  "reference_apk_sha256": "7125a4187f1121c89169ad8f193b37870883e5fa0e1ccd753d8becd7b1f04d93",
+  "resource_revision": 3715,
+  "resource_sha256_matched": true,
+  "render_region": {
+    "xyxy_exclusive": [
+      300,
+      330,
+      439,
+      365
+    ],
+    "window_swiftshader": {
+      "rgb_colors": 43,
+      "median_luminance": 16.95
+    },
+    "mesa_llvmpipe_each_settled_sample": {
+      "rgb_colors": 1048,
+      "median_luminance": 43.11
+    }
+  },
+  "ground_waypoint": {
+    "surface_heights": [
+      296.24,
+      303.43,
+      324.1
+    ],
+    "rejected_destination": [
+      181.77267456054688,
+      322.9151916503906,
+      194.35235595703125
+    ],
+    "destination_on_surface": true,
+    "continuous_ground_to_destination": false
+  }
+}

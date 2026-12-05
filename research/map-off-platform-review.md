@@ -32,7 +32,7 @@
 | Попытка пройти прямо | `182.548 / 323.760 / 197.321` | 0 / 27 | <img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-ahead-2.png" width="360" alt="Попытка пройти прямо"> |
 | Попытка пройти левее | `182.548 / 323.760 / 197.321` | 0 / 22 | <img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-left.png" width="360" alt="Попытка пройти левее"> |
 
-На двух последних кадрах видна чёрная поверхность. Сервер сохранил точку подхода, хотя видимая позиция и ракурс изменились. Кадры воспроизводят симптом на Windows. Для оценки текстур нужен тот же участок на рендерере с рабочим ASTC. [Журнал координат](screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-evidence.json)
+На двух последних кадрах видна чёрная поверхность. Сервер сохранил точку подхода, хотя видимая позиция и ракурс изменились. Кадры воспроизводят симптом на Windows. Затем этот участок сравнили на рендерере с рабочим ASTC. [Журнал координат](screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-evidence.json)
 
 ### Коррекция после отклонения шага
 
@@ -43,7 +43,26 @@
 | 11 · Etherblade, вперёд | Клиент показывает роль внизу у воды<br><img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-ahead-2.png" width="360" alt="Клиент показывает роль внизу у воды"> | Роль у стены на высоте последней принятой позиции<br><img src="screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-ahead.png" width="360" alt="Роль у стены на высоте последней принятой позиции"> |
 | 11 · Etherblade, влево | Камера у воды и вблизи стены<br><img src="screenshots/map-acceptance/etherblade-edge/windows-before/11-courtyard-left.png" width="360" alt="Камера у воды и вблизи стены"> | Положение у стены сохранилось при попытке движения<br><img src="screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-left.png" width="360" alt="Положение у стены сохранилось при попытке движения"> |
 
-На кадрах после коррекции всё ещё виден тёмный силуэт за стеной. Его текстуры требуют отдельного сравнения на Mesa. [Позиции и число коррекций](screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-evidence.json) · [Кадр возвращения во двор](screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-return.png) · [Коммит коррекции](https://github.com/CPiracy/PWMobile/commit/121675822d238f1d5a3a08f3018f0da2d8da415e)
+На кадрах после коррекции всё ещё виден тёмный силуэт за стеной. Сравнение ниже показывает, как выглядит этот рельеф на Mesa. [Позиции и число коррекций](screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-evidence.json) · [Кадр возвращения во двор](screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-return.png) · [Коммит коррекции](https://github.com/CPiracy/PWMobile/commit/121675822d238f1d5a3a08f3018f0da2d8da415e)
+
+### Сравнение грунта на одном XYZ
+
+Global 17990, ASTC 3715, LabPath, класс 11, экземпляр 1, обычный мир. Координаты у стены `182.548 / 323.760 / 197.321` и камера 2.5D одинаковы. Использован один APK по SHA-256, совпали настройки графики и хеши POLE, версии Update и индексов Sub и Puffer. В контрольном массиве ASTC оба слоя на Windows SwiftShader были чёрными. Mesa llvmpipe отобразил красный и зелёный слои. [Контроль формата](terrain-rendering.md#сравнение-в-живом-apk)
+
+| Карта | Windows SwiftShader | Mesa llvmpipe |
+|---|---|---|
+| 11 · Etherblade | Тёмный рельеф под деревом<br><img src="screenshots/map-acceptance/etherblade-edge/windows-after/11-corrected-before.png" width="360" alt="Рельеф под деревом тёмный"> | Видны рельеф и трава под деревом<br><img src="screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-settled-1.png" width="360" alt="Рельеф и трава под деревом на Mesa"> |
+
+Через 13,9 секунды после подтверждения сцены Mesa ещё показывала [фиолетовый кадр](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-after-hms.png). В трёх кадрах после 65–84 секунд область под деревом дала те же 1 048 цветов RGB против 43 у Windows. Серверные координаты между этими снимками не менялись. [XYZ и замер](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-comparison.json)
+
+У прямого отклонённого шага конечная высота `322.915` согласуется с соседней опорой `322.93`. На прямом отрезке к этой точке опора прерывается по POLE. В APK прошли вдоль верхнего мощения через двор и террасу. Все 29 принятых отрезков согласуются с исходным POLE, сервер зарегистрировал 0 отклонений.
+
+| Сцена и участок | Последняя точка XYZ | Принятые отрезки POLE | Кадр |
+|---|---|---:|---|
+| 11 · Двор | `183.163 / 325.260 / 205.233` | 13 из 13 | [Мощение за площадкой](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-walk-courtyard.png) |
+| 11 · Терраса | `193.194 / 323.260 / 204.453` | 16 из 16 | [Терраса](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-walk-terrace.png) |
+
+[Позиции прохода](screenshots/map-acceptance/etherblade-edge/mesa/11-mesa-walk-evidence.json) · [Регрессия серверной коррекции](../experiments/test_global_game.py) · [Тест ASTC](../experiments/graphics/GpuAstcArrayControl.java). Приёмку остальных переходов и режимов продолжает [тикет #15](https://github.com/CPiracy/PWMobile/issues/15).
 
 ## Правило повторного прогона
 

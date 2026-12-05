@@ -933,6 +933,95 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 7, 12, 13)), (2, 60, 0, 9))
 
+    def test_native_mission_chain_requires_previous_turn_in_and_restores_progress(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        first = dict(LAB_QUEST, mission_id=105, experience=16)
+        second = dict(LAB_QUEST, mission_id=254, experience=27,
+                      action={"position": [-3, 0, 0], "radius": 0.5})
+        first_request, second_request = integer(1, 105), integer(1, 254)
+        rules = {"1": {"exp_required": 41, "stat_increases": {"strength": 2}}}
+        options = dict(quest=[first, second], progression=rules, starting_stats=LAB_STARTING_STATS)
+        done_flags = [0] * 256
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "QuestChain")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                self.assertEqual(self.take(client, 11306, repeated=True), [(2, 0)] * 256)
+                client.send(11257, second_request)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(11257, first_request)
+                self.assert_mission_entry(self.take(client, 10482)[1], 105, 1)
+                client.send(13032, position((3.0, 0.0, 0.0)))
+                self.assertEqual(self.take(client, 11827), {1: 105, 2: 0, 3: 2})
+                client.send(13032, position(scene.spawn))
+                client.send(11257, second_request)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(12895, first_request)
+                self.assertEqual(self.take(client, 12550), {1: 105, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 16)
+                self.assertEqual(self.take(client, 11468), {1: 16})
+                client.send(11257, second_request)
+                self.assert_mission_entry(self.take(client, 10482)[1], 254, 1)
+
+        done_flags[3] = 1 << 9
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[9], 16)
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assertEqual(snapshot[0][0], 1)
+                self.assert_mission_entry(snapshot[0][1], 254, 1)
+                self.assertEqual(snapshot[1:], [(2, flag) for flag in done_flags])
+                client.send(12895, second_request)
+                self.assertEqual(self.take(client, 12550), {1: 254, 2: 0})
+                client.send(13032, position((-3.0, 0.0, 0.0)))
+                self.assertEqual(self.take(client, 11827), {1: 254, 2: 0, 3: 2})
+                client.send(13032, position(scene.spawn))
+                client.send(12895, second_request)
+                self.assertEqual(self.take(client, 12550), {1: 254, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 43)
+                self.assertEqual(self.take(client, 11468), {1: 27})
+                client.send(12895, second_request)
+                self.assertEqual(self.take(client, 12550), {1: 254, 2: 0})
+                client.send(10381, integer(1, 0))
+                self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                self.assertEqual(self.take(client, 12432)[9], 2)
+
+        done_flags[7] = 1 << 30
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[9], 2)
+                self.assertEqual(self.take(client, 11306, repeated=True), [(2, flag) for flag in done_flags])
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
+
+    def test_rejects_empty_or_ambiguous_mission_chains(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        for profiles, error in (
+            ([], "at least one mission"),
+            ([LAB_QUEST, LAB_QUEST], "Duplicate mission ID"),
+            ([LAB_QUEST, dict(LAB_QUEST, mission_id=254, scene_class=42)], "Mission scene is missing"),
+        ):
+            with self.subTest(profiles=profiles):
+                with self.assertRaisesRegex(ValueError, error), self.serve(scene, quest=profiles):
+                    self.fail("Server started with invalid missions")
+
     def test_initializes_only_legacy_roles_missing_stats_for_the_configured_profile(self):
         with self.serve() as (web, game):
             uninitialized = game.create_role("local", "First", {2: 0, 3: 1}, [])["id"]

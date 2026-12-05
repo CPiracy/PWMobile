@@ -22,7 +22,7 @@ from global_inventory import (
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, TURNED_IN,
-    parse_mission,
+    mission_snapshot, parse_missions,
 )
 from global_shop import SHOP_BUY, SHOP_SCHEMA, SHOP_SELL, UPDATE_CURRENCY, parse_shop, shop_arguments
 from global_wire import (
@@ -469,10 +469,10 @@ class GameHandler(BaseRequestHandler):
                             self.publish_currency(currency, balance)
             role = self.server.role(self.account.id, self.role_id)
             self.sync_attributes(role)
-            if (self.server.quest is not None and role is not None
+            if (self.server.missions and role is not None
                     and self.scene_acknowledged and not self.mission_list_sent):
                 with closing(self.server.world.connect()) as database:
-                    self.reply(MISSION_LIST, self.server.quest.snapshot(database, self.role_id))
+                    self.reply(MISSION_LIST, mission_snapshot(database, self.server.missions, self.role_id))
                 self.mission_list_sent = True
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
@@ -490,7 +490,7 @@ class GameHandler(BaseRequestHandler):
         elif (message == MOVE and self.role_id is not None
               and (self.scene_acknowledged or len(self.server.scenes) == 1)):
             self.move(payload)
-        elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.quest is not None:
+        elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
             self.mission_request(message, payload)
 
     def trade_at_shop(self, message, payload):
@@ -543,12 +543,12 @@ class GameHandler(BaseRequestHandler):
         mission_id = fields[0][1]
         if not 0 < mission_id < 2**31:
             return
-        quest = self.server.quest
+        quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
         role = None
-        if (mission_id == quest.mission_id and self.scene_acknowledged
+        if (quest is not None and self.scene_acknowledged
                 and self.scene.class_id == quest.scene_class and quest.npc.contains(self.position)):
-            role = self.server.change_mission(self.account.id, self.role_id, commit=commit)
+            role = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
         success = role is not None
         if commit:
             self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, success))
@@ -696,16 +696,14 @@ class GameHandler(BaseRequestHandler):
             record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
                    position=position, corrected_to=correction)
             return
-        quest = self.server.quest
-        mission_progress = (
-            quest is not None and self.scene_acknowledged and scene.class_id == quest.scene_class
-            and position != self.position and quest.action.contains(position)
+        completed = self.server.save_position(
+            self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
+            mission_progress=self.scene_acknowledged and position != self.position,
         )
-        completed = self.server.save_position(self.account.id, self.role_id, position, scene=scene,
-                                              ground_profile=scene.ground_profile, mission_progress=mission_progress)
         self.position = position
-        if completed:
-            self.reply(MISSION_STATE, integer(1, quest.mission_id) + integer(2, 0) + integer(3, COMPLETED))
+        for mission_id in completed:
+            self.reply(MISSION_STATE, integer(1, mission_id) + integer(2, 0) + integer(3, COMPLETED))
+            record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
         record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
 
 
@@ -746,7 +744,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.scene = scene
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
-        self.quest = parse_mission(quest)
+        self.missions = parse_missions(quest)
         self.bag = parse_bag(bag)
         self.shop = parse_shop(shop, self.bag)
         self.world_chat_cooldown = world_chat_cooldown
@@ -756,7 +754,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Duplicate scene class")
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
             raise ValueError("Scene exit destination is missing from the game profiles")
-        if self.quest is not None and self.quest.scene_class not in self.scenes:
+        if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
         if self.shop is not None:
             vendor_scene = self.scenes.get(self.shop.scene_class)
@@ -818,7 +816,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 """)
             for profession, sex in self.starting_stats:
                 self.initialize_missing_stats(database, profession, sex)
-            if self.quest is not None:
+            if self.missions:
                 database.execute(MISSION_SCHEMA)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
@@ -935,8 +933,7 @@ class GlobalGameServer(ThreadingTCPServer):
             handler.enter_scene(role, destination=scene)
         return True
 
-    def change_mission(self, account_id, role_id, *, commit):
-        quest = self.quest
+    def change_mission(self, account_id, role_id, quest, *, commit):
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
@@ -1044,12 +1041,21 @@ class GlobalGameServer(ThreadingTCPServer):
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
     def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):
+        scene = scene or self.scene
+        quests = ()
+        if mission_progress:
+            quests = tuple(
+                quest for quest in self.missions.values()
+                if quest.scene_class == scene.class_id and quest.action.contains(position)
+            )
         with closing(self.world.connect()) as database, database:
-            if mission_progress:
+            if quests:
                 database.execute("BEGIN IMMEDIATE")
             moved = database.execute("""
                 UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?
                 WHERE character_id = ?
                     AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
-            """, (*position, ground_profile, (scene or self.scene).class_id, role_id, role_id, account_id)).rowcount
-            return bool(moved and mission_progress and self.quest.advance(database, role_id, ACCEPTED, COMPLETED))
+            """, (*position, ground_profile, scene.class_id, role_id, role_id, account_id)).rowcount
+            if not moved:
+                return ()
+            return tuple(quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED))

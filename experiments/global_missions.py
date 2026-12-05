@@ -1,4 +1,4 @@
-"""One authored mission profile for the local Global game server."""
+"""Authored mission profiles for the local Global game server."""
 
 from dataclasses import dataclass
 from math import dist
@@ -55,6 +55,7 @@ class MissionProfile:
     npc: MissionArea
     action: MissionArea
     experience: int
+    prerequisite_id: int | None
 
     def entry(self, state):
         parameters = integer(2, 0) * 5
@@ -62,20 +63,11 @@ class MissionProfile:
         unused = blob(3, integer(1, 0) + parameters)
         return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
 
-    def snapshot(self, database, role_id):
-        row = database.execute("""
-            SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
-        """, (role_id, self.mission_id)).fetchone()
-        done_flags = [0] * DONE_FLAG_WORDS
-        active = b""
-        if row is not None and row[0] == TURNED_IN:
-            word, bit = divmod(self.mission_id, 32)
-            done_flags[word] = 1 << bit
-        elif row is not None:
-            active = blob(1, self.entry(row[0]))
-        return active + b"".join(integer(2, word) for word in done_flags)
-
     def accept(self, database, role_id):
+        if self.prerequisite_id is not None and database.execute("""
+            SELECT 1 FROM global_missions WHERE character_id = ? AND mission_id = ? AND stage = ?
+        """, (role_id, self.prerequisite_id, TURNED_IN)).fetchone() is None:
+            return False
         return database.execute("""
             INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)
             ON CONFLICT (character_id, mission_id) DO NOTHING
@@ -88,9 +80,41 @@ class MissionProfile:
         """, (stage, role_id, self.mission_id, previous)).rowcount == 1
 
 
-def parse_mission(profile):
+def mission_snapshot(database, missions, role_id):
+    done_flags = [0] * DONE_FLAG_WORDS
+    active = []
+    for mission_id, stage in database.execute("""
+        SELECT mission_id, stage FROM global_missions WHERE character_id = ? ORDER BY mission_id
+    """, (role_id,)):
+        mission = missions.get(mission_id)
+        if mission is None:
+            continue
+        if stage == TURNED_IN:
+            word, bit = divmod(mission_id, 32)
+            done_flags[word] |= 1 << bit
+        else:
+            active.append(blob(1, mission.entry(stage)))
+    return b"".join(active) + b"".join(integer(2, word) for word in done_flags)
+
+
+def parse_missions(profile):
     if profile is None:
-        return None
+        return {}
+    entries = profile if isinstance(profile, list) else [profile]
+    if not entries:
+        raise ValueError("A mission chain requires at least one mission")
+    missions = {}
+    prerequisite_id = None
+    for entry in entries:
+        mission = parse_mission(entry, prerequisite_id)
+        if mission.mission_id in missions:
+            raise ValueError("Duplicate mission ID")
+        missions[mission.mission_id] = mission
+        prerequisite_id = mission.mission_id
+    return missions
+
+
+def parse_mission(profile, prerequisite_id):
     if not isinstance(profile, dict) or profile.keys() - {"experience"} != {
         "scene_class", "mission_id", "npc", "action",
     }:
@@ -111,4 +135,5 @@ def parse_mission(profile):
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     return MissionProfile(scene_class, mission_id, npc["data_id"],
-                          parse_area(npc["position"], npc["radius"]), parse_area(**action), experience)
+                          parse_area(npc["position"], npc["radius"]), parse_area(**action),
+                          experience, prerequisite_id)

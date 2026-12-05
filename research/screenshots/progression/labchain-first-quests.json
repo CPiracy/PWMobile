@@ -1,0 +1,167 @@
+{
+  "client": "Global AppGallery 1.799.0 (17990), ASTC 3715, EN/JD",
+  "device": "Mesa emulator-5596",
+  "configured_objective": "Movement inside the laboratory Guide area for missions 105 and 254",
+  "after_105": {
+    "role": {
+      "id": 2,
+      "name": "LabChain",
+      "profession": 4,
+      "sex": 0,
+      "scene_class": 11,
+      "level": 1,
+      "hp": 49,
+      "max_hp": 49,
+      "mp": 61,
+      "max_mp": 61,
+      "experience": 16,
+      "strength": 7,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    },
+    "missions": [
+      {
+        "mission_id": 105,
+        "stage": 3
+      },
+      {
+        "mission_id": 254,
+        "stage": 1
+      }
+    ]
+  },
+  "after_254": {
+    "role": {
+      "id": 2,
+      "name": "LabChain",
+      "profession": 4,
+      "sex": 0,
+      "scene_class": 11,
+      "level": 1,
+      "hp": 49,
+      "max_hp": 49,
+      "mp": 61,
+      "max_mp": 61,
+      "experience": 43,
+      "strength": 7,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    },
+    "missions": [
+      {
+        "mission_id": 105,
+        "stage": 3
+      },
+      {
+        "mission_id": 254,
+        "stage": 3
+      }
+    ]
+  },
+  "after_reentry": {
+    "role": {
+      "id": 2,
+      "name": "LabChain",
+      "profession": 4,
+      "sex": 0,
+      "scene_class": 11,
+      "level": 1,
+      "hp": 49,
+      "max_hp": 49,
+      "mp": 61,
+      "max_mp": 61,
+      "experience": 43,
+      "strength": 7,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    },
+    "missions": [
+      {
+        "mission_id": 105,
+        "stage": 3
+      },
+      {
+        "mission_id": 254,
+        "stage": 3
+      }
+    ]
+  },
+  "server_events": [
+    {
+      "time": "2026-12-05T13:09:23+00:00",
+      "event": "game_login_accepted",
+      "roles": 0
+    },
+    {
+      "time": "2026-12-05T13:11:21+00:00",
+      "event": "game_role_created",
+      "role_id": 2,
+      "profession": 4
+    },
+    {
+      "time": "2026-12-05T13:11:39+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 11
+    },
+    {
+      "time": "2026-12-05T13:12:05+00:00",
+      "event": "game_mission_accepted",
+      "role_id": 2,
+      "mission_id": 105,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T13:14:22+00:00",
+      "event": "game_mission_completed",
+      "role_id": 2,
+      "mission_id": 105
+    },
+    {
+      "time": "2026-12-05T13:14:43+00:00",
+      "event": "game_mission_turned_in",
+      "role_id": 2,
+      "mission_id": 105,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T13:14:54+00:00",
+      "event": "game_mission_accepted",
+      "role_id": 2,
+      "mission_id": 254,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T13:16:08+00:00",
+      "event": "game_mission_completed",
+      "role_id": 2,
+      "mission_id": 254
+    },
+    {
+      "time": "2026-12-05T13:16:44+00:00",
+      "event": "game_mission_turned_in",
+      "role_id": 2,
+      "mission_id": 254,
+      "npc_data_id": 5657
+    },
+    {
+      "time": "2026-12-05T13:20:14+00:00",
+      "event": "game_login_accepted",
+      "roles": 1
+    },
+    {
+      "time": "2026-12-05T13:21:21+00:00",
+      "event": "game_role_selected",
+      "role_id": 2
+    },
+    {
+      "time": "2026-12-05T13:21:35+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 11
+    }
+  ]
+}

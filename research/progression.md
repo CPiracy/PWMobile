@@ -46,4 +46,10 @@
 
 После перезапуска APK та же роль снова подтвердила экземпляр Etherblade. В Stats осталось 16/41 и те же характеристики, в базе сохранилась стадия сдачи. [Кадр повторного входа](screenshots/progression/labcycle-stats-after-reentry.png)
 
-После сдачи трекер показал следующее задание 254. Его запись `MisBase[254]` связывает доставку `MisDelivery[384]` с бонусом `MisBonus[254].Exp = 27`. В доступной записи доставки подтверждён только ID. Требование зачёта, награда предметом, живое повышение уровня и торговля остаются в [#47](https://github.com/CPiracy/PWMobile/issues/47) и [#53](https://github.com/CPiracy/PWMobile/issues/53).
+После сдачи трекер показал следующее задание 254. Его запись `MisBase[254]` связывает доставку `MisDelivery[384]` с бонусом `MisBonus[254].Exp = 27`. В доступной записи доставки подтверждён только ID. Требование исходного зачёта 254 остаётся в [#53](https://github.com/CPiracy/PWMobile/issues/53).
+
+## Опыт за два задания на одной роли
+
+На Mesa в Global 17990 (AppGallery, EN/JD, ASTC 3715) свежий Blademaster LabChain сдал 105 и 254 в [настроенной цепочке](quest-runtime.md#цепочка-заданий-105--254). Stats показал 16/41 после 105 и 43/41 после 254 при уровне 1. После перезапуска APK клиент вернулся в Etherblade. SQLite сохранила обе стадии сдачи, 43 EXP, уровень и характеристики. [16/41](screenshots/progression/labchain-exp-sixteen.png) · [43/41](screenshots/progression/labchain-exp-forty-three.png) · [Повторный вход](screenshots/progression/labchain-exp-after-reentry.png) · [Снимки и события сервера](screenshots/progression/labchain-first-quests.json)
+
+Кнопка повышения на просмотренных экранах не появилась. Подсказка Stats показала `Current Server Level Lv.0`. В TCP-регрессии запрос `10381` при 43 EXP привёл к уровню 2 с остатком 2 EXP. В таблице JD у `MisBonus[105]`, `MisBonus[254]` и `MisBonus[321]` все слоты `ItemID`, `ItemNum` и `ProItemID` заполнены значениями `-1`. Для [#47](https://github.com/CPiracy/PWMobile/issues/47) остаются повышение из интерфейса, подтверждённый источник предмета, его применение и торговля на той же роли.

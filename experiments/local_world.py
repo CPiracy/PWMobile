@@ -539,7 +539,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-progression", type=Path, help="JSON file with local experience thresholds and stat increases")
     parser.add_argument("--game-starting-stats", type=Path,
                         help="JSON file with initial stats by profession and sex")
-    parser.add_argument("--game-quest", type=Path, help="JSON file with an authored local mission")
+    parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
     parser.add_argument("--game-world-chat-cooldown", type=int,
@@ -589,7 +589,7 @@ def main(argv=None, *, game_factory=None):
                 if args.game_quest is not None:
                     quest = json.loads(args.game_quest.read_text(encoding="utf-8"))
                     if quest is None:
-                        raise ValueError("--game-quest requires a JSON object")
+                        raise ValueError("--game-quest requires a JSON mission object or array")
                 bag = None
                 if args.game_bag is not None:
                     bag = json.loads(args.game_bag.read_text(encoding="utf-8"))

@@ -16,9 +16,10 @@ from threading import Lock
 from time import monotonic, time, time_ns
 
 from global_inventory import (
-    BAG_SCHEMA, COOLDOWN_SCHEMA, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM, add_items,
-    consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_guid, load_bag,
-    load_cooldowns, parse_bag, positive_item_integer, resize_message, sort_bag,
+    BAG_SCHEMA, COOLDOWN_SCHEMA, MERGE_ITEM, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
+    add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_guid,
+    load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, resize_message,
+    sort_bag,
 )
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
@@ -475,7 +476,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
-            MISSION_ACCEPT, MISSION_COMMIT, MISSION_STATE_REQUEST, SORT_BAG, USE_ITEM,
+            MISSION_ACCEPT, MISSION_COMMIT, MISSION_STATE_REQUEST, SORT_BAG, MERGE_ITEM, USE_ITEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -537,6 +538,8 @@ class GameHandler(BaseRequestHandler):
         elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
               and is_backpack_sort(payload)):
             self.sort_backpack()
+        elif message == MERGE_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.merge_bag_item(payload)
         elif message == USE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.use_bag_item(payload)
 
@@ -605,6 +608,19 @@ class GameHandler(BaseRequestHandler):
             slots = sort_bag(database, self.role_id)
         self.publish_bag_slots(slots)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
+
+    def merge_bag_item(self, payload):
+        if (guid := merge_item_guid(payload)) is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            slots = merge_stacks(database, self.role_id, self.server.bag, guid)
+        if slots is not None:
+            record("game_bag_merged", role_id=self.role_id, guid=guid, slots=sorted(slots))
+            self.publish_bag_slots(slots)
 
     def use_bag_item(self, payload):
         if (guid := item_use_guid(payload)) is None:

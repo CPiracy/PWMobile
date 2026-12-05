@@ -373,6 +373,142 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def test_bag_merge_keeps_bound_stack_and_survives_restart(self):
+        bag = {"slots": 7, "items": {str(item): {"max_stack": 5, "bound": True} for item in (5000, 6000, 6001)}}
+        before = (
+            (0, 6000, 51, 1, 3), (1, 6000, 52, 0, 2),
+            (2, 5000, 53, 1, 3), (3, 5000, 54, 0, 3),
+            (4, 6001, 55, 1, 1), (5, 6001, 56, 0, 1), (6, 6001, 57, 0, 1),
+        )
+        merged = (0, 6000, 51, 1, 5)
+        merge = integer(1, 52)
+
+        def read_slot(client):
+            packet = self.take(client, 10408)
+            self.assertEqual((packet[1], packet[4]), (0, 0))
+            item = dict(scalar_fields(packet[3]))
+            return (packet[2], item[1], item[2], item[3], item[4])
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MergeOwner")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.executemany("""
+                        INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, ((role, *stack) for stack in before))
+
+                _, other_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, other_ticket) as other:
+                    self.take(other, 10003)
+                    other_role = self.create(other, "MergeVisitor")
+                    self.read_scene(other, other_role)
+                    other.send(10276, integer(1, 1))
+                    self.take(other, 11606)
+                    other.send(12172, merge)
+                    self.flush_commands(other)
+
+                client.send(12172, merge)
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(tuple(read_slot(client) for _ in before), before)
+
+                for payload in (
+                    b"", bytes((8, 128)), bytes((10, 1, 52)), integer(1, 0), integer(1, 2**63),
+                    merge + integer(1, 51), merge + integer(2, 1), integer(1, 54), integer(1, 55),
+                ):
+                    with self.subTest(payload=payload.hex()):
+                        client.send(12172, payload)
+                        self.flush_commands(client)
+
+                client.send(12172, merge)
+                client.send(1)
+                self.assertEqual(read_slot(client), merged)
+                self.assertEqual(read_slot(client), (1, 2**64 - 1, 0, 0, 0))
+                self.assertEqual(self.take(client, 2), {})
+
+                for guid in (51, 52):
+                    client.send(12172, integer(1, guid))
+                    self.flush_commands(client)
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                expected = (merged, *before[2:])
+                self.assertEqual(tuple(read_slot(client) for _ in expected), expected)
+                self.flush_commands(client)
+
+    def test_bag_merge_records_committed_result_when_client_disconnects(self):
+        bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "DisconnectedMerge")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.executemany("""
+                        INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
+                        VALUES (?, ?, 6000, ?, ?, ?)
+                    """, ((role, 0, 6, 1, 3), (role, 1, 8, 0, 1)))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                with (patch("global_game.record") as events,
+                      patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError)):
+                    client.send(12172, integer(1, 8))
+                    self.assertIsNone(client.receive())
+                events.assert_any_call("game_bag_merged", role_id=role, guid=8, slots=[0, 1])
+            with closing(web.connect()) as database:
+                stacks = database.execute("SELECT guid, bound, quantity FROM global_bag")
+                self.assertEqual(list(map(tuple, stacks)), [(6, 1, 4)])
+
+    def test_bag_merge_rolls_back_if_donor_removal_fails(self):
+        bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
+        before = ((0, 6000, 61, 0, 2), (1, 6000, 62, 1, 2))
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MergeRollback")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.executemany("""
+                        INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, ((role, *stack) for stack in before))
+                    database.execute("""
+                        CREATE TRIGGER reject_merge BEFORE DELETE ON global_bag WHEN OLD.guid = 61
+                        BEGIN SELECT RAISE(FAIL, 'test merge write failure'); END
+                    """)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for _ in before:
+                    self.take(client, 10408)
+                client.send(12172, integer(1, 62))
+                try:
+                    self.assertIsNone(client.receive())
+                except TimeoutError:
+                    self.fail("Merge did not reach the rejected donor write")
+
+            with closing(web.connect()) as database:
+                rows = database.execute("""
+                    SELECT slot, item_id, guid, bound, quantity FROM global_bag
+                    WHERE character_id = ? ORDER BY slot
+                """, (role,))
+                self.assertEqual(tuple(map(tuple, rows)), before)
+
     def test_bag_sort_compacts_whole_stacks_and_survives_restart(self):
         bag = {"slots": 5, "items": {}}
         before = (

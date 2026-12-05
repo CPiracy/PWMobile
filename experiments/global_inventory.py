@@ -9,6 +9,7 @@ from global_wire import blob, integer, scalar_fields
 UPDATE_ITEM = 10408
 RESIZE_BAG = 11606
 SORT_BAG = 10562
+MERGE_ITEM = 12172
 USE_ITEM = 10894
 UPDATE_COOLDOWN = 10241
 BACKPACK = 0
@@ -124,6 +125,43 @@ def sort_bag(database, role_id):
                                   for index, (_, guid) in enumerate(moves)))
     database.executemany(update, ((slot, role_id, guid) for slot, guid in moves))
     return changes
+
+
+def merge_item_guid(payload):
+    """Read the selected stack GUID from an item merge request."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (IndexError, ValueError):
+        return None
+    if len(fields) == 1 and 0 < (guid := fields[0][1]) < 2**63:
+        return guid
+    return None
+
+
+def merge_stacks(database, role_id, profile, guid):
+    """Merge a fitting pair into its bound stack inside the caller's write transaction."""
+    occupied = load_bag(database, role_id)
+    selected = next((stack for stack in occupied.values() if stack.guid == guid), None)
+    if selected is None or (item := profile.items.get(selected.item_id)) is None:
+        return None
+    if selected.quantity >= item.max_stack:
+        return None
+    partial = [(slot, stack) for slot, stack in occupied.items()
+               if stack.item_id == selected.item_id and stack.quantity < item.max_stack]
+    if len(partial) != 2:
+        return None
+    first, second = partial
+    if first[1].bound == second[1].bound:
+        return None
+    (bound_slot, bound), (unbound_slot, unbound) = (first, second) if first[1].bound else (second, first)
+    quantity = bound.quantity + unbound.quantity
+    if quantity > item.max_stack:
+        return None
+
+    database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
+                     (quantity, role_id, bound.guid))
+    database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, unbound.guid))
+    return {bound_slot: Stack(bound.item_id, bound.guid, True, quantity), unbound_slot: None}
 
 
 def resize_message(slots):

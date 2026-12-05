@@ -1,0 +1,239 @@
+{
+  "date": "2026-12-05",
+  "test_role": "LabCycle",
+  "role_id": 1,
+  "client": "Global AppGallery 1.799.0 (17990), JD, ASTC 3715",
+  "renderer_control": [
+    "GL_RENDERER=Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits))",
+    "GL_KHR_texture_compression_astc_ldr=true",
+    "RGBA8_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]",
+    "ASTC_8X8_SRGB_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]"
+  ],
+  "same_app_process": true,
+  "accepted_logins": 1,
+  "initial_setup_seconds": 109.106,
+  "control": {
+    "wait_after_acknowledgement_seconds": 28,
+    "sample_at_seconds": [
+      5,
+      15
+    ],
+    "walk_probes": 0,
+    "total_seconds": 320.138,
+    "scenes": [
+      {
+        "class": 5,
+        "instance": 1,
+        "xyz": [
+          17.520000457763672,
+          80.68,
+          21.100000381469727
+        ],
+        "assigned_utc": "2026-12-05T12:10:45+00:00",
+        "acknowledged_utc": "2026-12-05T12:10:57+00:00",
+        "seconds_to_acknowledgement": 12.0,
+        "final_frame_after_acknowledgement_seconds": 29.488
+      },
+      {
+        "class": 43,
+        "instance": 1,
+        "xyz": [
+          39.09000015258789,
+          300.01,
+          30.65999984741211
+        ],
+        "assigned_utc": "2026-12-05T12:11:26+00:00",
+        "acknowledged_utc": "2026-12-05T12:11:41+00:00",
+        "seconds_to_acknowledgement": 15.0,
+        "final_frame_after_acknowledgement_seconds": 29.719
+      },
+      {
+        "class": 93,
+        "instance": 1,
+        "xyz": [
+          74.0,
+          300.04,
+          60.0
+        ],
+        "assigned_utc": "2026-12-05T12:12:12+00:00",
+        "acknowledged_utc": "2026-12-05T12:12:22+00:00",
+        "seconds_to_acknowledgement": 10.0,
+        "final_frame_after_acknowledgement_seconds": 29.805
+      },
+      {
+        "class": 668,
+        "instance": 1,
+        "xyz": [
+          60.0,
+          300.04,
+          56.0
+        ],
+        "assigned_utc": "2026-12-05T12:12:52+00:00",
+        "acknowledged_utc": "2026-12-05T12:13:26+00:00",
+        "seconds_to_acknowledgement": 34.0,
+        "final_frame_after_acknowledgement_seconds": 30.154
+      },
+      {
+        "class": 3505,
+        "instance": 1,
+        "xyz": [
+          72.01000213623047,
+          300.01,
+          64.9800033569336
+        ],
+        "assigned_utc": "2026-12-05T12:13:57+00:00",
+        "acknowledged_utc": "2026-12-05T12:14:10+00:00",
+        "seconds_to_acknowledgement": 13.0,
+        "final_frame_after_acknowledgement_seconds": 29.235
+      },
+      {
+        "class": 3553,
+        "instance": 1,
+        "xyz": [
+          52.97999954223633,
+          291.46,
+          349.5799865722656
+        ],
+        "assigned_utc": "2026-12-05T12:14:39+00:00",
+        "acknowledged_utc": "2026-12-05T12:14:56+00:00",
+        "seconds_to_acknowledgement": 17.0,
+        "final_frame_after_acknowledgement_seconds": 28.945
+      },
+      {
+        "class": 11,
+        "instance": 1,
+        "xyz": [
+          121.63999938964844,
+          299.4800109863281,
+          72.13999938964844
+        ],
+        "assigned_utc": "2026-12-05T12:15:25+00:00",
+        "acknowledged_utc": "2026-12-05T12:15:35+00:00",
+        "seconds_to_acknowledgement": 10.0,
+        "final_frame_after_acknowledgement_seconds": 29.692
+      }
+    ]
+  },
+  "fast": {
+    "wait_after_acknowledgement_seconds": 15,
+    "sample_at_seconds": [
+      5
+    ],
+    "walk_probes": 0,
+    "total_seconds": 219.962,
+    "scenes": [
+      {
+        "class": 5,
+        "instance": 1,
+        "xyz": [
+          17.520000457763672,
+          80.68,
+          21.100000381469727
+        ],
+        "assigned_utc": "2026-12-05T12:16:07+00:00",
+        "acknowledged_utc": "2026-12-05T12:16:18+00:00",
+        "seconds_to_acknowledgement": 11.0,
+        "final_frame_after_acknowledgement_seconds": 17.001,
+        "file": "5-entry.png",
+        "sha256": "b014dc4187691adc99bfdf81c12402005a58af77438376570628b2a7d7553d02"
+      },
+      {
+        "class": 43,
+        "instance": 1,
+        "xyz": [
+          39.09000015258789,
+          300.01,
+          30.65999984741211
+        ],
+        "assigned_utc": "2026-12-05T12:16:35+00:00",
+        "acknowledged_utc": "2026-12-05T12:16:45+00:00",
+        "seconds_to_acknowledgement": 10.0,
+        "final_frame_after_acknowledgement_seconds": 16.778,
+        "file": "43-entry.png",
+        "sha256": "064724697d17d05fd3bda1b6451c34a68c407fad2c4bcca83ef2866ff54d7f6a"
+      },
+      {
+        "class": 93,
+        "instance": 1,
+        "xyz": [
+          74.0,
+          300.04,
+          60.0
+        ],
+        "assigned_utc": "2026-12-05T12:17:01+00:00",
+        "acknowledged_utc": "2026-12-05T12:17:12+00:00",
+        "seconds_to_acknowledgement": 11.0,
+        "final_frame_after_acknowledgement_seconds": 16.879,
+        "file": "93-entry.png",
+        "sha256": "8216c8e01a8ecf20dbe4622b2e3922db2ed6bd23863e9f814176d58a0024fe75"
+      },
+      {
+        "class": 668,
+        "instance": 1,
+        "xyz": [
+          60.0,
+          300.04,
+          56.0
+        ],
+        "assigned_utc": "2026-12-05T12:17:29+00:00",
+        "acknowledged_utc": "2026-12-05T12:18:01+00:00",
+        "seconds_to_acknowledgement": 32.0,
+        "final_frame_after_acknowledgement_seconds": 16.777,
+        "file": "668-entry.png",
+        "sha256": "78f4178de4938cb6a40aa73f7c447fb1f6810f434021b10f96c5cb91c0fed0aa"
+      },
+      {
+        "class": 3505,
+        "instance": 1,
+        "xyz": [
+          72.01000213623047,
+          300.01,
+          64.9800033569336
+        ],
+        "assigned_utc": "2026-12-05T12:18:18+00:00",
+        "acknowledged_utc": "2026-12-05T12:18:31+00:00",
+        "seconds_to_acknowledgement": 13.0,
+        "final_frame_after_acknowledgement_seconds": 16.478,
+        "file": "3505-entry.png",
+        "sha256": "8b068f45b95398ed532125ddf6fd968fead0acc64b3835a7515c435563274f74"
+      },
+      {
+        "class": 3553,
+        "instance": 1,
+        "xyz": [
+          52.97999954223633,
+          291.46,
+          349.5799865722656
+        ],
+        "assigned_utc": "2026-12-05T12:18:48+00:00",
+        "acknowledged_utc": "2026-12-05T12:19:04+00:00",
+        "seconds_to_acknowledgement": 16.0,
+        "final_frame_after_acknowledgement_seconds": 16.512,
+        "file": "3553-entry.png",
+        "sha256": "9ec836c62223bdbd4a722cd98e4271a59ee8ae34eece4df87786ad12bd259f4e"
+      },
+      {
+        "class": 11,
+        "instance": 1,
+        "xyz": [
+          121.63999938964844,
+          299.4800109863281,
+          72.13999938964844
+        ],
+        "assigned_utc": "2026-12-05T12:19:20+00:00",
+        "acknowledged_utc": "2026-12-05T12:19:30+00:00",
+        "seconds_to_acknowledgement": 10.0,
+        "final_frame_after_acknowledgement_seconds": 17.03,
+        "file": "11-entry.png",
+        "sha256": "f105ba8b9c32e3e640a17b309a5421fd21c6dabdf53bc20bb53cce5bd9ee9a53"
+      }
+    ]
+  },
+  "known_scope": "Prepared scene profiles, direct transfers, entrance rendering. No movement or normal portal route.",
+  "water_control_frame": {
+    "file": "3553-control.png",
+    "class": 3553,
+    "observation": "The longer capture shows water and rocks without the Power-saving overlay.",
+    "sha256": "6fe88f7aba8a5e626a3d7785930d981581694c0c82f7abb2c35637a5b2e89270"
+  }
+}

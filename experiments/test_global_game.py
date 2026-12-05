@@ -928,6 +928,132 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertIsNone(client.receive())
             self.assertEqual(state(web, role), before)
 
+    def equipment_catalog(self):
+        from global_item_data import backpack_from_tables
+
+        (self.directory / "CommonItem_JD.txt").write_text(
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
+            "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tUniqueEquip\n"
+            "71001\t1\t0\t1\t999\t-1\t0\t1\t-1\t1\t1\t1\t0\n"
+            "71002\t1\t0\t1\t999\t-1\t0\t2\t-1\t1\t1\t1\t0\n"
+            "71003\t1\t0\t1\t999\t-1\t0\t-1\t-1\t1\t1\t0\t0\n",
+            encoding="utf-8",
+        )
+        (self.directory / "UsableItem_JD.txt").write_text(
+            "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n",
+            encoding="utf-8",
+        )
+        selection = {"slots": 2, "items": {
+            "71001": {"bound": True}, "71002": {"bound": True}, "71003": {"bound": False},
+        }}
+        return backpack_from_tables(self.directory, selection)
+
+    def test_equipment_transfer_survives_lost_reply_and_reconnect(self):
+        bag = self.equipment_catalog()
+
+        def slot(client):
+            fields = self.take(client, 10408)
+            return fields[1], fields[2], dict(scalar_fields(fields[3]))
+
+        empty = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TableWeapon")
+                self.read_scene(client, role)
+                for item in (71001, 71002):
+                    self.assertTrue(game.grant_item("local", role, item, 1))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                _, _, weapon = slot(client)
+                _, _, wrong_profession = slot(client)
+                request = integer(1, weapon[2])
+                for payload in (integer(1, wrong_profession[2]), request + integer(2, 1),
+                                request + integer(1, weapon[2])):
+                    with self.subTest(payload=payload.hex()):
+                        client.send(11816, payload)
+                        self.flush_commands(client)
+                with (patch("global_game.record") as events,
+                      patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError)):
+                    client.send(11816, request + integer(2, 0))
+                    self.assertIsNone(client.receive())
+                events.assert_any_call("game_equipment_changed", role_id=role, guid=weapon[2],
+                                       operation="equip", slot=0)
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(slot(client), (0, 1, wrong_profession))
+                self.assertEqual(slot(client), (1, 0, weapon))
+                client.send(11816, request)
+                self.flush_commands(client)
+                self.assertTrue(game.grant_item("local", role, 71003, 1))
+                pack, index, added = slot(client)
+                self.assertEqual((pack, index, added[1], added[3]), (0, 0, 71003, 0))
+                self.assertNotEqual(added[2], weapon[2])
+                client.send(11816, integer(1, added[2]))
+                self.flush_commands(client)
+                client.send(10657, request)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("DELETE FROM global_bag WHERE guid = ?", (wrong_profession[2],))
+                    worn = database.execute("SELECT guid FROM global_equipment WHERE character_id = ?", (role,))
+                    self.assertEqual([row[0] for row in worn], [weapon[2]])
+                client.send(10657, request)
+                self.assertEqual(slot(client), (1, 0, empty))
+                self.assertEqual(slot(client), (0, 1, weapon))
+                client.send(10657, request)
+                self.flush_commands(client)
+                client.send(11816, integer(1, added[2]))
+                self.assertEqual(slot(client), (0, 0, empty))
+                self.assertEqual(slot(client), (1, 0, added))
+                client.send(10657, integer(1, added[2]))
+                self.assertEqual(slot(client), (1, 0, empty))
+                self.assertEqual(slot(client), (0, 0, added))
+
+            with closing(web.connect()) as database:
+                worn = database.execute("SELECT guid FROM global_equipment WHERE character_id = ?", (role,))
+                self.assertEqual(list(worn), [])
+                stacks = database.execute(
+                    "SELECT guid, bound, quantity FROM global_bag WHERE character_id = ? ORDER BY slot", (role,)
+                )
+                self.assertEqual(list(map(tuple, stacks)),
+                                 [(added[2], added[3], 1), (weapon[2], weapon[3], 1)])
+
+    def test_equipment_transfer_rolls_back_on_destination_failure(self):
+        with self.serve(bag=self.equipment_catalog()) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "EquipRollback")
+                self.read_scene(client, role)
+                self.assertTrue(game.grant_item("local", role, 71001, 1))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER reject_equipment BEFORE INSERT ON global_equipment
+                        BEGIN SELECT RAISE(FAIL, 'test equipment write failure'); END
+                    """)
+                client.send(11816, integer(1, item[2]))
+                self.assertIsNone(client.receive())
+
+            with closing(web.connect()) as database:
+                stacks = database.execute(
+                    "SELECT slot, item_id, guid, bound, quantity FROM global_bag WHERE character_id = ?", (role,)
+                )
+                self.assertEqual(list(map(tuple, stacks)), [(0, item[1], item[2], item[3], 1)])
+                worn = database.execute("SELECT guid FROM global_equipment WHERE character_id = ?", (role,))
+                self.assertEqual(list(worn), [])
+
     def test_bag_consumable_restores_hp_and_persists_cooldown(self):
         stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
         with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):

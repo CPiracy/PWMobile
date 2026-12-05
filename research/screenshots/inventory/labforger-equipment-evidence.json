@@ -1,0 +1,198 @@
+{
+  "build": {
+    "version_code": 17990,
+    "asset_revision": 3715,
+    "emulator": "emulator-5582",
+    "scene": 592
+  },
+  "baseline_request": {
+    "time": "2026-12-05T16:23:40+00:00",
+    "event": "equip_lab_request",
+    "message_id": 11816,
+    "fields": [
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        0
+      ]
+    ]
+  },
+  "live_events": [
+    {
+      "time": "2026-12-05T16:37:50+00:00",
+      "event": "equip_lab_request",
+      "message_id": 11816,
+      "fields": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          0
+        ]
+      ]
+    },
+    {
+      "time": "2026-12-05T16:37:50+00:00",
+      "event": "game_equipment_changed",
+      "role_id": 1,
+      "guid": 2,
+      "operation": "equip",
+      "slot": 0
+    },
+    {
+      "time": "2026-12-05T16:37:50+00:00",
+      "event": "equip_lab_reply_dropped",
+      "message_id": 10408,
+      "pack_type": 0,
+      "slot": 0,
+      "item_id": -1,
+      "guid": 0,
+      "bound": 0,
+      "quantity": 0
+    },
+    {
+      "time": "2026-12-05T16:37:50+00:00",
+      "event": "game_session_closed",
+      "reason": "BrokenPipeError"
+    },
+    {
+      "time": "2026-12-05T16:46:11+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-05T16:46:11+00:00",
+      "event": "equip_lab_update",
+      "message_id": 10408,
+      "pack_type": 1,
+      "slot": 0,
+      "item_id": 96568,
+      "guid": 2,
+      "bound": 1,
+      "quantity": 1
+    },
+    {
+      "time": "2026-12-05T16:51:13+00:00",
+      "event": "equip_lab_request",
+      "message_id": 10657,
+      "fields": [
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "time": "2026-12-05T16:51:13+00:00",
+      "event": "game_equipment_changed",
+      "role_id": 1,
+      "guid": 2,
+      "operation": "unequip",
+      "slot": 0
+    },
+    {
+      "time": "2026-12-05T16:51:13+00:00",
+      "event": "equip_lab_update",
+      "message_id": 10408,
+      "pack_type": 1,
+      "slot": 0,
+      "item_id": -1,
+      "guid": 0,
+      "bound": 0,
+      "quantity": 0
+    },
+    {
+      "time": "2026-12-05T16:51:13+00:00",
+      "event": "equip_lab_update",
+      "message_id": 10408,
+      "pack_type": 0,
+      "slot": 0,
+      "item_id": 96568,
+      "guid": 2,
+      "bound": 1,
+      "quantity": 1
+    }
+  ],
+  "sqlite": [
+    {
+      "time": "2026-12-05T16:23:54+00:00",
+      "event": "equip_lab_snapshot",
+      "stage": "before",
+      "role_id": 1,
+      "silver": 50,
+      "items": [
+        {
+          "pack_type": 0,
+          "slot": 0,
+          "item_id": 96568,
+          "guid": 2,
+          "bound": 1,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "time": "2026-12-05T16:38:22+00:00",
+      "event": "equip_lab_snapshot",
+      "stage": "after-lost-reply",
+      "role_id": 1,
+      "silver": 50,
+      "items": [
+        {
+          "pack_type": 1,
+          "slot": 0,
+          "item_id": 96568,
+          "guid": 2,
+          "bound": 1,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "time": "2026-12-05T16:46:12+00:00",
+      "event": "equip_lab_snapshot",
+      "stage": "after-reentry",
+      "role_id": 1,
+      "silver": 50,
+      "items": [
+        {
+          "pack_type": 1,
+          "slot": 0,
+          "item_id": 96568,
+          "guid": 2,
+          "bound": 1,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "time": "2026-12-05T16:51:42+00:00",
+      "event": "equip_lab_snapshot",
+      "stage": "after-unequip",
+      "role_id": 1,
+      "silver": 50,
+      "items": [
+        {
+          "pack_type": 0,
+          "slot": 0,
+          "item_id": 96568,
+          "guid": 2,
+          "bound": 1,
+          "quantity": 1
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    "labforger-equip-before.png",
+    "labforger-equip-avatar.png",
+    "labforger-equip-reentry.png",
+    "labforger-unequip-after.png"
+  ]
+}

@@ -3,7 +3,8 @@
 import csv
 from dataclasses import replace
 
-from global_inventory import BagProfile, parse_bag
+from global_equipment import WEAPON_SLOT
+from global_inventory import EquipmentRule, parse_bag
 
 
 def read_selected_rows(directory, table, fields, wanted, *, optional=()):
@@ -49,7 +50,8 @@ def backpack_from_tables(directory, selection):
 
     common_fields = ("MaxStackSize", "CanUse", "MinLevelRequire", "MaxLevelRequire",
                      "NeedXiuZhenLv", "IsSeasonLimit", "ProfessionRequire", "SexReq")
-    common = read_selected_rows(directory, "CommonItem", common_fields, items, optional=("BindType",))
+    optional_fields = ("ClassID", "SubClassID", "BindType", "UniqueEquip")
+    common = read_selected_rows(directory, "CommonItem", common_fields, items, optional=optional_fields)
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
     uses = read_selected_rows(directory, "UsableItem", use_fields, items)
@@ -78,7 +80,20 @@ def backpack_from_tables(directory, selection):
         result[key] = item
     profile = parse_bag({"slots": selection["slots"], "items": result})
     pickup_binding = {"0": False, "1": True}
-    return BagProfile(profile.slots, {
+    bound_items = {
         item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")))
         for item_id, item in profile.items.items()
-    })
+    }
+    equipment = {}
+    for key, row in common.items():
+        if (row.get("ClassID"), row.get("SubClassID"), row["MaxStackSize"], row.get("UniqueEquip"),
+            row["NeedXiuZhenLv"], row["IsSeasonLimit"], row["SexReq"]) != ("1", "1", "1", "0", "-1", "0", "-1"):
+            continue
+        if row.get("BindType") not in pickup_binding:
+            continue
+        minimum = int(row["MinLevelRequire"])
+        maximum = int(row["MaxLevelRequire"])
+        profession = int(row["ProfessionRequire"])
+        if 0 <= minimum <= maximum and profession >= -1:
+            equipment[int(key)] = EquipmentRule(WEAPON_SLOT, minimum, maximum, profession)
+    return replace(profile, items=bound_items, equipment=equipment)

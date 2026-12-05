@@ -15,6 +15,9 @@ import struct
 from threading import Lock
 from time import monotonic, time, time_ns
 
+from global_equipment import (
+    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, equipment_guid, load_equipment, move_equipment,
+)
 from global_ground_items import (
     DROP_ITEM_INFO, GROUND_DROP_SCHEMA, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, load_ground_drops,
     pickup_object_id, place_ground_drop,
@@ -411,6 +414,7 @@ class GameHandler(BaseRequestHandler):
         self.scene_acknowledged = False
         self.mission_list_sent = False
         self.bag_slots = set()
+        self.equipment_slots = set()
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
@@ -481,6 +485,7 @@ class GameHandler(BaseRequestHandler):
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_STATE_REQUEST, SORT_BAG, MERGE_ITEM, USE_ITEM, PICKUP_ITEM,
+            EQUIP_ITEM, UNEQUIP_ITEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -548,6 +553,8 @@ class GameHandler(BaseRequestHandler):
             self.use_bag_item(payload)
         elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.pickup_item(payload)
+        elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
+            self.change_equipment(payload, equip=message == EQUIP_ITEM)
 
     def trade_at_shop(self, message, payload):
         shop = self.server.shop
@@ -575,13 +582,17 @@ class GameHandler(BaseRequestHandler):
 
     def sync_bag(self):
         with closing(self.server.world.connect()) as database:
+            database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
+            equipment = load_equipment(database, self.role_id)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
             drops = load_ground_drops(database, self.role_id, self.scene)
         capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
         self.reply(RESIZE_BAG, resize_message(capacity))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
         self.publish_bag_slots(slots)
+        for slot in sorted(self.equipment_slots | equipment.keys()):
+            self.publish_equipment_slot(slot, equipment.get(slot))
         for cooldown_id, milliseconds in cooldowns:
             self.reply(UPDATE_COOLDOWN, cooldown_message(cooldown_id, milliseconds))
         for drop in drops:
@@ -594,6 +605,33 @@ class GameHandler(BaseRequestHandler):
                 self.bag_slots.discard(slot)
             else:
                 self.bag_slots.add(slot)
+
+    def publish_equipment_slot(self, slot, stack):
+        self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=EQUIPMENT_PACK))
+        if stack is None:
+            self.equipment_slots.discard(slot)
+        else:
+            self.equipment_slots.add(slot)
+
+    def change_equipment(self, payload, *, equip):
+        if (guid := equipment_guid(payload, equip=equip)) is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            change = move_equipment(database, self.server.bag, role, guid, equip=equip)
+        if change is not None:
+            source, destination, stack = change
+            record("game_equipment_changed", role_id=self.role_id, guid=guid,
+                   operation="equip" if equip else "unequip", slot=destination if equip else source)
+            if equip:
+                self.publish_bag_slots({source: None})
+                self.publish_equipment_slot(destination, stack)
+            else:
+                self.publish_equipment_slot(source, None)
+                self.publish_bag_slots({destination: stack})
 
     def send_role_view(self, role):
         level_fields = None
@@ -967,6 +1005,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(BAG_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)
+                database.execute(EQUIPMENT_SCHEMA)
             if self.shop is not None:
                 self.shop.initialize(database)
         super().__init__(("127.0.0.1", port), GameHandler)

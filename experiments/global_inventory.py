@@ -1,6 +1,6 @@
 """Persistent backpack slots and item updates for the Global lab server."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import chain
 
 from global_wire import blob, integer, scalar_fields
@@ -49,9 +49,18 @@ class BagItem:
 
 
 @dataclass(frozen=True)
+class EquipmentRule:
+    slot: int
+    min_level: int
+    max_level: int
+    profession: int
+
+
+@dataclass(frozen=True)
 class BagProfile:
     slots: int
     items: dict[int, BagItem]
+    equipment: dict[int, EquipmentRule] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -188,9 +197,9 @@ def resize_message(slots):
     return integer(1, 0) + integer(2, slots) + integer(3, BACKPACK)
 
 
-def item_message(slot, stack):
+def item_message(slot, stack, *, pack_type=BACKPACK):
     item = stack if stack is not None else Stack(-1, 0, False, 0)
-    return integer(1, BACKPACK) + integer(2, slot) + blob(3, item.packet()) + integer(4, 0)
+    return integer(1, pack_type) + integer(2, slot) + blob(3, item.packet()) + integer(4, 0)
 
 
 def item_use_guid(payload):

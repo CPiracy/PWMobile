@@ -2,6 +2,8 @@
 
 [Инвентаризация игровых таблиц, интерфейса и сообщений Global APK](../research/apk-content-inventory.md) описывает запуск `inspect_apk_content.py` и `audit_content_labels.py`, исходные данные и формат результата.
 
+[Диагностический APK PWMobile](diagnostic_android/README.md) проверяет ответ собственного локального API с Android.
+
 ## Локальный сервер Global
 
 В корне свежего клона нужны Python 3.11+, оригинальный APK Global AppGallery 1.799.0 (17990), соответствующий локальный `dump.cs` и зеркало ASTC 3715 с тремя пакетами `UpdateResPackage`, `SubResPackage` и `PufResPackage`. Для подготовки профилей используется `UnityPy==1.25.2`. Сам игровой процесс запускается на стандартной библиотеке Python. APK, кэш, база, сертификаты и производные локальные файлы хранятся вне отслеживаемых файлов Git. [Получение дампа](#опыт-01-карта-типов-и-методов-из-android-apk), [формат зеркала](../research/cdn-resources.md).

@@ -1,0 +1,60 @@
+{
+  "client": "Global 17990 / ASTC 3715",
+  "role": {
+    "id": 1,
+    "name": "LabCycle"
+  },
+  "server_scene": {
+    "time": "2026-12-05T11:05:13+00:00",
+    "event": "game_scene_acknowledged",
+    "role_id": 1,
+    "scene": 11
+  },
+  "captured_frame": "labcycle-sacks-in-bag.png",
+  "server_bag_slots": [
+    {
+      "slot": 0,
+      "item_id": 6000,
+      "guid": 1,
+      "bound": 1,
+      "quantity": 9
+    },
+    {
+      "slot": 1,
+      "item_id": 36179,
+      "guid": 2,
+      "bound": 0,
+      "quantity": 1
+    },
+    {
+      "slot": 2,
+      "item_id": 36224,
+      "guid": 3,
+      "bound": 0,
+      "quantity": 1
+    },
+    {
+      "slot": 3,
+      "item_id": 5000,
+      "guid": 4,
+      "bound": 1,
+      "quantity": 3
+    }
+  ],
+  "sack_tooltips": [
+    {
+      "item_id": 36179,
+      "label": "Untradable",
+      "required_level": 109,
+      "frame": "labcycle-sack-a.png"
+    },
+    {
+      "item_id": 36224,
+      "label": "Tradable",
+      "required_level": 109,
+      "action": "Post Item",
+      "frame": "labcycle-sack-u.png"
+    }
+  ],
+  "post_item_left_server_bag_unchanged": true
+}

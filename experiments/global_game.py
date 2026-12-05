@@ -629,7 +629,8 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         role, slots, item = result
-        record("game_item_used", role_id=self.role_id, guid=guid, hp=role["hp"], slots=list(slots))
+        resource = item.restore_resource
+        record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
         self.publish_bag_slots(slots)
         self.sync_attributes(role)
         self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
@@ -1155,20 +1156,19 @@ class GlobalGameServer(ThreadingTCPServer):
         return True
 
     def use_restorative(self, account_id, role_id, guid):
-        """Apply a configured healing consumable and commit its stack, cooldown and HP together."""
+        """Commit a consumable's resource restoration, stack and cooldown together."""
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
-            if role is None or role["hp"] is None or not 0 < role["hp"] < role["max_hp"]:
+            if role is None or role["hp"] is None or role["hp"] <= 0:
                 return None
-            change = consume_restorative(database, role_id, self.bag, guid, time_ns() // 1_000_000,
-                                         level=role["level"])
+            change = consume_restorative(database, role, self.bag, guid, time_ns() // 1_000_000)
             if change is None:
                 return None
-            slots, item = change
-            hp = min(role["hp"] + item.restore_hp, role["max_hp"])
-            database.execute("UPDATE global_role_stats SET hp = ? WHERE character_id = ?", (hp, role_id))
-            return dict(role, hp=hp), slots, item
+            slots, item, value = change
+            resource = item.restore_resource
+            database.execute(f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id))
+            return dict(role, **{resource: value}), slots, item
 
     def create_role(self, account_id, name, fields, appearance):
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:

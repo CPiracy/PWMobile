@@ -15,7 +15,7 @@
 
 ID 6000 и предел стака 9999 взяты из строки `CommonItem[6000]` английского кэша. Название и значок клиент читает из `CommonItem`, описание из `CommonItemTips[6000]`. Для прогона задана вместимость 60 и выдача привязанного предмета.
 
-Поля `restore_hp`, `cooldown_id` и `cooldown_ms` вместе включают применение расходника. Для каталога выдачи достаточно `max_stack` и `bound`.
+Для явного профиля укажите `restore_hp` или `restore_mp` вместе с `cooldown_id` и `cooldown_ms`. Для каталога выдачи достаточно `max_stack` и `bound`.
 
 Вызов `GlobalGameServer.grant_item(account_id, role_id, 6000, 3)` проверяет владельца и каталог, дополняет совместимые стаки и размещает остаток в свободных слотах. Если весь набор не помещается, транзакция сохраняет прежнюю сумку. Слоты, количество и GUID хранятся в SQLite. При подтверждении новой сцены клиент получает вместимость и сохранённые слоты. После выдачи в активной сессии обновляются изменённые слоты.
 
@@ -32,27 +32,28 @@ ID 6000 и предел стака 9999 взяты из строки `CommonItem
   "slots": 60,
   "items": {
     "6000": {"bound": true},
-    "6001": {"bound": false}
+    "6100": {"bound": true}
   }
 }
 ```
 
 | Источник | Параметры |
 |---|---|
-| `CommonItem_JD.txt` | `MaxStackSize` для каждого выбранного ID. Для HP-расходников используются `MinLevelRequire` и `MaxLevelRequire`. |
-| `UsableItem_JD.txt` | Для расходуемой записи `ScriptId=202` с `UseParamA=1` и `IsSkillUse=0` величину мгновенного восстановления задаёт `UseParamB`, а ссылку на таймер задаёт `CoolDownId`. |
+| `CommonItem_JD.txt` | `MaxStackSize` для каждого выбранного ID. Для расходников используются `MinLevelRequire` и `MaxLevelRequire`. |
+| `UsableItem_JD.txt` | Для расходуемой записи `ScriptId=202` с `IsSkillUse=0` поле `UseParamA` выбирает ресурс. Значение 1 соответствует HP, 2 соответствует MP. `UseParamB` задаёт величину восстановления, `CoolDownId` — ID таймера. |
 | `CoolDownTimeInfo_JD.txt` | `CDTime` в миллисекундах по ID перезарядки. |
 
-Исполнитель проверяет допуск по уровню и предел HP. Расход, восстановление и
-таймер фиксируются одной транзакцией. Выбранные записи с другими эффектами
-загружаются с параметрами стака. Для запуска также доступны явные
-испытательные профили из предыдущего раздела.
+Исполнитель проверяет допуск по уровню и текущий предел выбранного ресурса.
+Расход, восстановление и таймер фиксируются одной транзакцией. При полном
+ресурсе запрос оставляет значение ресурса, количество и таймер прежними. Выбранные
+записи с другими эффектами загружаются с параметрами стака. Для запуска
+также доступны явные испытательные профили из предыдущего раздела.
 
-В Classic 1.7.6 `healing_potion::OnUse` читает требуемый уровень,
-перезарядку, время эффекта и величину из записи предмета. Время действия и
-периодическое восстановление относятся к механике этого расходника в
-Classic. Мгновенное восстановление для Global 17990 сверено по его
-таблицам и расходу через игровой протокол. [Код Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/item/item_potion.cpp#L18)
+В Classic 1.7.6 `healing_potion::OnUse` и `mana_potion::OnUse` сверяют
+исторический максимум уровня с требованием предмета, запускают отдельные
+таймеры и восстанавливают выбранный ресурс через периодический фильтр.
+Мгновенное восстановление Global 17990 указано в его сохранённых
+таблицах и подсказках. [HP в Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/item/item_potion.cpp#L18) · [MP в Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/item/item_potion.cpp#L37)
 
 Сверены размер и MD5 трёх файлов с `Update.info` кэша Global ASTC 3715.
 Загрузчик прочитал 34 строки HP-расходников этой группы. Сервер, запущенный
@@ -76,6 +77,38 @@ Classic. Мгновенное восстановление для Global 17990 �
 | Две Healing Pill, описание 1000 HP и 90 секунд | [Подсказка и Use](screenshots/inventory/labchain-table-pill-before-use.png) |
 | Одна таблетка и таймер после Use | [Обновление сумки](screenshots/inventory/labchain-table-pill-bag-after.png) |
 | 1200/2000 HP после применения | [Игровые параметры](screenshots/inventory/labchain-table-pill-hud-after.png) |
+
+### Проверка Mana Pill в Global 17990
+
+На копии LabChain второго уровня в Mesa (emulator-5596) таблицы Global EN/JD
+ASTC 3715 загрузили Mana Pill 6100. `UsableItem[6100]` задаёт
+`ScriptId=202`, `UseParamA=2`, `UseParamB=625`, `ConsumeFlag=1` и
+`CoolDownId=8`. `CoolDownTimeInfo[8].CDTime` составляет 90 000 мс.
+У Healing Pill 6000 эффект использует HP и таймер 7 той же длительности.
+Для обоих предметов `CommonItem` задаёт уровни 1–999 и стак 9999.
+
+Штатный `Use` в 16:20:12 UTC 5 декабря поднял MP с 600/1000 до
+1000/1000 при прежних 200/2000 HP. Количество Mana Pill снизилось с
+трёх до двух, GUID 9 сохранился. В 16:20:59 UTC Healing Pill подняла
+HP с 200/2000 до 1200/2000 при прежних 1000/1000 MP. Количество Healing
+Pill снизилось с двух до одной, GUID 8 сохранился. В сумке отображались
+оба таймера одновременно.
+
+Таймер MP истёк в 16:21:42.674 UTC. Повторный `Use` при полной MP между
+снимками SQLite в 16:21:56.565 и 16:22:07.850 UTC сохранил HP 1200/2000,
+MP 1000/1000, одну Healing Pill, две Mana Pill и прежние сроки обоих
+таймеров. TCP-регрессия дополнительно проверяет допуск по уровню,
+восстановление с нулевой MP, откат при ошибке записи и повторный вход
+после рестарта сервера. Живой повторный вход с результатом MP остаётся
+открытым. [Снимки SQLite и хэши таблиц](screenshots/inventory/labchain-table-mana-evidence.json) · [Тикет #104](https://github.com/CPiracy/PWMobile/issues/104)
+
+| Действие | Кадр |
+|---|---|
+| Исходные 200/2000 HP и 600/1000 MP | [HUD до применения](screenshots/inventory/labchain-table-mana-hud-before.png) |
+| Три Mana Pill, восстановление 625 MP и перезарядка 90 секунд | [Подсказка и Use](screenshots/inventory/labchain-table-mana-before-use.png) |
+| 1000/1000 MP при прежних 200/2000 HP | [HUD после Mana Pill](screenshots/inventory/labchain-table-mana-hud-after.png) |
+| Healing Pill при активном таймере Mana Pill | [Оба таймера](screenshots/inventory/labchain-table-mana-health-cooldowns.png) · [HUD после обоих предметов](screenshots/inventory/labchain-table-mana-hud-both.png) |
+| Повторный Use при полной MP после истечения её таймера | [До нажатия](screenshots/inventory/labchain-table-mana-full-before.png) · [Две таблетки после нажатия](screenshots/inventory/labchain-table-mana-full-after.png) |
 
 ## Сообщения сумки
 

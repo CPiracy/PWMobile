@@ -49,13 +49,15 @@ def backpack_from_tables(directory, selection):
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
     uses = read_selected_rows(directory, "UsableItem", use_fields, items)
-    healing = {
+    restore_fields = {"1": "restore_hp", "2": "restore_mp"}
+    restorative = {
         key: use for key, use in uses.items()
-        if (use["ScriptId"], use["IsSkillUse"], use["ConsumeFlag"], use["UseParamA"]) == ("202", "0", "1", "1")
+        if (use["ScriptId"], use["IsSkillUse"], use["ConsumeFlag"]) == ("202", "0", "1")
+        and use["UseParamA"] in restore_fields
         and (common[key]["CanUse"], common[key]["NeedXiuZhenLv"], common[key]["IsSeasonLimit"],
              common[key]["ProfessionRequire"], common[key]["SexReq"]) == ("1", "-1", "0", "-1", "-1")
     }
-    cooldown_ids = {row["CoolDownId"] for row in healing.values()}
+    cooldown_ids = {row["CoolDownId"] for row in restorative.values()}
     cooldowns = read_selected_rows(directory, "CoolDownTimeInfo", ("CDTime",), cooldown_ids)
     require_rows("CoolDownTimeInfo", cooldowns, cooldown_ids)
 
@@ -63,11 +65,11 @@ def backpack_from_tables(directory, selection):
     for key, entry in items.items():
         row = common[key]
         item = {"max_stack": int(row["MaxStackSize"]), "bound": entry["bound"]}
-        if key in healing:
-            use = healing[key]
+        if key in restorative:
+            use = restorative[key]
             cooldown_id = use["CoolDownId"]
-            item.update(restore_hp=int(use["UseParamB"]), cooldown_id=int(cooldown_id),
-                        cooldown_ms=int(cooldowns[cooldown_id]["CDTime"]),
+            item[restore_fields[use["UseParamA"]]] = int(use["UseParamB"])
+            item.update(cooldown_id=int(cooldown_id), cooldown_ms=int(cooldowns[cooldown_id]["CDTime"]),
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         result[key] = item
     return {"slots": selection["slots"], "items": result}

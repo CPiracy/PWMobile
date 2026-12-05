@@ -1,0 +1,244 @@
+{
+  "client": {
+    "build": 17990,
+    "locale": "EN/JD",
+    "resources": "ASTC 3715",
+    "device": "Mesa emulator-5596"
+  },
+  "table_sha256": {
+    "CommonItem_JD.txt": "8cbeeb31ce2595729a787e719f83e5755f639c67ca3c62fb978f5d938cf23e97",
+    "UsableItem_JD.txt": "fbc893600a47de17270540e71d52388224f2051a7926711355fe335dc5e0bb13",
+    "CoolDownTimeInfo_JD.txt": "2ed9f89a9bcbe068c3d32ba0e5a660d2c6c19f409791e7c8b155c55d588d86c7"
+  },
+  "selection": {
+    "slots": 60,
+    "items": {
+      "6000": {
+        "bound": true
+      },
+      "6100": {
+        "bound": true
+      }
+    }
+  },
+  "snapshots": {
+    "before": {
+      "label": "before",
+      "recorded_ms": 1796487091131,
+      "role": {
+        "character_id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "hp": 200,
+        "max_hp": 2000,
+        "mp": 600,
+        "max_mp": 1000
+      },
+      "bag": [
+        {
+          "slot": 0,
+          "item_id": 6000,
+          "guid": 8,
+          "bound": 1,
+          "quantity": 2
+        },
+        {
+          "slot": 1,
+          "item_id": 6100,
+          "guid": 9,
+          "bound": 1,
+          "quantity": 3
+        }
+      ],
+      "cooldowns": [],
+      "recorded_utc": "2026-12-05T16:11:31.131+00:00"
+    },
+    "after-mana": {
+      "label": "after_mana",
+      "recorded_ms": 1796487614545,
+      "role": {
+        "character_id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "hp": 200,
+        "max_hp": 2000,
+        "mp": 1000,
+        "max_mp": 1000
+      },
+      "bag": [
+        {
+          "slot": 0,
+          "item_id": 6000,
+          "guid": 8,
+          "bound": 1,
+          "quantity": 2
+        },
+        {
+          "slot": 1,
+          "item_id": 6100,
+          "guid": 9,
+          "bound": 1,
+          "quantity": 2
+        }
+      ],
+      "cooldowns": [
+        {
+          "cooldown_id": 8,
+          "expires_at": 1796487702674
+        }
+      ],
+      "recorded_utc": "2026-12-05T16:20:14.545+00:00"
+    },
+    "after-both": {
+      "label": "after_both",
+      "recorded_ms": 1796487660311,
+      "role": {
+        "character_id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "hp": 1200,
+        "max_hp": 2000,
+        "mp": 1000,
+        "max_mp": 1000
+      },
+      "bag": [
+        {
+          "slot": 0,
+          "item_id": 6000,
+          "guid": 8,
+          "bound": 1,
+          "quantity": 1
+        },
+        {
+          "slot": 1,
+          "item_id": 6100,
+          "guid": 9,
+          "bound": 1,
+          "quantity": 2
+        }
+      ],
+      "cooldowns": [
+        {
+          "cooldown_id": 7,
+          "expires_at": 1796487749831
+        },
+        {
+          "cooldown_id": 8,
+          "expires_at": 1796487702674
+        }
+      ],
+      "recorded_utc": "2026-12-05T16:21:00.311+00:00"
+    },
+    "full-before": {
+      "label": "full_before",
+      "recorded_ms": 1796487716565,
+      "role": {
+        "character_id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "hp": 1200,
+        "max_hp": 2000,
+        "mp": 1000,
+        "max_mp": 1000
+      },
+      "bag": [
+        {
+          "slot": 0,
+          "item_id": 6000,
+          "guid": 8,
+          "bound": 1,
+          "quantity": 1
+        },
+        {
+          "slot": 1,
+          "item_id": 6100,
+          "guid": 9,
+          "bound": 1,
+          "quantity": 2
+        }
+      ],
+      "cooldowns": [
+        {
+          "cooldown_id": 7,
+          "expires_at": 1796487749831
+        },
+        {
+          "cooldown_id": 8,
+          "expires_at": 1796487702674
+        }
+      ],
+      "recorded_utc": "2026-12-05T16:21:56.565+00:00"
+    },
+    "full-after": {
+      "label": "full_after",
+      "recorded_ms": 1796487727850,
+      "role": {
+        "character_id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "hp": 1200,
+        "max_hp": 2000,
+        "mp": 1000,
+        "max_mp": 1000
+      },
+      "bag": [
+        {
+          "slot": 0,
+          "item_id": 6000,
+          "guid": 8,
+          "bound": 1,
+          "quantity": 1
+        },
+        {
+          "slot": 1,
+          "item_id": 6100,
+          "guid": 9,
+          "bound": 1,
+          "quantity": 2
+        }
+      ],
+      "cooldowns": [
+        {
+          "cooldown_id": 7,
+          "expires_at": 1796487749831
+        },
+        {
+          "cooldown_id": 8,
+          "expires_at": 1796487702674
+        }
+      ],
+      "recorded_utc": "2026-12-05T16:22:07.850+00:00"
+    }
+  },
+  "committed_uses": [
+    {
+      "time": "2026-12-05T16:20:12+00:00",
+      "event": "game_item_used",
+      "role_id": 2,
+      "guid": 9,
+      "slots": [
+        1
+      ],
+      "mp": 1000
+    },
+    {
+      "time": "2026-12-05T16:20:59+00:00",
+      "event": "game_item_used",
+      "role_id": 2,
+      "guid": 8,
+      "slots": [
+        0
+      ],
+      "hp": 1200
+    }
+  ],
+  "frames": [
+    "labchain-table-mana-hud-before.png",
+    "labchain-table-mana-before-use.png",
+    "labchain-table-mana-hud-after.png",
+    "labchain-table-mana-health-cooldowns.png",
+    "labchain-table-mana-hud-both.png",
+    "labchain-table-mana-full-before.png",
+    "labchain-table-mana-full-after.png"
+  ]
+}

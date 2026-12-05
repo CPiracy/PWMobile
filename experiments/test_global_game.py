@@ -635,7 +635,7 @@ class GlobalGameTest(unittest.TestCase):
                 "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
                 "70001\t202\t0\t1\t1\t17\t401\n"
                 "70002\t202\t0\t1\t1\t23\t402\n"
-                "70003\t202\t0\t1\t2\t27\t403\n"
+                "70003\t202\t0\t1\t3\t27\t403\n"
             ),
             "CoolDownTimeInfo": "Id\tCDTime\n401\t15400\n402\t22000\n",
         }
@@ -674,6 +674,128 @@ class GlobalGameTest(unittest.TestCase):
         (self.directory / "CoolDownTimeInfo_JD.txt").write_text("Id\tCDTime\n402\t22000\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "CoolDownTimeInfo.*401"):
             backpack_from_tables(self.directory, selection)
+
+    def test_table_backpack_restores_mana_and_keeps_health_cooldown_independent(self):
+        from global_item_data import backpack_from_tables
+
+        tables = {
+            "CommonItem": (
+                "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+                "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\n"
+                "71001\t5\t1\t1\t9\t-1\t0\t-1\t-1\n"
+                "71002\t5\t1\t1\t9\t-1\t0\t-1\t-1\n"
+                "71003\t5\t1\t2\t9\t-1\t0\t-1\t-1\n"
+            ),
+            "UsableItem": (
+                "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+                "71001\t202\t0\t1\t1\t17\t7\n"
+                "71002\t202\t0\t1\t2\t27\t8\n"
+                "71003\t202\t0\t1\t2\t39\t8\n"
+            ),
+            "CoolDownTimeInfo": "Id\tCDTime\n7\t15400\n8\t22000\n",
+        }
+        for table, rows in tables.items():
+            (self.directory / f"{table}_JD.txt").write_text(rows, encoding="utf-8-sig")
+        quantities = {71001: 2, 71002: 3, 71003: 1}
+        selection = {"slots": 3, "items": {str(item): {"bound": True} for item in quantities}}
+        bag = backpack_from_tables(self.directory, selection)
+
+        def state(web, role):
+            with closing(web.connect()) as database:
+                stats = database.execute("SELECT hp, mp FROM global_role_stats WHERE character_id = ?", (role,))
+                stacks = database.execute("""
+                    SELECT slot, item_id, guid, bound, quantity FROM global_bag WHERE character_id = ? ORDER BY slot
+                """, (role,))
+                cooldowns = database.execute("""
+                    SELECT cooldown_id, expires_at FROM global_bag_cooldowns WHERE character_id = ? ORDER BY cooldown_id
+                """, (role,))
+                return tuple(stats.fetchone()), list(map(tuple, stacks)), list(map(tuple, cooldowns))
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TableMana")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                requests = {}
+                for item, quantity in quantities.items():
+                    self.assertTrue(game.grant_item("local", role, item, quantity))
+                    guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                    requests[item] = integer(1, 0) + integer(2, guid) + integer(3, 1)
+
+                before = state(web, role)
+                client.send(10894, requests[71002])
+                self.flush_commands(client)
+                self.assertEqual(state(web, role), before)
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET mp = 0 WHERE character_id = ?", (role,))
+                before = state(web, role)
+                client.send(10894, requests[71003])
+                self.flush_commands(client)
+                self.assertEqual(state(web, role), before)
+
+                client.send(10894, requests[71002])
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 2)
+                fields = self.take(client, 12432)
+                self.assertEqual((fields[2], fields[3]), (49, 27))
+                self.assertEqual(self.take(client, 10241), {1: 8, 2: 22000})
+                before = state(web, role)
+                client.send(10894, requests[71002])
+                self.flush_commands(client)
+                self.assertEqual(state(web, role), before)
+
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET hp = 12 WHERE character_id = ?", (role,))
+                client.send(10894, requests[71001])
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 1)
+                fields = self.take(client, 12432)
+                self.assertEqual((fields[2], fields[3]), (29, 27))
+                self.assertEqual(self.take(client, 10241), {1: 7, 2: 15400})
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET mp = 55 WHERE character_id = ?", (role,))
+                    database.execute("UPDATE global_bag_cooldowns SET expires_at = 0 WHERE cooldown_id = 8")
+                client.send(10894, requests[71002])
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 1)
+                fields = self.take(client, 12432)
+                self.assertEqual((fields[2], fields[3]), (29, 61))
+                self.assertEqual(self.take(client, 10241), {1: 8, 2: 22000})
+                saved = state(web, role)
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            self.assertEqual(state(web, role), saved)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for slot, item, guid, bound, quantity in saved[1]:
+                    message = self.take(client, 10408)
+                    self.assertEqual(message[2], slot)
+                    self.assertEqual(dict(scalar_fields(message[3])), {1: item, 2: guid, 3: bound, 4: quantity})
+                for limit, cooldown_id in ((15400, 7), (22000, 8)):
+                    cooldown = self.take(client, 10241)
+                    self.assertEqual(cooldown[1], cooldown_id)
+                    self.assertTrue(0 < cooldown[2] <= limit)
+                fields = self.take(client, 12432)
+                self.assertEqual((fields[2], fields[3]), saved[0])
+
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET mp = 20 WHERE character_id = ?", (role,))
+                    database.execute("UPDATE global_bag_cooldowns SET expires_at = 0 WHERE cooldown_id = 8")
+                    database.execute("""
+                        CREATE TRIGGER reject_mana BEFORE UPDATE OF mp ON global_role_stats
+                        BEGIN SELECT RAISE(FAIL, 'test mana write failure'); END
+                    """)
+                before = state(web, role)
+                client.send(10894, requests[71002])
+                self.assertIsNone(client.receive())
+            self.assertEqual(state(web, role), before)
 
     def test_bag_consumable_restores_hp_and_persists_cooldown(self):
         stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}

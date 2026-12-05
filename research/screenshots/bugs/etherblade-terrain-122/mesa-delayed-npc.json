@@ -1,0 +1,240 @@
+{
+  "client": "Global AppGallery 17990 / ASTC 3715",
+  "emulator": "Mesa test emulator",
+  "enter_utc": "2026-12-05T22:39:31.724069+00:00",
+  "scene": {
+    "class_id": 11,
+    "instance": 1,
+    "role_id": 3,
+    "camera": "2.5D",
+    "position": [
+      120.2242660522461,
+      299.4800109863281,
+      71.80778503417969
+    ]
+  },
+  "demo_delay": {
+    "message": 10870,
+    "planned_seconds": 75,
+    "actual_seconds": 75.006749
+  },
+  "packet_timing_after_select_ms": {
+    "10954": 13.112,
+    "12507": 14.214
+  },
+  "ack_after_enter_seconds": 11.996114,
+  "last_non_heartbeat_reply_before_visible_ground_after_ack_seconds": 0.045496,
+  "first_visible_ground_before_npc_seconds": 53.284012,
+  "http_requests_to_local_cdn": 0,
+  "cdn_gateway_event_counts": {},
+  "positions_sent_by_apk": 0,
+  "frames": [
+    {
+      "file": "mesa-loading-50.png",
+      "description": "Loading bar at 50%",
+      "capture_start_after_enter_seconds": 10.273947,
+      "capture_end_after_enter_seconds": 10.843061,
+      "capture_end_after_ack_seconds": -1.153053
+    },
+    {
+      "file": "mesa-water-after-ack.png",
+      "description": "Water with HUD after scene acknowledgment",
+      "capture_start_after_enter_seconds": 27.773975,
+      "capture_end_after_enter_seconds": 28.770755,
+      "capture_end_after_ack_seconds": 16.77464
+    },
+    {
+      "file": "mesa-ground-before-npc.png",
+      "description": "Ground, path and building before server NPC",
+      "capture_start_after_enter_seconds": 32.773982,
+      "capture_end_after_enter_seconds": 33.73972,
+      "capture_end_after_ack_seconds": 21.743606
+    },
+    {
+      "file": "mesa-ground-after-npc.png",
+      "description": "Ground and delivered NPC",
+      "capture_start_after_enter_seconds": 90.27397,
+      "capture_end_after_enter_seconds": 91.3516,
+      "capture_end_after_ack_seconds": 79.355485
+    }
+  ],
+  "skipped_modal_events": [
+    {
+      "event": "nirvana_close",
+      "start_ns": 1796510403167536408,
+      "end_ns": 1796510403335007910,
+      "after_enter_seconds": 31.610939
+    }
+  ],
+  "gpu_control": [
+    "GL_RENDERER=Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits))",
+    "GL_KHR_texture_compression_astc_ldr=true",
+    "RGBA8_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]",
+    "ASTC_8X8_SRGB_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]"
+  ],
+  "wire": [
+    {
+      "event": "request",
+      "message": 10061,
+      "payload_length": 15,
+      "after_enter_seconds": 0.706311
+    },
+    {
+      "event": "request",
+      "message": 11271,
+      "payload_length": 2,
+      "after_enter_seconds": 0.707385
+    },
+    {
+      "event": "sent",
+      "message": 12354,
+      "payload_length": 4,
+      "after_enter_seconds": 0.717124
+    },
+    {
+      "event": "sent",
+      "message": 12035,
+      "payload_length": 16,
+      "after_enter_seconds": 0.71947
+    },
+    {
+      "event": "sent",
+      "message": 10954,
+      "payload_length": 23,
+      "after_enter_seconds": 0.720497
+    },
+    {
+      "event": "sent",
+      "message": 12507,
+      "payload_length": 364,
+      "after_enter_seconds": 0.721598
+    },
+    {
+      "event": "request",
+      "message": 12514,
+      "payload_length": 2,
+      "after_enter_seconds": 11.437338
+    },
+    {
+      "event": "request",
+      "message": 11605,
+      "payload_length": 0,
+      "after_enter_seconds": 11.438091
+    },
+    {
+      "event": "request",
+      "message": 12198,
+      "payload_length": 0,
+      "after_enter_seconds": 11.439167
+    },
+    {
+      "event": "request",
+      "message": 10276,
+      "payload_length": 2,
+      "after_enter_seconds": 11.996114
+    },
+    {
+      "event": "held",
+      "message": 10870,
+      "payload_length": 28,
+      "after_enter_seconds": 12.016984
+    },
+    {
+      "event": "sent",
+      "message": 11754,
+      "payload_length": 16,
+      "after_enter_seconds": 12.018122
+    },
+    {
+      "event": "sent",
+      "message": 12914,
+      "payload_length": 4,
+      "after_enter_seconds": 12.019057
+    },
+    {
+      "event": "sent",
+      "message": 12432,
+      "payload_length": 5,
+      "after_enter_seconds": 12.03054
+    },
+    {
+      "event": "sent",
+      "message": 12432,
+      "payload_length": 17,
+      "after_enter_seconds": 12.031418
+    },
+    {
+      "event": "sent",
+      "message": 11306,
+      "payload_length": 517,
+      "after_enter_seconds": 12.04161
+    },
+    {
+      "event": "request",
+      "message": 11110,
+      "payload_length": 2,
+      "after_enter_seconds": 12.044361
+    },
+    {
+      "event": "request",
+      "message": 11369,
+      "payload_length": 0,
+      "after_enter_seconds": 12.044919
+    },
+    {
+      "event": "request",
+      "message": 10317,
+      "payload_length": 8,
+      "after_enter_seconds": 12.0455
+    },
+    {
+      "event": "request",
+      "message": 11068,
+      "payload_length": 0,
+      "after_enter_seconds": 13.328635
+    },
+    {
+      "event": "request",
+      "message": 10609,
+      "payload_length": 0,
+      "after_enter_seconds": 28.692128
+    },
+    {
+      "event": "request",
+      "message": 12198,
+      "payload_length": 0,
+      "after_enter_seconds": 31.845399
+    },
+    {
+      "event": "request",
+      "message": 11068,
+      "payload_length": 4,
+      "after_enter_seconds": 84.301627
+    },
+    {
+      "event": "sent",
+      "message": 10870,
+      "payload_length": 28,
+      "after_enter_seconds": 87.023733
+    },
+    {
+      "event": "request",
+      "message": 10748,
+      "payload_length": 4,
+      "after_enter_seconds": 87.730079
+    }
+  ],
+  "startup_bundle_warnings": {
+    "bundle_basenames": [
+      "deps_scene_block.data",
+      "deps_scene_single.data"
+    ],
+    "original_apk_entries": 34324,
+    "published_astc_index_entries": {
+      "Update.info": 2292,
+      "SubUpdate.info": 1124,
+      "PufUpdate.info": 286
+    },
+    "matches_in_original_apk_or_indexes": 0
+  }
+}

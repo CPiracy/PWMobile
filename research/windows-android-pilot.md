@@ -41,7 +41,7 @@ Windows-устройство получало CDN ASTC, HTTPS API учётных
 
 ## Графический контроль
 
-На Windows с `-gpu host` тест GLES3 сообщил `GL_KHR_texture_compression_astc_ldr=true`. Контрольный массив RGBA8 показал красный и зелёный слои. Оба слоя ASTC 8x8 sRGB вернули чёрные пиксели при отсутствии ошибок OpenGL на загрузке и отрисовке. Кадр Etherblade подтверждает отрисовку конкретной стартовой площадки. Общую приёмку грунта и построек следует выполнять на известной конфигурации Mesa в WSL, пока альтернативный рендерер не пройдёт тот же контроль. [Графический контроль WSL и кадры APK](terrain-rendering.md).
+Три режима Windows прошли контрольный RGBA8 и вернули чёрные пиксели на двух слоях ASTC 8×8 sRGB. В `-gpu host` GLES работал через Intel Arc 140V, в `-gpu lavapipe` и `-gpu swangle` через SwiftShader. При этом GLES сообщал о поддержке ASTC и об отсутствии ошибок вызовов. У Guide живой APK с `-gpu lavapipe` показал чёрный грунт при корректных координатах. Тот же APK на Mesa llvmpipe показал траву и дорожку. Для графической приёмки используй рендерер с успешным контролем обоих форматов. [Кадры и результаты GLES](terrain-rendering.md#etherblade-у-guide) · [Приёмка Windows #40](https://github.com/CPiracy/PWMobile/issues/40).
 
 ## Разрешения Android
 

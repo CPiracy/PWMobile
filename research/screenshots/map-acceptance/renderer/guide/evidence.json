@@ -1,0 +1,261 @@
+{
+  "date": "2026-12-05",
+  "role": "LabCycle",
+  "app": "Global AppGallery 1.799.0 (17990)",
+  "resources": "ASTC revision 3715",
+  "camera": "2.5D",
+  "windows_entry": {
+    "scene": 11,
+    "instance": 1,
+    "position": [
+      121.65559387207031,
+      299.4800109863281,
+      72.69310760498047
+    ],
+    "role_id": 1,
+    "client_acknowledged_utc": "2026-12-05T11:05:13+00:00"
+  },
+  "mesa_entry": {
+    "scene": 11,
+    "instance": 1,
+    "position": [
+      121.65559387207031,
+      299.4800109863281,
+      72.69310760498047
+    ],
+    "role_id": 1,
+    "client_acknowledged_utc": "2026-12-05T11:23:25+00:00"
+  },
+  "pole_cell_xz": [
+    243,
+    145
+  ],
+  "pole_surfaces_y": [
+    299.48
+  ],
+  "saved_position_controls": [
+    {
+      "delta_m": -20,
+      "y": 279.4800109863281,
+      "accepted": false
+    },
+    {
+      "delta_m": 0,
+      "y": 299.4800109863281,
+      "accepted": true
+    },
+    {
+      "delta_m": 20,
+      "y": 319.4800109863281,
+      "accepted": false
+    }
+  ],
+  "matching_sha256": {
+    "VersionData/Update.info": "fc0dc744ceb48a97a7366f8b548a0269736376149fd05ec21adb469f1e0afc94",
+    "VersionData/SubUpdate.info": "4b94e26ea3a32c098c24d26886ab30715a8b0de386f7b5c8d0113fac2ea8e2d8",
+    "VersionData/PufUpdate.info": "3bacec45babd85668330fb960f6752f8cd2e6610be44d342579c5b82bdee7e4d",
+    "SubResPackage/Map/Zc_jianxiancheng.poles": "8e3b6229ca32db5cc513e4b25b559070fe1266570ff207a9c332b73249f1de41",
+    "base.apk": "7125a4187f1121c89169ad8f193b37870883e5fa0e1ccd753d8becd7b1f04d93"
+  },
+  "ground_sample": {
+    "bounds_in_960x540_image": [
+      690,
+      407,
+      811,
+      477
+    ],
+    "pixel_count": 8470,
+    "exact_black_rgb": {
+      "windows-guide.png": 7889,
+      "mesa-guide-check.png": 0
+    }
+  },
+  "mesa_walk": {
+    "frame_captured_utc": "2026-12-05T11:29:05+00:00",
+    "saved_count": 10,
+    "rejected_count": 0,
+    "horizontal_displacement_m": 7.983,
+    "saved_xyz": [
+      [
+        120.46649932861328,
+        299.4800109863281,
+        72.73954010009766
+      ],
+      [
+        119.33403015136719,
+        299.4800109863281,
+        72.78376007080078
+      ],
+      [
+        118.14493560791016,
+        299.4800109863281,
+        72.83019256591797
+      ],
+      [
+        117.01246643066406,
+        299.4800109863281,
+        72.8744125366211
+      ],
+      [
+        116.34630584716797,
+        299.4800109863281,
+        72.90042114257812
+      ],
+      [
+        115.68014526367188,
+        299.4800109863281,
+        72.92643737792969
+      ],
+      [
+        115.147216796875,
+        299.4800109863281,
+        72.9472427368164
+      ],
+      [
+        114.587646484375,
+        299.4800109863281,
+        72.9690933227539
+      ],
+      [
+        113.9214859008789,
+        299.4800109863281,
+        72.99510192871094
+      ],
+      [
+        113.67833709716797,
+        299.4800109863281,
+        73.00460052490234
+      ]
+    ]
+  },
+  "gles_synthetic_controls": {
+    "windows_lavapipe": {
+      "renderer": "Android Emulator OpenGL ES Translator (Google SwiftShader)",
+      "astc_ldr_advertised": true,
+      "RGBA8_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          255,
+          0,
+          0,
+          255,
+          0,
+          255,
+          0,
+          255
+        ]
+      },
+      "ASTC_8X8_SRGB_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "windows_host": {
+      "renderer": "Android Emulator OpenGL ES Translator (Intel(R) Arc(TM) 140V GPU (16GB))",
+      "astc_ldr_advertised": true,
+      "RGBA8_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          255,
+          0,
+          0,
+          255,
+          0,
+          255,
+          0,
+          255
+        ]
+      },
+      "ASTC_8X8_SRGB_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          0,
+          0,
+          0,
+          255,
+          0,
+          0,
+          0,
+          255
+        ]
+      }
+    },
+    "windows_swangle": {
+      "renderer": "Android Emulator OpenGL ES Translator (Google SwiftShader)",
+      "astc_ldr_advertised": true,
+      "RGBA8_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          255,
+          0,
+          0,
+          255,
+          0,
+          255,
+          0,
+          255
+        ]
+      },
+      "ASTC_8X8_SRGB_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "wsl_mesa": {
+      "renderer": "Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits))",
+      "astc_ldr_advertised": true,
+      "RGBA8_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          255,
+          0,
+          0,
+          255,
+          0,
+          255,
+          0,
+          255
+        ]
+      },
+      "ASTC_8X8_SRGB_ARRAY": {
+        "upload_error": "0x0",
+        "draw_error": "0x0",
+        "rgba": [
+          255,
+          0,
+          0,
+          255,
+          0,
+          255,
+          0,
+          255
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,369 @@
+{
+  "date": "2026-12-05",
+  "class": 11,
+  "instance": 1,
+  "camera": "2.5D",
+  "client": "Global 17990, ASTC 3715",
+  "renderer_control": [
+    "GL_RENDERER=Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits))",
+    "GL_KHR_texture_compression_astc_ldr=true",
+    "RGBA8_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]",
+    "ASTC_8X8_SRGB_ARRAY upload=0x0 draw=0x0 rgba=[255, 0, 0, 255, 0, 255, 0, 255]"
+  ],
+  "single_app_process": true,
+  "accepted_logins": 1,
+  "scene_reloads_during_run": 0,
+  "screening": {
+    "total_seconds": 28.676,
+    "settle_seconds": 5,
+    "sample_at_seconds": [
+      2
+    ],
+    "points": [
+      {
+        "class_id": 11,
+        "instance": 1,
+        "entry": [
+          114.9787826538086,
+          299.48,
+          69.28433990478516
+        ],
+        "saved_positions": [
+          [
+            114.9787826538086,
+            299.4800109863281,
+            69.28433990478516
+          ]
+        ],
+        "rejected_positions": [],
+        "walk_probes": [],
+        "requested_xyz": [
+          114.9787826538,
+          299.4800109863,
+          69.2843399048
+        ],
+        "client_position": [
+          114.9787826538086,
+          299.4800109863281,
+          69.28433990478516
+        ],
+        "frame": {
+          "file": "11-point-001-entry.png",
+          "sha256": "49865b680526cd450b6f665d2d98847b22884447407c36aeebf190b77518642d"
+        },
+        "name": "Дорожка за Guide"
+      },
+      {
+        "class_id": 11,
+        "requested_xyz": [
+          182.5480194092,
+          323.7598266602,
+          197.3209838867
+        ],
+        "declined": true,
+        "pole_reason": "Entry cell has multiple base surfaces without an exact height match",
+        "name": "Центральная площадка"
+      },
+      {
+        "class_id": 11,
+        "instance": 1,
+        "entry": [
+          183.1634063720703,
+          325.26,
+          205.2328338623047
+        ],
+        "saved_positions": [
+          [
+            183.1634063720703,
+            325.260009765625,
+            205.2328338623047
+          ]
+        ],
+        "rejected_positions": [],
+        "walk_probes": [],
+        "requested_xyz": [
+          183.1634063721,
+          325.2600097656,
+          205.2328338623
+        ],
+        "client_position": [
+          183.1634063720703,
+          325.260009765625,
+          205.2328338623047
+        ],
+        "frame": {
+          "file": "11-point-003-entry.png",
+          "sha256": "cd9113ef31e3969ddf564c9f1ff4318c5185274692669f695eadc3354051cd92"
+        },
+        "name": "Дорожка у северной площадки"
+      },
+      {
+        "class_id": 11,
+        "instance": 1,
+        "entry": [
+          206.4199981689453,
+          323.2,
+          201.0
+        ],
+        "saved_positions": [
+          [
+            206.4199981689453,
+            323.20001220703125,
+            201.0
+          ]
+        ],
+        "rejected_positions": [],
+        "walk_probes": [],
+        "requested_xyz": [
+          206.4199981689,
+          323.463,
+          201.0
+        ],
+        "client_position": [
+          206.4199981689453,
+          323.20001220703125,
+          201.0
+        ],
+        "frame": {
+          "file": "11-point-004-entry.png",
+          "sha256": "040c29604a4f9ba9c7eb195186e16be733a06f8685666e486a2360ea2be5cd6c"
+        },
+        "name": "Городской двор"
+      },
+      {
+        "class_id": 11,
+        "instance": 1,
+        "entry": [
+          121.63999938964844,
+          299.48,
+          72.13999938964844
+        ],
+        "saved_positions": [
+          [
+            121.63999938964844,
+            299.4800109863281,
+            72.13999938964844
+          ]
+        ],
+        "rejected_positions": [],
+        "walk_probes": [],
+        "requested_xyz": [
+          121.6399993896,
+          299.48,
+          72.1399993896
+        ],
+        "client_position": [
+          121.63999938964844,
+          299.4800109863281,
+          72.13999938964844
+        ],
+        "frame": {
+          "file": "11-point-005-entry.png",
+          "sha256": "c42d8aa901689622544f4eb4e78323ae52dcb4856182d8301c20f6a5cbbbabdc"
+        },
+        "name": "Вход у Guide"
+      }
+    ]
+  },
+  "walk_controls": [
+    {
+      "class_id": 11,
+      "instance": 1,
+      "entry": [
+        206.4199981689453,
+        323.2,
+        201.0
+      ],
+      "saved_positions": [
+        [
+          206.4199981689453,
+          323.20001220703125,
+          201.0
+        ],
+        [
+          206.8212127685547,
+          323.20001220703125,
+          201.35137939453125
+        ],
+        [
+          207.27259826660156,
+          323.20001220703125,
+          201.74667358398438
+        ],
+        [
+          207.8242950439453,
+          323.20001220703125,
+          202.22979736328125
+        ]
+      ],
+      "rejected_positions": [],
+      "walk_probes": [
+        {
+          "frame": "11-point-001-walk-1.png",
+          "start_position": [
+            206.4199981689453,
+            323.20001220703125,
+            201.0
+          ],
+          "last_saved_position": [
+            207.8242950439453,
+            323.20001220703125,
+            202.22979736328125
+          ],
+          "saved_count": 3,
+          "rejected_count": 0
+        }
+      ],
+      "requested_xyz": [
+        206.4199981689,
+        323.463,
+        201.0
+      ],
+      "client_position": [
+        206.4199981689453,
+        323.20001220703125,
+        201.0
+      ],
+      "frame": {
+        "file": "11-point-001-walk-1.png",
+        "sha256": "aaf7b1deccf8def1952c618da10229913bc7583ef1463b3b9201219283f417ae"
+      }
+    },
+    {
+      "class_id": 11,
+      "instance": 1,
+      "entry": [
+        121.63999938964844,
+        299.48,
+        72.13999938964844
+      ],
+      "saved_positions": [
+        [
+          121.63999938964844,
+          299.4800109863281,
+          72.13999938964844
+        ],
+        [
+          122.19168090820312,
+          299.4800109863281,
+          72.62313842773438
+        ],
+        [
+          122.54275512695312,
+          299.4800109863281,
+          72.93058776855469
+        ],
+        [
+          122.84367370605469,
+          299.4800109863281,
+          73.1941146850586
+        ],
+        [
+          122.93771362304688,
+          299.4800109863281,
+          73.2764663696289
+        ]
+      ],
+      "rejected_positions": [],
+      "walk_probes": [
+        {
+          "frame": "11-point-002-walk-1.png",
+          "start_position": [
+            121.63999938964844,
+            299.4800109863281,
+            72.13999938964844
+          ],
+          "last_saved_position": [
+            122.93771362304688,
+            299.4800109863281,
+            73.2764663696289
+          ],
+          "saved_count": 4,
+          "rejected_count": 0
+        }
+      ],
+      "requested_xyz": [
+        121.6399993896,
+        299.48,
+        72.1399993896
+      ],
+      "client_position": [
+        121.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "frame": {
+        "file": "11-point-002-walk-1.png",
+        "sha256": "e5b976a24550a51dc6bb988ad397d5df0f754d1b54de767e578a38d2399fcdb8"
+      }
+    }
+  ],
+  "late_controls": [
+    {
+      "class_id": 11,
+      "instance": 1,
+      "entry": [
+        183.1634063720703,
+        325.26,
+        205.2328338623047
+      ],
+      "saved_positions": [
+        [
+          183.1634063720703,
+          325.260009765625,
+          205.2328338623047
+        ]
+      ],
+      "rejected_positions": [],
+      "walk_probes": [],
+      "requested_xyz": [
+        183.1634063721,
+        325.2600097656,
+        205.2328338623
+      ],
+      "client_position": [
+        183.1634063720703,
+        325.260009765625,
+        205.2328338623047
+      ],
+      "sample_seconds": 15,
+      "frame": {
+        "file": "11-point-003-late.png",
+        "sha256": "e8f6a0a77ca48acc0fc87987b26befc5d354a4f5db1b49986c03592dc963e652"
+      }
+    },
+    {
+      "class_id": 11,
+      "instance": 1,
+      "entry": [
+        121.63999938964844,
+        299.48,
+        72.13999938964844
+      ],
+      "saved_positions": [
+        [
+          121.63999938964844,
+          299.4800109863281,
+          72.13999938964844
+        ]
+      ],
+      "rejected_positions": [],
+      "walk_probes": [],
+      "requested_xyz": [
+        121.6399993896,
+        299.48,
+        72.1399993896
+      ],
+      "client_position": [
+        121.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "sample_seconds": 15,
+      "frame": {
+        "file": "11-point-005-late.png",
+        "sha256": "8ff7fed92047ad5e70f0309d2c791f19159daa34cd9217a5f3fb6d69847e8885"
+      }
+    }
+  ]
+}

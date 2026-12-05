@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from capture_global_map_views import capture, copy_exit_result
+from capture_global_map_views import PointDeclined, capture, capture_points, copy_exit_result
 
 
 class CopySceneExitTest(unittest.TestCase):
@@ -87,6 +87,51 @@ class WalkEvidenceTest(unittest.TestCase):
             {"frame": "11-walk-2.png", "start_position": accepted,
              "last_saved_position": None, "saved_count": 0, "rejected_count": 1},
         ])
+
+
+    def test_point_capture_uses_the_resolved_position_in_the_existing_scene(self):
+        with TemporaryDirectory() as output:
+            output = Path(output)
+            log = output / "world.log"
+            requested = [0.75, 2.75, 0.25]
+            resolved = [0.75, 2.5, 0.25]
+            args = SimpleNamespace(out=output, server_log=log, role=2, sample_at=[],
+                                   settle_seconds=0, walk_count=0, look_around=False, expect_exit_to=None)
+            received = [0.75, 2.500001, 0.25]
+            events = (
+                {"event": "map_test_point", "role_id": 2, "scene": 11, "instance": 3, "position": resolved},
+                {"event": "game_position_saved", "role_id": 2, "scene": 11, "position": [0.25, 2.5, 0.25]},
+                {"event": "game_position_saved", "role_id": 2, "scene": 11, "position": received},
+            )
+            log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+            with patch("capture_global_map_views.place", return_value=0) as place, \
+                    patch("capture_global_map_views.image", return_value=(960, 540)) as snapshot, \
+                    patch("capture_global_map_views.sleep"):
+                capture(args, [], 11, point=requested, label="11-point-001")
+            place.assert_called_once_with(args, 11, requested)
+            snapshot.assert_called_once_with([], output / "11-point-001-entry.png")
+            evidence = json.loads((output / "11-point-001.json").read_text(encoding="utf-8"))
+            self.assertEqual(evidence["entry"], resolved)
+            self.assertEqual(evidence["instance"], 3)
+            self.assertEqual(evidence["client_position"], received)
+
+
+    def test_point_batch_keeps_capturing_after_a_decline(self):
+        points = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+        with TemporaryDirectory() as output:
+            output = Path(output)
+            manifest = output / "points.json"
+            manifest.write_text(json.dumps(points), encoding="utf-8")
+            args = SimpleNamespace(out=output, points=manifest, classes=[11])
+            results = [PointDeclined("Rejected"), {"client_position": None}, {"client_position": points[2]}]
+            with patch("capture_global_map_views.capture", side_effect=results) as captures:
+                with self.assertRaises(SystemExit) as failure:
+                    capture_points(args, [], None)
+            self.assertEqual(failure.exception.code, 1)
+            self.assertEqual(captures.call_count, 3)
+            captures.assert_called_with(args, [], 11, point=points[2], label="11-point-003")
+            declined = json.loads((output / "11-point-001.json").read_text(encoding="utf-8"))
+            self.assertEqual(declined, {"class_id": 11, "requested_xyz": points[0], "declined": True})
 
 
 if __name__ == "__main__":

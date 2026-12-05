@@ -392,6 +392,46 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10449)
                 self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
 
+    def test_map_lab_places_points_on_the_ready_scene_surface(self):
+        from inspect_poles import PoleGrid
+        from run_global_map_lab import MapLabServer
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        layered = struct.pack("<IBBHHHH", 0, 2, 0, 250, 200, 425, 400)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1)
+                          + cell + cell + layered)
+        scene = Scene(11, (0.25, 2.5, 0.25), instance=2, ground=ground, require_ground_contact=True)
+        control = self.directory / "transfer.json"
+        factory = partial(MapLabServer, profiles=self.directory, request_path=control)
+        point = [0.75, 2.75, 0.25]
+        landed = (0.75, 2.5, 0.25)
+        with self.serve(scene, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MapPoint")
+                self.assertEqual(self.read_scene(client, role), scene.spawn)
+                self.assertIsNone(game.reposition_role("local", role, 11, point))
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                for account, target, entry in (
+                    ("second", 11, point), ("local", 12, point),
+                    ("local", 11, [1.25, 3.25, 0.25]), ("local", 11, [0.75, 4.0, 0.25]),
+                ):
+                    with self.subTest(account=account, target=target, entry=entry):
+                        self.assertIsNone(game.reposition_role(account, role, target, entry))
+                        self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), scene.spawn)
+
+                pending = control.with_suffix(".pending")
+                pending.write_text(json.dumps({"account_id": "local", "role_id": role,
+                                               "scene_class": 11, "position": point}), encoding="utf-8")
+                pending.replace(control)
+                self.assertEqual(self.take(client, 12856), dict(scalar_fields(integer(1, role) + position(landed, 2))))
+                self.flush_commands(client)
+                row = game.role("local", role)
+                self.assertEqual((row["scene_class"], *(row[axis] for axis in "xyz")), (11, *landed))
+                self.assertEqual(row["ground_profile"], scene.ground_profile)
+
     def test_leaves_the_instance_and_reconnects_to_the_destination(self):
         source = Scene(12, (218.25, 353.0, 265.5), exit_to=11)
         destination = Scene(11, (206.5, 323.5, 201.0))

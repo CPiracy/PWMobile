@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Run the Global server with file-based transfers for a local map lab."""
+"""Run the Global server with file-based transfers and placement for a local map lab."""
 
 import argparse
 from functools import partial
 import json
 from pathlib import Path
+import struct
 
-from global_game import GlobalGameServer, load_scene, record
+from global_game import GlobalGameServer, load_scene, record, valid_position
+from global_wire import integer, real
 from local_world import main as run_world
+
+
+FORCE_POSITION = 12856
 
 
 class MapLabServer(GlobalGameServer):
@@ -16,6 +21,28 @@ class MapLabServer(GlobalGameServer):
         self.request_path = request_path
         self.processing_path = request_path.with_suffix(request_path.suffix + ".processing")
         super().__init__(*args, **options)
+
+    def reposition_role(self, account_id, role_id, scene_class, position):
+        if not valid_position(position):
+            return None
+        account = self.world.account_for_session(account_id)
+        if account is None:
+            return None
+        with account.lock:
+            handler = self.active_handler(account, role_id)
+            if handler is None or handler.scene.class_id != scene_class or handler.scene.ground is None:
+                return None
+            scene = handler.scene
+            try:
+                entry = struct.unpack("<3f", struct.pack("<3f", *position))
+                position = scene.ground.resolve_entry(entry)
+            except ValueError:
+                return None
+            self.save_position(account.id, role_id, position, scene=scene, ground_profile=scene.ground_profile)
+            handler.position = position
+            coordinates = b"".join(real(field, value) for field, value in enumerate(position, 2))
+            handler.reply(FORCE_POSITION, integer(1, role_id) + coordinates)
+            return position
 
     def service_actions(self):
         super().service_actions()
@@ -36,6 +63,11 @@ class MapLabServer(GlobalGameServer):
             if (not isinstance(account, str) or not account or type(role) is not int or role <= 0
                     or type(destination) is not int or not 0 < destination < 2**31):
                 raise ValueError("Invalid transfer request")
+            if "position" in request:
+                position = self.reposition_role(account, role, destination, request["position"])
+                instance = self.scenes[destination].instance if position is not None else None
+                record("map_test_point", scene=destination, role_id=role, instance=instance, position=position)
+                return
             if destination not in self.scenes:
                 scene = load_scene(self.profiles / f"{destination}.json")
                 if scene.class_id != destination:

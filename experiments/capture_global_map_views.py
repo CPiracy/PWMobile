@@ -34,15 +34,29 @@ def image(command, path):
     return struct.unpack_from(">II", frame, 16)
 
 
-def place(args, destination):
+class PointDeclined(ValueError):
+    pass
+
+
+def place(args, destination, point=None):
     start = args.server_log.stat().st_size
     pending = args.request.with_suffix(args.request.suffix + ".next")
+    request = {"account_id": args.account, "role_id": args.role, "scene_class": destination}
+    if point is not None:
+        request["position"] = point
     with pending.open("x", encoding="utf-8") as file:
-        json.dump({"account_id": args.account, "role_id": args.role, "scene_class": destination}, file)
+        json.dump(request, file)
     pending.replace(args.request)
     deadline = monotonic() + args.ack_timeout
     while monotonic() < deadline:
         for event in events_since(args.server_log, start):
+            if point is not None:
+                if (event["event"] == "map_test_point" and event.get("scene") == destination
+                        and event.get("role_id") == args.role):
+                    if event["position"] is None:
+                        raise PointDeclined(f"Scene {destination} declined point {point}")
+                    return start
+                continue
             if (event["event"] == "map_test_result" and event.get("destination") == destination
                     and event.get("role_id") == args.role and not event["transferred"]):
                 raise ValueError(f"Server declined the transfer to scene {destination}")
@@ -50,6 +64,8 @@ def place(args, destination):
                     and event.get("role_id") == args.role):
                 return start
         sleep(0.5)
+    if point is not None:
+        raise TimeoutError(f"No placement result for point {point} in scene {destination}")
     raise TimeoutError(f"No scene acknowledgement for {destination}")
 
 
@@ -99,33 +115,35 @@ def leave_copy_scene(args, command, source, point):
     raise TimeoutError(f"APK did not acknowledge the exit from {source} to {args.expect_exit_to}")
 
 
-def capture(args, command, destination):
-    start = place(args, destination)
-    acknowledged = monotonic()
-    prefix = args.out / str(destination)
+def capture(args, command, destination, *, point=None, label=None):
+    start = place(args, destination, point)
+    placed_at = monotonic()
+    prefix = args.out / (label or str(destination))
     for seconds in args.sample_at:
-        sleep(max(0, acknowledged + seconds - monotonic()))
-        image(command, prefix.with_name(f"{destination}-settle-{seconds}s.png"))
-    sleep(max(0, acknowledged + args.settle_seconds - monotonic()))
-    width, height = image(command, prefix.with_name(f"{destination}-entry.png"))
+        sleep(max(0, placed_at + seconds - monotonic()))
+        image(command, prefix.with_name(f"{prefix.name}-settle-{seconds}s.png"))
+    sleep(max(0, placed_at + args.settle_seconds - monotonic()))
+    before_entry = args.server_log.stat().st_size if point is not None else None
+    width, height = image(command, prefix.with_name(f"{prefix.name}-entry.png"))
 
-    def point(x, y):
+    def screen_point(x, y):
         return round(x * width / 960), round(y * height / 540)
 
     def changes_since(offset, end=None):
         return [event for event in events_since(args.server_log, offset, end)
                 if event.get("role_id") == args.role and event.get("scene") == destination]
 
-    assignment = next(event for event in changes_since(start) if event["event"] == "game_scene_assigned")
+    arrival = "map_test_point" if point is not None else "game_scene_assigned"
+    assignment = next(event for event in changes_since(start) if event["event"] == arrival)
     walk_probes = []
     directions = ((83, 390), (89, 429), (103, 467))
     for index, (x, y) in enumerate(directions[:args.walk_count], 1):
         offset = args.server_log.stat().st_size
         before = next((event["position"] for event in reversed(changes_since(start, offset))
                        if event["event"] == "game_position_saved"), assignment["position"])
-        adb(command, "shell", "input", "touchscreen", "swipe", *point(121, 431), *point(x, y), args.walk_ms)
+        adb(command, "shell", "input", "touchscreen", "swipe", *screen_point(121, 431), *screen_point(x, y), args.walk_ms)
         sleep(2)
-        frame = prefix.with_name(f"{destination}-walk-{index}.png")
+        frame = prefix.with_name(f"{prefix.name}-walk-{index}.png")
         image(command, frame)
         motion = changes_since(offset, args.server_log.stat().st_size)
         saved = [event["position"] for event in motion if event["event"] == "game_position_saved"]
@@ -138,13 +156,13 @@ def capture(args, command, destination):
         })
 
     if args.look_around:
-        camera = point(483, 443)
+        camera = screen_point(483, 443)
         adb(command, "shell", "input", "tap", *camera)
         sleep(3)
         for name, end in (("side", (814, 256)), ("down", (689, 367))):
-            adb(command, "shell", "input", "touchscreen", "swipe", *point(688, 256), *point(*end), 850)
+            adb(command, "shell", "input", "touchscreen", "swipe", *screen_point(688, 256), *screen_point(*end), 850)
             sleep(3)
-            image(command, prefix.with_name(f"{destination}-{name}.png"))
+            image(command, prefix.with_name(f"{prefix.name}-{name}.png"))
         adb(command, "shell", "input", "tap", *camera)
 
     changes = changes_since(start)
@@ -152,11 +170,49 @@ def capture(args, command, destination):
     rejected = [event["position"] for event in changes if event["event"] == "game_position_rejected"]
     result = {"class_id": destination, "instance": assignment["instance"], "entry": assignment["position"],
               "saved_positions": saved, "rejected_positions": rejected, "walk_probes": walk_probes}
+    if point is not None:
+        reported = [event["position"] for event in changes_since(start, before_entry)
+                    if event["event"] == "game_position_saved"]
+        result["requested_xyz"] = point
+        result["client_position"] = next(
+            (xyz for xyz in reported if all(isclose(actual, expected, rel_tol=0, abs_tol=0.05)
+                                           for actual, expected in zip(xyz, assignment["position"], strict=True))),
+            None,
+        )
     if args.expect_exit_to is not None:
-        result["exit"] = leave_copy_scene(args, command, destination, point)
+        result["exit"] = leave_copy_scene(args, command, destination, screen_point)
     prefix.with_suffix(".json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"Scene {destination}: {len(set(map(tuple, saved)))} unique saved positions, {len(rejected)} rejected",
           flush=True)
+    return result
+
+
+def capture_points(args, command, parser):
+    try:
+        points = json.loads(args.points.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        parser.error(f"Cannot read --points: {error}")
+    if not isinstance(points, list) or not points or any(
+        not isinstance(point, list) or len(point) != 3 for point in points
+    ):
+        parser.error("--points must contain a nonempty JSON array of XYZ arrays")
+    destination, = args.classes
+    failed = 0
+    for index, point in enumerate(points, 1):
+        label = f"{destination}-point-{index:03d}"
+        try:
+            result = capture(args, command, destination, point=point, label=label)
+        except PointDeclined as error:
+            result = {"class_id": destination, "requested_xyz": point, "declined": True}
+            (args.out / f"{label}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            print(error, flush=True)
+            failed += 1
+            continue
+        if result["client_position"] is None:
+            print(f"{label} had no matching client position before the entry frame", flush=True)
+            failed += 1
+    if failed:
+        raise SystemExit(1)
 
 
 def main():
@@ -167,10 +223,11 @@ def main():
     parser.add_argument("--account", required=True)
     parser.add_argument("--role", required=True, type=int)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--points", type=Path, help="JSON array of XYZ points in the current scene")
     parser.add_argument("--ack-timeout", type=int, default=120)
     parser.add_argument("--settle-seconds", type=int, default=15)
     parser.add_argument("--sample-at", type=int, nargs="+", default=[],
-                        help="extra screenshot times after the ACK and before the entry frame")
+                        help="extra screenshot times after scene confirmation or point placement")
     parser.add_argument("--walk-ms", type=int, default=4900)
     parser.add_argument("--walk-count", type=int, choices=(0, 1, 2, 3), default=3)
     parser.add_argument("--look-around", action="store_true", help="capture additional 3D camera angles")
@@ -188,10 +245,15 @@ def main():
         parser.error("Specify both --expect-exit-to and --expect-exit-position to check the Leave/Confirm route")
     if args.expect_exit_to in args.classes:
         parser.error("The exit destination must differ from the tested copy scenes")
+    if args.points is not None and (len(args.classes) != 1 or args.expect_exit_to is not None):
+        parser.error("--points requires one already loaded scene and no exit route")
     command = ["bash", str(args.device_wrapper.resolve())] if args.device_wrapper else ["adb", "-s", args.serial]
     args.out.mkdir(parents=True, exist_ok=True)
-    for destination in args.classes:
-        capture(args, command, destination)
+    if args.points is None:
+        for destination in args.classes:
+            capture(args, command, destination)
+    else:
+        capture_points(args, command, parser)
 
 
 if __name__ == "__main__":

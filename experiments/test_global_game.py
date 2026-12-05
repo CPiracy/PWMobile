@@ -249,12 +249,21 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 role = self.create(client, "VerifiedLayer")
                 self.assertEqual(self.read_scene(client, role), start)
-                for destination in (same_layer, lower_layer, across_gap, (0.75, 9.0, 0.25)):
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(same_layer))
+                self.flush_commands(client)
+                for destination in (lower_layer, across_gap, (0.75, 9.0, 0.25)):
                     with self.subTest(destination=destination):
                         client.send(13032, position(destination))
                         client.send(1)
+                        self.assertEqual(self.take(client, 10049), {1: role, 2: 75, 3: 625, 4: 25})
                         self.take(client, 2)
                         self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), same_layer)
+                client.send(13032, position(start))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
+                client.send(13032, position(same_layer))
+                self.flush_commands(client)
 
         with self.serve(scene) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

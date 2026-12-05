@@ -54,6 +54,7 @@ MANUAL_LEVEL_UP = 10381
 BROADCAST_ATTRIBUTES = 10716
 GET_EXPERIENCE = 11468
 MOVE = 13032
+UPDATE_POSITION = 10049
 HEARTBEAT = 1
 HEARTBEAT_RESULT = 2
 HEARTBEAT_SECONDS = 5
@@ -608,7 +609,15 @@ class GameHandler(BaseRequestHandler):
             return
         scene = self.scene
         if not scene.accepts_move(self.position, position):
-            record("game_position_rejected", role_id=self.role_id, scene=scene.class_id, position=position)
+            correction = self.position if self.scene_acknowledged else None
+            if correction is not None:
+                body = integer(1, self.role_id) + b"".join(
+                    integer(field, round(coordinate * 100))
+                    for field, coordinate in enumerate(correction, 2)
+                )
+                self.reply(UPDATE_POSITION, body)
+            record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
+                   position=position, corrected_to=correction)
             return
         quest = self.server.quest
         mission_progress = (

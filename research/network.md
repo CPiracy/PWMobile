@@ -97,7 +97,7 @@ python experiments/trace_il2cpp_arm64.py libil2cpp.so dump.cs \
 
 ### Поля сообщений для первого входа
 
-Номера подтверждены по тегам в сериализаторах ARM64 и смещениям полей из дампа 17990. В таблице переменная длина целых обозначена как `varint`. Строки и вложенные сообщения имеют префикс длины. Для координат используется тип `float32`. [Кодирование Protocol Buffers](https://protobuf.dev/programming-guides/encoding/#structure).
+Номера подтверждены по тегам в сериализаторах ARM64 и смещениям полей из дампа 17990. В таблице переменная длина целых обозначена как `varint`. Строки и вложенные сообщения имеют префикс длины. Для ряда сообщений координаты передаются как `float32`. [Кодирование Protocol Buffers](https://protobuf.dev/programming-guides/encoding/#structure).
 
 | Сообщение | RVA сериализатора | Выбранные поля по номерам |
 |---|---|---|
@@ -109,6 +109,7 @@ python experiments/trace_il2cpp_arm64.py libil2cpp.so dump.cs \
 | `GC_CREATE_PLAYER` 12507 | `0x40FAAFC` | `1 charBaseAttr` с префиксом длины. `2 sceneInst`, `3 sceneClass`, `4 guid`, `5 curProfession`, `11 bodyVisual`, `12 weaponVisual`, `13 faceVisual`, `29 hairVisual` как `varint` |
 | `_CHARBASEATTR` | `0x40EF3D4` | `1 serverId` и `2 dataId` как `varint`. `3 posX`, `4 posY`, `5 posZ` как `float32` |
 | `CG_MOVE` 13032 | `0x4125330` | `1 posx`, `2 posy`, `3 posz` как `float32`. `4 ismoving`, `5 exState`, `6 serialid` как `varint` |
+| `GC_UPDATE_POS` 10049 | `0x424CA40` | `1 objId`, `2 pos_x`, `3 pos_y`, `4 pos_z` как `varint`. `5 dir` как `float32`. В обработчике `0x59A14E8` координаты делятся на 100 перед вызовом `ObjManager.ForceSetObjPos` для своего персонажа. |
 
 Таблица описывает сериализацию отдельных полей. Допустимые значения, достаточный набор полей и порядок обмена проверяются при входе APK. [Критерии первого входа](client-entry.md#контроль-первого-входа-в-etherblade).
 

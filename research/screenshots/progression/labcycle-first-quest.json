@@ -1,0 +1,42 @@
+{
+  "role_id": 1,
+  "scene_class": 11,
+  "character": {
+    "name": "LabCycle",
+    "profession": 4,
+    "sex": 0,
+    "level": 1,
+    "hp": 49,
+    "max_hp": 49,
+    "mp": 61,
+    "max_mp": 61,
+    "experience": 16,
+    "strength": 7,
+    "dexterity": 9,
+    "vitality": 8,
+    "magic": 6,
+    "x": 121.65559387207031,
+    "y": 299.4800109863281,
+    "z": 72.69310760498047
+  },
+  "mission": {
+    "character_id": 1,
+    "mission_id": 105,
+    "stage": 3
+  },
+  "experience_threshold": 41,
+  "starting_stats_source": "lab fixture",
+  "reentry": {
+    "scene_class": 11,
+    "instance": 1,
+    "role_id": 1,
+    "position": [
+      121.65559387207031,
+      299.4800109863281,
+      72.69310760498047
+    ],
+    "experience": 16,
+    "quest_stage": 3,
+    "frame": "labcycle-stats-after-reentry.png"
+  }
+}

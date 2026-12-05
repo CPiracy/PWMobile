@@ -542,6 +542,7 @@ def main(argv=None, *, game_factory=None):
                         help="JSON file with initial stats by profession and sex")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
+    parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
@@ -550,6 +551,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--port must be between 0 and 65535")
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key are required together")
+    if args.game_bag_data is not None and args.game_bag is None:
+        parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
@@ -602,6 +605,10 @@ def main(argv=None, *, game_factory=None):
                     bag = json.loads(args.game_bag.read_text(encoding="utf-8"))
                     if bag is None:
                         raise ValueError("--game-bag requires a JSON object")
+                    if args.game_bag_data is not None:
+                        from global_item_data import backpack_from_tables
+
+                        bag = backpack_from_tables(args.game_bag_data, bag)
                 shop = None
                 if args.game_shop is not None:
                     shop = json.loads(args.game_shop.read_text(encoding="utf-8"))

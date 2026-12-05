@@ -1,0 +1,22 @@
+{
+  "version": "Global 17990 / ASTC 3715",
+  "role_id": 2,
+  "item_id": 6000,
+  "quantity_before": 2,
+  "quantity_after": 1,
+  "hp_before": 200,
+  "hp_after": 1200,
+  "max_hp": 2000,
+  "cooldown_id": 7,
+  "remaining_ms": 84787,
+  "game_event": {
+    "time": "2026-12-05T15:51:31+00:00",
+    "event": "game_item_used",
+    "role_id": 2,
+    "guid": 6,
+    "hp": 1200,
+    "slots": [
+      0
+    ]
+  }
+}

@@ -620,6 +620,61 @@ class GlobalGameTest(unittest.TestCase):
                 """, (role,))
                 self.assertEqual(tuple(map(tuple, rows)), before)
 
+    def test_table_backpack_uses_source_amount_stack_cooldown_and_level(self):
+        from global_item_data import backpack_from_tables
+
+        tables = {
+            "CommonItem": (
+                "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+                "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\n"
+                "70001\t2\t1\t1\t9\t-1\t0\t-1\t-1\n"
+                "70002\t9\t1\t2\t9\t-1\t0\t-1\t-1\n"
+                "70003\t9\t1\t1\t9\t-1\t0\t-1\t-1\n"
+            ),
+            "UsableItem": (
+                "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+                "70001\t202\t0\t1\t1\t17\t401\n"
+                "70002\t202\t0\t1\t1\t23\t402\n"
+                "70003\t202\t0\t1\t2\t27\t403\n"
+            ),
+            "CoolDownTimeInfo": "Id\tCDTime\n401\t15400\n402\t22000\n",
+        }
+        for table, content in tables.items():
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        selection = {"slots": 4, "items": {str(item): {"bound": True} for item in (70001, 70002, 70003)}}
+        bag = backpack_from_tables(self.directory, selection)
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TablePills")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET hp = 12 WHERE character_id = ?", (role,))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432)[2], 12)
+
+                self.assertTrue(game.grant_item("local", role, 70001, 3))
+                pills = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(2)]
+                self.assertEqual([pill[4] for pill in pills], [2, 1])
+                for rejected in (70002, 70003):
+                    self.assertTrue(game.grant_item("local", role, rejected, 1))
+                    guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                    client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                    self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["hp"], 12)
+
+                client.send(10894, integer(1, 0) + integer(2, pills[0][2]) + integer(3, 1))
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 1)
+                self.assertEqual(self.take(client, 12432)[2], 29)
+                self.assertEqual(self.take(client, 10241), {1: 401, 2: 15400})
+
+        (self.directory / "CoolDownTimeInfo_JD.txt").write_text("Id\tCDTime\n402\t22000\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "CoolDownTimeInfo.*401"):
+            backpack_from_tables(self.directory, selection)
+
     def test_bag_consumable_restores_hp_and_persists_cooldown(self):
         stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
         with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):

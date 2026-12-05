@@ -42,6 +42,8 @@ class BagItem:
     restore_hp: int = 0
     cooldown_id: int = 0
     cooldown_ms: int = 0
+    min_level: int = 0
+    max_level: int = MAX_ITEM_INTEGER
 
 
 @dataclass(frozen=True)
@@ -75,18 +77,24 @@ def parse_bag(config):
     items = {}
     required = {"max_stack", "bound"}
     restorative = {"restore_hp", "cooldown_id", "cooldown_ms"}
+    levels = {"min_level", "max_level"}
+    allowed = (required, required | restorative, required | restorative | levels)
     for key, entry in config["items"].items():
         if not isinstance(key, str) or not key.isascii() or not key.isdecimal():
             raise ValueError("Backpack item IDs must be positive integers")
         item_id = int(key)
         if not positive_item_integer(item_id) or str(item_id) != key:
             raise ValueError("Invalid backpack item ID")
-        if not isinstance(entry, dict) or entry.keys() not in (required, required | restorative):
+        if not isinstance(entry, dict) or entry.keys() not in allowed:
             raise ValueError("A backpack item requires max_stack and bound, with optional healing and cooldown")
         if not positive_item_integer(entry["max_stack"]) or type(entry["bound"]) is not bool:
             raise ValueError("Invalid backpack item stack limit or binding")
         if "restore_hp" in entry and not all(positive_item_integer(entry[key]) for key in restorative):
             raise ValueError("Invalid healing amount or item cooldown")
+        if "min_level" in entry and (type(entry["min_level"]) is not int
+                                     or not positive_item_integer(entry["max_level"])
+                                     or not 0 <= entry["min_level"] <= entry["max_level"]):
+            raise ValueError("Invalid backpack item level limits")
         items[item_id] = BagItem(**entry)
     return BagProfile(config["slots"], items)
 
@@ -198,7 +206,7 @@ def load_cooldowns(database, role_id, now_ms):
     """, (now_ms, role_id, now_ms)).fetchall()
 
 
-def consume_restorative(database, role_id, profile, guid, now_ms):
+def consume_restorative(database, role_id, profile, guid, now_ms, *, level):
     """Consume one stack unit and start its cooldown inside the caller's write transaction."""
     entry = database.execute("""
         SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
@@ -207,7 +215,7 @@ def consume_restorative(database, role_id, profile, guid, now_ms):
         return None
     slot, item_id, bound, quantity = entry
     item = profile.items.get(item_id)
-    if item is None or not item.restore_hp:
+    if item is None or not item.restore_hp or not item.min_level <= level <= item.max_level:
         return None
     cooldown = database.execute("""
         INSERT INTO global_bag_cooldowns (character_id, cooldown_id, expires_at)

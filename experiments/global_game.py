@@ -1160,7 +1160,8 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["hp"] is None or not 0 < role["hp"] < role["max_hp"]:
                 return None
-            change = consume_restorative(database, role_id, self.bag, guid, time_ns() // 1_000_000)
+            change = consume_restorative(database, role_id, self.bag, guid, time_ns() // 1_000_000,
+                                         level=role["level"])
             if change is None:
                 return None
             slots, item = change

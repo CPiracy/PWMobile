@@ -1411,6 +1411,47 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
 
+    def test_native_mission_requires_configured_turn_in_npc_in_its_scene(self):
+        giver = Scene(41, (0.0, 0.0, 0.0))
+        receiver = Scene(42, (3.0, 0.0, 0.0))
+        quest = dict(LAB_QUEST, turn_in_npc={
+            "scene_class": receiver.class_id, "data_id": 603, "position": list(receiver.spawn), "radius": 1,
+        })
+        mission = integer(1, quest["mission_id"])
+        with self.serve(giver, extra_scenes=(receiver,), quest=quest,
+                        starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TwoQuestNpcs")
+                self.read_scene(client, role, class_id=giver.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 11306)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482)[2], 1)
+
+                client.send(13032, position(receiver.spawn))
+                self.assertEqual(self.take(client, 11827), {1: quest["mission_id"], 2: 0, 3: 2})
+                for rejected in (receiver.spawn, giver.spawn):
+                    client.send(13032, position(rejected))
+                    client.send(12895, mission)
+                    self.assertEqual(self.take(client, 12550), {1: quest["mission_id"], 2: 0})
+                self.assertEqual(game.role("local", role)["experience"], 0)
+
+                self.assertTrue(game.transfer_role("local", role, receiver.class_id))
+                self.read_scene(client, role, class_id=receiver.class_id, include_config=False)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: quest["mission_id"], 2: 0})
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: quest["mission_id"], 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], quest["experience"])
+                self.assertEqual(self.take(client, 11468), {1: quest["experience"]})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: quest["mission_id"], 2: 0})
+
     def test_new_role_levels_up_with_experience_from_its_first_quest(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         mission = integer(1, LAB_QUEST["mission_id"])

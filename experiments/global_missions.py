@@ -69,11 +69,27 @@ def interaction_mission_id(payload):
 
 
 @dataclass(frozen=True)
+class MissionNpc:
+    data_id: int
+    scene_class: int
+    area: MissionArea
+
+
+def parse_mission_npc(config, scene_class):
+    if not isinstance(config, dict) or config.keys() - {"scene_class"} != {"data_id", "position", "radius"}:
+        raise ValueError("A mission NPC requires data_id, position and radius")
+    npc_scene = config.get("scene_class", scene_class)
+    if not positive_item_integer(config["data_id"]) or not positive_item_integer(npc_scene):
+        raise ValueError("Invalid mission NPC data ID or scene class")
+    return MissionNpc(config["data_id"], npc_scene, parse_area(config["position"], config["radius"]))
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
-    npc_data_id: int
-    npc: MissionArea
+    npc: MissionNpc
+    turn_in_npc: MissionNpc
     action: MissionArea
     experience: int
     prerequisite_id: int | None
@@ -136,26 +152,24 @@ def parse_missions(profile):
 
 
 def parse_mission(profile, prerequisite_id):
-    if not isinstance(profile, dict) or profile.keys() - {"experience", "items"} != {
+    if not isinstance(profile, dict) or profile.keys() - {"experience", "items", "turn_in_npc"} != {
         "scene_class", "mission_id", "npc", "action",
     }:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
-    npc, action = profile["npc"], profile["action"]
+    action = profile["action"]
     experience = profile.get("experience", 0)
     if type(scene_class) is not int or not 0 < scene_class < 2**31:
         raise ValueError("Invalid mission scene class")
     if type(mission_id) is not int or not 1 <= mission_id <= MAX_MISSION_ID:
         raise ValueError("Invalid mission ID")
-    if not isinstance(npc, dict) or npc.keys() != {"data_id", "position", "radius"}:
-        raise ValueError("A mission NPC requires data_id, position and radius")
+    npc = parse_mission_npc(profile["npc"], scene_class)
+    turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class) if "turn_in_npc" in profile else npc
     if not isinstance(action, dict) or action.keys() - {"requires_interaction"} != {"position", "radius"}:
         raise ValueError("A mission action requires position and radius")
     requires_interaction = action.get("requires_interaction", False)
     if type(requires_interaction) is not bool:
         raise ValueError("Mission requires_interaction must be a boolean")
-    if type(npc["data_id"]) is not int or not 0 < npc["data_id"] < 2**31:
-        raise ValueError("Invalid mission NPC data ID")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     items = profile.get("items", [])
@@ -164,7 +178,7 @@ def parse_mission(profile, prerequisite_id):
         and all(map(positive_item_integer, item.values())) for item in items
     ):
         raise ValueError("Mission items require positive item_id and quantity")
-    return MissionProfile(scene_class, mission_id, npc["data_id"], parse_area(npc["position"], npc["radius"]),
-                          parse_area(action["position"], action["radius"]), experience, prerequisite_id,
+    return MissionProfile(scene_class, mission_id, npc, turn_in_npc, parse_area(action["position"], action["radius"]),
+                          experience, prerequisite_id,
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
                           requires_interaction=requires_interaction)

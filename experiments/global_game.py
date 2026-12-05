@@ -644,13 +644,14 @@ class GameHandler(BaseRequestHandler):
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
         result = None
-        if (quest is not None and self.scene_acknowledged
-                and self.scene.class_id == quest.scene_class and quest.npc.contains(self.position)):
-            result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
+        if quest is not None and self.scene_acknowledged:
+            npc = quest.turn_in_npc if commit else quest.npc
+            if self.scene.class_id == npc.scene_class and npc.area.contains(self.position):
+                result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
+                if result is not None:
+                    record("game_mission_turned_in" if commit else "game_mission_accepted",
+                           role_id=self.role_id, mission_id=mission_id, npc_data_id=npc.data_id)
         success = result is not None
-        if success:
-            record("game_mission_turned_in" if commit else "game_mission_accepted",
-                   role_id=self.role_id, mission_id=mission_id, npc_data_id=quest.npc_data_id)
         if commit:
             self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, success))
             if result is not None:

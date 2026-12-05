@@ -1,0 +1,7 @@
+{"time": "2026-12-05T21:58:17+00:00", "event": "game_scene_acknowledged", "role_id": 3, "scene": 11}
+{"time": "2026-12-05T22:01:28+00:00", "event": "game_scene_acknowledged", "role_id": 5, "scene": 11}
+{"clock": 1796508088.866, "flow": "CG", "role": 5, "message": 10879, "fields": {"2": 1}}
+{"clock": 1796508088.895, "flow": "GC", "role": 3, "message": 12560, "fields": {"2": 1}}
+{"clock": 1796508088.895, "flow": "GC", "role": 5, "message": 12560, "fields": {"2": 1}}
+{"clock": 1796508122.801, "flow": "CG", "role": 3, "message": 11926, "fields": {"1": 5}}
+{"clock": 1796508122.806, "flow": "GC", "role": 3, "message": 11820, "fields": {"1": 5, "4": 1, "16": 1, "17": 1, "18": 1}}

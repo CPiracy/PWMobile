@@ -9,10 +9,12 @@ from global_wire import scalar_fields
 
 SHOP_BUY = 12131
 SHOP_SELL = 11596
-UPDATE_CURRENCY = 10791
 MAX_BALANCE = 2**63 - 1
 MAX_PURCHASE_QUANTITY = 999
-CURRENCY_IDS = {str(currency) for currency in range(6)}
+WALLET_FIELDS = (10, 11, 12, 13, 51, 143)
+GED_COIN = 5
+CURRENCY_BALANCE_LIMITS = {GED_COIN: 2**31 - 1}
+CURRENCY_IDS = {str(currency) for currency in range(len(WALLET_FIELDS))}
 OFFER_INDICES = {str(index) for index in range(80)}
 SHOP_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_wallet (
@@ -41,6 +43,13 @@ class Shop:
     radius: float
     starting_balances: dict[int, int]
     offers: dict[int, Offer]
+
+    def initialize(self, database):
+        database.execute(SHOP_SCHEMA)
+        if GED_COIN in self.starting_balances and database.execute("""
+            SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
+        """, (GED_COIN, CURRENCY_BALANCE_LIMITS[GED_COIN])).fetchone():
+            raise ValueError("Stored GEDCoin balance exceeds the client field range")
 
     def nearby(self, scene, position):
         return scene.class_id == self.scene_class and any(
@@ -83,7 +92,7 @@ class Shop:
             return None
         currency = offer.sell_currency
         balance = self.balance(database, role_id, currency) + offer.sell_price * quantity
-        if balance > MAX_BALANCE:
+        if balance > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
             return None
         database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, guid))
         self.save_balance(database, role_id, currency, balance)
@@ -108,7 +117,8 @@ def parse_shop(config, bag):
         raise ValueError("Invalid shop radius")
     balances = config["starting_balances"]
     if not isinstance(balances, dict) or not balances or any(
-        currency not in CURRENCY_IDS or type(balance) is not int or not 0 <= balance <= MAX_BALANCE
+        currency not in CURRENCY_IDS or type(balance) is not int
+        or not 0 <= balance <= CURRENCY_BALANCE_LIMITS.get(int(currency), MAX_BALANCE)
         for currency, balance in balances.items()
     ):
         raise ValueError("Invalid shop currencies or initial balances")

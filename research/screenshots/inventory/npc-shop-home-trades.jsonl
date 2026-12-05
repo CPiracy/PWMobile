@@ -1,0 +1,21 @@
+{"time": "2026-12-05T14:34:14+00:00", "event": "shop_lab_login", "result": 0, "in_home_world": null, "run": "baseline"}
+{"time": "2026-12-05T14:37:02+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11, "run": "baseline"}
+{"time": "2026-12-05T14:37:02+00:00", "event": "shop_lab_currency", "currency": 0, "balance": 1000, "message_id": 10791, "run": "baseline"}
+{"time": "2026-12-05T14:42:34+00:00", "event": "shop_lab_snapshot", "stage": "baseline", "role_id": 1, "item_id": 6000, "quantity": 8, "currency": 0, "stored_balance": null}
+{"time": "2026-12-05T14:48:47+00:00", "event": "shop_lab_login", "result": 0, "in_home_world": 1, "run": "home"}
+{"time": "2026-12-05T14:49:59+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11, "run": "home"}
+{"time": "2026-12-05T14:49:59+00:00", "event": "shop_lab_wallet", "message_id": 12432, "role_id": 1, "currency": 0, "field": 10, "balance": 1000, "run": "home"}
+{"time": "2026-12-05T14:50:33+00:00", "event": "shop_lab_snapshot", "stage": "before_buy", "role_id": 1, "item_id": 6000, "quantity": 8, "currency": 0, "stored_balance": null}
+{"time": "2026-12-05T14:53:38+00:00", "event": "shop_lab_request", "message_id": 12131, "arguments": [1, 62, 1], "run": "home"}
+{"time": "2026-12-05T14:53:38+00:00", "event": "shop_lab_wallet", "message_id": 12432, "role_id": 1, "currency": 0, "field": 10, "balance": 600, "run": "home"}
+{"time": "2026-12-05T14:53:38+00:00", "event": "game_shop_trade", "role_id": 1, "shop_id": 1, "operation": "buy", "slots": [0], "run": "home"}
+{"time": "2026-12-05T14:54:01+00:00", "event": "shop_lab_snapshot", "stage": "after_buy", "role_id": 1, "item_id": 6000, "quantity": 9, "currency": 0, "stored_balance": 600}
+{"time": "2026-12-05T14:54:36+00:00", "event": "shop_lab_snapshot", "stage": "after_insufficient", "role_id": 1, "item_id": 6000, "quantity": 9, "currency": 0, "stored_balance": 600}
+{"time": "2026-12-05T14:56:43+00:00", "event": "shop_lab_request", "message_id": 11596, "arguments": [0, 1], "run": "home"}
+{"time": "2026-12-05T14:56:43+00:00", "event": "shop_lab_wallet", "message_id": 12432, "role_id": 1, "currency": 0, "field": 10, "balance": 609, "run": "home"}
+{"time": "2026-12-05T14:56:43+00:00", "event": "game_shop_trade", "role_id": 1, "shop_id": 1, "operation": "sell", "slots": [0], "run": "home"}
+{"time": "2026-12-05T14:57:50+00:00", "event": "shop_lab_snapshot", "stage": "after_sell", "role_id": 1, "item_id": 6000, "quantity": 0, "currency": 0, "stored_balance": 609}
+{"time": "2026-12-05T15:04:56+00:00", "event": "shop_lab_login", "result": 0, "in_home_world": 1, "run": "reentry"}
+{"time": "2026-12-05T15:06:01+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11, "run": "reentry"}
+{"time": "2026-12-05T15:06:01+00:00", "event": "shop_lab_wallet", "message_id": 12432, "role_id": 1, "currency": 0, "field": 10, "balance": 609, "run": "reentry"}
+{"time": "2026-12-05T15:06:41+00:00", "event": "shop_lab_snapshot", "stage": "after_reentry", "role_id": 1, "item_id": 6000, "quantity": 0, "currency": 0, "stored_balance": 609}

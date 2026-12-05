@@ -25,7 +25,7 @@ from global_missions import (
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, TURNED_IN,
     mission_is_turned_in, mission_snapshot, parse_missions,
 )
-from global_shop import SHOP_BUY, SHOP_SCHEMA, SHOP_SELL, UPDATE_CURRENCY, parse_shop, shop_arguments
+from global_shop import SHOP_BUY, SHOP_SELL, WALLET_FIELDS, parse_shop, shop_arguments
 from global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
     integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
@@ -287,6 +287,7 @@ def visual_ids(role):
 
 
 def login_roles(roles):
+    """Encode a successful GC_LOGIN_RET for the local home world."""
     body = bytearray(integer(1, 0))
     for role in roles:
         hair, face, outfit = visual_ids(role)
@@ -297,6 +298,7 @@ def login_roles(roles):
         ):
             body.extend(integer(field, value))
         body.extend(blob(21, b"".join(integer(1, value) for value in appearance_values(role))) + blob(22, b""))
+    body.extend(integer(38, 1))
     return body
 
 
@@ -502,8 +504,7 @@ class GameHandler(BaseRequestHandler):
                         with closing(self.server.world.connect()) as database:
                             balances = {currency: shop.balance(database, self.role_id, currency)
                                         for currency in sorted(shop.starting_balances)}
-                        for currency, balance in balances.items():
-                            self.publish_currency(currency, balance)
+                        self.publish_wallet(balances)
             role = self.server.role(self.account.id, self.role_id)
             self.sync_attributes(role)
             if (self.server.missions and role is not None
@@ -552,13 +553,14 @@ class GameHandler(BaseRequestHandler):
                 result = shop.sell(database, self.role_id, *arguments)
         if result is not None:
             slots, currency, balance = result
-            self.publish_bag_slots(slots)
-            self.publish_currency(currency, balance)
             record("game_shop_trade", role_id=self.role_id, shop_id=shop.shop_id,
                    operation="buy" if message == SHOP_BUY else "sell", slots=list(slots))
+            self.publish_bag_slots(slots)
+            self.publish_wallet({currency: balance})
 
-    def publish_currency(self, currency, balance):
-        self.reply(UPDATE_CURRENCY, integer(1, currency) + integer(2, balance))
+    def publish_wallet(self, balances):
+        fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
+        self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
 
     def sync_bag(self):
         with closing(self.server.world.connect()) as database:
@@ -909,7 +911,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(BAG_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
             if self.shop is not None:
-                database.execute(SHOP_SCHEMA)
+                self.shop.initialize(database)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):

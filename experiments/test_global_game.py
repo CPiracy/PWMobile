@@ -181,8 +181,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 10870)
                 self.take(client, 11606)
-                self.assertEqual(self.take(client, 10791), {1: 0, 2: 50})
-                self.assertEqual(self.take(client, 10791), {1: 1, 2: 12})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 50, 11: 12})
 
                 client.send(13032, position((3, 0, 0)))
                 client.send(12131, buy + integer(3, 1))
@@ -204,7 +203,7 @@ class GlobalGameTest(unittest.TestCase):
                 item = dict(scalar_fields(self.take(client, 10408)[3]))
                 guid = item[2]
                 self.assertEqual(item, {1: 6000, 2: guid, 3: 0, 4: 2})
-                self.assertEqual(self.take(client, 10791), {1: 0, 2: 36})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 36})
 
                 client.send(12131, buy + integer(3, 1))
                 self.flush_commands(client)
@@ -217,8 +216,7 @@ class GlobalGameTest(unittest.TestCase):
                     visitor.send(10276, integer(1, 1))
                     self.take(visitor, 10870)
                     self.take(visitor, 11606)
-                    self.assertEqual(self.take(visitor, 10791), {1: 0, 2: 50})
-                    self.assertEqual(self.take(visitor, 10791), {1: 1, 2: 12})
+                    self.assertEqual(self.take(visitor, 12432), {1: visitor_role, 10: 50, 11: 12})
                     visitor.send(11596, integer(1, 0) + integer(2, guid))
                     self.flush_commands(visitor)
 
@@ -228,7 +226,7 @@ class GlobalGameTest(unittest.TestCase):
 
                 client.send(11596, integer(1, 0) + integer(2, guid))
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 2**64 - 1)
-                self.assertEqual(self.take(client, 10791), {1: 1, 2: 16})
+                self.assertEqual(self.take(client, 12432), {1: role, 11: 16})
                 client.send(11596, integer(1, 0) + integer(2, guid))
                 self.flush_commands(client)
 
@@ -236,7 +234,7 @@ class GlobalGameTest(unittest.TestCase):
                 replacement = dict(scalar_fields(self.take(client, 10408)[3]))
                 self.assertEqual((replacement[1], replacement[4]), (6001, 1))
                 self.assertNotEqual(replacement[2], guid)
-                self.assertEqual(self.take(client, 10791), {1: 1, 2: 1})
+                self.assertEqual(self.take(client, 12432), {1: role, 11: 1})
 
         with self.serve(scene, bag=bag, shop=shop) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -249,9 +247,78 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10870)
                 self.take(client, 11606)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), replacement)
-                self.assertEqual(self.take(client, 10791), {1: 0, 2: 36})
-                self.assertEqual(self.take(client, 10791), {1: 1, 2: 1})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 36, 11: 1})
                 self.flush_commands(client)
+
+    def test_shop_records_committed_purchase_when_wallet_reply_fails(self):
+        shop = {
+            "shop_id": 1, "scene_class": 11, "npc_data_id": 612, "radius": 2,
+            "starting_balances": {"0": 50},
+            "offers": {"0": {"item_id": 6000, "buy_currency": 0, "buy_price": 7,
+                             "sell_currency": 0, "sell_price": 1}},
+        }
+        bag = {"slots": 1, "items": {"6000": {"max_stack": 2, "bound": False}}}
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "InterruptedBuyer")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.take(client, 12432)
+                with (patch("global_game.record") as events,
+                      patch("global_game.GameHandler.publish_wallet", side_effect=BrokenPipeError)):
+                    client.send(12131, integer(1, 1) + integer(2, 0) + integer(3, 1))
+                    item = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual((item[1], item[4]), (6000, 1))
+                    self.assertIsNone(client.receive())
+                events.assert_any_call("game_shop_trade", role_id=role, shop_id=1, operation="buy", slots=[0])
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT quantity FROM global_bag").fetchone()[0], 1)
+                self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 43)
+
+    def test_ged_coin_wallet_rejects_amounts_outside_int32(self):
+        maximum = 2**31 - 1
+        shop = {
+            "shop_id": 1, "scene_class": 11, "npc_data_id": 612, "radius": 2,
+            "starting_balances": {"5": maximum + 1},
+            "offers": {"0": {"item_id": 6000, "buy_currency": 5, "buy_price": 2,
+                             "sell_currency": 5, "sell_price": 1}},
+        }
+        bag = {"slots": 1, "items": {"6000": {"max_stack": 2, "bound": False}}}
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
+        with self.assertRaisesRegex(ValueError, "Invalid shop currencies or initial balances"):
+            with self.serve(scene, bag=bag, shop=shop):
+                self.fail("Accepted an out-of-range initial GEDCoin balance")
+
+        shop["starting_balances"]["5"] = maximum
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "GedMerchant")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 143: maximum})
+                self.assertTrue(game.grant_item("local", role, 6000, 1))
+                guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                client.send(11596, integer(1, 0) + integer(2, guid))
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,)).fetchone()[0], 1)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_wallet").fetchone()[0], 0)
+                database.execute("INSERT INTO global_wallet VALUES (?, 5, ?)", (role, maximum + 1))
+
+        with self.assertRaisesRegex(ValueError, "Stored GEDCoin balance exceeds the client field range"):
+            with self.serve(scene, bag=bag, shop=shop):
+                self.fail("Accepted an out-of-range stored GEDCoin balance")
+        with closing(web.connect()) as database:
+            self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], maximum + 1)
 
     def test_bag_grants_fill_stacks_atomically_and_survive_restart(self):
         bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
@@ -566,7 +633,7 @@ class GlobalGameTest(unittest.TestCase):
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
-                self.assertEqual(self.take(client, 10003), {1: 0})
+                self.assertEqual(self.take(client, 10003), {1: 0, 38: 1})
                 role = self.create(client, "LabRole")
                 self.assertAlmostEqual(self.read_scene(client, role)[0], SPAWN[0], places=4)
                 client.send(10276, integer(1, 1))
@@ -587,6 +654,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 roles = self.take(client, 10003)
                 self.assertEqual((roles[6], roles[7], roles[11]), (role, b"LabRole", 17))
+                self.assertEqual(roles[38], 1)
                 self.assertEqual(list(scalar_fields(roles[21])), [(1, 42), (1, 131)])
                 self.assertEqual(roles[22], b"")
                 client.send(11271, integer(1, role))
@@ -924,9 +992,9 @@ class GlobalGameTest(unittest.TestCase):
             _, old_ticket = self.ticket(web, TEST_KEY)
             _, new_ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, old_ticket) as revoked:
-                self.assertNotEqual(self.take(revoked, 10003)[1], 0)
+                self.assertEqual(self.take(revoked, 10003), {1: 1})
             with self.connect(game, new_ticket) as allowed:
-                self.assertEqual(self.take(allowed, 10003), {1: 0})
+                self.assertEqual(self.take(allowed, 10003), {1: 0, 38: 1})
 
     def test_creation_defaults_resolve_to_the_profession_model(self):
         with self.serve() as (web, game):

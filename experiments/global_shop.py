@@ -12,11 +12,12 @@ SHOP_SELL = 11596
 MAX_BALANCE = 2**63 - 1
 MAX_PURCHASE_QUANTITY = 999
 WALLET_FIELDS = (10, 11, 12, 13, 51, 143)
+SILVER_COIN = 0
 GED_COIN = 5
 CURRENCY_BALANCE_LIMITS = {GED_COIN: 2**31 - 1}
 CURRENCY_IDS = {str(currency) for currency in range(len(WALLET_FIELDS))}
 OFFER_INDICES = {str(index) for index in range(80)}
-SHOP_SCHEMA = """
+WALLET_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_wallet (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         currency_type INTEGER NOT NULL,
@@ -24,6 +25,28 @@ SHOP_SCHEMA = """
         PRIMARY KEY (character_id, currency_type)
     )
 """
+
+
+def initialize_wallet(database, starting_balances):
+    database.execute(WALLET_SCHEMA)
+    if GED_COIN in starting_balances and database.execute("""
+        SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
+    """, (GED_COIN, CURRENCY_BALANCE_LIMITS[GED_COIN])).fetchone():
+        raise ValueError("Stored GEDCoin balance exceeds the client field range")
+
+
+def wallet_balance(database, role_id, currency, default):
+    row = database.execute("""
+        SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = ?
+    """, (role_id, currency)).fetchone()
+    return row[0] if row is not None else default
+
+
+def save_wallet_balance(database, role_id, currency, balance):
+    database.execute("""
+        INSERT INTO global_wallet (character_id, currency_type, balance) VALUES (?, ?, ?)
+        ON CONFLICT (character_id, currency_type) DO UPDATE SET balance = excluded.balance
+    """, (role_id, currency, balance))
 
 
 @dataclass(frozen=True)
@@ -44,23 +67,10 @@ class Shop:
     starting_balances: dict[int, int]
     offers: dict[int, Offer]
 
-    def initialize(self, database):
-        database.execute(SHOP_SCHEMA)
-        if GED_COIN in self.starting_balances and database.execute("""
-            SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
-        """, (GED_COIN, CURRENCY_BALANCE_LIMITS[GED_COIN])).fetchone():
-            raise ValueError("Stored GEDCoin balance exceeds the client field range")
-
     def nearby(self, scene, position):
         return scene.class_id == self.scene_class and any(
             npc.data_id == self.npc_data_id and dist(npc.position, position) <= self.radius for npc in scene.npcs
         )
-
-    def balance(self, database, role_id, currency):
-        row = database.execute("""
-            SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = ?
-        """, (role_id, currency)).fetchone()
-        return row[0] if row is not None else self.starting_balances[currency]
 
     def buy(self, database, role_id, bag, shop_id, offer_index, count):
         """Debit the wallet and grant the whole purchase within the caller's transaction."""
@@ -68,13 +78,14 @@ class Shop:
         if shop_id != self.shop_id or offer is None or not 1 <= count <= MAX_PURCHASE_QUANTITY:
             return None
         currency = offer.buy_currency
-        balance = self.balance(database, role_id, currency) - offer.buy_price * count
+        balance = wallet_balance(database, role_id, currency, self.starting_balances[currency])
+        balance -= offer.buy_price * count
         if balance < 0:
             return None
         slots = add_items(database, role_id, bag, offer.item_id, count)
         if slots is None:
             return None
-        self.save_balance(database, role_id, currency, balance)
+        save_wallet_balance(database, role_id, currency, balance)
         return slots, currency, balance
 
     def sell(self, database, role_id, pack, guid):
@@ -91,18 +102,13 @@ class Shop:
         if offer is None or not offer.sell_price:
             return None
         currency = offer.sell_currency
-        balance = self.balance(database, role_id, currency) + offer.sell_price * quantity
+        balance = wallet_balance(database, role_id, currency, self.starting_balances[currency])
+        balance += offer.sell_price * quantity
         if balance > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
             return None
         database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, guid))
-        self.save_balance(database, role_id, currency, balance)
+        save_wallet_balance(database, role_id, currency, balance)
         return {slot: None}, currency, balance
-
-    def save_balance(self, database, role_id, currency, balance):
-        database.execute("""
-            INSERT INTO global_wallet (character_id, currency_type, balance) VALUES (?, ?, ?)
-            ON CONFLICT (character_id, currency_type) DO UPDATE SET balance = excluded.balance
-        """, (role_id, currency, balance))
 
 
 def parse_shop(config, bag):

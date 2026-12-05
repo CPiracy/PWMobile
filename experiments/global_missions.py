@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import dist
 
 from global_inventory import positive_item_integer
+from global_shop import MAX_BALANCE
 from global_wire import blob, integer, scalar_fields
 
 
@@ -95,6 +96,7 @@ class MissionProfile:
     prerequisite_id: int | None
     items: tuple[tuple[int, int], ...] = ()
     requires_interaction: bool = False
+    silver: int = 0
 
     def entry(self, state):
         parameters = integer(2, 0) * 5
@@ -152,13 +154,14 @@ def parse_missions(profile):
 
 
 def parse_mission(profile, prerequisite_id):
-    if not isinstance(profile, dict) or profile.keys() - {"experience", "items", "turn_in_npc"} != {
+    if not isinstance(profile, dict) or profile.keys() - {"experience", "items", "turn_in_npc", "silver"} != {
         "scene_class", "mission_id", "npc", "action",
     }:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
     action = profile["action"]
     experience = profile.get("experience", 0)
+    silver = profile.get("silver", 0)
     if type(scene_class) is not int or not 0 < scene_class < 2**31:
         raise ValueError("Invalid mission scene class")
     if type(mission_id) is not int or not 1 <= mission_id <= MAX_MISSION_ID:
@@ -172,6 +175,8 @@ def parse_mission(profile, prerequisite_id):
         raise ValueError("Mission requires_interaction must be a boolean")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
+    if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
+        raise ValueError("Invalid mission silver award")
     items = profile.get("items", [])
     if not isinstance(items, list) or not all(
         isinstance(item, dict) and item.keys() == {"item_id", "quantity"}
@@ -181,4 +186,4 @@ def parse_mission(profile, prerequisite_id):
     return MissionProfile(scene_class, mission_id, npc, turn_in_npc, parse_area(action["position"], action["radius"]),
                           experience, prerequisite_id,
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
-                          requires_interaction=requires_interaction)
+                          requires_interaction=requires_interaction, silver=silver)

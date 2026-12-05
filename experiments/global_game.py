@@ -33,7 +33,10 @@ from global_missions import (
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, MISSION_STATE_REQUEST,
     TURNED_IN, interaction_mission_id, mission_is_turned_in, mission_snapshot, parse_missions,
 )
-from global_shop import SHOP_BUY, SHOP_SELL, WALLET_FIELDS, parse_shop, shop_arguments
+from global_shop import (
+    MAX_BALANCE, SHOP_BUY, SHOP_SELL, SILVER_COIN, WALLET_FIELDS, initialize_wallet, parse_shop,
+    save_wallet_balance, shop_arguments, wallet_balance,
+)
 from global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
     integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
@@ -510,10 +513,12 @@ class GameHandler(BaseRequestHandler):
                             self.reply(CREATE_NPC, npc_message(npc))
                     if self.server.bag is not None:
                         self.sync_bag()
-                    if (shop := self.server.shop) is not None:
+                    if self.server.wallet_defaults:
                         with closing(self.server.world.connect()) as database:
-                            balances = {currency: shop.balance(database, self.role_id, currency)
-                                        for currency in sorted(shop.starting_balances)}
+                            balances = {
+                                currency: wallet_balance(database, self.role_id, currency, initial)
+                                for currency, initial in sorted(self.server.wallet_defaults.items())
+                            }
                         self.publish_wallet(balances)
             role = self.server.role(self.account.id, self.role_id)
             self.sync_attributes(role)
@@ -717,10 +722,12 @@ class GameHandler(BaseRequestHandler):
         if commit:
             self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, success))
             if result is not None:
-                role, slots = result
+                role, slots, balances = result
                 if quest.experience:
                     self.publish_experience(role, quest.experience)
                 self.publish_bag_slots(slots)
+                if balances:
+                    self.publish_wallet(balances)
         else:
             entry = blob(1, quest.entry(ACCEPTED)) if success else b""
             self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, success))
@@ -930,6 +937,9 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
         self.shop = parse_shop(shop, self.bag)
+        self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
+        if any(quest.silver for quest in self.missions.values()):
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
@@ -1006,8 +1016,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)
                 database.execute(EQUIPMENT_SCHEMA)
-            if self.shop is not None:
-                self.shop.initialize(database)
+            if self.wallet_defaults:
+                initialize_wallet(database, self.wallet_defaults)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
@@ -1126,10 +1136,16 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None:
                 return None
             if not commit:
-                return (role, {}) if quest.accept(database, role_id) else None
+                return (role, {}, {}) if quest.accept(database, role_id) else None
             if quest.experience and (role["experience"] is None
                                      or role["experience"] > MAX_EXPERIENCE - quest.experience):
                 return None
+            balances = {}
+            if quest.silver:
+                balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
+                if balance > MAX_BALANCE - quest.silver:
+                    return None
+                balances[SILVER_COIN] = balance + quest.silver
             if not quest.advance(database, role_id, COMPLETED, TURNED_IN):
                 return None
             slots = {}
@@ -1141,7 +1157,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 slots.update(updated)
             if quest.experience:
                 role = credit_experience(database, role, quest.experience)
-            return role, slots
+            if balances:
+                save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
+            return role, slots, balances
 
     def advance_level(self, account_id, role_id):
         if not self.progression:

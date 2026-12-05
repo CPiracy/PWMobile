@@ -2074,6 +2074,108 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[9], 10)
                 self.assertEqual(self.take(client, 11468), {1: 7})
 
+    def test_native_mission_silver_funds_shop_after_reconnect(self):
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(600, 602, (0, 0, 0), 1, 0),))
+        quest = dict(LAB_QUEST, silver=29, items=[{"item_id": 6000, "quantity": 1}])
+        mission = integer(1, quest["mission_id"])
+        shop = {
+            "shop_id": 91, "scene_class": 41, "npc_data_id": 602, "radius": 2,
+            "starting_balances": {"0": 0},
+            "offers": {"62": {"item_id": 6000, "buy_currency": 0, "buy_price": 20,
+                              "sell_currency": 0, "sell_price": 3}},
+        }
+        options = dict(quest=quest, bag=HEALING_BAG, shop=shop, starting_stats=LAB_STARTING_STATS)
+        buy = integer(1, 91) + integer(2, 62) + integer(3, 1)
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "QuestSilver")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                self.take(client, 11306)
+                client.send(12131, buy)
+                self.flush_commands(client)
+
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], quest["mission_id"], 1)
+                client.send(13032, position((3, 0, 0)))
+                self.assertEqual(self.take(client, 11827)[3], 2)
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: quest["mission_id"], 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                saved_item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual(saved_item[4], 1)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 29})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: quest["mission_id"], 2: 0})
+                self.flush_commands(client)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), saved_item)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 29})
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.take(client, 11306)
+
+                client.send(12131, buy)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual(item, dict(saved_item) | {4: 2})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 9})
+                client.send(11596, integer(1, 0) + integer(2, saved_item[2]))
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 2**64 - 1)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 15})
+
+    def test_native_mission_silver_rolls_back_if_wallet_write_fails(self):
+        scene = Scene(41, (0, 0, 0))
+        quest = dict(LAB_QUEST, silver=47, items=[{"item_id": 6000, "quantity": 1}])
+        mission = integer(1, quest["mission_id"])
+        with self.serve(scene, quest=quest, bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "WalletRollback")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                self.take(client, 11306)
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], quest["mission_id"], 1)
+                client.send(13032, position((3, 0, 0)))
+                self.assertEqual(self.take(client, 11827)[3], 2)
+                client.send(13032, position(scene.spawn))
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER reject_quest_silver BEFORE INSERT ON global_wallet
+                        BEGIN SELECT RAISE(FAIL, 'test quest wallet write failure'); END
+                    """)
+                client.send(12895, mission)
+                self.assertIsNone(client.receive())
+
+            self.assertEqual(game.role("local", role)["experience"], 0)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute(
+                    "SELECT stage FROM global_missions WHERE character_id = ?", (role,)
+                ).fetchone()[0], 2)
+                self.assertEqual(list(database.execute("SELECT item_id FROM global_bag WHERE character_id = ?", (role,))), [])
+                self.assertEqual(list(database.execute("SELECT balance FROM global_wallet WHERE character_id = ?", (role,))), [])
+
     def test_native_mission_item_award_rolls_back_and_survives_restart(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         quest = dict(LAB_QUEST, mission_id=8189, items=[

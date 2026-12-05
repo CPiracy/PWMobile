@@ -1567,6 +1567,60 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 0})
                 self.flush_commands(client)
 
+    def test_native_mission_interaction_requires_valid_confirmation_and_persists(self):
+        profile = Path(__file__).with_name("mission_profiles") / "interaction.json"
+        quest = json.loads(profile.read_text(encoding="utf-8"))
+        scene = Scene(quest["scene_class"], (0.0, 0.0, 0.0))
+        mission_id = quest["mission_id"]
+        mission = integer(1, mission_id)
+        completion = mission + integer(2, 0) + integer(3, 2)
+
+        with self.serve(scene, quest=quest) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LabInteraction")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11306)
+                client.send(13032, position(quest["action"]["position"]))
+                client.send(12040, completion)
+                self.flush_commands(client)
+                client.send(13032, position(scene.spawn))
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+
+                client.send(13032, position((3.0, 0.5, 0.0)))
+                client.send(12040, completion)
+                self.flush_commands(client)
+                client.send(13032, position(quest["action"]["position"]))
+                for invalid in (
+                    mission + integer(2, 1) + integer(3, 2),
+                    mission + integer(2, 0) + integer(3, 1),
+                    completion + integer(2, 0),
+                    completion[:-1],
+                ):
+                    client.send(12040, invalid)
+                self.flush_commands(client)
+                client.send(12040, completion)
+                self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
+                client.send(12040, completion)
+                self.flush_commands(client)
+
+        with self.serve(scene, quest=quest) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assert_mission_entry(self.take(client, 11306)[1], mission_id, 2)
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+                self.flush_commands(client)
+
     def assert_mission_entry(self, payload, mission_id, state):
         fields = list(scalar_fields(payload))
         self.assertEqual(fields[:2], [(1, mission_id), (2, 1)])

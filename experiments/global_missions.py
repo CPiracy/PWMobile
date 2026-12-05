@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from math import dist
 
 from global_inventory import positive_item_integer
-from global_wire import blob, integer
+from global_wire import blob, integer, scalar_fields
 
 
 MISSION_ACCEPT = 11257
 MISSION_ACCEPT_RESULT = 10482
 MISSION_STATE = 11827
+MISSION_STATE_REQUEST = 12040
 MISSION_COMMIT = 12895
 MISSION_COMMIT_RESULT = 12550
 MISSION_LIST = 11306
@@ -34,8 +35,9 @@ class MissionArea:
     position: tuple[float, float, float]
     radius: float
 
-    def contains(self, point):
-        return dist(self.position, point) <= self.radius
+    def contains(self, point, *, inclusive=True):
+        distance = dist(self.position, point)
+        return distance <= self.radius if inclusive else distance < self.radius
 
 
 def parse_area(position, radius):
@@ -54,6 +56,18 @@ def mission_is_turned_in(database, role_id, mission_id):
     """, (role_id, mission_id, TURNED_IN)).fetchone() is not None
 
 
+def interaction_mission_id(payload):
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if (len(fields) == 3 and values.keys() == {1, 2, 3}
+            and 1 <= values[1] <= MAX_MISSION_ID and values[2] == 0 and values[3] == COMPLETED):
+        return values[1]
+    return None
+
+
 @dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
@@ -64,6 +78,7 @@ class MissionProfile:
     experience: int
     prerequisite_id: int | None
     items: tuple[tuple[int, int], ...] = ()
+    requires_interaction: bool = False
 
     def entry(self, state):
         parameters = integer(2, 0) * 5
@@ -134,8 +149,11 @@ def parse_mission(profile, prerequisite_id):
         raise ValueError("Invalid mission ID")
     if not isinstance(npc, dict) or npc.keys() != {"data_id", "position", "radius"}:
         raise ValueError("A mission NPC requires data_id, position and radius")
-    if not isinstance(action, dict) or action.keys() != {"position", "radius"}:
+    if not isinstance(action, dict) or action.keys() - {"requires_interaction"} != {"position", "radius"}:
         raise ValueError("A mission action requires position and radius")
+    requires_interaction = action.get("requires_interaction", False)
+    if type(requires_interaction) is not bool:
+        raise ValueError("Mission requires_interaction must be a boolean")
     if type(npc["data_id"]) is not int or not 0 < npc["data_id"] < 2**31:
         raise ValueError("Invalid mission NPC data ID")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
@@ -146,6 +164,7 @@ def parse_mission(profile, prerequisite_id):
         and all(map(positive_item_integer, item.values())) for item in items
     ):
         raise ValueError("Mission items require positive item_id and quantity")
-    return MissionProfile(scene_class, mission_id, npc["data_id"],
-                          parse_area(npc["position"], npc["radius"]), parse_area(**action),
-                          experience, prerequisite_id, tuple((item["item_id"], item["quantity"]) for item in items))
+    return MissionProfile(scene_class, mission_id, npc["data_id"], parse_area(npc["position"], npc["radius"]),
+                          parse_area(action["position"], action["radius"]), experience, prerequisite_id,
+                          items=tuple((item["item_id"], item["quantity"]) for item in items),
+                          requires_interaction=requires_interaction)

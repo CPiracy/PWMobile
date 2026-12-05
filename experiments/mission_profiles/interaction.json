@@ -1,0 +1,6 @@
+{
+  "scene_class": 91001,
+  "mission_id": 8188,
+  "npc": {"data_id": 91002, "position": [0, 0, 0], "radius": 1},
+  "action": {"position": [3, 0, 0], "radius": 0.5, "requires_interaction": true}
+}

@@ -22,8 +22,8 @@ from global_inventory import (
 )
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
-    MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, TURNED_IN,
-    mission_is_turned_in, mission_snapshot, parse_missions,
+    MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, MISSION_STATE_REQUEST,
+    TURNED_IN, interaction_mission_id, mission_is_turned_in, mission_snapshot, parse_missions,
 )
 from global_shop import SHOP_BUY, SHOP_SELL, WALLET_FIELDS, parse_shop, shop_arguments
 from global_wire import (
@@ -475,7 +475,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
-            MISSION_ACCEPT, MISSION_COMMIT, SORT_BAG, USE_ITEM,
+            MISSION_ACCEPT, MISSION_COMMIT, MISSION_STATE_REQUEST, SORT_BAG, USE_ITEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -532,6 +532,8 @@ class GameHandler(BaseRequestHandler):
             self.move(payload)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
             self.mission_request(message, payload)
+        elif message == MISSION_STATE_REQUEST and self.scene_acknowledged and self.role_id is not None:
+            self.complete_mission_interaction(payload)
         elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
               and is_backpack_sort(payload)):
             self.sort_backpack()
@@ -643,6 +645,20 @@ class GameHandler(BaseRequestHandler):
         else:
             entry = blob(1, quest.entry(ACCEPTED)) if success else b""
             self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, success))
+
+    def complete_mission_interaction(self, payload):
+        quest = self.server.missions.get(interaction_mission_id(payload))
+        if (quest is None or not quest.requires_interaction or quest.scene_class != self.scene.class_id
+                or not quest.action.contains(self.position, inclusive=False)):
+            return
+        with closing(self.server.world.connect()) as database, database:
+            updated = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+        if updated:
+            self.publish_completed_mission(quest.mission_id)
+
+    def publish_completed_mission(self, mission_id):
+        record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
+        self.reply(MISSION_STATE, integer(1, mission_id) + integer(2, 0) + integer(3, COMPLETED))
 
     def publish_experience(self, role, amount):
         self.sync_attributes(role)
@@ -787,8 +803,7 @@ class GameHandler(BaseRequestHandler):
         )
         self.position = position
         for mission_id in completed:
-            self.reply(MISSION_STATE, integer(1, mission_id) + integer(2, 0) + integer(3, COMPLETED))
-            record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
+            self.publish_completed_mission(mission_id)
         record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
 
 
@@ -1165,7 +1180,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if mission_progress:
             quests = tuple(
                 quest for quest in self.missions.values()
-                if quest.scene_class == scene.class_id and quest.action.contains(position)
+                if not quest.requires_interaction and quest.scene_class == scene.class_id
+                and quest.action.contains(position)
             )
         with closing(self.world.connect()) as database, database:
             if quests:

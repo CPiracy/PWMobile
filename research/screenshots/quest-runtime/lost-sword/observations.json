@@ -1,0 +1,272 @@
+{
+  "client": {
+    "edition": "Global AppGallery",
+    "build": 17990,
+    "astc_revision": 3715,
+    "locale": "EN",
+    "mission_schema": "JD",
+    "renderer": "Mesa",
+    "scene_class": 11
+  },
+  "observed_message_ids": {
+    "CG": [
+      10254,
+      11257,
+      12040,
+      12895
+    ],
+    "GC": [
+      10482,
+      11827,
+      12550,
+      11468,
+      10408
+    ]
+  },
+  "resources": {
+    "ground_poles": "Zc_jianxiancheng.poles",
+    "ground_poles_sha256": "8e3b6229ca32db5cc513e4b25b559070fe1266570ff207a9c332b73249f1de41",
+    "sword_position": [
+      256.69,
+      295.65,
+      46.39
+    ],
+    "sword_surface_y": [
+      295.65
+    ],
+    "ford_crosser_position": [
+      108.4,
+      299.18,
+      43.19
+    ],
+    "ford_crosser_surface_y": [
+      299.08
+    ],
+    "water_rejection_surface_y": {
+      "previous": [
+        297.51
+      ],
+      "requested": [
+        297.37
+      ]
+    }
+  },
+  "grounded_route": {
+    "require_ground_contact": true,
+    "initial_position": [
+      121.32987976074219,
+      299.4800109863281,
+      72.25
+    ],
+    "rejection_at_water": {
+      "time": "2026-12-05T17:15:32+00:00",
+      "event": "game_position_rejected",
+      "role_id": 2,
+      "scene": 11,
+      "position": [
+        256.7049560546875,
+        298.0,
+        53.49885559082031
+      ],
+      "corrected_to": [
+        256.67803955078125,
+        298.0,
+        53.964744567871094
+      ]
+    },
+    "last_state": {
+      "role": {
+        "id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "experience": 2,
+        "hp": 49,
+        "max_hp": 60,
+        "mp": 61,
+        "max_mp": 61,
+        "scene_class": 11,
+        "x": 256.70001220703125,
+        "y": 298.0,
+        "z": 53.630001068115234
+      },
+      "missions": [
+        {
+          "mission_id": 105,
+          "stage": 3
+        },
+        {
+          "mission_id": 254,
+          "stage": 3
+        }
+      ],
+      "bag": []
+    },
+    "quest_messages": []
+  },
+  "swimming_route": {
+    "require_ground_contact": false,
+    "first_position": {
+      "time": "2026-12-05T17:20:12+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 2,
+      "scene": 11,
+      "instance": 1,
+      "position": [
+        256.70001220703125,
+        298.0,
+        53.630001068115234
+      ]
+    },
+    "last_movement": {
+      "time": "2026-12-05T17:26:24+00:00",
+      "event": "game_position_saved",
+      "role_id": 2,
+      "scene": 11,
+      "position": [
+        256.94024658203125,
+        298.0,
+        46.41458511352539
+      ]
+    },
+    "last_state": {
+      "role": {
+        "id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "experience": 2,
+        "hp": 49,
+        "max_hp": 60,
+        "mp": 61,
+        "max_mp": 61,
+        "scene_class": 11,
+        "x": 256.94024658203125,
+        "y": 298.0,
+        "z": 46.41458511352539
+      },
+      "missions": [
+        {
+          "mission_id": 105,
+          "stage": 3
+        },
+        {
+          "mission_id": 254,
+          "stage": 3
+        }
+      ],
+      "bag": []
+    },
+    "quest_messages": []
+  },
+  "underwater_checkpoint": {
+    "first_position": {
+      "time": "2026-12-05T17:29:19+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 2,
+      "scene": 11,
+      "instance": 1,
+      "position": [
+        256.69,
+        295.65,
+        46.39
+      ]
+    },
+    "before": {
+      "role": {
+        "id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "experience": 2,
+        "hp": 49,
+        "max_hp": 60,
+        "mp": 61,
+        "max_mp": 61,
+        "scene_class": 11,
+        "x": 256.69,
+        "y": 295.65,
+        "z": 46.39
+      },
+      "missions": [
+        {
+          "mission_id": 105,
+          "stage": 3
+        },
+        {
+          "mission_id": 254,
+          "stage": 3
+        }
+      ],
+      "bag": []
+    },
+    "quest_messages": [
+      {
+        "time": "2026-12-05T17:30:45+00:00",
+        "event": "quest_wire",
+        "direction": "CG",
+        "message": 11257,
+        "payload": "088f13",
+        "role_id": 2,
+        "position": [
+          256.69,
+          295.65,
+          46.39
+        ],
+        "fields": {
+          "1": 2447
+        }
+      },
+      {
+        "time": "2026-12-05T17:30:45+00:00",
+        "event": "quest_wire",
+        "direction": "GC",
+        "message": 10482,
+        "payload": "0a2f088f1310011a0c0801100010001000100010001a0c0800100010001000100010001a0c0800100010001000100010001001",
+        "role_id": 2,
+        "fields": {
+          "1": {
+            "mission_id": 2447,
+            "target_count": 1
+          },
+          "2": 1
+        }
+      }
+    ],
+    "server_acceptance": {
+      "time": "2026-12-05T17:30:45+00:00",
+      "event": "game_mission_accepted",
+      "role_id": 2,
+      "mission_id": 2447,
+      "npc_data_id": 6386
+    },
+    "after": {
+      "role": {
+        "id": 2,
+        "name": "LabChain",
+        "level": 2,
+        "experience": 2,
+        "hp": 49,
+        "max_hp": 60,
+        "mp": 61,
+        "max_mp": 61,
+        "scene_class": 11,
+        "x": 256.69,
+        "y": 295.65,
+        "z": 46.39
+      },
+      "missions": [
+        {
+          "mission_id": 105,
+          "stage": 3
+        },
+        {
+          "mission_id": 254,
+          "stage": 3
+        },
+        {
+          "mission_id": 2447,
+          "stage": 1
+        }
+      ],
+      "bag": []
+    }
+  }
+}

@@ -1299,6 +1299,7 @@ class GlobalGameTest(unittest.TestCase):
     def test_walk_on_checked_ground_and_recover_an_old_invalid_position(self):
         start = (0.25, 6.0, 0.25)
         valid = (0.25, 6.0, 0.75)
+        above_ground = (0.25, 8.5, 0.75)
         underground = (0.25, 2.25, 0.75)
         empty = (0.75, 4.0, 0.25)
         outside = (0.25, 4.0, 1.0)
@@ -1318,13 +1319,17 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 role = self.create(client, "CheckedGround")
                 self.assertEqual(self.read_scene(client, role), start)
-                for destination in (valid, underground, empty, outside):
+                cases = (
+                    (valid, valid), (above_ground, above_ground), (underground, above_ground),
+                    (empty, above_ground), (outside, above_ground),
+                )
+                for destination, expected in cases:
                     with self.subTest(destination=destination):
                         client.send(13032, position(destination))
                         client.send(1)
                         self.take(client, 2)
                         attributes = game.role("local", role)
-                        self.assertEqual(tuple(attributes[axis] for axis in "xyz"), valid)
+                        self.assertEqual(tuple(attributes[axis] for axis in "xyz"), expected)
             game.save_position("local", role, underground)
 
         with self.serve(scene) as (web, game):

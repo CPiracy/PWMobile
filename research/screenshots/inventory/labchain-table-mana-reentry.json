@@ -1,0 +1,23 @@
+{
+  "scene_ack": "2026-12-05T16:33:29+00:00",
+  "scene": 11,
+  "role_id": 2,
+  "hp": 1200,
+  "max_hp": 2000,
+  "mp": 1000,
+  "max_mp": 1000,
+  "stacks": [
+    {
+      "id": 6000,
+      "guid": 8,
+      "quantity": 1,
+      "bound": true
+    },
+    {
+      "id": 6100,
+      "guid": 9,
+      "quantity": 2,
+      "bound": true
+    }
+  ]
+}

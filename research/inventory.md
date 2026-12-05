@@ -99,8 +99,11 @@ Pill снизилось с двух до одной, GUID 8 сохранился
 MP 1000/1000, одну Healing Pill, две Mana Pill и прежние сроки обоих
 таймеров. TCP-регрессия дополнительно проверяет допуск по уровню,
 восстановление с нулевой MP, откат при ошибке записи и повторный вход
-после рестарта сервера. Живой повторный вход с результатом MP остаётся
-открытым. [Снимки SQLite и хэши таблиц](screenshots/inventory/labchain-table-mana-evidence.json) · [Тикет #104](https://github.com/CPiracy/PWMobile/issues/104)
+после рестарта сервера. При повторном входе в Global после перезапуска
+обоих процессов сцена подтвердилась в 16:33:29 UTC. HUD показал
+1200/2000 HP и 1000/1000 MP, а в сумке сохранились одна Healing Pill
+и две Mana Pill. SQLite подтвердила количество, GUID и привязку.
+[Состояние при входе](screenshots/inventory/labchain-table-mana-reentry.json) · [Снимки SQLite и хэши таблиц](screenshots/inventory/labchain-table-mana-evidence.json) · [Тикет #104](https://github.com/CPiracy/PWMobile/issues/104)
 
 | Действие | Кадр |
 |---|---|
@@ -109,6 +112,7 @@ MP 1000/1000, одну Healing Pill, две Mana Pill и прежние срок
 | 1000/1000 MP при прежних 200/2000 HP | [HUD после Mana Pill](screenshots/inventory/labchain-table-mana-hud-after.png) |
 | Healing Pill при активном таймере Mana Pill | [Оба таймера](screenshots/inventory/labchain-table-mana-health-cooldowns.png) · [HUD после обоих предметов](screenshots/inventory/labchain-table-mana-hud-both.png) |
 | Повторный Use при полной MP после истечения её таймера | [До нажатия](screenshots/inventory/labchain-table-mana-full-before.png) · [Две таблетки после нажатия](screenshots/inventory/labchain-table-mana-full-after.png) |
+| Повторный вход после перезапуска | [HUD 1200 HP и 1000 MP](screenshots/inventory/labchain-table-mana-reentry-hud.png) · [Сохранённые стаки](screenshots/inventory/labchain-table-mana-reentry-bag.png) |
 
 ## Сообщения сумки
 

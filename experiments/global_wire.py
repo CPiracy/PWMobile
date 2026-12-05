@@ -70,7 +70,7 @@ def real(field, value):
     return varint((field << 3) | 5) + struct.pack("<f", value)
 
 
-def read_frame(stream):
+def read_frame(stream, *, include_sequence=False):
     header = stream.read(HEADER.size)
     if not header:
         return None
@@ -83,6 +83,8 @@ def read_frame(stream):
     body = data[8:]
     if zlib.crc32(body) != int.from_bytes(data[4:8], "big"):
         raise ValueError("Invalid frame checksum")
+    if include_sequence:
+        return message, body, int.from_bytes(data[:4], "big")
     return message, body
 
 

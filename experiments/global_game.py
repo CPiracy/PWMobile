@@ -15,6 +15,11 @@ import struct
 from threading import Lock
 from time import monotonic, time, time_ns
 
+from global_combat import (
+    COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE, SKILL_FINISH,
+    SYNC_SKILLS, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT,
+    apply_hit, attack_arguments, basic_skill_message, load_target_health, parse_combat, skill_result_message,
+)
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
     equipment_guid, load_equipment, move_equipment, weapon_visual_id,
@@ -31,8 +36,9 @@ from global_inventory import (
 )
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
-    MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_SCHEMA, MISSION_STATE, MISSION_STATE_REQUEST,
-    TURNED_IN, interaction_mission_id, mission_is_turned_in, mission_snapshot, parse_missions,
+    MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM, MISSION_STATE, MISSION_STATE_REQUEST,
+    TURNED_IN, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot, mission_stage,
+    parse_missions,
 )
 from global_shop import (
     BUYBACK_PACK, BUYBACK_SCHEMA, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
@@ -352,10 +358,13 @@ def encode_attributes(values):
     return b"".join(integer(field, value) for field, value in values.items())
 
 
-def npc_message(npc):
-    return blob(1, integer(1, npc.server_id) + integer(2, npc.data_id)
-                + b"".join(real(field, value) for field, value in enumerate(npc.position, 3))
-                + integer(6, npc.force) + integer(11, npc.level))
+def npc_message(npc, *, hp=None, max_hp=None):
+    attributes = (integer(1, npc.server_id) + integer(2, npc.data_id)
+                  + b"".join(real(field, value) for field, value in enumerate(npc.position, 3))
+                  + integer(6, npc.force) + integer(11, npc.level))
+    if hp is not None:
+        attributes += integer(12, hp) + integer(15, max_hp)
+    return blob(1, attributes)
 
 
 def role_view_message(role, level_fields=None):
@@ -422,6 +431,7 @@ class GameHandler(BaseRequestHandler):
         self.bag_slots = set()
         self.buyback_slots = set()
         self.equipment_slots = set()
+        self.attack_sequence = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
@@ -471,17 +481,17 @@ class GameHandler(BaseRequestHandler):
         return True
 
     def serve_session(self, stream):
-        while frame := read_frame(stream):
-            message, body = frame
+        while frame := read_frame(stream, include_sequence=True):
+            message, body, sequence = frame
             with self.account.lock:
                 if (self.account.game_socket is not self.request or
                         not self.server.session_valid(self.account, self.token)):
                     return
-                chat = self.dispatch(message, body)
+                chat = self.dispatch(message, body, sequence=sequence)
             if chat is not None:
                 self.server.broadcast_world_chat(chat)
 
-    def dispatch(self, message, body):
+    def dispatch(self, message, body, *, sequence=None):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
@@ -489,6 +499,9 @@ class GameHandler(BaseRequestHandler):
             return self.prepare_world_chat(transform(body, self.nonce))
         if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
             self.trade_at_shop(message, transform(body, self.nonce))
+            return
+        if message == USE_SKILL and self.server.attacks and self.scene_acknowledged:
+            self.use_skill(transform(body, self.nonce), sequence)
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
@@ -502,6 +515,7 @@ class GameHandler(BaseRequestHandler):
         elif message == SELECT_ROLE:
             self.select_role(dict(scalar_fields(payload)).get(1))
         elif message == ENTER_SCENE_OK and self.role_id is not None:
+            role = self.server.role(self.account.id, self.role_id)
             if dict(scalar_fields(payload)).get(1) == 1:
                 with self.send_lock:
                     first_ack = not self.scene_acknowledged
@@ -513,9 +527,9 @@ class GameHandler(BaseRequestHandler):
                         self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
                         record("game_environment_sent", role_id=self.role_id, scene=self.scene.class_id,
                                environment_id=environment_id)
-                    for npc in self.scene.npcs:
-                        if npc.server_id != self.role_id:
-                            self.reply(CREATE_NPC, npc_message(npc))
+                    self.publish_scene_npcs()
+                    if role is not None and (attack := self.server.basic_attack_for(role)) is not None:
+                        self.reply(SYNC_SKILLS, basic_skill_message(attack.skill_id))
                     if self.server.bag is not None:
                         self.sync_bag()
                     if self.server.wallet_defaults:
@@ -525,7 +539,6 @@ class GameHandler(BaseRequestHandler):
                                 for currency, initial in sorted(self.server.wallet_defaults.items())
                             }
                         self.publish_wallet(balances)
-            role = self.server.role(self.account.id, self.role_id)
             self.sync_attributes(role)
             if (self.server.missions and role is not None
                     and self.scene_acknowledged and not self.mission_list_sent):
@@ -565,6 +578,45 @@ class GameHandler(BaseRequestHandler):
             self.pickup_item(payload)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
             self.change_equipment(payload, equip=message == EQUIP_ITEM)
+
+    def publish_scene_npcs(self):
+        health = {}
+        if self.server.combat_targets:
+            with closing(self.server.world.connect()) as database:
+                health = load_target_health(database, self.role_id, self.scene)
+        for npc in self.scene.npcs:
+            if npc.server_id == self.role_id:
+                continue
+            target = self.server.combat_targets.get((self.scene.class_id, npc.server_id))
+            if target is None:
+                self.reply(CREATE_NPC, npc_message(npc))
+            elif (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0:
+                self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp))
+
+    def use_skill(self, payload, sequence):
+        if sequence is None or (self.attack_sequence is not None
+                                and not 0 < (sequence - self.attack_sequence) % (2**32) < 2**31):
+            return
+        self.attack_sequence = sequence
+        if (arguments := attack_arguments(payload)) is None:
+            return
+        skill_id, target_id = arguments
+        result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id)
+        if result is None:
+            return
+        hp, damage, direction, position, progress = result
+        record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=target_id, hp=hp, damage=damage)
+        self.reply(USE_SKILL_RESULT, skill_result_message(skill_id, self.role_id, target_id, direction, position))
+        self.reply(TARGET_HP, integer(1, target_id) + integer(2, hp))
+        self.reply(SHOW_DAMAGE, integer(1, target_id) + integer(2, TARGET_DAMAGE_FROM_PLAYER) + integer(3, damage))
+        self.reply(SKILL_FINISH, integer(1, self.role_id) + integer(2, NORMAL_FINISH) + integer(3, skill_id))
+        if hp == 0:
+            self.reply(BROADCAST_ATTRIBUTES, integer(1, target_id) + integer(6, 1))
+            self.reply(DELETE_OBJECT, integer(1, target_id))
+        for mission_id, count, stage in progress:
+            self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, count))
+            if stage == COMPLETED:
+                self.publish_completed_mission(mission_id)
 
     def trade_at_shop(self, message, payload):
         shop = self.server.shop
@@ -953,7 +1005,7 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None):
+                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -985,6 +1037,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Scene exit destination is missing from the game profiles")
         if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
+        self.attacks, self.combat_targets = parse_combat(combat, self.scenes, self.missions)
         if self.shop is not None:
             vendor_scene = self.scenes.get(self.shop.scene_class)
             if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
@@ -1046,7 +1099,10 @@ class GlobalGameServer(ThreadingTCPServer):
             for profession, sex in self.starting_stats:
                 self.initialize_missing_stats(database, profession, sex)
             if self.missions:
-                database.execute(MISSION_SCHEMA)
+                initialize_missions(database)
+            if self.attacks:
+                database.execute(COMBAT_TARGET_SCHEMA)
+                database.execute(COMBAT_COOLDOWN_SCHEMA)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
@@ -1140,6 +1196,45 @@ class GlobalGameServer(ThreadingTCPServer):
     def role(self, account_id, role_id):
         with closing(self.world.connect()) as database:
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def basic_attack_for(self, role):
+        attack = self.attacks.get(role["profession"])
+        return attack if attack is not None and role["level"] >= attack.min_level else None
+
+    def attack(self, account_id, role_id, scene, skill_id, target_id):
+        target = self.combat_targets.get((scene.class_id, target_id))
+        if target is None or target_id == role_id or self.scenes.get(scene.class_id) is not scene:
+            return None
+        npc = next(npc for npc in scene.npcs if npc.server_id == target_id)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if (role is None or not role["hp"]
+                    or (role["scene_class"] or self.scene.class_id) != scene.class_id):
+                return None
+            attack = self.basic_attack_for(role)
+            if attack is None or skill_id not in (attack.skill_id, *attack.followup_skill_ids):
+                return None
+            position = tuple(role[axis] for axis in "xyz")
+            distance = math.dist(position, npc.position)
+            if distance > attack.radius or (target.requires_mission is not None
+                                             and mission_stage(database, role_id, target.requires_mission) != ACCEPTED):
+                return None
+            health = load_target_health(database, role_id, scene)
+            hp = min(target.hp, health.get(target_id, target.hp))
+            if not hp or (hit := apply_hit(database, role_id, scene, target_id, hp, attack, time_ns() // 1_000_000)) is None:
+                return None
+            hp, damage = hit
+            progress = []
+            if hp == 0:
+                for mission in self.missions.values():
+                    if (mission.loot is not None and mission.scene_class == scene.class_id
+                            and mission.loot.npc_data_id == npc.data_id
+                            and (result := mission.credit_defeat(database, role_id)) is not None):
+                        progress.append((mission.mission_id, *result))
+            direction = tuple((end - start) / distance if distance else 0.0
+                              for start, end in zip(position, npc.position))
+            return hp, damage, direction, npc.position, progress
 
     def weapon_visual(self, role_id):
         if self.bag is not None and self.bag.equipment:
@@ -1356,7 +1451,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if mission_progress:
             quests = tuple(
                 quest for quest in self.missions.values()
-                if not quest.requires_interaction and quest.scene_class == scene.class_id
+                if quest.action is not None and not quest.requires_interaction and quest.scene_class == scene.class_id
                 and quest.action.contains(position)
             )
         with closing(self.world.connect()) as database, database:

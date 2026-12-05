@@ -541,6 +541,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-starting-stats", type=Path,
                         help="JSON file with initial stats by profession and sex")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
+    parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
@@ -554,7 +555,7 @@ def main(argv=None, *, game_factory=None):
     if args.game_bag_data is not None and args.game_bag is None:
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
-    if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest
+    if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
             or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
@@ -600,6 +601,11 @@ def main(argv=None, *, game_factory=None):
                     quest = json.loads(args.game_quest.read_text(encoding="utf-8"))
                     if quest is None:
                         raise ValueError("--game-quest requires a JSON mission object or array")
+                combat = None
+                if args.game_combat is not None:
+                    combat = json.loads(args.game_combat.read_text(encoding="utf-8"))
+                    if combat is None:
+                        raise ValueError("--game-combat requires a JSON object")
                 bag = None
                 if args.game_bag is not None:
                     bag = json.loads(args.game_bag.read_text(encoding="utf-8"))
@@ -622,6 +628,7 @@ def main(argv=None, *, game_factory=None):
                     world_chat_cooldown=args.game_world_chat_cooldown, bag=bag,
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),
+                    **({"combat": combat} if combat is not None else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

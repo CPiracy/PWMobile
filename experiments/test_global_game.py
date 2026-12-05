@@ -86,13 +86,15 @@ class GlobalGameTest(unittest.TestCase):
 
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
-              world_chat_cooldown=None, bag=None, shop=None, level_gate=None, game_factory=GlobalGameServer):
+              world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
+              game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
                               starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown,
                               bag=bag, **({"shop": shop} if shop is not None else {}),
-                              **({"level_gate": level_gate} if level_gate is not None else {})) as game:
+                              **({"level_gate": level_gate} if level_gate is not None else {}),
+                              **({"combat": combat} if combat is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -134,8 +136,8 @@ class GlobalGameTest(unittest.TestCase):
         client.send(1)
         self.assertEqual(self.take(client, 2), {})
 
-    def create(self, client, name):
-        client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1)
+    def create(self, client, name, *, profession=1):
+        client.send(10004, text(1, name) + integer(2, 0) + integer(3, profession)
                     + integer(4, 17) + integer(5, 23) + integer(6, 31)
                     + integer(7, 42) + integer(7, 131))
         fields = self.take(client, 10005)
@@ -2021,6 +2023,157 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
 
+    def test_combat_quest_counts_defeats_and_restores_before_and_after_turn_in(self):
+        guide = {"data_id": 5657, "position": [0, 0, 0], "radius": 2}
+        scene = Scene(11, (0, 0, 0), npcs=(
+            SceneNpc(2001309, 5657, (0, 0, 0), 10, 1),
+            SceneNpc(2001310, 6191, (10, 0, 0), 1, 2),
+            SceneNpc(2001539, 6191, (15, 0, 0), 1, 2),
+        ))
+        quest = [
+            {"scene_class": 11, "mission_id": mission_id, "npc": guide,
+             "experience": experience, "silver": silver,
+             "action": {"position": [1, 0, 0], "radius": 0.3}}
+            for mission_id, experience, silver in [(105, 16, 29), (254, 27, 47)]
+        ] + [{"scene_class": 11, "mission_id": 321, "npc": guide, "experience": 73, "silver": 117,
+              "action": {"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 2}}}]
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": 42001, "followup_skill_ids": [42101, 42201],
+                         "min_level": 1, "damage": 5, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 11, "server_id": obj_id, "hp": hp, "requires_mission": 321}
+                        for obj_id, hp in [(2001310, 10), (2001539, 6)]],
+        }
+        con = partial(self.serve, scene, quest=quest, combat=combat,
+                      starting_stats={"4:0": LAB_STARTING_STATS["1:0"]})
+        now = [1_000_000_000]
+
+        def attack_body(target, skill=42001):
+            return integer(1, skill) + integer(2, target) + position((8.5, 0, 0, 0, 1, 0, 0, 10, 0, 0), start=3)
+
+        def enter(client, targets, xp, silver):
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], 2001309)
+            for obj_id, hp, maximum in targets:
+                actor = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((actor[1], actor[2], actor.get(12), actor.get(15)), (obj_id, 6191, hp, maximum))
+            self.assertEqual(self.take(client, 11754), {1: 42001, 2: 0, 7: 1, 8: 0, 11: 1, 12: 1, 13: 1})
+            self.assertEqual(self.take(client, 12432)[10], silver)
+            self.assertEqual(self.take(client, 12432)[9], xp)
+            return self.take(client, 11306, repeated=True)
+
+        def select(client, role):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role)
+
+        def turn_in(client, mission_id, xp, experience, silver):
+            client.send(12895, integer(1, mission_id))
+            self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+            self.assertEqual(self.take(client, 12432)[9], xp)
+            self.assertEqual(self.take(client, 11468), {1: experience})
+            self.assertEqual(self.take(client, 12432)[10], silver)
+
+        def hit(client, obj_id, hp, damage, *, skill=42001):
+            client.send(12890, attack_body(obj_id, skill))
+            reply = self.take(client, 10639)
+            self.assertEqual((reply[1], reply[2], reply[3], reply[10]), (skill, role, obj_id, 0))
+            self.assertEqual(self.take(client, 10672), {1: obj_id, 2: hp})
+            self.assertEqual(self.take(client, 10708), {1: obj_id, 2: 7, 3: damage})
+            self.assertEqual(self.take(client, 10937), {1: role, 2: 2, 3: skill})
+            if not hp:
+                self.assertEqual(self.take(client, 10716), {1: obj_id, 6: 1})
+                self.assertEqual(self.take(client, 10528), {1: obj_id})
+
+        with patch("global_game.time_ns", side_effect=lambda: now[0]), con() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LabCombat", profession=4)
+                self.read_scene(client, role)
+                client.send(12890, attack_body(2001310))
+                self.flush_commands(client)
+                enter(client, [(2001310, 10, 10), (2001539, 6, 6)], 0, 0)
+                client.send(11257, integer(1, 321))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(13032, position((8.5, 0, 0)))
+                client.send(12890, attack_body(2001310))
+                self.flush_commands(client)
+                client.send(13032, position(scene.spawn))
+                for mission_id, xp, experience, silver in [(105, 16, 16, 29), (254, 43, 27, 76)]:
+                    client.send(11257, integer(1, mission_id))
+                    self.assertEqual(self.take(client, 10482)[2], 1)
+                    client.send(13032, position((1, 0, 0)))
+                    self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
+                    turn_in(client, mission_id, xp, experience, silver)
+                    client.send(13032, position(scene.spawn))
+                client.send(11257, integer(1, 321))
+                self.assert_mission_entry(self.take(client, 10482)[1], 321, 1)
+                client.send(12890, attack_body(2001310))
+                client.send(12040, integer(1, 321) + integer(2, 0) + integer(3, 2))
+                client.send(12895, integer(1, 321))
+                self.assertEqual(self.take(client, 12550), {1: 321, 2: 0})
+                client.send(13032, position((8.5, 0, 0)))
+                client.send(12890, attack_body(2001309))
+                client.send(12890, attack_body(2001310, 999))
+                client.send(12890, attack_body(2001310) + integer(2, 2001310))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET hp = 0 WHERE character_id = ?", (role,))
+                client.send(12890, attack_body(2001310))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET hp = 49 WHERE character_id = ?", (role,))
+
+                hit_sequence = client.sequence
+                hit(client, 2001310, 5, 5)
+                client.send(12890, attack_body(2001310, 42101))
+                self.flush_commands(client)
+                now[0] += 1_000_000_000
+                next_sequence = client.sequence
+                client.sequence = hit_sequence
+                client.send(12890, attack_body(2001310))
+                client.sequence = next_sequence
+                self.flush_commands(client)
+                hit(client, 2001310, 0, 5, skill=42101)
+                self.assertEqual(self.take(client, 11525), {1: 321, 2: 0, 3: 0, 4: 2})
+                now[0] += 1_000_000_000
+                client.send(12890, attack_body(2001310))
+                self.flush_commands(client)
+                client.send(13032, position((14, 0, 0)))
+                hit(client, 2001539, 1, 5)
+            with closing(web.connect()) as database:
+                database.execute("UPDATE global_roles SET scene_class = NULL WHERE character_id = ?", (role,))
+
+        with patch("global_game.time_ns", side_effect=lambda: now[0]), con() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                select(client, role)
+                snapshot = enter(client, [(2001539, 1, 6)], 43, 76)
+                self.assert_mission_entry(dict(snapshot[:1])[1], 321, 1, count=2)
+                client.send(12890, attack_body(2001539))
+                self.flush_commands(client)
+                now[0] += 1_000_000_000
+                hit(client, 2001539, 0, 1)
+                self.assertEqual(self.take(client, 11525), {1: 321, 2: 0, 3: 0, 4: 4})
+                self.assertEqual(self.take(client, 11827), {1: 321, 2: 0, 3: 2})
+                client.send(12895, integer(1, 321))
+                self.assertEqual(self.take(client, 12550), {1: 321, 2: 0})
+                client.send(13032, position(scene.spawn))
+                turn_in(client, 321, 116, 73, 193)
+                client.send(12895, integer(1, 321))
+                self.assertEqual(self.take(client, 12550), {1: 321, 2: 0})
+
+        with con() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                select(client, role)
+                snapshot = enter(client, [], 116, 193)
+                self.assertEqual({tag for tag, _ in snapshot}, {2})
+                for mission_id in (105, 254, 321):
+                    word, bit = divmod(mission_id, 32)
+                    self.assertTrue(snapshot[word][1] & (1 << bit))
+
     def test_native_mission_requires_configured_turn_in_npc_in_its_scene(self):
         giver = Scene(41, (0.0, 0.0, 0.0))
         receiver = Scene(42, (3.0, 0.0, 0.0))
@@ -2565,12 +2718,12 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
                 self.flush_commands(client)
 
-    def assert_mission_entry(self, payload, mission_id, state):
+    def assert_mission_entry(self, payload, mission_id, state, *, count=0):
         fields = list(scalar_fields(payload))
         self.assertEqual(fields[:2], [(1, mission_id), (2, 1)])
         self.assertEqual([field for field, _ in fields[2:]], [3] * 3)
-        for (_, target), target_state in zip(fields[2:], (state, 0, 0)):
-            self.assertEqual(list(scalar_fields(target)), [(1, target_state)] + [(2, 0)] * 5)
+        for (_, target), target_state, amount in zip(fields[2:], (state, 0, 0), (count, 0, 0)):
+            self.assertEqual(list(scalar_fields(target)), [(1, target_state), (2, amount)] + [(2, 0)] * 4)
 
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}

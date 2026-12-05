@@ -15,6 +15,7 @@ MISSION_STATE_REQUEST = 12040
 MISSION_COMMIT = 12895
 MISSION_COMMIT_RESULT = 12550
 MISSION_LIST = 11306
+MISSION_PARAM = 11525
 ACCEPTED = 1
 COMPLETED = 2
 TURNED_IN = 3
@@ -26,6 +27,7 @@ MISSION_SCHEMA = """
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         mission_id INTEGER NOT NULL CHECK (mission_id BETWEEN 1 AND 8191),
         stage INTEGER NOT NULL CHECK (stage BETWEEN 1 AND 3),
+        loot_count INTEGER NOT NULL DEFAULT 0 CHECK (loot_count BETWEEN 0 AND 2147483647),
         PRIMARY KEY (character_id, mission_id)
     )
 """
@@ -51,10 +53,15 @@ def parse_area(position, radius):
     return MissionArea(tuple(position), radius)
 
 
+def mission_stage(database, role_id, mission_id):
+    row = database.execute("""
+        SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
+    """, (role_id, mission_id)).fetchone()
+    return row[0] if row is not None else None
+
+
 def mission_is_turned_in(database, role_id, mission_id):
-    return database.execute("""
-        SELECT 1 FROM global_missions WHERE character_id = ? AND mission_id = ? AND stage = ?
-    """, (role_id, mission_id, TURNED_IN)).fetchone() is not None
+    return mission_stage(database, role_id, mission_id) == TURNED_IN
 
 
 def interaction_mission_id(payload):
@@ -86,22 +93,29 @@ def parse_mission_npc(config, scene_class):
 
 
 @dataclass(frozen=True)
+class MissionLoot:
+    npc_data_id: int
+    count: int
+    per_defeat: int
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
     npc: MissionNpc
     turn_in_npc: MissionNpc
-    action: MissionArea
+    action: MissionArea | None
     experience: int
     prerequisite_id: int | None
     items: tuple[tuple[int, int], ...] = ()
     requires_interaction: bool = False
     silver: int = 0
+    loot: MissionLoot | None = None
 
-    def entry(self, state):
-        parameters = integer(2, 0) * 5
-        active = blob(3, integer(1, state) + parameters)
-        unused = blob(3, integer(1, 0) + parameters)
+    def entry(self, state, loot_count=0):
+        active = blob(3, integer(1, state) + integer(2, loot_count) + integer(2, 0) * 4)
+        unused = blob(3, integer(1, 0) + integer(2, 0) * 5)
         return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
 
     def accept(self, database, role_id):
@@ -118,12 +132,31 @@ class MissionProfile:
             WHERE character_id = ? AND mission_id = ? AND stage = ?
         """, (stage, role_id, self.mission_id, previous)).rowcount == 1
 
+    def credit_defeat(self, database, role_id):
+        return database.execute("""
+            UPDATE global_missions
+            SET loot_count = min(loot_count + :award, :total),
+                stage = CASE WHEN loot_count + :award >= :total THEN :completed ELSE stage END
+            WHERE character_id = :role_id AND mission_id = :mission_id AND stage = :accepted
+            RETURNING loot_count, stage
+        """, {"award": self.loot.per_defeat, "total": self.loot.count, "completed": COMPLETED,
+              "role_id": role_id, "mission_id": self.mission_id, "accepted": ACCEPTED}).fetchone()
+
+
+def initialize_missions(database):
+    database.execute(MISSION_SCHEMA)
+    if "loot_count" not in {row[1] for row in database.execute("PRAGMA table_info(global_missions)")}:
+        database.execute("""
+            ALTER TABLE global_missions ADD COLUMN loot_count INTEGER NOT NULL DEFAULT 0
+            CHECK (loot_count BETWEEN 0 AND 2147483647)
+        """)
+
 
 def mission_snapshot(database, missions, role_id):
     done_flags = [0] * DONE_FLAG_WORDS
     active = []
-    for mission_id, stage in database.execute("""
-        SELECT mission_id, stage FROM global_missions WHERE character_id = ? ORDER BY mission_id
+    for mission_id, stage, loot_count in database.execute("""
+        SELECT mission_id, stage, loot_count FROM global_missions WHERE character_id = ? ORDER BY mission_id
     """, (role_id,)):
         mission = missions.get(mission_id)
         if mission is None:
@@ -132,7 +165,7 @@ def mission_snapshot(database, missions, role_id):
             word, bit = divmod(mission_id, 32)
             done_flags[word] |= 1 << bit
         else:
-            active.append(blob(1, mission.entry(stage)))
+            active.append(blob(1, mission.entry(stage, loot_count)))
     return b"".join(active) + b"".join(integer(2, word) for word in done_flags)
 
 
@@ -168,11 +201,24 @@ def parse_mission(profile, prerequisite_id):
         raise ValueError("Invalid mission ID")
     npc = parse_mission_npc(profile["npc"], scene_class)
     turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class) if "turn_in_npc" in profile else npc
-    if not isinstance(action, dict) or action.keys() - {"requires_interaction"} != {"position", "radius"}:
-        raise ValueError("A mission action requires position and radius")
-    requires_interaction = action.get("requires_interaction", False)
-    if type(requires_interaction) is not bool:
-        raise ValueError("Mission requires_interaction must be a boolean")
+    if not isinstance(action, dict):
+        raise ValueError("Expected a mission action object")
+    loot = None
+    area = None
+    requires_interaction = False
+    if action.keys() == {"loot"}:
+        values = action["loot"]
+        if (not isinstance(values, dict) or values.keys() != {"npc_data_id", "count", "per_defeat"}
+                or not all(map(positive_item_integer, values.values()))):
+            raise ValueError("A mission loot objective requires positive npc_data_id, count and per_defeat")
+        loot = MissionLoot(**values)
+    else:
+        if action.keys() - {"requires_interaction"} != {"position", "radius"}:
+            raise ValueError("A mission action requires position and radius")
+        area = parse_area(action["position"], action["radius"])
+        requires_interaction = action.get("requires_interaction", False)
+        if type(requires_interaction) is not bool:
+            raise ValueError("Mission requires_interaction must be a boolean")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
@@ -183,7 +229,6 @@ def parse_mission(profile, prerequisite_id):
         and all(map(positive_item_integer, item.values())) for item in items
     ):
         raise ValueError("Mission items require positive item_id and quantity")
-    return MissionProfile(scene_class, mission_id, npc, turn_in_npc, parse_area(action["position"], action["radius"]),
-                          experience, prerequisite_id,
+    return MissionProfile(scene_class, mission_id, npc, turn_in_npc, area, experience, prerequisite_id,
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
-                          requires_interaction=requires_interaction, silver=silver)
+                          requires_interaction=requires_interaction, silver=silver, loot=loot)

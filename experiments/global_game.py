@@ -17,7 +17,7 @@ from time import monotonic, time, time_ns
 
 from global_combat import (
     COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE, SKILL_FINISH,
-    SYNC_SKILLS, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT,
+    SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT,
     apply_hit, attack_arguments, basic_skill_message, load_target_health, parse_combat, skill_result_message,
 )
 from global_equipment import (
@@ -530,6 +530,7 @@ class GameHandler(BaseRequestHandler):
                     self.publish_scene_npcs()
                     if role is not None and (attack := self.server.basic_attack_for(role)) is not None:
                         self.reply(SYNC_SKILLS, basic_skill_message(attack.skill_id))
+                        self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
                     if self.server.bag is not None:
                         self.sync_bag()
                     if self.server.wallet_defaults:

@@ -2023,6 +2023,26 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
 
+    def test_combat_skill_bar_requires_an_available_basic_attack(self):
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 77001, "min_level": 2,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": 1100, "hp": 10}],
+        }
+        for name, profile in (("BarNoProfile", None), ("BarLevelGate", combat)):
+            with self.subTest(name=name), self.serve(scene, combat=profile,
+                                                     starting_stats=LAB_STARTING_STATS) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role, class_id=41)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 10870)
+                    self.assertEqual(self.take(client, 12432)[9], 0)
+                    self.flush_commands(client)
+
     def test_combat_quest_counts_defeats_and_restores_before_and_after_turn_in(self):
         guide = {"data_id": 5657, "position": [0, 0, 0], "radius": 2}
         scene = Scene(11, (0, 0, 0), npcs=(
@@ -2057,6 +2077,7 @@ class GlobalGameTest(unittest.TestCase):
                 actor = dict(scalar_fields(self.take(client, 10870)[1]))
                 self.assertEqual((actor[1], actor[2], actor.get(12), actor.get(15)), (obj_id, 6191, hp, maximum))
             self.assertEqual(self.take(client, 11754), {1: 42001, 2: 0, 7: 1, 8: 0, 11: 1, 12: 1, 13: 1})
+            self.assertEqual(self.take(client, 12914, repeated=True), [(1, 42001)])
             self.assertEqual(self.take(client, 12432)[10], silver)
             self.assertEqual(self.take(client, 12432)[9], xp)
             return self.take(client, 11306, repeated=True)

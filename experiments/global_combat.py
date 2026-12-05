@@ -8,6 +8,7 @@ from global_wire import integer, real, scalar_fields
 
 USE_SKILL = 12890
 SYNC_SKILLS = 11754
+SYNC_SKILL_BAR = 12914
 USE_SKILL_RESULT = 10639
 TARGET_HP = 10672
 SHOW_DAMAGE = 10708

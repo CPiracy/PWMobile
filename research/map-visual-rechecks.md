@@ -29,3 +29,21 @@
 На раннем кадре на траве видны бирюзовые пятна, а часть окружения отсутствует. В повторе после входа и ожидания 15 секунд видны павильон, ограждения, дорога и деревья. Бирюзовая вода различима внутри бассейна с ограждением. [Ранний кадр](screenshots/map-acceptance/entry/457.png) · [Повтор](screenshots/map-acceptance/recheck/457-entry.png) · [Ракурс у бассейна](screenshots/map-acceptance/recheck/457-side.png)
 
 В `SceneResource[57]` и `jy_homeparkpreview_single.data` под травой находится водный объект `Scene/Water/JY_sw_Homeland_water`. Его высота у входа составляет 299,50, а высота меша травы `JY_sw_Homeland` (`Mesh[8]`) составляет около 299,994. Бирюзовый оттенок присутствует в материале воды с шейдером `WMSJ/Water/sea_new`. На сетке из 5 041 вертикальной пробы вокруг входа трава была выше воды. Причина неполной отрисовки окружения на раннем кадре остаётся открытой. Отдельные классы 668 и 703 используют другие ресурсы.
+
+## Abyssal Realm 3503 и 3506
+
+Global AppGallery 17990, ASTC 3715 и Mesa llvmpipe. LabPath подтвердил оба назначения от лабораторного сервера. Высоты взяты из единственной поверхности в ячейке оригинального POLE.
+
+| Вход | После входа | После прохода |
+|---|---|---|
+| Abyssal Realm · 3503<br>`213.050 / 289.470 / 228.220` | Видны берег, причал, лодка и мост<br><img src="screenshots/map-acceptance/abyssal-3503-3506/3503-entry.png" width="360" alt="Вход к причалу"> | Два отрезка по опоре возле причала<br><img src="screenshots/map-acceptance/abyssal-3503-3506/3503-walk-3.png" width="360" alt="Персонаж после движения возле причала"> |
+| Abyssal Realm · 3506<br>`75.350 / 312.000 / 222.070` | Видны мощение, клумбы, стены и ворота<br><img src="screenshots/map-acceptance/abyssal-3503-3506/3506-entry.png" width="360" alt="Вход на мощёную площадку"> | Семь отрезков по мощению<br><img src="screenshots/map-acceptance/abyssal-3503-3506/3506-walk-1.png" width="360" alt="Персонаж после движения по мощению"> |
+
+Все девять отрезков подтверждены по POLE. В обоих экземплярах `Leave → Confirm` открыл Etherblade, экземпляр 1, в точке `206.420 / 323.463 / 201.000`. Клиент подтвердил прибытие в той же сессии.
+
+| Вход | Диалог выхода | Прибытие |
+|---|---|---|
+| 3503 | [Подтверждение](screenshots/map-acceptance/abyssal-3503-3506/3503-exit-confirm.png) | [Etherblade](screenshots/map-acceptance/abyssal-3503-3506/3503-exit-target.png) |
+| 3506 | [Подтверждение](screenshots/map-acceptance/abyssal-3503-3506/3506-exit-confirm.png) | [Etherblade](screenshots/map-acceptance/abyssal-3503-3506/3506-exit-target.png) |
+
+Рабочие профили отвергли контрольные высоты 288,47 и 339,47 для 3503, 311,00 и 362,00 для 3506. Номер активного этажа, допуск через игровой интерфейс, кадры принудительной высоты и игровые действия внутри экземпляров остаются в приёмке. В этой серии обнаружено 0 новых причин дефектов при входе и на проверенных отрезках. [Точки 3503](screenshots/map-acceptance/abyssal-3503-3506/3503.json) · [Точки 3506](screenshots/map-acceptance/abyssal-3503-3506/3506.json) · [Высотные контроли сервера](screenshots/map-acceptance/abyssal-3503-3506/pole-controls.json) · [Тикет #15](https://github.com/CPiracy/PWMobile/issues/15)

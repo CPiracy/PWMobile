@@ -1,0 +1,10 @@
+{"time": "2026-12-05T15:33:48+00:00", "event": "shop_lab_snapshot", "stage": "before_buy", "role_id": 1, "item_id": 96568, "quantity": 0, "currency": 0, "stored_balance": null}
+{"time": "2026-12-05T15:37:06+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 592, "instance": 1, "position": [245.8699951171875, 308.19, 122.97000122070312]}
+{"time": "2026-12-05T15:37:38+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-05T15:37:38+00:00", "event": "shop_lab_wallet", "message_id": 12432, "role_id": 1, "currency": 0, "field": 10, "balance": 100}
+{"time": "2026-12-05T15:39:25+00:00", "event": "game_position_saved", "role_id": 1, "scene": 592, "position": [246.37179565429688, 308.010009765625, 122.97000122070312]}
+{"time": "2026-12-05T15:39:25+00:00", "event": "game_position_saved", "role_id": 1, "scene": 592, "position": [247.505126953125, 308.010009765625, 122.97000122070312]}
+{"time": "2026-12-05T15:40:22+00:00", "event": "shop_lab_request", "message_id": 12131, "arguments": [8, 0, 1]}
+{"time": "2026-12-05T15:40:22+00:00", "event": "game_shop_trade", "role_id": 1, "shop_id": 8, "operation": "buy", "slots": [0]}
+{"time": "2026-12-05T15:40:22+00:00", "event": "shop_lab_wallet", "message_id": 12432, "role_id": 1, "currency": 0, "field": 10, "balance": 50}
+{"time": "2026-12-05T15:40:54+00:00", "event": "shop_lab_snapshot", "stage": "after_buy", "role_id": 1, "item_id": 96568, "quantity": 1, "currency": 0, "stored_balance": 50}

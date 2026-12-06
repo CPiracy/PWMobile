@@ -84,8 +84,10 @@ from global_missions import (
     requested_mission_id,
 )
 from global_mount_skins import (
-    FASHION_ADD, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA, SYNC_CHARM,
+    FASHION_ADD, FASHION_COLOR, FASHION_DELETE, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA,
+    MOUNT_FASHION_PART, SYNC_CHARM,
     charm_sync, collect_mount_skin, create_mount_skin_schema, fashion_sync, load_mount_skins, mount_collected,
+    transient_mount_fashion,
 )
 from global_personal_chat import (
     RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request, tell_chat_delivery,
@@ -119,6 +121,14 @@ CREATE_NPC = 10870
 ENTER_SCENE_OK = 10276
 LEAVE_COPY_SCENE = 10449
 ENTER_COPY_ENVIRONMENT = 12908
+BUFF_CLEAR = 10272
+SEND_IMPACT = 10263
+BUFF_SYNC_INFO = 11412
+BUFF_REMOVE_INFO = 11858
+COPY_MOUNT_BUFF_UID = 1
+FORCE_POSITION = 12856
+FACE_DIRECTION = 10534
+SCENE_NOTICE = 10111
 EXIT_COPY_ENVIRONMENT = 10167
 SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
@@ -585,6 +595,7 @@ class GameHandler(BaseRequestHandler):
         self.item_combine_sequence = None
         self.exchange_day = None
         self.activeness_day = None
+        self.copy_mount = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
@@ -940,10 +951,12 @@ class GameHandler(BaseRequestHandler):
                         if self.server.bag.mount_skins_enabled:
                             with closing(self.server.world.connect()) as database:
                                 skins = load_mount_skins(database, self.role_id)
-                            self.reply(FASHION_SYNC, fashion_sync(skins))
+                            transient_fashion = self.copy_mount[1] if self.copy_mount is not None else None
+                            self.reply(FASHION_SYNC, fashion_sync(skins, transient_fashion=transient_fashion))
                             auto_mount = next((skin.auto_mount_id for skin in skins if skin.auto_mount_id), 0)
-                            if auto_mount or any(item.mount_skin and item.mount_skin.auto_mount_id
-                                                 for item in self.server.bag.items.values()):
+                            if self.copy_mount is None and (
+                                    auto_mount or any(item.mount_skin and item.mount_skin.auto_mount_id
+                                                      for item in self.server.bag.items.values())):
                                 self.reply(MOUNT_COLLECTED_FLAG, mount_collected(auto_mount))
                             if auto_mount:
                                 self.reply(SYNC_CHARM, charm_sync(sum(skin.charm_value for skin in skins)))
@@ -1920,6 +1933,46 @@ class GameHandler(BaseRequestHandler):
             self.enter_scene(role, destination=self.server.scenes[self.scene.exit_to],
                              entry_position=copy.return_position)
 
+    def begin_copy_mount(self, quest, mount):
+        with closing(self.server.world.connect()) as database:
+            phase = current_copy_event(database, self.role_id, quest.mission_id)
+            if phase is None or phase >= len(quest.copy_scene.events):
+                return
+            owned = (self.server.bag is not None and self.server.bag.mount_skins_enabled
+                     and any(skin.fashion_id == mount.fashion_id for skin in load_mount_skins(database, self.role_id)))
+        deadline = min(MAX_ITEM_INTEGER, int(time()) + mount.fashion_lifetime_seconds)
+        appearance = None if owned else transient_mount_fashion(mount.fashion_id, deadline)
+        self.copy_mount = mount, appearance
+        self.server.save_position(self.account.id, self.role_id, mount.position, scene=self.scene,
+                                  ground_profile=self.scene.ground_profile)
+        self.position = mount.position
+        role = integer(1, self.role_id)
+        self.reply(MOUNT_COLLECTED_FLAG, mount_collected(mount.mount_id))
+        self.reply(SEND_IMPACT, role + integer(2, self.role_id) + integer(3, mount.impact_id))
+        self.reply(BUFF_SYNC_INFO, role + integer(2, mount.buff_id) + integer(3, COPY_MOUNT_BUFF_UID)
+                   + integer(4, 1) + integer(5, -1) + integer(6, -1) + integer(9, -99)
+                   + integer(10, 1) + integer(13, self.role_id) + integer(14, 1))
+        self.reply(MOUNT_DATA, role + integer(2, mount.mount_id) + integer(3, mount.fashion_id) + integer(4, -1))
+        if appearance is not None:
+            self.reply(FASHION_ADD, blob(1, appearance) + integer(3, 1))
+            self.reply(FASHION_COLOR, integer(1, mount.fashion_id) + blob(2, appearance))
+        coords = b"".join(real(field, value) for field, value in enumerate(mount.position, 2))
+        self.reply(FORCE_POSITION, role + coords + integer(5, 0) + integer(6, -1))
+        self.reply(FACE_DIRECTION, role + real(2, mount.facing) + integer(3, 1))
+        self.reply(SCENE_NOTICE, integer(1, self.scene.class_id) + integer(2, mount.notice_event) + integer(3, 1)
+                   + real(4, 0) * 3 + blob(5, b"") + integer(6, -1))
+
+    def clear_copy_mount(self):
+        mount, appearance = self.copy_mount
+        self.copy_mount = None
+        role = integer(1, self.role_id)
+        self.reply(BUFF_REMOVE_INFO, role + integer(3, COPY_MOUNT_BUFF_UID) + integer(4, 1))
+        self.reply(MOUNT_DATA, role + integer(2, -1))
+        self.reply(MOUNT_COLLECTED_FLAG, mount_collected(-1))
+        if appearance is not None:
+            self.reply(FASHION_DELETE, integer(1, MOUNT_FASHION_PART) + integer(2, mount.fashion_id) + integer(3, 2))
+        self.reply(BUFF_CLEAR, b"")
+
     def complete_mission_interaction(self, payload):
         quest = self.server.missions.get(interaction_mission_id(payload))
         if (quest is None or not quest.requires_interaction or quest.scene_class != self.scene.class_id
@@ -2155,6 +2208,8 @@ class GameHandler(BaseRequestHandler):
         if destination is not None:
             record("game_scene_transition", role_id=role["id"], source=self.scene.class_id,
                    destination=scene.class_id, position=arrival)
+        if self.copy_mount is not None:
+            self.clear_copy_mount()
         for mission_id in waiting_missions:
             waiting = integer(1, mission_id) + integer(2, 0) + integer(3, WAIT_ENTER_COPY_SCENE)
             self.reply(MISSION_STATE, waiting)
@@ -2203,10 +2258,14 @@ class GameHandler(BaseRequestHandler):
         title_id = titles[-1][0] if titles else None
         self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual, title_id=title_id,
                                                 membership=membership))
-        if copy_state is not None and scene.class_id in self.server.copy_event_quests:
-            self.reply(MISSION_STATE, copy_state)
+        copy_quest = self.server.copy_event_quests.get(scene.class_id)
+        if copy_quest is not None:
+            if (mount := copy_quest.copy_scene.transient_mount) is not None:
+                self.begin_copy_mount(copy_quest, mount)
+            if copy_state is not None:
+                self.reply(MISSION_STATE, copy_state)
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
-               position=position)
+               position=self.position)
 
     def move(self, payload):
         fields = dict(scalar_fields(payload))
@@ -2392,6 +2451,9 @@ class GlobalGameServer(ThreadingTCPServer):
                             or destination.environment_id is None or event_npcs - npc_ids
                             or not source.accepts_saved_position(copy.return_position, source.ground_profile)):
                         raise ValueError("Scripted mission copy requires a unique route, environment and checked return")
+                    if (copy.transient_mount is not None and not destination.accepts_saved_position(
+                            copy.transient_mount.position, destination.ground_profile)):
+                        raise ValueError("A transient copy mount requires a checked position in the destination")
                     self.copy_event_quests[copy.scene_class] = quest
         if self.depot is not None and (self.bag is None or not any(
             npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs

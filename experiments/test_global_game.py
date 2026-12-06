@@ -6376,6 +6376,117 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 20136)
 
+    def test_copy_mount_and_pose_are_published_before_the_trigger_and_cleared_on_exit(self):
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        source = Scene(592, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        destination = Scene(606, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                            exit_to=592, environment_id=-1)
+        pose = (1.25, 2.5, 0.25)
+        return_position = (1.375, 2.5, 0.25)
+        npc = {"data_id": 22502, "position": list(source.spawn), "radius": 0.25}
+        ride = {"mount_id": 29, "fashion_id": 106, "impact_id": 60128, "buff_id": 53201,
+                "fashion_lifetime_seconds": 108000, "position": list(pose), "facing": 1.5, "notice_event": 1}
+        quest = {"mission_id": 5604, "scene_class": 592, "npc": npc,
+                 "action": {"copy_scene": {"scene_class": 606, "min_level": 1, "profession": 9,
+                                          "excluded_missions": [], "return_position": list(return_position),
+                                          "events": [{"trigger": [1, 611]}], "transient_mount": ride}}}
+        bag = self.mount_skin_items_from_tables(mount_profile={
+            "colors": [22, 7, 1, -1, -1], "mount_id": 14, "charm_value": 0,
+            "color_charm_values": [0, 0, 0, 0, 0],
+        })
+        mission = integer(1, 5604)
+        trigger = integer(1, 1) + integer(2, 611)
+        none = 2**64 - 1
+
+        def acknowledge(client, fashion=None):
+            client.send(10276, integer(1, 1))
+            if fashion is not None:
+                self.assertEqual(self.take(client, 12908), {1: none})
+            self.take(client, 11606)
+            wardrobe = self.take(client, 10431, repeated=True)
+            self.assertEqual([value for field, value in wardrobe if field == 1],
+                             [] if fashion is None else [fashion])
+            if fashion is None:
+                self.assertEqual(self.take(client, 12336), {1: 0, 2: none})
+
+        def expect_cleared(client, role):
+            self.assertEqual(self.take(client, 11858), {1: role, 3: 1, 4: 1})
+            self.assertEqual(self.take(client, 12299), {1: role, 2: none})
+            self.assertEqual(self.take(client, 12336), {1: none, 2: none})
+            self.assertEqual(self.take(client, 10912), {1: 7, 2: 106, 3: 2})
+            self.assertEqual(self.take(client, 10272), {})
+            self.assertEqual(self.take(client, 10167), {})
+
+        with self.serve(source, extra_scenes=(destination,), quest=quest, bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TellusRide", profession=9)
+                self.read_scene(client, role, class_id=592, config={587: 0, 801: 1})
+                acknowledge(client)
+                self.take(client, 11306)
+                client.send(11257, mission)
+                self.take(client, 10482)
+                self.take(client, 11827)
+                self.take(client, 11827)
+                self.assertEqual(self.read_scene(client, role, class_id=606, include_config=False), destination.spawn)
+                self.assertEqual(self.take(client, 12336), {1: 29, 2: none})
+                self.assertEqual(self.take(client, 10263), {1: role, 2: role, 3: 60128})
+                self.assertEqual(self.take(client, 11412), {1: role, 2: 53201, 3: 1, 4: 1, 5: none, 6: none,
+                                                          9: 2**64 - 99, 10: 1, 13: role, 14: 1})
+                self.assertEqual(self.take(client, 12299), {1: role, 2: 29, 3: 106, 4: none})
+                addition = self.take(client, 13062)
+                fashion = addition[1]
+                self.assertEqual(addition[3], 1)
+                wardrobe_fields = list(scalar_fields(fashion))
+                appearance = dict(wardrobe_fields)
+                self.assertEqual((appearance[1], appearance[4]), (106, 100000000))
+                self.assertAlmostEqual(appearance[2], int(time()) + 108000, delta=10)
+                self.assertEqual([value for field, value in wardrobe_fields if field == 3], [1] + [0] * 49)
+                self.assertEqual([value for field, value in wardrobe_fields if field == 6], [none] * 5)
+                self.assertEqual([value for field, value in wardrobe_fields if field == 7], [0] * 5)
+                schemes = [dict(scalar_fields(value)) for field, value in wardrobe_fields if field == 8]
+                unset_color = integer(1, none) + integer(2, none) + integer(3, none)
+                self.assertEqual(schemes, [dict.fromkeys(range(1, 5), unset_color)] * 5)
+                self.assertEqual(appearance[9], none)
+                self.assertEqual(self.take(client, 11727), {1: 106, 2: fashion})
+                self.assertEqual(self.take(client, 12856),
+                                 dict(scalar_fields(integer(1, role) + position(pose, 2)
+                                                    + integer(5, 0) + integer(6, none))))
+                self.assertEqual(self.take(client, 10534), {1: role, 2: struct.pack("<f", 1.5), 3: 1})
+                zero = struct.pack("<f", 0)
+                self.assertEqual(self.take(client, 10111, repeated=True),
+                                 [(1, 606), (2, 1), (3, 1), (4, zero), (4, zero), (4, zero), (5, b""), (6, none)])
+                self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 1})
+                client.send(11637, trigger)
+                self.flush_commands(client)
+                acknowledge(client, fashion)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mount_skins").fetchone()[0], 0)
+                    self.assertEqual(tuple(database.execute(
+                        "SELECT x, y, z, scene_class FROM global_roles WHERE character_id = ?", (role,)
+                    ).fetchone()), (*pose, 606))
+                client.send(11637, trigger)
+                self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 2})
+                expect_cleared(client, role)
+                self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), return_position)
+                acknowledge(client)
+                client.send(11637, trigger)
+                self.flush_commands(client)
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=592, config={587: 0, 801: 1}), return_position)
+                acknowledge(client)
+                self.take(client, 11306)
+                self.flush_commands(client)
+
     def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
         from inspect_poles import PoleGrid
 

@@ -7,11 +7,15 @@ from global_wire import blob, integer
 
 FASHION_SYNC = 10431
 FASHION_ADD = 13062
+FASHION_DELETE = 10912
+FASHION_COLOR = 11727
 FASHION_PART_COUNT = 9
+MOUNT_FASHION_PART = 7
 MOUNT_DATA = 12299
 MOUNT_COLLECTED_FLAG = 12336
 SYNC_CHARM = 12366
 FASHION_COLOR_SLOTS = 50
+FREE_DYE_SCHEMES = 5
 MOUNT_SKIN_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_mount_skins (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -35,9 +39,9 @@ class MountSkin:
     auto_mount_id: int = 0
     charm_value: int = 0
 
-    def packet(self):
-        """Encode one permanent _FASHION entry with the selected texture."""
-        ownership = integer(1, self.fashion_id) + integer(2, -1)
+    def packet(self, *, deadline=-1):
+        """Encode one _FASHION entry with the selected texture."""
+        ownership = integer(1, self.fashion_id) + integer(2, deadline)
         colors = b"".join(integer(3, index == self.color_index) for index in range(self.color_count))
         return ownership + colors + integer(4, 100000000 + self.color_id)
 
@@ -50,10 +54,20 @@ class MountSkinDefinition:
     color_charm_values: tuple[int, ...] = ()
 
 
-def fashion_sync(owned_skins):
+def fashion_sync(owned_skins, *, transient_fashion=None):
     """Encode the owned wardrobe and the client's defaults for unequipped parts."""
     collection = b"".join(blob(1, skin.packet()) for skin in owned_skins)
+    if transient_fashion is not None:
+        collection += blob(1, transient_fashion)
     return collection + integer(2, -1) * FASHION_PART_COUNT + integer(3, False) * FASHION_PART_COUNT
+
+
+def transient_mount_fashion(fashion_id, deadline):
+    appearance = MountSkin(fashion_id, 0, 0, FASHION_COLOR_SLOTS).packet(deadline=deadline)
+    unset_color = b"".join(integer(field, -1) for field in range(1, 4))
+    empty_scheme = b"".join(blob(field, unset_color) for field in range(1, 5))
+    return (appearance + integer(6, -1) * FREE_DYE_SCHEMES + integer(7, False) * FREE_DYE_SCHEMES
+            + blob(8, empty_scheme) * FREE_DYE_SCHEMES + integer(9, -1))
 
 
 def mount_collected(auto_mount_id):

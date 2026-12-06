@@ -132,6 +132,18 @@ class MissionCopyEvent:
 
 
 @dataclass(frozen=True)
+class MissionCopyMount:
+    mount_id: int
+    fashion_id: int
+    impact_id: int
+    buff_id: int
+    notice_event: int
+    fashion_lifetime_seconds: int
+    position: tuple[float, float, float]
+    facing: float
+
+
+@dataclass(frozen=True)
 class MissionCopyScene:
     scene_class: int
     min_level: int
@@ -140,6 +152,7 @@ class MissionCopyScene:
     defeat_targets: tuple[int, ...] = ()
     events: tuple[MissionCopyEvent, ...] = ()
     return_position: tuple[float, float, float] | None = None
+    transient_mount: MissionCopyMount | None = None
 
     def admits(self, database, role):
         return (role["level"] >= self.min_level and role["profession"] == self.profession
@@ -314,6 +327,17 @@ def parse_copy_events(config):
     return tuple(events)
 
 
+def parse_copy_mount(config):
+    identifiers = {"mount_id", "fashion_id", "impact_id", "buff_id", "notice_event", "fashion_lifetime_seconds"}
+    if (not isinstance(config, dict) or config.keys() != identifiers | {"position", "facing"}
+            or not all(positive_item_integer(config[key]) for key in identifiers)):
+        raise ValueError("Invalid transient copy mount metadata")
+    facing = config["facing"]
+    if type(facing) not in (int, float) or not -1e7 <= facing <= 1e7:
+        raise ValueError("Invalid transient copy mount facing")
+    return MissionCopyMount(**(config | {"position": parse_area(config["position"], 1).position}))
+
+
 def parse_mission(profile, previous_mission_id):
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
                 "start_professions", "title_id"}
@@ -362,7 +386,8 @@ def parse_mission(profile, previous_mission_id):
         loot = MissionLoot(**values)
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
-        if (npc is None or not isinstance(values, dict) or values.keys() - {"defeat_targets", "events", "return_position"}
+        if (npc is None or not isinstance(values, dict)
+                or values.keys() - {"defeat_targets", "events", "return_position", "transient_mount"}
                 != {"scene_class", "min_level", "profession", "excluded_missions"}):
             raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
         destination, level, profession, excluded = (values[key] for key in
@@ -380,8 +405,11 @@ def parse_mission(profile, previous_mission_id):
         if ("return_position" in values) != bool(events) or (events and defeat_targets):
             raise ValueError("Scripted mission copies require a return position and cannot use defeat targets")
         return_position = parse_area(values["return_position"], 1).position if events else None
+        transient_mount = parse_copy_mount(values["transient_mount"]) if "transient_mount" in values else None
+        if transient_mount is not None and not events:
+            raise ValueError("A transient mount requires scripted mission copy events")
         copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets),
-                                      events, return_position)
+                                      events, return_position, transient_mount)
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
     elif action.keys() == {"countdown_seconds"}:

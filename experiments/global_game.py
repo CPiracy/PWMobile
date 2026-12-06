@@ -112,6 +112,7 @@ SELECT_ROLE_RESULT = 12354
 GAME_CONFIG = 12035
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
+OPEN_FASHION = 801
 OPEN_KITBAG = 1946
 OPEN_WORLD_CHAT = 223
 WORLD_CHAT_ENERGY_COST = 592
@@ -1856,6 +1857,8 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_STATE, integer(1, copy_mission_id) + integer(2, 0) + integer(3, ACCEPTED))
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
+            if self.server.bag is not None and self.server.bag.mount_skins_enabled:
+                config += integer(OPEN_FASHION, 1)
             if self.server.kitbag_items is not None:
                 config += integer(OPEN_KITBAG, 1)
             if self.server.world_chat_cooldown is not None:

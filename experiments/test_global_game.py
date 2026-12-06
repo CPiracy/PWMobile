@@ -6,8 +6,9 @@ from pathlib import Path
 import socket
 import struct
 from tempfile import TemporaryDirectory
-from threading import Barrier, Event, Thread, current_thread
+from threading import Barrier, Condition, Event, Lock, Thread, current_thread
 from time import monotonic, time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 import zlib
@@ -3119,7 +3120,7 @@ class GlobalGameTest(unittest.TestCase):
                                  .fetchone()[0], 1)
                 self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 9)
 
-    def mount_skin_items_from_tables(self, *, selection=None):
+    def mount_skin_items_from_tables(self, *, selection=None, enabled=True):
         from global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
@@ -3135,7 +3136,32 @@ class GlobalGameTest(unittest.TestCase):
         (self.directory / "UsableItem_JD.txt").write_text(usable, encoding="utf-8-sig")
         bag = {"slots": 4, "items": {str(item): {"bound": True} for item in (selection or items)}}
         return backpack_from_tables(self.directory, bag,
-                                    mount_skins={"91": [22, 7, 1, -1, -1]})
+                                    mount_skins={"91": [22, 7, 1, -1, -1]} if enabled else None)
+
+    def test_scene_entry_opens_fashion_only_for_mount_skin_profiles(self):
+        scene = Scene(11, SPAWN)
+        role = {"id": 1, "name": "MountOwner", "scene_class": 11, "ground_profile": None,
+                "hair": 17, "face": 23, "body": 31, "appearance": b"", "profession": 4, "sex": 0, "level": 1,
+                **dict(zip("xyz", SPAWN))}
+        for mode, bag, flags in (
+                ("no backpack", None, [(587, 0)]),
+                ("legacy backpack", self.mount_skin_items_from_tables(enabled=False), [(587, 0)]),
+                ("mount wardrobe", self.mount_skin_items_from_tables(), [(587, 0), (801, 1)])):
+            with self.subTest(mode=mode):
+                handler = object.__new__(GameHandler)
+                handler.server = SimpleNamespace(
+                    bag=bag, scene=scene, scenes={11: scene}, scene_players=False, kitbag_items=None,
+                    world_chat_cooldown=None, level_gate=None, token_shop=None, craft=None,
+                    weapon_visual=Mock(return_value=0),
+                )
+                handler.reply = Mock()
+                handler.role_id, handler.scene_acknowledged = None, False
+                handler.send_lock, handler.scene_update_condition = Lock(), Condition()
+                handler.visible_scene_players, handler.scene_moves, handler.mail_expirations = {}, {}, {}
+                handler.enter_scene(role)
+                messages = [call.args[0] for call in handler.reply.call_args_list]
+                self.assertEqual(messages, [12035, 10954, 12507])
+                self.assertEqual(list(scalar_fields(handler.reply.call_args_list[0].args[1])), flags)
 
     def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
         bag = self.mount_skin_items_from_tables()
@@ -3150,7 +3176,7 @@ class GlobalGameTest(unittest.TestCase):
                     with self.connect(game, ticket) as client:
                         self.take(client, 10003)
                         role = self.create(client, "MountOwner", profession=4)
-                        self.read_scene(client, role)
+                        self.read_scene(client, role, config={587: 0, 801: 1})
                         client.send(10276, integer(1, 1))
                         client.send(1)
                         self.take(client, 11606)
@@ -3189,7 +3215,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.take(client, 10003)
                         client.send(11271, integer(1, role))
                         self.take(client, 12354)
-                        self.read_scene(client, role)
+                        self.read_scene(client, role, config={587: 0, 801: 1})
                         client.send(10276, integer(1, 1))
                         self.take(client, 11606)
                         for stack in kept:
@@ -3206,7 +3232,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "MountRollback", profession=4)
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 801: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 10431)

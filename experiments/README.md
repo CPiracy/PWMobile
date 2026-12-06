@@ -155,6 +155,28 @@ python3 -B experiments/probe_mesh_surfaces.py /path/to/fb_hongmengjing_single.da
   --xz 63.31 76.96 --xz 61.8 75.4 --xz 64.8 78.5
 ```
 
+### Статическая витрина Mall
+
+Соберите профили из сохранённого каталога Global `ResData/EN/Table`. Товар
+`YuanBaoShop[3213]` выдаёт Inheritance Stone за 6 YuanBao. Клиент читает
+витрину из своих ресурсов. Начальный YuanBao задаётся локально на роль.
+
+```bash
+python3 experiments/build_global_mall_profile.py \
+  --item-tables "$global_tables" --goods-id 3213 \
+  --starting-yuanbao 30 --bag-slots 20 > "$lab/mall-profiles.json"
+jq .mall "$lab/mall-profiles.json" > "$lab/mall.json"
+jq .backpack_selection "$lab/mall-profiles.json" > "$lab/mall-bag.json"
+```
+
+Добавьте к команде запуска игрового сервера `--game-mall "$lab/mall.json"
+--game-bag "$lab/mall-bag.json" --game-bag-data "$global_tables"`. В
+существующем профиле сумки добавьте `items` из `backpack_selection` к
+текущему списку предметов. В копии базы с новой ролью ожидаются 30 YuanBao
+до покупки, 24 после покупки и один предмет 2028 в сумке. После повторного
+входа сравните баланс и количество. [Границы сценария на стенде](../research/ui-acceptance.md#обычная-витрина-mall)
+
+
 ### Повтор покупки у Forger в Global APK
 
 Используйте копию локальной базы с ролью Blade Soul в Tellus City, балансом 100 серебра в таблице кошелька и без River Journey в сумке. Запустите оригинальный профиль Forger на изолированном Android, запишите смещение журнала перед входом, откройте нужную роль и выберите Forger, чтобы появилась кнопка Speak. Координаты кнопки задаются для кадра 960×540. Инструмент проверяет запись нового слота, цену и событие покупки. Файлы каждого прогона сохраняются в новом каталоге.

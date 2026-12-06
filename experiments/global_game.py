@@ -39,6 +39,7 @@ from global_mail import (
     MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
     find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail,
 )
+from global_mall import MALL_BUY, mall_arguments, parse_mall
 from global_market import (
     approve as approve_market_purchase, cancel as cancel_market_listing, close_market,
     initialize_market, load_lots, market_for_owner, market_quota, open_market, open_markets,
@@ -59,7 +60,7 @@ from global_missions import (
 )
 from global_shop import (
     BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
-    WALLET_FIELDS, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
+    WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_wire import (
     CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
@@ -456,6 +457,7 @@ class GameHandler(BaseRequestHandler):
         self.equipment_slots = set()
         self.mail_expirations = {}
         self.attack_sequence = None
+        self.mall_purchase_sequence = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
@@ -529,6 +531,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
             self.trade_at_market(message, transform(body, self.nonce))
+            return
+        if message == MALL_BUY and self.server.mall is not None and self.scene_acknowledged:
+            self.buy_at_mall(transform(body, self.nonce), sequence)
             return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
             self.update_mailbox(transform(body, self.nonce))
@@ -688,6 +693,24 @@ class GameHandler(BaseRequestHandler):
             if result.buyback_slots is not None:
                 self.publish_buyback_slots(result.buyback_slots)
             self.publish_wallet({result.currency: result.balance})
+
+    def buy_at_mall(self, payload, sequence):
+        if sequence is None or (self.mall_purchase_sequence is not None
+                                and not 0 < (sequence - self.mall_purchase_sequence) % (2**32) < 2**31):
+            return
+        self.mall_purchase_sequence = sequence
+        arguments = mall_arguments(payload)
+        if arguments is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            result = self.server.mall.buy(database, self.role_id, self.server.bag, *arguments, now=time())
+        if result is not None:
+            record("game_mall_purchase", role_id=self.role_id, goods_id=arguments[0], count=arguments[1],
+                   cost=arguments[3], slots=list(result.bag_slots))
+            self.publish_bag_slots(result.bag_slots)
+            self.publish_wallet({result.currency: result.balance})
+
 
     def publish_wallet(self, balances):
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
@@ -1219,7 +1242,8 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None, mail=None, market=None):
+                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
+                 mail=None, market=None, mall=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1239,6 +1263,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
         self.shop = parse_shop(shop, self.bag)
+        self.mall = parse_mall(mall, self.bag)
         self.market = parse_market_lab(market, self.bag)
         self.mail = parse_mail([] if self.market is not None and mail is None else mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
@@ -1246,6 +1271,9 @@ class GlobalGameServer(ThreadingTCPServer):
             for currency, balance in self.market.catalog.starting_balances.items():
                 if self.wallet_defaults.setdefault(currency, balance) != balance:
                     raise ValueError("Shop and market need the same starting wallet balances")
+        if self.mall is not None:
+            if self.wallet_defaults.setdefault(YUANBAO, self.mall.starting_yuanbao) != self.mall.starting_yuanbao:
+                raise ValueError("Mall and other shop profiles disagree on the initial YuanBao balance")
         if self.mail is not None or any(quest.silver for quest in self.missions.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None:

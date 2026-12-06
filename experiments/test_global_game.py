@@ -87,7 +87,7 @@ class GlobalGameTest(unittest.TestCase):
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-              mail=None, market=None, game_factory=GlobalGameServer):
+              mail=None, market=None, mall=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
@@ -96,7 +96,8 @@ class GlobalGameTest(unittest.TestCase):
                               **({"level_gate": level_gate} if level_gate is not None else {}),
                               **({"combat": combat} if combat is not None else {}),
                               **({"mail": mail} if mail is not None else {}),
-                              **({"market": market} if market is not None else {})) as game:
+                              **({"market": market} if market is not None else {}),
+                              **({"mall": mall} if mall is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -438,6 +439,90 @@ class GlobalGameTest(unittest.TestCase):
                     game.next_heartbeat = 0
                     self.assertEqual(self.take(client, 12524), {1: 51})
                     self.flush_commands(client)
+
+    def test_mall_settles_original_goods_at_the_current_price_and_persists(self):
+        mall = {
+            "starting_yuanbao": 700,
+            "offers": {
+                "3213": {"item_id": 2028, "stack": 1, "price": 6, "discount": 6,
+                         "sell_start": -1, "sell_end": -1, "sale_start": -1, "sale_end": -1},
+                "2603": {"item_id": 23385, "stack": 1, "price": 588, "discount": 518,
+                         "sell_start": -1, "sell_end": -1,
+                         "sale_start": 20260513020000, "sale_end": 20260519235959},
+                "4065": {"item_id": 34200, "stack": 1, "price": 99, "discount": 99,
+                         "sell_start": -1, "sell_end": -1, "sale_start": -1, "sale_end": -1},
+                "62": {"item_id": 22062, "stack": 1, "price": 580, "discount": 580,
+                       "sell_start": 20241204020000, "sell_end": 20241210235959,
+                       "sale_start": 20241204020000, "sale_end": 20241206235959},
+            },
+        }
+        bag = {"slots": 2, "items": {
+            "2028": {"max_stack": 9999, "bound": False}, "23385": {"max_stack": 1, "bound": True},
+            "22062": {"max_stack": 1, "bound": True}, "34200": {"max_stack": 999, "bound": True},
+        }}
+
+        def purchase(goods_id, quantity, cost, bind=0):
+            return integer(1, goods_id) + integer(2, quantity) + integer(3, bind) + integer(4, cost)
+
+        buy = purchase(3213, 2, 12)
+        with self.serve(bag=bag, mall=mall) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MallBuyer")
+                self.read_scene(client, role)
+                client.send(10148, buy)
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 700})
+
+                for payload in (purchase(3213, 2, 11), purchase(3213, 1, 6, 1),
+                                purchase(3213, 0, 0), purchase(3213, 2**31, 606),
+                                purchase(999999, 1, 6), purchase(62, 1, 580),
+                                buy + integer(2, 1), buy + integer(5, 1), buy[:-1]):
+                    with self.subTest(payload=payload):
+                        client.send(10148, payload)
+                        self.flush_commands(client)
+
+                original_sequence = client.sequence
+                client.send(10148, buy)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual(item, {1: 2028, 2: item[2], 3: 0, 4: 2})
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 688})
+                client.sequence = original_sequence
+                client.send(10148, buy)
+                self.flush_commands(client)
+
+                with patch("global_game.time", return_value=1778976000):
+                    client.send(10148, purchase(2603, 1, 588))
+                    self.flush_commands(client)
+                    client.send(10148, purchase(2603, 1, 518))
+                    costume = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual(costume, {1: 23385, 2: costume[2], 3: 1, 4: 1})
+                    self.assertEqual(self.take(client, 12432), {1: role, 12: 170})
+                    client.send(10148, purchase(2603, 1, 518))
+                    self.flush_commands(client)
+                    client.send(10148, purchase(4065, 1, 99))
+                    self.flush_commands(client)
+
+                client.send(10148, buy)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 4})
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 158})
+
+        with self.serve(bag=bag, mall=mall) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 4})
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), costume)
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 158})
+
 
     def test_local_shop_settles_goods_and_balance_only_for_authorized_trades(self):
         shop = {

@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from global_craft import COOKING, HERB_GATHERING
+from global_inventory import positive_item_integer
 from global_item_data import read_selected_rows, require_rows
 from inspect_dungeon_catalog import read_table
 
@@ -72,6 +73,8 @@ def main():
     parser.add_argument("--min-role-level", type=int, required=True, help="level where the lab enables crafting")
     parser.add_argument("--gather-level", type=int, required=True, help="laboratory herbal gathering rank")
     parser.add_argument("--cooking-level", type=int, required=True, help="laboratory cooking rank")
+    parser.add_argument("--gather-limit", type=int, help="laboratory role's maximum number of successful gathers")
+    parser.add_argument("--make-limit", type=int, help="laboratory role's maximum number of successful crafts")
     parser.add_argument("--starting-contribution", type=int, help="enable rank tests with this initial guild contribution")
     args = parser.parse_args()
     role = {field: getattr(args, field) for field in ("starting_vigor", "min_role_level", "gather_level", "cooking_level")}
@@ -81,6 +84,11 @@ def main():
         parser.error("Provide valid laboratory Vigor, level and ranks")
     if args.starting_contribution is not None and not 0 <= args.starting_contribution < 2**31:
         parser.error("Provide a valid initial guild contribution")
+    for field in ("gather_limit", "make_limit"):
+        if (limit := getattr(args, field)) is not None:
+            if not positive_item_integer(limit):
+                parser.error("Craft limits must be positive integers")
+            role[field] = limit
 
     import UnityPy
 

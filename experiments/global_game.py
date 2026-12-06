@@ -24,10 +24,10 @@ from global_combat import (
     apply_hit, attack_arguments, basic_skill_message, load_target_health, parse_combat, skill_result_message,
 )
 from global_craft import (
-    COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GUILD_CONTRIBUTION_FIELD, HERB_GATHERING,
-    LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, LIFE_SKILL_LEVEL_UP, LIFE_SKILL_LEVEL_UP_RESULT, MAKE, MAKE_COUNT,
-    VIGOR_FIELD, advance_craft_rank, cook, craft_ranks, craft_request, craft_state, gather_once, initialize_craft,
-    parse_craft, save_craft_state, source_available,
+    COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
+    HERB_GATHERING, LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, LIFE_SKILL_LEVEL_UP, LIFE_SKILL_LEVEL_UP_RESULT,
+    MAKE, MAKE_COUNT, MAKE_LIMIT_FIELD, VIGOR_FIELD, advance_craft_rank, cook, craft_ranks, craft_request,
+    craft_state, gather_once, initialize_craft, parse_craft, save_craft_state, source_available,
 )
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
@@ -809,6 +809,9 @@ class GameHandler(BaseRequestHandler):
                 if role is None or not role["hp"] or role["level"] < profile.min_role_level:
                     return
                 vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
+                count, limit = (gathered, profile.gather_limit) if gather else (made, profile.make_limit)
+                if limit is not None and count >= limit:
+                    return
                 gather_level, cooking_level, _ = craft_ranks(database, self.role_id, profile)
                 level, requirement = (gather_level, source.skill_level) if gather else (cooking_level, recipe.skill_level)
                 if vigor < cost or level < requirement:
@@ -1424,6 +1427,10 @@ class GameHandler(BaseRequestHandler):
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             if self.server.token_shop is not None:
                 config += integer(OPEN_TOKEN_SHOP, 1)
+            if (craft := self.server.craft) is not None:
+                config += b"".join(integer(field, limit) for field, limit in (
+                    (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),
+                ) if limit is not None)
             self.reply(GAME_CONFIG, config)
             self.mission_list_sent = False
         self.reply(ENTER_SCENE, scene_message(scene, role))

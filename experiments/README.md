@@ -64,7 +64,8 @@ python3 experiments/build_global_quest_reward_profile.py \
 python3 -B experiments/build_global_craft_profile.py \
   --apk "$apk" --schema "$dump" --craft-tables "$craft_tables" \
   --position-id 7 --point-index 0 --recipe-id 6200 \
-  --starting-vigor 20 --min-role-level 17 --gather-level 1 --cooking-level 1 > "$lab/craft.json"
+  --starting-vigor 20 --min-role-level 17 --gather-level 1 --cooking-level 1 \
+  --gather-limit 1 --make-limit 2 > "$lab/craft.json"
 ```
 
 Передайте `--game-craft craft.json` вместе с `--game-bag` и сценой `93` Celestial Vale в `--game-scene` или `--game-extra-scene`. Каталог сумки включает обычный предмет `7100` и привязанный `6200`, оба с размером стака `9999` по `CommonItem_JD`. Для лабораторной роли нужны характеристики, здоровье и уровень от 17. Ранги навыков и начальный Vigor задаются профилем роли, а списания сохраняются в SQLite.
@@ -75,6 +76,8 @@ python3 -B experiments/build_global_craft_profile.py \
   "min_role_level": 17,
   "gather_level": 1,
   "cooking_level": 1,
+  "gather_limit": 1,
+  "make_limit": 2,
   "source": {
     "scene_class": 93, "pos_id": 7, "index": 0, "position": [118, 273, 303], "radius": 3,
     "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1
@@ -87,6 +90,8 @@ python3 -B experiments/build_global_craft_profile.py \
 ```
 
 `GatherScenePos_JD[7]` из APK Global AppGallery 17990 связывает `Gather[301]` с Celestial Vale. Положение имеет `IsFly=1`, которое клиент применяет в `CreateAutoPath`. Нативный `GatherFinish` отправляет `12377` с `posid` и `index` после клиентской анимации. Обычная точка из `Gather_JD[301]` выдаёт десять овощей за десять Vigor. `LifeSkillMaking_JD[6200]` расходует пять овощей и пять Vigor за 50 Grass Dew. Для каждого цикла `ReqLifeSkillMake` отправляет `12125` с `productid`, `materialid` и `count=1`. Vigor обновляет атрибут 50 в `12432`, а исчезновение точки передаёт `10161`.
+
+Для прогона APK задайте положительные `gather_limit` и `make_limit`. Они передаются в полях 326 и 327 пакета `12035`. APK сравнивает счётчики роли с этими пределами в `CheckGatherCondition` (`0x3B5C85C`) и `CheckLifeSkillMakeCondition` (`0x55493A4`). Сервер проверяет эти же пределы до списания Vigor и материалов. `12331` возвращает сохранённые счётчики после входа, а `12062` — после действия. Числа в примере заданы для стенда. Счётчики относятся к роли и сохраняются в SQLite без суточного сброса. Для профилей автоматической проверки эти поля необязательны.
 
 Для сценария повышения запустите генератор с `--gather-level 0 --cooking-level 0 --starting-contribution 3`. Он добавит в профиль ранги из `LifeSkillLevelUp_JD`. Первые строки объекта `rank_up` выглядят так.
 
@@ -108,7 +113,7 @@ python3 -B experiments/build_global_craft_profile.py \
 
 `PengRenLogic.InitObjList` по `0x309F5C8` строит список Cooking из локальной таблицы `LifeSkillMaking`, отбирая `BelongTypeID=11` и нужную подкатегорию. `LifeSkillMaking_JD[6200]` находится в подкатегории `2` и требует `NeedSkillLevel=1`. `PengRenLogic.OnClickMakeDrug` по `0x309EF30` проверяет ранг Cooking у выбранной строки. Статус изучения для этого рецепта определяется рангом навыка.
 
-Сбор, изготовление и повышение проверены автоматическими TCP-тестами. Точка исчерпывается для всей сцены и экземпляра и остаётся исчерпанной после перезапуска. Открыты живой сценарий APK, фактическое первое серверное значение рангов новой роли, начисление вклада гильдии, пополнение Vigor, суточные сбросы и лимиты, повторное появление точки, богатый сбор и побочные продукты.
+Сбор, изготовление, повышение и исчерпание лабораторного лимита проверены автоматическими TCP-тестами. Точка исчерпывается для всей сцены и экземпляра и остаётся исчерпанной после перезапуска. Открыты живой сценарий APK, фактическое первое серверное значение рангов новой роли, начисление вклада гильдии, пополнение Vigor, исходные значения суточных лимитов и правила их сброса, повторное появление точки, богатый сбор и побочные продукты.
 
 PW 1.7.6 проверяет инструмент до начала сбора и завершает собственную серверную сессию успехом или отменой. При изготовлении классика проверяет деньги, свободный слот и материалы перед списанием, а клиенту отправляет отдельное обновление результата. Эти обработчики задают случаи для сравнения, а количества, условия допуска и расходы Mobile берутся из Global. [Сбор PW 1.7.6](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/actsession.cpp#L1051), [изготовление PW 1.7.6](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L13549)
 

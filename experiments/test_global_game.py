@@ -269,6 +269,64 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_craft_limits_are_published_and_refuse_further_actions(self):
+        scene = Scene(93, (118, 273, 303))
+        bag = {"slots": 3, "items": {"7100": {"max_stack": 9999, "bound": False},
+                                    "6200": {"max_stack": 9999, "bound": True}}}
+        profile = {
+            "starting_vigor": 40, "min_role_level": 17, "gather_level": 1, "cooking_level": 1,
+            "gather_limit": 1, "make_limit": 2,
+            "source": {"scene_class": 93, "pos_id": 7, "index": 0, "position": [118, 273, 303],
+                       "radius": 3, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100,
+                       "material_quantity": 5, "vigor": 5, "skill_level": 1},
+        }
+        gather = integer(1, 7) + integer(2, 0)
+        make = integer(1, 6200) + integer(2, 7100) + integer(3, 1)
+
+        with self.serve(scene, bag=bag, starting_stats=LAB_STARTING_STATS, craft=profile) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LimitedCook")
+                self.read_scene(client, role, class_id=93, config={587: 0, 326: 1, 327: 2})
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                self.assertEqual(self.take(client, 12331), {2: 1, 4: 1, 8: 0, 9: 0})
+                self.take(client, 12143)
+                self.take(client, 12432)
+
+                client.send(12377, gather)
+                self.take(client, 10408)
+                self.take(client, 12432)
+                self.assertEqual(self.take(client, 12062), {1: 3, 2: 1})
+                self.take(client, 10161)
+                with closing(web.connect()) as database, database:
+                    database.execute("DELETE FROM global_gather_depleted WHERE scene_class=93 AND pos_id=7")
+                client.send(12377, gather)
+                self.flush_commands(client)
+
+                self.assertTrue(game.grant_item("local", role, 7100, 5))
+                self.take(client, 10408)
+                for count in (1, 2):
+                    client.send(12125, make)
+                    self.take(client, 10408)
+                    self.take(client, 10408)
+                    self.take(client, 12432)
+                    self.assertEqual(self.take(client, 12062), {1: 1, 2: count})
+                client.send(12125, make)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    state = database.execute("SELECT vigor,gathered,made FROM global_craft_roles WHERE role_id=?",
+                                             (role,)).fetchone()
+                    items = database.execute("SELECT item_id,quantity FROM global_bag WHERE character_id=? "
+                                             "ORDER BY item_id", (role,)).fetchall()
+                    self.assertEqual(tuple(state), (20, 1, 2))
+                    self.assertEqual([tuple(item) for item in items], [(6200, 100), (7100, 5)])
+
     def test_life_skill_rank_unlocks_cooking_and_persists_both_rank_costs(self):
         scene = Scene(93, (118, 273, 303))
         bag = {"slots": 2, "items": {"7100": {"max_stack": 9999, "bound": False},

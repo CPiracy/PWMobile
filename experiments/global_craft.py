@@ -1,6 +1,6 @@
 """One ordinary gather and cooking profile for the Global lab client."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from global_inventory import Stack, add_items, load_bag, positive_item_integer
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
@@ -19,6 +19,8 @@ HERB_GATHERING = 2
 COOKING = 11
 GATHER_COUNT = 3
 MAKE_COUNT = 1
+GATHER_LIMIT_FIELD = 326
+MAKE_LIMIT_FIELD = 327
 GUILD_CONTRIBUTION_FIELD = 32
 VIGOR_FIELD = 50
 
@@ -75,6 +77,8 @@ class CraftProfile:
     source: GatherSource
     recipe: Recipe
     rank_up: RankProfile | None = None
+    gather_limit: int | None = None
+    make_limit: int | None = None
 
 
 def nonnegative_amount(value):
@@ -125,6 +129,9 @@ def parse_craft(config, bag):
         type(level) is int and 0 <= level < 1000 for level in (profile.gather_level, profile.cooking_level)
     ):
         raise ValueError("Invalid gather and cooking amounts or requirements")
+    if any(limit is not None and not positive_item_integer(limit)
+           for limit in (profile.gather_limit, profile.make_limit)):
+        raise ValueError("Craft limits must be positive integers")
     if (type(source.index) is not int or not 0 <= source.index < 4
             or not isinstance(source.position, (list, tuple)) or len(source.position) != 3
             or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
@@ -133,8 +140,7 @@ def parse_craft(config, bag):
     if (bag is None or source.item_id != recipe.material_id or recipe.item_id == recipe.material_id
             or not {source.item_id, recipe.item_id} <= bag.items.keys() or bag.items[source.item_id].bound):
         raise ValueError("Gather and cooking require a backpack with ordinary material and a different product")
-    return CraftProfile(profile.starting_vigor, profile.min_role_level, profile.gather_level,
-                        profile.cooking_level, source, recipe, parse_rank_up(profile.rank_up))
+    return replace(profile, source=source, recipe=recipe, rank_up=parse_rank_up(profile.rank_up))
 
 
 def craft_request(payload, fields):

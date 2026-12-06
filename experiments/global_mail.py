@@ -10,6 +10,7 @@ from global_wire import MAX_FRAME, blob, integer, scalar_fields
 MAIL_OPERATION = 10210
 MAIL_UPDATE = 10041
 MAIL_DELETE = 12524
+OPEN_MAIL_STORE = 2147
 DELETE = 0
 CLAIM = 1
 READ = 2
@@ -31,12 +32,13 @@ MAIL_SCHEMA = """
         expires_at INTEGER,
         bound INTEGER NOT NULL DEFAULT 0,
         deleted INTEGER NOT NULL DEFAULT 0,
-        bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0)
+        bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0),
+        favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
     )
 """
 MAIL_COLUMNS = """
     SELECT guid, role_id, writer, content, sent_at, item_id, quantity, silver, read_at, claimed, expires_at, bound,
-           bound_ingots
+           bound_ingots, favorite
     FROM global_mail
     WHERE role_id = ? AND deleted = 0 AND sent_at <= ? AND (expires_at IS NULL OR expires_at > ?)
 """
@@ -57,6 +59,7 @@ class Mail:
     expires_at: int | None = None
     bound: bool = False
     bound_ingots: int = 0
+    favorite: bool = False
 
     @property
     def has_attachment(self):
@@ -73,7 +76,7 @@ class Mail:
             + integer(7, self.read_at)
             + blob(8, self.content.encode())
             + integer(19, self.claimed)
-            + integer(20, 0)
+            + integer(20, self.favorite)
         )
         if self.silver:
             payload += integer(9, self.silver)
@@ -98,6 +101,10 @@ def initialize_mail(database):
     if "bound_ingots" not in columns:
         database.execute("""
             ALTER TABLE global_mail ADD COLUMN bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0)
+        """)
+    if "favorite" not in columns:
+        database.execute("""
+            ALTER TABLE global_mail ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
         """)
     database.execute("CREATE INDEX IF NOT EXISTS global_mail_by_role ON global_mail (role_id)")
 
@@ -201,6 +208,16 @@ def read(database, role_id, guid, now):
         return mail
     database.execute("UPDATE global_mail SET read_at = ? WHERE guid = ?", (now, guid))
     return replace(mail, read_at=now)
+
+
+def toggle_favorite(database, role_id, guid, now):
+    """Toggle one active owned mail in the caller's write transaction."""
+    mail = find_mail(database, role_id, guid, now)
+    if mail is None:
+        return None
+    favorite = not mail.favorite
+    database.execute("UPDATE global_mail SET favorite = ? WHERE guid = ?", (favorite, guid))
+    return replace(mail, favorite=favorite)
 
 
 def delete(database, role_id, guid, now):

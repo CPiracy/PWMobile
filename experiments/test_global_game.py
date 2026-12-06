@@ -1211,7 +1211,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 2147: 1})
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             stacks = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(bag_slots)]
@@ -1309,7 +1309,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
-                    self.read_scene(client, role)
+                    self.read_scene(client, role, config={587: 0, 2147: 1})
                     client.send(10276, integer(1, 1))
                     self.assertEqual(self.take(client, 12432), {1: role, 10: 0, 51: 37 if restart else 0})
                     letter = self.take(client, 10041)
@@ -1321,6 +1321,48 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 12432), {1: role, 51: 37})
                         self.assertEqual(self.take(client, 10041), letter | {19: 1})
                         client.send(10210, request)
+                    self.flush_commands(client)
+
+    def test_mail_favorite_toggles_for_the_owner_and_survives_restart(self):
+        with self.serve() as (web, game):
+            roles = []
+            for key, name in ((TEST_KEY, "FavoriteOwner"), (OTHER_KEY, "FavoriteOther")):
+                _, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                    roles.append(role)
+        owner, other = roles
+        guid = 910003
+        delivery = {"guid": guid, "role_id": owner, "writer": "Supply", "content": "Keep this notice.",
+                    "sent_at": int(time()) - 1}
+        toggle = integer(1, 3) + integer(2, guid)
+
+        def reenter(client, role):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, config={587: 0, 2147: 1})
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+
+        for expected, next_value in ((0, 1), (1, 0), (0, None)):
+            with self.serve(mail=[delivery]) as (web, game):
+                if expected == 0 and next_value == 1:
+                    _, ticket = self.ticket(web, OTHER_KEY)
+                    with self.connect(game, ticket) as client:
+                        reenter(client, other)
+                        client.send(10210, toggle)
+                        self.flush_commands(client)
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    reenter(client, owner)
+                    letter = self.take(client, 10041)
+                    self.assertEqual((letter[1], letter[6], letter[20]), (guid, owner, expected))
+                    if next_value is not None:
+                        client.send(10210, toggle)
+                        self.assertEqual(self.take(client, 10041), letter | {20: next_value})
                     self.flush_commands(client)
 
     def test_world_auction_escrows_a_stack_and_returns_it_once_to_the_seller(self):
@@ -1340,7 +1382,7 @@ class GlobalGameTest(unittest.TestCase):
             else:
                 client.send(11271, integer(1, role_id))
                 self.assertEqual(self.take(client, 12354)[1], 0)
-            self.read_scene(client, role_id, config={587: 0, 485: 1})
+            self.read_scene(client, role_id, config={587: 0, 485: 1, 2147: 1})
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             self.assertEqual(self.take(client, 12432), {1: role_id, 10: silver, 51: 0})
@@ -1453,7 +1495,7 @@ class GlobalGameTest(unittest.TestCase):
             else:
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-            self.read_scene(client, role)
+            self.read_scene(client, role, config={587: 0, 2147: 1})
             client.send(10276, integer(1, 1))
             self.take(client, 10870)
             if show_stall:
@@ -1536,7 +1578,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(buyer, 10003)
                     buyer.send(11271, integer(1, buyer_id))
                     self.take(buyer, 12354)
-                    self.read_scene(buyer, buyer_id)
+                    self.read_scene(buyer, buyer_id, config={587: 0, 2147: 1})
                     buyer.send(10276, integer(1, 1))
                     for opcode in (10870, 10870, 11606):
                         self.take(buyer, opcode)
@@ -1562,7 +1604,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(buyer, 10003)
                 buyer.send(11271, integer(1, buyer_id))
                 self.take(buyer, 12354)
-                self.read_scene(buyer, buyer_id)
+                self.read_scene(buyer, buyer_id, config={587: 0, 2147: 1})
                 buyer.send(10276, integer(1, 1))
                 for opcode in (10870, 11606, 10408, 12432, 10041, 10041, 12599):
                     self.take(buyer, opcode)
@@ -1602,7 +1644,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
-                    self.read_scene(client, role)
+                    self.read_scene(client, role, config={587: 0, 2147: 1})
                     client.send(10276, integer(1, 1))
                     self.take(client, 12432)
                     self.assertEqual([self.take(client, 10041)[1] for _ in mail], list(range(51, 0, -1)))

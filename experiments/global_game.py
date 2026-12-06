@@ -62,9 +62,10 @@ from global_inventory import (
 )
 from global_item_combine import ITEM_COMBINE, combine_bound_items, item_combine_recipe_id, parse_item_combine
 from global_mail import (
-    CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, MAIL_DELETE, MAIL_OPERATION,
+    CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, STORE as STORE_MAIL,
+    MAIL_DELETE, MAIL_OPERATION, OPEN_MAIL_STORE,
     MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
-    find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail,
+    find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail, toggle_favorite,
 )
 from global_mall import MALL_BUY, mall_arguments, parse_mall
 from global_market import (
@@ -1624,13 +1625,14 @@ class GameHandler(BaseRequestHandler):
         if args is None or self.role_id is None:
             return
         operation, guids = args
-        if operation not in (READ_MAIL, CLAIM_MAIL, DELETE_MAIL):
+        if operation not in (READ_MAIL, CLAIM_MAIL, DELETE_MAIL, STORE_MAIL):
             return
         now = int(time())
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            if operation == READ_MAIL:
-                updates = [read_mail(database, self.role_id, guid, now) for guid in guids]
+            if operation in (READ_MAIL, STORE_MAIL):
+                update_mail = read_mail if operation == READ_MAIL else toggle_favorite
+                updates = [update_mail(database, self.role_id, guid, now) for guid in guids]
             elif operation == CLAIM_MAIL:
                 updates = [
                     claim_mail(database, self.role_id, guid, now, self.server.bag, self.server.wallet_defaults)
@@ -1641,7 +1643,7 @@ class GameHandler(BaseRequestHandler):
         for update in updates:
             if update is None:
                 continue
-            if operation == READ_MAIL:
+            if operation in (READ_MAIL, STORE_MAIL):
                 self.reply(MAIL_UPDATE, update.packet())
             elif operation == CLAIM_MAIL:
                 self.publish_bag_slots(update.slots)
@@ -2344,6 +2346,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_TOKEN_SHOP, 1)
             if self.server.auction is not None:
                 config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
+            if self.server.mail is not None:
+                config += integer(OPEN_MAIL_STORE, 1)
             if self.server.has_duels:
                 config += (integer(global_duels.OPEN_DUEL_FIELD, 1)
                            + integer(global_duels.OPEN_DUEL_LEVEL_FIELD, global_duels.OPEN_DUEL_LEVEL))

@@ -113,7 +113,7 @@ class MailStateTest(unittest.TestCase):
     def test_existing_mailbox_keeps_previous_delivery_when_schema_is_upgraded(self):
         m, db = global_mail, self.database
         db.execute("DROP TABLE global_mail")
-        legacy_schema = m.MAIL_SCHEMA.rsplit(",", 1)[0] + ")"
+        legacy_schema = m.MAIL_SCHEMA.rsplit(",\n", 2)[0] + ")"
         db.execute(legacy_schema)
         db.execute("""
             INSERT INTO global_mail (guid, role_id, writer, content, sent_at, silver, read_at, claimed)
@@ -122,8 +122,11 @@ class MailStateTest(unittest.TestCase):
         m.initialize_mail(db)
         m.initialize_mail(db)
         previous = m.inbox(db, 7, 120)[0]
-        self.assertEqual((previous.guid, previous.read_at, previous.claimed, previous.silver, previous.bound_ingots),
-                         (100, 110, True, 5, 0))
+        self.assertEqual((previous.guid, previous.read_at, previous.claimed, previous.silver,
+                          previous.bound_ingots, previous.favorite), (100, 110, True, 5, 0, False))
+        self.assertTrue(m.toggle_favorite(db, 7, 100, 121).favorite)
+        m.initialize_mail(db)
+        self.assertTrue(m.inbox(db, 7, 122)[0].favorite)
 
     def test_wire_requires_the_native_unpacked_guid_list(self):
         parse = global_mail.mail_arguments

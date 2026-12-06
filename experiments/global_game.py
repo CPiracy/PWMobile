@@ -85,9 +85,9 @@ from global_missions import (
 )
 from global_mount_skins import (
     FASHION_ADD, FASHION_COLOR, FASHION_DELETE, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA,
-    MOUNT_FASHION_PART, SYNC_CHARM,
-    charm_sync, collect_mount_skin, create_mount_skin_schema, fashion_sync, load_mount_skins, mount_collected,
-    transient_mount_fashion,
+    MOUNT_FASHION_PART, MOUNT_MOUNT, MOUNT_UNMOUNT, NO_MOUNT, SYNC_CHARM,
+    charm_sync, collect_mount_skin, create_mount_skin_schema, fashion_sync, load_mount_skins,
+    mount_appearance, mount_collected, mount_data, riding_mount_id, transient_mount_fashion, update_mount_riding,
 )
 from global_personal_chat import (
     RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request, tell_chat_delivery,
@@ -336,6 +336,7 @@ class Scene:
     exit_to: int | None = None
     npcs: tuple[SceneNpc, ...] = ()
     environment_id: int | None = None
+    mount_min_level: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -355,6 +356,8 @@ class Scene:
             raise ValueError("Invalid movement speed")
         if type(self.require_ground_contact) is not bool:
             raise ValueError("Invalid ground contact setting")
+        if self.mount_min_level is not None and not positive_item_integer(self.mount_min_level):
+            raise ValueError("Invalid mount level requirement")
         if self.exit_to is not None and (
             type(self.exit_to) is not int or not 0 < self.exit_to < 2**31 or self.exit_to == self.class_id
         ):
@@ -381,6 +384,9 @@ class Scene:
         if self.require_ground_contact:
             return self.ground.supports_grounded_move(start, end)
         return self.ground is None or self.ground.allows_walk(end)
+
+    def allows_mount(self, role):
+        return self.mount_min_level is not None and role["level"] >= self.mount_min_level and bool(role["hp"])
 
 
 def load_scene(path):
@@ -446,7 +452,7 @@ def scene_message(scene, role):
     )
 
 
-def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None):
+def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None):
     hair, face, body = visual_ids(role)
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
@@ -468,6 +474,7 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         + team + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
         + integer(46, NO_TRANSFORMATION)
         + b"".join(integer(44, value) for value in appearance_values(role))
+        + mount_appearance(mount_skin)
     )
 
 
@@ -481,10 +488,11 @@ class ScenePlayer:
     def room(self):
         return self.scene.class_id, self.scene.instance
 
-    def packet(self, position, world_id, membership):
+    def packet(self, position, world_id, membership, mount_skin=None):
         role = self.role | dict(zip("xyz", position))
-        return player_message(self.scene, role, weapon_visual=self.weapon_visual,
-                              membership=membership) + integer(43, world_id)
+        return (player_message(self.scene, role, weapon_visual=self.weapon_visual,
+                               membership=membership, mount_skin=mount_skin)
+                + integer(43, world_id))
 
 
 def attribute_values(role, fields):
@@ -568,6 +576,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = None
         self.scene_acknowledged = False
         self.scene_player = None
+        self.selected_mount_skin = None
         self.scene_move_serial = 0
         self.visible_scene_players = {}
         self.scene_update_condition = Condition()
@@ -635,7 +644,7 @@ class GameHandler(BaseRequestHandler):
                 return
             self.write_reply(message, body)
 
-    def write_reply(self, message, body, *, expected_player=None, echo=None):
+    def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None):
         if self.scene_update_thread is None:
             self.write_wire_frame(message, body)
             return
@@ -647,7 +656,7 @@ class GameHandler(BaseRequestHandler):
                     or self.scene_reply_bytes + size > MAX_PENDING_SCENE_REPLY_BYTES):
                 self.stop_scene_updates()
                 return
-            self.scene_replies.append((message, body, size, expected_player, echo))
+            self.scene_replies.append((message, body, size, expected_player, echo, visible_player))
             self.scene_reply_bytes += size
             self.scene_update_condition.notify()
 
@@ -703,8 +712,9 @@ class GameHandler(BaseRequestHandler):
                         continue
                     with self.scene_update_condition:
                         self.visible_scene_players[role_id] = player
-                        self.write_reply(CREATE_PLAYER, player.packet(peer.position, self.server.world_id,
-                                                                     memberships[role_id]))
+                        self.write_reply(CREATE_PLAYER, player.packet(
+                            peer.position, self.server.world_id, memberships[role_id], peer.selected_mount_skin,
+                        ))
 
     def queue_scene_update(self, *, refresh=False, tick=False, move=None):
         with self.scene_update_condition:
@@ -735,10 +745,10 @@ class GameHandler(BaseRequestHandler):
                     refresh, tick = self.scene_refresh_pending, self.scene_tick_pending
                     self.scene_refresh_pending = self.scene_tick_pending = False
                     frame = None
-                    expected_player = echo = None
+                    expected_player = echo = visible_player = None
                     if not (refresh or tick):
                         if self.scene_replies:
-                            message, body, size, expected_player, echo = self.scene_replies.popleft()
+                            message, body, size, expected_player, echo, visible_player = self.scene_replies.popleft()
                             self.scene_reply_bytes -= size
                             frame = message, body
                         else:
@@ -755,6 +765,9 @@ class GameHandler(BaseRequestHandler):
                             or not self.server.session_valid(self.account, self.token)):
                         return
                     if expected_player is not None and not self.owns_scene_player(expected_player):
+                        continue
+                    if (visible_player is not None
+                            and self.visible_scene_players.get(visible_player.role["id"]) is not visible_player):
                         continue
                     if echo is not None and not echo[0].owns_scene_player(echo[1]):
                         continue
@@ -805,6 +818,27 @@ class GameHandler(BaseRequestHandler):
                          and peer.scene_player is not None and peer.scene_player.room == player.room]
         for peer in listeners:
             peer.queue_scene_update(move=(player, body))
+
+    def handle_mount_request(self, payload, *, riding):
+        if (mount_id := riding_mount_id(payload)) is None:
+            return
+        skin = self.server.change_mount(self.account.id, self.role_id, self.scene, mount_id, riding=riding)
+        if skin is None:
+            selected = self.selected_mount_skin
+            if not riding and selected is not None and not selected.riding and selected.auto_mount_id == mount_id:
+                self.reply(MOUNT_DATA, mount_data(self.role_id))
+            return
+        packet = mount_data(self.role_id, skin if riding else None)
+        with self.server.connections_lock:
+            self.selected_mount_skin = skin
+            player = self.scene_player
+            listeners = [(peer, peer.scene_player) for peer in self.server.connections if peer is not self
+                         and player is not None and peer.scene_player is not None
+                         and peer.scene_player.room == player.room]
+        self.reply(MOUNT_DATA, packet)
+        for peer, receiver in listeners:
+            peer.write_reply(MOUNT_DATA, packet, expected_player=receiver, visible_player=player)
+        record("game_mount_changed", role_id=self.role_id, mount_id=mount_id, riding=riding)
 
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
@@ -904,6 +938,9 @@ class GameHandler(BaseRequestHandler):
         if message in COPY_SCENE_EVENT_REQUESTS and self.scene_acknowledged:
             self.advance_copy_event(message, transform(body, self.nonce))
             return
+        if message in (MOUNT_MOUNT, MOUNT_UNMOUNT) and self.scene_acknowledged and self.copy_mount is None:
+            self.handle_mount_request(transform(body, self.nonce), riding=message == MOUNT_MOUNT)
+            return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
@@ -957,7 +994,9 @@ class GameHandler(BaseRequestHandler):
                             if self.copy_mount is None and (
                                     auto_mount or any(item.mount_skin and item.mount_skin.auto_mount_id
                                                       for item in self.server.bag.items.values())):
-                                self.reply(MOUNT_COLLECTED_FLAG, mount_collected(auto_mount))
+                                selected = self.selected_mount_skin
+                                current = selected.auto_mount_id if selected is not None and selected.riding else NO_MOUNT
+                                self.reply(MOUNT_COLLECTED_FLAG, mount_collected(auto_mount, current))
                             if auto_mount:
                                 self.reply(SYNC_CHARM, charm_sync(sum(skin.charm_value for skin in skins)))
                     if self.server.craft is not None and role is not None:
@@ -1785,8 +1824,10 @@ class GameHandler(BaseRequestHandler):
             record("game_mount_skin_collected", role_id=self.role_id, fashion_id=skin.fashion_id,
                    color_index=skin.color_index, auto_mount_id=skin.auto_mount_id)
             if skin.auto_mount_id:
-                self.reply(MOUNT_DATA, integer(1, self.role_id) + integer(2, skin.auto_mount_id)
-                           + integer(3, skin.fashion_id) + integer(4, -1))
+                if self.scene.mount_min_level is not None:
+                    with self.server.connections_lock:
+                        self.selected_mount_skin = skin
+                self.reply(MOUNT_DATA, mount_data(self.role_id, skin, default_color=True))
                 self.reply(MOUNT_COLLECTED_FLAG, mount_collected(skin.auto_mount_id))
                 self.reply(FASHION_ADD, blob(1, skin.packet()))
                 self.reply(SYNC_CHARM, charm_sync(role["mount_charm_value"]))
@@ -2224,6 +2265,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = role["id"]
         self.scene = scene
         self.position = position
+        self.selected_mount_skin = self.server.restore_mount(role, scene)
         self.airbus_boarded = False
         self.next_mission_deadline = None
         for quest in starting_missions:
@@ -2256,8 +2298,10 @@ class GameHandler(BaseRequestHandler):
         self.reply(ENTER_SCENE, scene_message(scene, role))
         visual = self.server.weapon_visual(role["id"])
         title_id = titles[-1][0] if titles else None
-        self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual, title_id=title_id,
-                                                membership=membership))
+        self.reply(CREATE_PLAYER, player_message(
+            scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
+            mount_skin=self.selected_mount_skin,
+        ))
         copy_quest = self.server.copy_event_quests.get(scene.class_id)
         if copy_quest is not None:
             if (mount := copy_quest.copy_scene.transient_mount) is not None:
@@ -2908,6 +2952,27 @@ class GlobalGameServer(ThreadingTCPServer):
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
             return impacts, direction, npc.position, progress, activeness, unlocked, return_scene
+
+    def restore_mount(self, role, scene):
+        if self.bag is None or not self.bag.mount_skins_enabled:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            skin = next((skin for skin in load_mount_skins(database, role["id"]) if skin.auto_mount_id), None)
+            if skin is not None and skin.riding and not scene.allows_mount(role):
+                skin = update_mount_riding(database, role["id"], skin.auto_mount_id, False)
+            return skin if scene.mount_min_level is not None else None
+
+    def change_mount(self, account_id, role_id, scene, mount_id, *, riding):
+        if self.bag is None or not self.bag.mount_skins_enabled:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if (role is None or (role["scene_class"] or self.scene.class_id) != scene.class_id
+                    or (riding and not scene.allows_mount(role))):
+                return None
+            return update_mount_riding(database, role_id, mount_id, riding)
 
     def weapon_visual(self, role_id):
         if self.bag is not None and self.bag.equipment:

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from global_wire import blob, integer
+from global_wire import blob, integer, scalar_fields
 
 
 FASHION_SYNC = 10431
@@ -13,6 +13,9 @@ FASHION_PART_COUNT = 9
 MOUNT_FASHION_PART = 7
 MOUNT_DATA = 12299
 MOUNT_COLLECTED_FLAG = 12336
+MOUNT_MOUNT = 12826
+MOUNT_UNMOUNT = 11064
+NO_MOUNT = -1
 SYNC_CHARM = 12366
 FASHION_COLOR_SLOTS = 50
 FREE_DYE_SCHEMES = 5
@@ -25,6 +28,7 @@ MOUNT_SKIN_SCHEMA = """
         color_count INTEGER NOT NULL,
         auto_mount_id INTEGER NOT NULL DEFAULT 0,
         charm_value INTEGER NOT NULL DEFAULT 0,
+        riding INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (character_id, fashion_id)
     )
 """
@@ -38,12 +42,17 @@ class MountSkin:
     color_count: int
     auto_mount_id: int = 0
     charm_value: int = 0
+    riding: bool = False
+
+    @property
+    def color_compose(self):
+        return 100000000 + self.color_id
 
     def packet(self, *, deadline=-1):
         """Encode one _FASHION entry with the selected texture."""
         ownership = integer(1, self.fashion_id) + integer(2, deadline)
         colors = b"".join(integer(3, index == self.color_index) for index in range(self.color_count))
-        return ownership + colors + integer(4, 100000000 + self.color_id)
+        return ownership + colors + integer(4, self.color_compose)
 
 
 @dataclass(frozen=True)
@@ -70,8 +79,31 @@ def transient_mount_fashion(fashion_id, deadline):
             + blob(8, empty_scheme) * FREE_DYE_SCHEMES + integer(9, -1))
 
 
-def mount_collected(auto_mount_id):
-    return integer(1, auto_mount_id) + integer(2, -1)
+def mount_collected(auto_mount_id, current_mount_id=NO_MOUNT):
+    return integer(1, auto_mount_id) + integer(2, current_mount_id)
+
+
+def mount_appearance(skin):
+    if skin is None:
+        return b""
+    appearance = integer(58, skin.fashion_id) + integer(59, skin.color_compose)
+    return integer(7, skin.auto_mount_id) + appearance if skin.riding else appearance
+
+
+def mount_data(role_id, skin=None, *, default_color=False):
+    packet = integer(1, role_id)
+    if skin is None:
+        return packet + integer(2, NO_MOUNT)
+    return (packet + integer(2, skin.auto_mount_id) + integer(3, skin.fashion_id)
+            + integer(4, -1 if default_color else skin.color_compose))
+
+
+def riding_mount_id(payload):
+    try:
+        (field, value), = scalar_fields(payload, wire_types={1: 0})
+    except (IndexError, ValueError):
+        return None
+    return value if field == 1 and type(value) is int and 0 < value < 2**31 else None
 
 
 def charm_sync(owned_mount_charm):
@@ -109,7 +141,7 @@ def parse_mount_skin_profile(raw):
 def create_mount_skin_schema(database):
     database.execute(MOUNT_SKIN_SCHEMA)
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_mount_skins)")}
-    for column in ("auto_mount_id", "charm_value"):
+    for column in ("auto_mount_id", "charm_value", "riding"):
         if column not in columns:
             database.execute(f"ALTER TABLE global_mount_skins ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
 
@@ -124,7 +156,7 @@ def collect_mount_skin(database, role_id, skin):
           skin.auto_mount_id, skin.charm_value)).rowcount == 1
     if collected and skin.auto_mount_id:
         database.execute("""
-            UPDATE global_mount_skins SET auto_mount_id = 0
+            UPDATE global_mount_skins SET auto_mount_id = 0, riding = 0
             WHERE character_id = ? AND fashion_id != ? AND auto_mount_id != 0
         """, (role_id, skin.fashion_id))
     return collected
@@ -132,6 +164,16 @@ def collect_mount_skin(database, role_id, skin):
 
 def load_mount_skins(database, role_id):
     return [MountSkin(*row) for row in database.execute("""
-        SELECT fashion_id, color_index, color_id, color_count, auto_mount_id, charm_value FROM global_mount_skins
+        SELECT fashion_id, color_index, color_id, color_count, auto_mount_id, charm_value, riding
+        FROM global_mount_skins
         WHERE character_id = ? ORDER BY fashion_id
     """, (role_id,))]
+
+
+def update_mount_riding(database, role_id, mount_id, riding):
+    updated = database.execute("""
+        UPDATE global_mount_skins SET riding = ?
+        WHERE character_id = ? AND auto_mount_id = ? AND riding != ?
+        RETURNING fashion_id, color_index, color_id, color_count, auto_mount_id, charm_value, riding
+    """, (riding, role_id, mount_id, riding)).fetchone()
+    return MountSkin(*updated) if updated is not None else None

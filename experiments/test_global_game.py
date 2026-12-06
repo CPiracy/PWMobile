@@ -3724,6 +3724,98 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual((diagnostics["status"], diagnostics["value"]), ("sent", charm[1]))
                         self.flush_commands(client)
 
+    def test_owned_gale_riding_updates_a_peer_and_survives_restart(self):
+        scene = Scene(11, SPAWN, mount_min_level=3)
+        destination = Scene(12, (218, 353, 265))
+        bag = self.mount_skin_items_from_tables(mount_profile={
+            "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
+        })
+        options = dict(bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS, extra_scenes=(destination,),
+                       game_factory=partial(GlobalGameServer, scene_players=True))
+        config = {587: 0, 801: 1}
+        no_mount = 2**64 - 1
+        request = integer(1, 14)
+
+        def acknowledge(client, current=no_mount, auto=0):
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 10431)
+            self.assertEqual(self.take(client, 12336), {1: auto, 2: current})
+            if auto:
+                self.assertEqual(self.take(client, 12366), {1: 14, 2: 0})
+            self.take(client, 12432)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.take(owner, 10003)
+                role = self.create(owner, "GaleRider", profession=4)
+                self.read_scene(owner, role, config=config)
+                acknowledge(owner)
+                owner.send(12826, request)
+                self.flush_commands(owner)
+
+                self.assertTrue(game.grant_item("local", role, 20136, 1))
+                guid = dict(scalar_fields(self.take(owner, 10408)[3]))[2]
+                owner.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                for message in (12299, 12336, 13062, 12366, 10408):
+                    self.take(owner, message)
+                owner.send(12826, request)
+                self.flush_commands(owner)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = 3 WHERE character_id = ?", (role,))
+                owner.send(11064, request)
+                self.assertEqual(self.take(owner, 12299), {1: role, 2: no_mount})
+                owner.send(12826, integer(1, 29))
+                self.flush_commands(owner)
+
+                _, observer_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, observer_ticket) as observer:
+                    self.take(observer, 10003)
+                    other = self.create(observer, "NearbyMountViewer", profession=4)
+                    self.read_scene(observer, other, config=config)
+                    acknowledge(observer)
+                    self.assertEqual(self.take(observer, 12507)[4], role)
+                    self.assertEqual(self.take(owner, 12507)[4], other)
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level = 3 WHERE character_id = ?", (other,))
+                    observer.send(12826, request)
+                    self.flush_commands(observer)
+
+                    riding = {1: role, 2: 14, 3: 91, 4: 100000022}
+                    for message, expected in ((12826, riding), (11064, {1: role, 2: no_mount}), (12826, riding)):
+                        owner.send(message, request)
+                        self.assertEqual(self.take(owner, 12299), expected)
+                        self.assertEqual(self.take(observer, 12299), expected)
+                    owner.send(12826, request)
+                    self.flush_commands(owner)
+
+        with self.serve(scene, **options) as (web, game):
+            for mounted in (True, False):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as owner:
+                    self.take(owner, 10003)
+                    owner.send(11271, integer(1, role))
+                    self.take(owner, 12354)
+                    self.assertEqual(self.take(owner, 12035), config)
+                    self.take(owner, 10954)
+                    player = self.take(owner, 12507)
+                    self.assertEqual((player[4], player.get(7), player[58], player[59]),
+                                     (role, 14 if mounted else None, 91, 100000022))
+                    acknowledge(owner, current=14 if mounted else no_mount, auto=14)
+                    if mounted:
+                        owner.send(11064, request)
+                        self.assertEqual(self.take(owner, 12299), {1: role, 2: no_mount})
+                    else:
+                        owner.send(12826, request)
+                        self.assertEqual(self.take(owner, 12299), riding)
+                        self.assertTrue(game.transfer_role("local", role, destination.class_id))
+                        self.assertEqual(self.take(owner, 10954)[1], destination.class_id)
+                        self.assertNotIn(7, self.take(owner, 12507))
+                        acknowledge(owner, auto=14)
+                        owner.send(12826, request)
+                        self.flush_commands(owner)
+
     def test_mount_skin_use_rolls_back_ownership_when_backpack_write_fails(self):
         bag = self.mount_skin_items_from_tables(mount_profile={
             "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],

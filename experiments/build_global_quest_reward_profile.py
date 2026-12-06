@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""Add fixed Global JD rewards to an authored laboratory quest profile."""
+"""Import fixed Global JD rewards or a grounded quest copy-scene entry."""
 
 import argparse
 import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_missions import parse_missions
-from inspect_dungeon_catalog import read_table
+from global_missions import parse_mission, parse_missions
+from inspect_dungeon_catalog import poles_reference, read_table
+from inspect_map_destinations import table_xyz
+from prepare_global_scenes import TABLE_SHA256, poles_catalog, read_catalog_pole
+from verify_cdn_cache import CATALOGS, check_file
+
+
+COPY_SCENE_TABLES = (
+    "MisBase", "MisLimit", "MisCopyScene", "ProfessionConfigCom", "SceneNpc", "NpcAttr",
+    "NpcDialog", "MisEventTrigger", "SceneClass", "SceneResource", "SceneBlockInfo", "CopyScene", "CopySceneRule",
+)
 
 
 def fixed_rewards(bonus_id, bonus):
@@ -55,23 +64,189 @@ def quest_profile_with_rewards(profile, missions, bonuses):
     return result
 
 
+def required_row(tables, name, row_id):
+    try:
+        return tables[name][row_id]
+    except KeyError as error:
+        raise ValueError(f"{name}[{row_id}] is missing") from error
+
+
+def require_fields(row, label, expected):
+    for field, value in expected.items():
+        if row.get(f"m_{field}") != value:
+            raise ValueError(f"{label} has unsupported {field}")
+
+
+def original_copy_scene(tables, mission_id):
+    base = required_row(tables, "MisBase", mission_id)
+    label = f"MisBase[{mission_id}]"
+    require_fields(base, label, {"LogicType": 7, "IsClientMis": 0, "AutoAccept": 0})
+    logic_ids = [value for value in base["m_LogicID"] if value > 0]
+    if len(logic_ids) != 1 or base["m_LogicID"][0] != logic_ids[0]:
+        raise ValueError(f"{label} requires a single MisCopyScene reference")
+    if base["m_EventTriggerID"] in tables["MisEventTrigger"]:
+        raise ValueError(f"{label} references a client event outside the entry profile")
+    cdn = required_row(tables, "CDN MisBase", mission_id)
+    references = {field: base[f"m_{field}"] for field in ("LogicType", "LimitID", "EventTriggerID",
+                                                        "IsClientMis", "AutoAccept")}
+    references.update({f"LogicID{index}": value for index, value in enumerate(base["m_LogicID"])})
+    if any(cdn.get(field) != str(value) for field, value in references.items()):
+        raise ValueError(f"CDN {label} disagrees with the APK references")
+    script = cdn.get("ScriptID")
+    if script not in ("-1", "0"):
+        raise ValueError(f"CDN {label} has unsupported ScriptID {script}")
+    expected = {"IsFriendMis": "0", "AutoComit": "0", "AutoSendMailWriterName": "", "AutoSendMailContent": "",
+                "AddSpeedBuff": "0"}
+    for field, value in expected.items():
+        if cdn.get(field) != value:
+            raise ValueError(f"CDN {label} has unsupported {field}")
+    return required_row(tables, "MisCopyScene", logic_ids[0]), base["m_LimitID"]
+
+
+def copy_scene_admission(tables, limit_id, scene_id):
+    limit = required_row(tables, "MisLimit", limit_id)
+    require_fields(limit, f"MisLimit[{limit_id}]", {
+        "LowXiuZhenLevel": -1, "ServerStartTime": -1, "SeasonLimit": -1, "UnlockNewFunId": -1,
+        "Camp": -1, "RechargeCase": -1, "IsLoop": 0,
+    })
+    prerequisites = [value for field in ("m_PreMisIDOr", "m_PreMisIDAnd") for value in limit[field] if value > 0]
+    if len(prerequisites) > 1:
+        raise ValueError(f"MisLimit[{limit_id}] has multiple prerequisite conditions")
+    profession, race = limit["m_ProfessionID"], limit["m_RaceID"]
+    if profession <= 0:
+        raise ValueError(f"MisLimit[{limit_id}] requires a specific supported profession")
+    profession_race = required_row(tables, "ProfessionConfigCom", profession)["m_Race"]
+    if race >= 0 and profession_race != race:
+        raise ValueError(f"MisLimit[{limit_id}] race disagrees with ProfessionConfigCom[{profession}]")
+    minimum = limit["m_LowLevel"]
+    scene = required_row(tables, "SceneClass", scene_id)
+    copy_id = scene["m_CopySceneID"]
+    copy = required_row(tables, "CopyScene", copy_id)
+    require_fields(copy, f"CopyScene[{copy_id}]", {
+        "IsOpen": 1, "EnterMode": 1, "OpenID": -1, "ResetID": -1, "EnterSubMod": -1,
+        "UnlockFunctionID": -1, "CopySceneEnterCountId": -1, "IsMarryAutoConfirmEnter": -1,
+        "DifficultySelect": -1,
+    })
+    rule_id = copy["m_RuleID"]
+    rule = required_row(tables, "CopySceneRule", rule_id)
+    require_fields(rule, f"CopySceneRule[{rule_id}]", {"MythActivityId": -1, "MythSeasonStageGroupID": -1})
+    if rule["m_MinLv"] > minimum:
+        raise ValueError(f"CopySceneRule[{rule_id}] imposes a separate level limit")
+    return next(iter(prerequisites), None), {
+        "scene_class": scene_id, "min_level": minimum, "profession": profession,
+        "excluded_missions": [value for value in limit["m_PreMisIDNot"] if value > 0],
+    }
+
+
+def copy_scene_npc(tables, mission_id, copy):
+    source, data_id = copy["m_EnterSceneID"], copy["m_EnterNpcDataID"]
+    if copy["m_EnterNpcIsFly"] != 0:
+        raise ValueError(f"Mission {mission_id} has an airborne copy-scene entrance")
+    dictionary = required_row(tables, "MisDictionary", mission_id)
+    if any((dictionary[f"{field}NpcSceneID"], dictionary[f"{field}NpcDataID"]) != (source, data_id)
+           for field in ("Acept", "Comit")):
+        raise ValueError(f"MisDictionary[{mission_id}] must match the entrance NPC for acceptance and turn-in")
+    position = table_xyz(copy, "EnterPos")
+    candidates = [row_id for row_id, row in tables["SceneNpc"].items()
+                  if (row["m_SceneID"], row["m_DataID"]) == (source, data_id) and table_xyz(row, "Pos") == position]
+    if len(candidates) != 1:
+        raise ValueError(f"Mission {mission_id} requires a unique SceneNpc at the entrance")
+    npc = required_row(tables, "NpcAttr", data_id)
+    dialog_id = npc["m_DialogID"]
+    if mission_id not in required_row(tables, "NpcDialog", dialog_id)["m_MisID"]:
+        raise ValueError(f"NpcDialog[{dialog_id}] does not list mission {mission_id}")
+    return {"data_id": data_id, "position": list(position), "radius": npc["m_DialogRadius"]}, {
+        "scene_npc_id": candidates[0], "data_id": data_id, "position": list(position),
+        "level": npc["m_Level"], "force": npc["m_ForceId"],
+    }
+
+
+def copy_scene_profile(mission_id, tables, resources):
+    """Derive a mission entry and its verified ground and NPC profile inputs."""
+    copy, limit_id = original_copy_scene(tables, mission_id)
+    source, destination = copy["m_EnterSceneID"], copy["m_SceneID"]
+    npc, placement = copy_scene_npc(tables, mission_id, copy)
+    prerequisite, admission = copy_scene_admission(tables, limit_id, destination)
+    if prerequisite == mission_id:
+        raise ValueError(f"MisLimit[{limit_id}] refers to its own mission as a prerequisite")
+    if prerequisite is not None:
+        required_row(tables, "MisBase", prerequisite)
+    mission = {"scene_class": source, "mission_id": mission_id, "prerequisite_id": prerequisite, "npc": npc,
+               "action": {"copy_scene": admission}}
+    parse_mission(mission, None)
+
+    scene_rows = [required_row(tables, "SceneClass", scene_id) for scene_id in (source, destination)]
+    poles = []
+    for scene in scene_rows:
+        resource = required_row(tables, "SceneResource", scene["m_SceneResource"])
+        name, _, _ = poles_reference(scene, resource, tables["SceneBlockInfo"].get(scene["m_BlockID"]))
+        if not name:
+            raise ValueError(f"Mission {mission_id} has no POLE reference at one end")
+        poles.append(name)
+    root = resources.resolve(strict=True)
+    catalogue = poles_catalog(root, set(poles))
+    if missing := set(poles) - catalogue.keys():
+        raise ValueError(f"POLE missing from the resource catalogue: {', '.join(sorted(missing))}")
+    grids = {name: read_catalog_pole(root, *entry) for name, entry in catalogue.items()}
+    arrival = table_xyz(scene_rows[1], "Entry")
+    scene_profiles = []
+    for scene_id, name, point in zip((source, destination), poles, (npc["position"], arrival), strict=True):
+        path, grid = grids[name]
+        grid.resolve_entry(point)
+        scene_profiles.append({"class_id": scene_id, "ground_poles": path.as_posix(), "require_ground_contact": True})
+    return {"mission": mission, "source_npc": placement, "source_scene": scene_profiles[0],
+            "destination_scene": {**scene_profiles[1], "spawn": list(arrival)}}
+
+
+def read_copy_scene_tables(archive, schema, resources):
+    from audit_quest_catalog import dictionary_placements
+    from probe_resources import cache_table
+
+    package_name, manifest_name = CATALOGS[0]
+    package = resources / package_name
+    table_path = Path("ResData/GER/Table/MisBase_JD.txt")
+    manifest = json.loads((package / manifest_name).read_bytes())
+    record = manifest.get(table_path.as_posix())
+    source = (package / table_path).resolve(strict=True)
+    if (record is None or not source.is_relative_to(resources.resolve(strict=True))
+            or check_file(source, record["size"], record["md5"])):
+        raise ValueError(f"CDN {table_path.as_posix()} does not match the resource catalogue")
+    result = {name: read_table(archive, schema, name, "JD")[0] for name in COPY_SCENE_TABLES}
+    result["MisDictionary"] = dictionary_placements(archive, schema, "JD")
+    result["CDN MisBase"] = cache_table(source)[0]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, required=True, help="Global AppGallery APK")
     parser.add_argument("--schema", type=Path, required=True, help="Matching IL2CPP dump.cs")
-    parser.add_argument("--quest-profile", type=Path, required=True, help="Authored quest JSON without rewards")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--quest-profile", type=Path, help="Authored quest JSON without rewards")
+    mode.add_argument("--copy-scene-mission", type=int, help="Import the grounded copy-scene entry for this mission ID")
+    parser.add_argument("--scene-resources", type=Path, help="Global ASTC CDN snapshot for --copy-scene-mission")
     args = parser.parse_args()
+    if (args.copy_scene_mission is None) != (args.scene_resources is None):
+        parser.error("--copy-scene-mission and --scene-resources must be used together")
 
     import UnityPy
+    from probe_resources import BUNDLE_PATH, sha256
 
     try:
         schema = args.schema.read_text(encoding="utf-8-sig")
-        profile = json.loads(args.quest_profile.read_text(encoding="utf-8"))
         with ZipFile(args.apk) as apk:
-            archive = UnityPy.load(apk.read("assets/ResData/common/table.data"))
-        missions, _ = read_table(archive, schema, "MisBase", "JD")
-        bonuses, _ = read_table(archive, schema, "MisBonus", "JD")
-        result = quest_profile_with_rewards(profile, missions, bonuses)
+            table_data = apk.read(BUNDLE_PATH)
+        if args.copy_scene_mission is not None and sha256(table_data) != TABLE_SHA256:
+            raise ValueError("The APK table bundle does not match Global AppGallery 17990")
+        archive = UnityPy.load(table_data)
+        if args.copy_scene_mission is None:
+            profile = json.loads(args.quest_profile.read_text(encoding="utf-8"))
+            missions, _ = read_table(archive, schema, "MisBase", "JD")
+            bonuses, _ = read_table(archive, schema, "MisBonus", "JD")
+            result = quest_profile_with_rewards(profile, missions, bonuses)
+        else:
+            tables = read_copy_scene_tables(archive, schema, args.scene_resources)
+            result = copy_scene_profile(args.copy_scene_mission, tables, args.scene_resources)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

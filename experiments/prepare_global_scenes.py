@@ -56,6 +56,18 @@ def poles_catalog(resources, names):
     return files
 
 
+def read_catalog_pole(root, source, metadata):
+    """Load a POLE file after checking its path and catalogue entry."""
+    source = source.resolve(strict=True)
+    if not source.is_relative_to(root):
+        raise ValueError(f"POLE file points outside the resource directory: {source.name}")
+    body = source.read_bytes()
+    digest = hashlib.md5(body, usedforsecurity=False).hexdigest()
+    if len(body) != metadata["size"] or digest != metadata["md5"].casefold():
+        raise ValueError(f"POLE size or MD5 mismatch: {source.name}")
+    return source, PoleGrid(body)
+
+
 def scene_profile(row, positions, environments, source, grid, archosaur):
     class_id = int(row["scene_class"])
     derive = row["entry_status"] == "static_grounded_candidate"
@@ -86,15 +98,7 @@ def prepare(resources, audit, output, positions, environments):
     archosaur = json.loads((EXPERIMENTS / "scene_profiles/global-archosaur-city.json").read_text(encoding="utf-8"))
     profiles = {}
     for name, group in groups.items():
-        source, metadata = catalog[name]
-        source = source.resolve(strict=True)
-        if not source.is_relative_to(root):
-            raise ValueError(f"POLE file points outside the resource directory: {name}")
-        body = source.read_bytes()
-        digest = hashlib.md5(body, usedforsecurity=False).hexdigest()
-        if len(body) != metadata["size"] or digest != metadata["md5"].casefold():
-            raise ValueError(f"POLE size or MD5 mismatch: {name}")
-        grid = PoleGrid(body)
+        source, grid = read_catalog_pole(root, *catalog[name])
         for row in group:
             profile = scene_profile(row, positions, environments, source, grid, archosaur)
             profiles[profile["class_id"]] = profile

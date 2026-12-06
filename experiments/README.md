@@ -48,6 +48,16 @@ python3 experiments/build_global_quest_reward_profile.py \
 
 Передайте `quest-with-rewards.json` в `--game-quest`. Генератор связывает `MisBase.BonusID` с `MisBonus` и переносит EXP, серебро и фиксированные пары предметов. Выдача при сдаче следует правилам лаборатории. Генератор отклоняет записи с выбором предмета, классовым предметом или случайной наградой. Для выдачи предметов добавьте их ID в каталог `--game-bag`.
 
+Для наземного квестового входа Global AppGallery 17990 запустите тот же генератор в режиме `--copy-scene-mission`.
+
+```sh
+python3 experiments/build_global_quest_reward_profile.py \
+  --apk /path/to/Global.apk --schema /path/to/dump.cs \
+  --copy-scene-mission 713 --scene-resources /path/to/global-astc-cdn > copy-entry.json
+```
+
+Добавьте объект `mission` после его `prerequisite_id` в цепочке `--game-quest`. Передайте `destination_scene` отдельным файлом в `--game-extra-scene`. Сверьте указанный `source_scene` с профилем исходной карты. Если статический экземпляр NPC ещё отсутствует, добавьте его по `source_npc`, заменив `scene_npc_id` на свободный для стенда `server_id`. Профиль роли, предшествующее состояние задания и следующее действие после прибытия задаёт сценарий лаборатории. [Источники и границы импорта](../research/quest-runtime.md#табличный-импорт-входа)
+
 Для авторского боевого сценария добавьте `--game-combat` с массивами `attacks` и `targets`. Сцена и ID экземпляра в `targets` берутся из `--game-scene` или `--game-extra-scene`. Доступ к удару можно ограничить активной миссией через `requires_mission`. Миссия с `action.loot` увеличивает свой счётчик при победе над указанным шаблоном NPC. [Формат и контрольный маршрут](../research/quest-runtime.md#локальный-боевой-сценарий-321)
 
 ### Назначение известного умения на панель

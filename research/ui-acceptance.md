@@ -580,7 +580,22 @@ Seedling ×1. SQLite сохранила исходный GUID 3 и привяз�
 | Astral Alchemist, `NpcAttr[20357]`, `SceneNpc[2760]` | В Guild Base (1000) вторая опция `NpcDialog[1386]` по `0x43A5688` вызывает `StarFallInterface.OpenStarFallShop`. `ItemSourceLogic[183]` с `tabExchange=16` ведёт к обмену Spirit Dust. |
 | Featherkin Chief, `NpcAttr[5550]`, `SceneNpc[2052]` | Для `NpcDialog[217]` в Dreamweaver Port (92) поля `OptionText` в JD/HJ пусты. Обработчик карточки обычного Store в разобранных регистрациях `OptionLogic` отсутствует. |
 
-В доступных штатных данных подтверждена одна карточка NPC для обычного Store. Четыре сохранённые записи соединения с оригинальным сервером покрывают вход и характеристики. Разобранные сообщения торговли в них отсутствуют. Серверное размещение за пределами проверенных источников и поведение транзакций оригинала остаются открытыми.
+В доступных штатных данных подтверждена одна карточка NPC для обычного Store. Первые четыре записи исходного подключения содержали вход и характеристики. Позднее на оригинале проверен Forger для Blade Soul. Серверное размещение других NPC с обычным Store и физический вход Blademaster остаются открытыми.
+
+#### Обычная торговля и выкуп на исходном Conquest
+
+6 декабря 2026 года новая гостевая Blade Soul на Global AppGallery 17990 / ASTC 3715 открыла `Tellus City → NPC → Forger → Buy Weapon` в ходе `Aura of Artifact`, до 5612. Продажа выполнялась через `Bag → Sell → Confirm`, а выкуп также появился вдали от NPC через `Trade → Store → Repurchase`.
+
+| Действие | Состояние и ответ Global |
+|---|---|
+| Покупка River Journey (96568) | `12131`, затем `10408` добавил оружие в Bag, а `12432` обновил серебро 356 → 306. [Forge Store](screenshots/inventory/original-forger/01-forge-store-river-journey.png) |
+| Покупка двух Lv.1 Attack Charm (6600) | Один `12131` и один стек ×2 в pack 0, слот 6. Серебро 306 → 286. [Grocer](screenshots/inventory/original-forger/02-grocer-attack-charm-buy.png) |
+| Продажа всего стака | Один `11596`, `10408` очистил слот Bag и добавил стек ×2 в pack 2, слот 7. Серебро 286 → 288. [Продажа из Bag](screenshots/inventory/original-forger/03-bag-attack-charm-sell.png) |
+| Выкуп стака ×2 | После начисления серебра за сюжет исходный остаток перед выкупом стал 422. Один `12393` вернул оба предмета в один слот Bag, очистил запись выкупа и списал 2 серебра. GUID стака совпал при покупке, продаже и выкупе. [Repurchase](screenshots/inventory/original-forger/04-repurchase-attack-charm-stack.png) |
+| Нехватка средств | Hoelen стоит 2400 при остатке 410. Нажатие Buy показало Currency Exchange с недостачей 1990. Обмен отменён, `12131` для Hoelen не отправлялся. [Окно обмена](screenshots/inventory/original-forger/05-grocer-insufficient-silver.png) |
+| Продажа одной вещи и повторный вход | После покупки одного Lv.1 Defense Charm (6610) за 10 серебра продажа дала 1 и поставила предмет в pack 2, слот 7. После штатного Log out и нового входа все восемь слотов pack 2 пусты, в Bag сохранились оба выкупленных 6600 и баланс 411. [До выхода](screenshots/inventory/original-forger/06-repurchase-before-logout.png) · [После входа](screenshots/inventory/original-forger/07-repurchase-after-relogin.png) |
+
+В `SystemShopWindow.OnLoadShopItem` клиент сравнивает `StaticSystemshop.Level` с уровнем сервера. Отрицательный порог пропускается. Для расходов при нехватке серебра путь `CurrencyLogic.Pay` проверяет средства до отправки `12131`. Локальный запрет по балансу и ответ сервера при полной сумке проверяются отдельно. Ограниченные витрины ведутся в [#141](https://github.com/CPiracy/PWMobile/issues/141).
 
 #### Отказы, повторы и открытые проверки
 
@@ -594,7 +609,7 @@ TCP-регрессия `test_shop_catalogs_and_buyback_settle_once_and_expire_on
 
 Цены, валюты, индексы и клиентский допуск сверены с ресурсами оригинального
 APK. Живой обмен предметами и валютой проверен на локальном сервере.
-Сопоставимый прогон на оригинальном сервере Global остаётся открытым.
+Сопоставимый прогон обычной покупки, продажи и выкупа есть на оригинальном Global. Для оригинала остаются проверка ответа при полной сумке, обрыв до получения ответа на покупку и вытеснение записей после девятой продажи.
 
 #### Продажа отдельного стака
 

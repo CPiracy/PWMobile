@@ -7,6 +7,9 @@ from global_equipment import WEAPON_SLOT
 from global_inventory import EquipmentRule, parse_bag, positive_item_integer
 
 
+AP_POTION_SCRIPT = "283"
+
+
 def read_selected_rows(directory, table, fields, wanted, *, optional=()):
     if not wanted:
         return {}
@@ -56,13 +59,16 @@ def backpack_from_tables(directory, selection):
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
     uses = read_selected_rows(directory, "UsableItem", use_fields, items)
     restore_fields = {"1": "restore_hp", "2": "restore_mp"}
-    restorative = {
+    usable = {
         key: use for key, use in uses.items()
-        if (use["ScriptId"], use["IsSkillUse"], use["ConsumeFlag"]) == ("202", "0", "1")
-        and use["UseParamA"] in restore_fields
+        if (use["IsSkillUse"], use["ConsumeFlag"]) == ("0", "1")
         and (common[key]["CanUse"], common[key]["NeedXiuZhenLv"], common[key]["IsSeasonLimit"],
              common[key]["ProfessionRequire"], common[key]["SexReq"]) == ("1", "-1", "0", "-1", "-1")
     }
+    restorative = {key: use for key, use in usable.items()
+                   if use["ScriptId"] == "202" and use["UseParamA"] in restore_fields}
+    ap_potions = {key: use for key, use in usable.items()
+                  if use["ScriptId"] == AP_POTION_SCRIPT and use["CoolDownId"] == "-1"}
     cooldown_ids = {row["CoolDownId"] for row in restorative.values()}
     cooldowns = read_selected_rows(directory, "CoolDownTimeInfo", ("CDTime",), cooldown_ids)
     require_rows("CoolDownTimeInfo", cooldowns, cooldown_ids)
@@ -76,6 +82,9 @@ def backpack_from_tables(directory, selection):
             cooldown_id = use["CoolDownId"]
             item[restore_fields[use["UseParamA"]]] = int(use["UseParamB"])
             item.update(cooldown_id=int(cooldown_id), cooldown_ms=int(cooldowns[cooldown_id]["CDTime"]),
+                        min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+        elif key in ap_potions:
+            item.update(restore_vigor=int(ap_potions[key]["UseParamA"]),
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         result[key] = item
     profile = parse_bag({"slots": selection["slots"], "items": result})

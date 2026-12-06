@@ -1990,6 +1990,87 @@ class GlobalGameTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CoolDownTimeInfo.*401"):
             backpack_from_tables(self.directory, selection)
 
+    def test_ap_potions_use_source_effects_and_persist_without_exceeding_the_level_cap(self):
+        from global_item_data import backpack_from_tables
+
+        tables = {
+            "CommonItem": (
+                "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+                "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\n"
+                "705\t999\t1\t1\t999\t-1\t0\t-1\t-1\n"
+                "706\t999\t1\t1\t999\t-1\t0\t-1\t-1\n"
+                "6200\t9999\t1\t1\t999\t-1\t0\t-1\t-1\n"
+                "7100\t9999\t0\t17\t999\t-1\t0\t-1\t-1\n"
+            ),
+            "UsableItem": (
+                "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+                "705\t283\t0\t1\t50\t0\t-1\n"
+                "706\t283\t0\t1\t100\t0\t-1\n"
+            ),
+        }
+        for table, rows in tables.items():
+            (self.directory / f"{table}_JD.txt").write_text(rows, encoding="utf-8-sig")
+        selection = {"slots": 4, "items": {str(item): {"bound": item != 7100} for item in (705, 706, 6200, 7100)}}
+        bag = backpack_from_tables(self.directory, selection)
+        scene = Scene(93, (118, 273, 303))
+        profile = {
+            "starting_vigor": 0, "min_role_level": 17, "gather_level": 1, "cooking_level": 1,
+            "source": {"scene_class": 93, "pos_id": 7, "index": 0, "position": [118, 273, 303],
+                       "radius": 3, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100,
+                       "material_quantity": 5, "vigor": 5, "skill_level": 1},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS)
+        requests = {}
+        with serve(craft=profile) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "APCollector")
+                self.read_scene(client, role, class_id=93)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                client.send(10276, integer(1, 1))
+                for message in (11606, 12432, 12331, 12143, 12432):
+                    self.take(client, message)
+                for item, quantity in ((705, 4), (706, 2)):
+                    self.assertTrue(game.grant_item("local", role, item, quantity))
+                    stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                    requests[item] = integer(1, 0) + integer(2, stack[2])
+                    client.send(10894, requests[item] + integer(3, 1))
+                    self.flush_commands(client)
+
+        profile["ap_caps"] = {"17": 260}
+        for starting, counts in ((0, (4, 2)), (250, (1, 1))):
+            with serve(craft=profile) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.read_scene(client, role, level=17, class_id=93)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    self.assertEqual([dict(scalar_fields(self.take(client, 10408)[3]))[4] for _ in counts], list(counts))
+                    self.assertEqual(self.take(client, 12432), {1: role, 50: starting})
+                    for message in (12331, 12143, 12432):
+                        self.take(client, message)
+                    if starting == 0:
+                        for item, count, remaining, value in ((705, 2, 2, 100), (706, 1, 1, 200), (705, 1, 1, 250)):
+                            client.send(10894, requests[item] + integer(3, count))
+                            self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], remaining)
+                            self.assertEqual(self.take(client, 12432), {1: role, 50: value})
+                            self.flush_commands(client)
+                            if value == 200:
+                                client.send(10894, requests[705] + integer(3, 2))
+                                self.flush_commands(client)
+                    client.send(10894, requests[706] + integer(3, 1))
+                    self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute("SELECT vigor FROM global_craft_roles WHERE role_id=?",
+                                                          (role,)).fetchone()[0], 250)
+                        self.assertEqual(database.execute("SELECT count(*) FROM global_bag_cooldowns").fetchone()[0], 0)
+
     def test_table_backpack_restores_mana_and_keeps_health_cooldown_independent(self):
         from global_item_data import backpack_from_tables
 

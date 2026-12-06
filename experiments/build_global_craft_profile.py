@@ -75,6 +75,7 @@ def main():
     parser.add_argument("--cooking-level", type=int, required=True, help="laboratory cooking rank")
     parser.add_argument("--gather-limit", type=int, help="laboratory role's maximum number of successful gathers")
     parser.add_argument("--make-limit", type=int, help="laboratory role's maximum number of successful crafts")
+    parser.add_argument("--include-ap-caps", action="store_true", help="include LevelUp Stamina caps for AP potions")
     parser.add_argument("--starting-contribution", type=int, help="enable rank tests with this initial guild contribution")
     args = parser.parse_args()
     role = {field: getattr(args, field) for field in ("starting_vigor", "min_role_level", "gather_level", "cooking_level")}
@@ -104,6 +105,9 @@ def main():
         if args.starting_contribution is not None:
             costs, _ = read_table(archive, schema, "LifeSkillLevelUp", "JD")
             result["rank_up"] = rank_profile(costs, args.starting_contribution)
+        if args.include_ap_caps:
+            levels, _ = read_table(archive, schema, "LevelUp", "JD")
+            result["ap_caps"] = {str(level): row["m_Stamina"] for level, row in levels.items()}
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

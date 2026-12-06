@@ -44,7 +44,7 @@ from global_ground_items import (
 )
 from global_inventory import (
     BAG_SCHEMA, COOLDOWN_SCHEMA, MERGE_ITEM, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
-    add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_guid,
+    add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, resize_message,
     sort_bag,
 )
@@ -769,14 +769,17 @@ class GameHandler(BaseRequestHandler):
     def sync_life_skills(self, role):
         profile = self.server.craft
         source = profile.source
+        ranks_available = role["level"] >= profile.min_role_level
         with self.server.craft_lock, closing(self.server.world.connect()) as database:
-            if role["level"] >= profile.min_role_level:
+            if ranks_available or role["level"] in profile.ap_caps:
                 vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
-                gather_level, cooking_level, contribution = craft_ranks(database, self.role_id, profile)
                 attributes = {1: self.role_id, VIGOR_FIELD: vigor}
-                if profile.rank_up is not None:
-                    attributes[GUILD_CONTRIBUTION_FIELD] = contribution
+                if ranks_available:
+                    gather_level, cooking_level, contribution = craft_ranks(database, self.role_id, profile)
+                    if profile.rank_up is not None:
+                        attributes[GUILD_CONTRIBUTION_FIELD] = contribution
                 self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+            if ranks_available:
                 self.reply(LIFE_SKILL_LEVELS, encode_attributes({
                     2: gather_level, 4: cooking_level, 8: gathered, 9: made,
                 }))
@@ -1269,17 +1272,21 @@ class GameHandler(BaseRequestHandler):
         self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, slots is None))
 
     def use_bag_item(self, payload):
-        if (guid := item_use_guid(payload)) is None:
+        if (arguments := item_use_arguments(payload)) is None:
             return
-        result = self.server.use_restorative(self.account.id, self.role_id, guid)
+        guid, count = arguments
+        result = self.server.use_restorative(self.account.id, self.role_id, guid, count)
         if result is None:
             return
         role, slots, item = result
         resource = item.restore_resource
         record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
         self.publish_bag_slots(slots)
-        self.sync_attributes(role)
-        self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
+        if resource == "vigor":
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: role[resource]}))
+        else:
+            self.sync_attributes(role)
+            self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
 
     def mission_request(self, message, payload):
         fields = list(scalar_fields(payload))
@@ -2066,19 +2073,25 @@ class GlobalGameServer(ThreadingTCPServer):
         record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
         return True
 
-    def use_restorative(self, account_id, role_id, guid):
+    def use_restorative(self, account_id, role_id, guid, count=1):
         """Commit a consumable's resource restoration, stack and cooldown together."""
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["hp"] is None or role["hp"] <= 0:
                 return None
-            change = consume_restorative(database, role, self.bag, guid, time_ns() // 1_000_000)
+            if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"])) is not None:
+                vigor, gathered, made = craft_state(database, role_id, self.craft.starting_vigor)
+                role = dict(role, vigor=vigor, max_vigor=cap)
+            change = consume_restorative(database, role, self.bag, guid, count, time_ns() // 1_000_000)
             if change is None:
                 return None
             slots, item, value = change
             resource = item.restore_resource
-            database.execute(f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id))
+            if resource == "vigor":
+                save_craft_state(database, role_id, (value, gathered, made))
+            else:
+                database.execute(f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id))
             return dict(role, **{resource: value}), slots, item
 
     def create_role(self, account_id, name, fields, appearance):

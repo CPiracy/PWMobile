@@ -1,6 +1,6 @@
 """One ordinary gather and cooking profile for the Global lab client."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from global_inventory import Stack, add_items, load_bag, positive_item_integer
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
@@ -79,6 +79,7 @@ class CraftProfile:
     rank_up: RankProfile | None = None
     gather_limit: int | None = None
     make_limit: int | None = None
+    ap_caps: dict[int, int] = field(default_factory=dict)
 
 
 def nonnegative_amount(value):
@@ -112,6 +113,17 @@ def parse_rank_up(config):
     return RankProfile(starting_contribution, costs)
 
 
+def parse_ap_caps(caps):
+    if not isinstance(caps, dict):
+        raise ValueError("AP caps require LevelUp rows keyed by level")
+    for level, cap in caps.items():
+        if (not isinstance(level, str) or not level.isascii() or not level.isdecimal()
+                or len(level) > 10 or level.startswith("0") or not positive_item_integer(int(level))
+                or not positive_item_integer(cap)):
+            raise ValueError("Invalid LevelUp Stamina entry")
+    return {int(level): cap for level, cap in caps.items()}
+
+
 def parse_craft(config, bag):
     if config is None:
         return None
@@ -140,7 +152,8 @@ def parse_craft(config, bag):
     if (bag is None or source.item_id != recipe.material_id or recipe.item_id == recipe.material_id
             or not {source.item_id, recipe.item_id} <= bag.items.keys() or bag.items[source.item_id].bound):
         raise ValueError("Gather and cooking require a backpack with ordinary material and a different product")
-    return replace(profile, source=source, recipe=recipe, rank_up=parse_rank_up(profile.rank_up))
+    return replace(profile, source=source, recipe=recipe, rank_up=parse_rank_up(profile.rank_up),
+                   ap_caps=parse_ap_caps(profile.ap_caps))
 
 
 def craft_request(payload, fields):

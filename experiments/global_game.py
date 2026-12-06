@@ -15,6 +15,9 @@ import struct
 from threading import Lock
 from time import monotonic, time, time_ns
 
+from global_activeness import (
+    ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE, parse_activeness,
+)
 from global_combat import (
     COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE, SKILL_FINISH,
     SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT,
@@ -471,6 +474,7 @@ class GameHandler(BaseRequestHandler):
         self.store_purchase_sequence = None
         self.craft_sequence = None
         self.exchange_day = None
+        self.activeness_day = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
@@ -555,6 +559,14 @@ class GameHandler(BaseRequestHandler):
             if not transform(body, self.nonce):
                 self.sync_token_shop()
             return
+        if (message in (ACTIVENESS_REQUEST, ACTIVENESS_CLAIM)
+                and self.server.activeness is not None and self.scene_acknowledged):
+            payload = transform(body, self.nonce)
+            if message == ACTIVENESS_REQUEST and not payload:
+                self.sync_activeness(time(), force=True)
+            elif message == ACTIVENESS_CLAIM:
+                self.claim_activeness(payload)
+            return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
             self.update_mailbox(transform(body, self.nonce))
             return
@@ -605,7 +617,9 @@ class GameHandler(BaseRequestHandler):
                                 for currency, initial in sorted(self.server.wallet_defaults.items())
                             }
                         self.publish_wallet(balances)
-                    self.sync_exchange_count(time())
+                    now = time()
+                    self.sync_exchange_count(now)
+                    self.sync_activeness(now)
                     if self.server.mail is not None:
                         self.sync_mail()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
@@ -675,7 +689,7 @@ class GameHandler(BaseRequestHandler):
         result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id)
         if result is None:
             return
-        hp, damage, direction, position, progress = result
+        hp, damage, direction, position, progress, activeness = result
         record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=target_id, hp=hp, damage=damage)
         self.reply(USE_SKILL_RESULT, skill_result_message(skill_id, self.role_id, target_id, direction, position))
         self.reply(TARGET_HP, integer(1, target_id) + integer(2, hp))
@@ -688,6 +702,9 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, count))
             if stage == COMPLETED:
                 self.publish_completed_mission(mission_id)
+
+        if activeness is not None:
+            self.reply(ACTIVENESS_UPDATE, activeness)
 
     def trade_at_shop(self, message, payload):
         shop = self.server.shop
@@ -870,6 +887,35 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(result)
         self.reply(TOKEN_SHOP_STATE, state)
 
+    def sync_activeness(self, now, *, force=False):
+        if (activity := self.server.activeness) is None:
+            return
+        day = activity.day(now)
+        if not force and self.activeness_day == day:
+            return
+        with closing(self.server.world.connect()) as database:
+            state = activity.progress(database, self.role_id, day)
+        self.reply(ACTIVENESS_UPDATE, activity.packet(*state))
+        self.activeness_day = day
+
+    def claim_activeness(self, payload):
+        activity = self.server.activeness
+        if payload != integer(1, activity.reward.award_index):
+            return
+        day = activity.day(time())
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            result = activity.claim(database, role, day, self.server.bag)
+        if result is not None:
+            slots, state = result
+            record("game_activeness_claim", role_id=self.role_id, award_index=activity.reward.award_index,
+                   item_id=activity.reward.item_id, slots=list(slots))
+            self.publish_bag_slots(slots)
+            self.reply(ACTIVENESS_UPDATE, state)
+            self.activeness_day = day
 
     def publish_wallet(self, balances):
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
@@ -1311,6 +1357,7 @@ class GameHandler(BaseRequestHandler):
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
             self.exchange_day = None
+            self.activeness_day = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None
                 self.mail_expirations.clear()
@@ -1405,7 +1452,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-                 mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None):
+                 mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1430,6 +1477,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.mall = parse_mall(mall, self.bag)
         self.exchange = parse_exchange(exchange, self.bag)
         self.token_shop = parse_token_shop(token_shop, self.bag)
+        self.activeness = parse_activeness(activeness, self.bag)
         self.market = parse_market_lab(market, self.bag)
         self.mail = parse_mail([] if self.market is not None and mail is None else mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
@@ -1464,6 +1512,11 @@ class GlobalGameServer(ThreadingTCPServer):
             if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
                 raise ValueError("Market entrance NPC is missing from the game scene")
         self.attacks, self.combat_targets = parse_combat(combat, self.scenes, self.missions)
+        if self.activeness is not None and not any(
+            npc.data_id == self.activeness.defeat.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
+            for profile in profiles for npc in profile.npcs
+        ):
+            raise ValueError("The Activeness defeat NPC must be an authored combat target")
         if self.shop is not None:
             vendor_scene = self.scenes.get(self.shop.scene_class)
             if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
@@ -1540,6 +1593,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(BUYBACK_SCHEMA)
             if self.exchange is not None:
                 database.execute(EXCHANGE_SCHEMA)
+            if self.activeness is not None:
+                database.execute(ACTIVENESS_SCHEMA)
             if self.token_shop is not None:
                 database.execute(TOKEN_WALLET_SCHEMA)
                 database.execute(TOKEN_COUNT_SCHEMA)
@@ -1650,6 +1705,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         if handler.scene_acknowledged:
                             handler.expire_mail(wall_time)
                             handler.sync_exchange_count(wall_time)
+                            handler.sync_activeness(wall_time)
                         handler.reply(HEARTBEAT, integer(1, wall_time))
                     except OSError:
                         pass
@@ -1727,7 +1783,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             hp, damage = hit
             progress = []
+            activeness = None
             if hp == 0:
+                if (activity := self.activeness) is not None:
+                    activeness = activity.award_defeat(database, role, activity.day(time()), npc.data_id)
                 for mission in self.missions.values():
                     if (mission.loot is not None and mission.scene_class == scene.class_id
                             and mission.loot.npc_data_id == npc.data_id
@@ -1735,7 +1794,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         progress.append((mission.mission_id, *result))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
-            return hp, damage, direction, npc.position, progress
+            return hp, damage, direction, npc.position, progress, activeness
 
     def weapon_visual(self, role_id):
         if self.bag is not None and self.bag.equipment:

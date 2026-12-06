@@ -216,6 +216,31 @@ jq .backpack_selection "$lab/mall-profiles.json" > "$lab/mall-bag.json"
 входа сравните баланс и количество. [Границы сценария на стенде](../research/ui-acceptance.md#обычная-витрина-mall)
 
 
+### Получение первой награды Activeness
+
+Добавьте в профиль сцены NPC с `data_id=1007`, `level=28` и `force=3`.
+Укажите его `server_id` в боевом профиле стенда и используйте роль
+15 уровня или выше. В каталоге сумки нужен предмет 802 с привязкой
+и размером стака из `CommonItem`. Вариант для `--game-bag-data`
+использует `"items": {"802": {"bound": true}}`.
+
+Сохраните профиль награды и передайте его через
+`--game-activeness "$lab/activeness.json"`.
+
+```json
+{
+  "day_start_hour_utc": 16,
+  "minimum_level": 15,
+  "defeat": {"npc_data_id": 1007, "activity_id": 20, "points": 20, "limit": 1},
+  "reward": {"award_index": 0, "required_points": 20, "item_id": 802, "quantity": 1}
+}
+```
+
+В примере игровой день начинается в 16:00 UTC. Для проверки победите
+авторскую боевую цель, откройте Event и запросите первую награду.
+Локальный протокол выдаёт один предмет 802 и сохраняет отметку получения.
+[Пакеты и границы сценария](../research/ui-acceptance.md#первая-награда-activeness)
+
 ### Обмен Hero’s Order
 
 Соберите профиль из тех же таблиц Global. Первая строка `ExchangeShop`

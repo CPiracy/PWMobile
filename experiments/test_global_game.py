@@ -87,7 +87,7 @@ class GlobalGameTest(unittest.TestCase):
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-              mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None,
+              mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
               game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
@@ -101,7 +101,9 @@ class GlobalGameTest(unittest.TestCase):
                               **({"mall": mall} if mall is not None else {}),
                               **({"exchange": exchange} if exchange is not None else {}),
                               **({"token_shop": token_shop} if token_shop is not None else {}),
-                              **({"craft": craft} if craft is not None else {})) as game:
+                              **({"craft": craft} if craft is not None else {}),
+
+                              **({"activeness": activeness} if activeness is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -2800,6 +2802,109 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10870)
                     self.assertEqual(self.take(client, 12432)[9], 0)
                     self.flush_commands(client)
+
+    def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):
+        activeness = {
+            "day_start_hour_utc": 16, "minimum_level": 15,
+            "defeat": {"npc_data_id": 1007, "activity_id": 20, "points": 20, "limit": 1},
+            "reward": {"award_index": 0, "required_points": 20, "item_id": 802, "quantity": 1},
+        }
+        bag = {"slots": 1, "items": {"802": {"max_stack": 999, "bound": True}}}
+        targets = (10001, 10002, 10003)
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 42100, "min_level": 1,
+                         "damage": 5, "radius": 4, "cooldown_ms": 1}],
+            "targets": [{"scene_class": 11, "server_id": target, "hp": 5} for target in targets],
+        }
+        scene = Scene(11, (0, 0, 0), npcs=tuple(SceneNpc(target, 1007, (0, 0, 1), 28, 3) for target in targets))
+        serve = partial(self.serve, scene, starting_stats=LAB_STARTING_STATS, bag=bag, combat=combat, activeness=activeness)
+
+        def state(client, count, claimed):
+            counts = [0] * 73
+            counts[20] = count
+            self.assertEqual(self.take(client, 12695, repeated=True), [(1, 20 * count), (2, claimed)]
+                             + [(3, value) for value in counts])
+
+        def select(client, role, count, claimed, *, visible_targets, has_bag=False):
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, 15)
+            client.send(10276, integer(1, 1))
+            for _ in range(visible_targets):
+                self.take(client, 10870)
+            self.take(client, 11754)
+            self.take(client, 12914)
+            self.take(client, 11606)
+            stack = dict(scalar_fields(self.take(client, 10408)[3])) if has_bag else None
+            state(client, count, claimed)
+            self.take(client, 12432)
+            return stack
+
+        def defeat(client, target):
+            client.send(12890, integer(1, 42100) + integer(2, target))
+            for message in (10639, 10672, 10708, 10937, 10716, 10528):
+                self.take(client, message)
+
+        claim = integer(1, 0)
+        with patch("global_game.time", return_value=1796572800 - 1) as clock:
+            with serve() as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "ActivenessHunter")
+                    self.read_scene(client, role)
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id = ?", (role,))
+                    select(client, role, 0, 0, visible_targets=3)
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+                    defeat(client, targets[0])
+                    state(client, 1, 0)
+                    client.send(12890, integer(1, 42100) + integer(2, targets[0]))
+                    self.flush_commands(client)
+                    defeat(client, targets[1])
+                    self.flush_commands(client)
+                    client.send(10147)
+                    state(client, 1, 0)
+
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
+                            VALUES (?, 0, 802, 1, 999)
+                        """, (role,))
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+                    client.send(10147)
+                    state(client, 1, 0)
+                    with closing(web.connect()) as database, database:
+                        database.execute("DELETE FROM global_bag WHERE character_id = ?", (role,))
+                    for payload in (b"", integer(1, 1), claim + claim):
+                        client.send(11174, payload)
+                        self.flush_commands(client)
+                    client.send(11174, claim)
+                    item = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual(item, {1: 802, 2: item[2], 3: 1, 4: 1})
+                    state(client, 1, 1)
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+
+            with serve() as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    self.assertEqual(select(client, role, 1, 1, visible_targets=1, has_bag=True), item)
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+                    clock.return_value += 1
+                    game.next_heartbeat = 0
+                    state(client, 0, 0)
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+                    defeat(client, targets[2])
+                    state(client, 1, 0)
+                    client.send(11174, claim)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 2})
+                    state(client, 1, 1)
 
     def test_combat_quest_counts_defeats_and_restores_before_and_after_turn_in(self):
         guide = {"data_id": 5657, "position": [0, 0, 0], "radius": 2}

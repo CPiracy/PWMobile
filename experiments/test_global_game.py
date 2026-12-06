@@ -5580,6 +5580,98 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
 
+    def test_mission_turn_in_commits_reward_and_automatic_follow_up_together(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        first = dict(LAB_QUEST, mission_id=916, auto_accept_next=257, experience=28, silver=40,
+                     items=[{"item_id": 20136, "quantity": 1}],
+                     action={"complete_on_accept": True})
+        turn_in_npc = dict(LAB_QUEST["npc"], data_id=603, position=[3, 0, 0])
+        next_quest = dict(LAB_QUEST, mission_id=257, npc=None, turn_in_npc=turn_in_npc,
+                          action={"complete_on_accept": True})
+        third = dict(LAB_QUEST, mission_id=917, prerequisite_id=916)
+        bag = {"slots": 1, "items": {"20136": {"max_stack": 1, "bound": True}}}
+        options = dict(quest=[first, next_quest, third], bag=bag, starting_stats=LAB_STARTING_STATS)
+        first_request = integer(1, 916)
+        next_request = integer(1, 257)
+        done_flags = [0] * 256
+        done_flags[916 // 32] = 1 << (916 % 32)
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "QuestFollowUp")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.take(client, 12432)
+                self.take(client, 11306)
+                client.send(11257, next_request)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(11257, first_request)
+                self.assert_mission_entry(self.take(client, 10482)[1], 916, 1)
+                self.assertEqual(self.take(client, 11827), {1: 916, 2: 0, 3: 1})
+                self.assertEqual(self.take(client, 11827), {1: 916, 2: 0, 3: 2})
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER reject_follow_up BEFORE INSERT ON global_missions
+                        WHEN NEW.mission_id = 257
+                        BEGIN SELECT RAISE(FAIL, 'test follow-up write failure'); END
+                    """)
+                client.send(12895, first_request)
+                self.assertIsNone(client.receive())
+            with closing(web.connect()) as database, database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT mission_id, stage FROM global_missions"
+                )], [(916, 2)])
+                self.assertIsNone(database.execute("SELECT item_id FROM global_bag").fetchone())
+                database.execute("DROP TRIGGER reject_follow_up")
+            self.assertEqual(game.role("local", role)["experience"], 0)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                self.assert_mission_entry(self.take(client, 11306)[1], 916, 2)
+                client.send(12895, first_request)
+                self.assertEqual(self.take(client, 11468), {1: 28})
+                award = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((award[1], award[3], award[4]), (20136, 1, 1))
+                self.assert_mission_entry(self.take(client, 10482)[1], 257, 1)
+                self.assertEqual(self.take(client, 11827), {1: 257, 2: 0, 3: 1})
+                self.assertEqual(self.take(client, 11827), {1: 257, 2: 0, 3: 2})
+                self.assertEqual(self.take(client, 12432), {1: role, 9: 28, 10: 40})
+                self.assertEqual(self.take(client, 12550), {1: 916, 2: 1})
+                client.send(12895, first_request)
+                self.assertEqual(self.take(client, 12550), {1: 916, 2: 0})
+                client.send(11257, next_request)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(12895, next_request)
+                self.assertEqual(self.take(client, 12550), {1: 257, 2: 0})
+                self.flush_commands(client)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), award)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 40})
+                self.assertEqual(self.take(client, 12432)[9], 28)
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assertEqual(snapshot[0][0], 1)
+                self.assert_mission_entry(snapshot[0][1], 257, 2)
+                self.assertEqual(snapshot[1:], [(2, flag) for flag in done_flags])
+
     def test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene(self):
         from inspect_poles import PoleGrid
 
@@ -5911,6 +6003,10 @@ class GlobalGameTest(unittest.TestCase):
             ([], "at least one mission"),
             ([LAB_QUEST, LAB_QUEST], "Duplicate mission ID"),
             ([LAB_QUEST, dict(LAB_QUEST, mission_id=254, scene_class=42)], "Mission scene is missing"),
+            ([dict(LAB_QUEST, auto_accept_next=254)], "must be a later mission"),
+            ([dict(LAB_QUEST, auto_accept_next=254), dict(LAB_QUEST, mission_id=254, prerequisite_id=None)],
+             "must be a later mission"),
+            ([dict(LAB_QUEST, npc=None, turn_in_npc=LAB_QUEST["npc"])], "requires an automatic predecessor"),
         ):
             with self.subTest(profiles=profiles):
                 with self.assertRaisesRegex(ValueError, error), self.serve(scene, quest=profiles):

@@ -1679,27 +1679,46 @@ class GameHandler(BaseRequestHandler):
         result = None
         if quest is not None and self.scene_acknowledged:
             npc = quest.turn_in_npc if commit else quest.npc
-            if self.scene.class_id == npc.scene_class and npc.area.contains(self.position):
+            if npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position):
                 result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
                 if result is not None:
                     record("game_mission_turned_in" if commit else "game_mission_accepted",
                            role_id=self.role_id, mission_id=mission_id, npc_data_id=npc.data_id)
-        success = result is not None
-        if commit:
-            self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, success))
-            if result is not None:
-                role, slots, balances = result
-                if quest.experience:
-                    self.publish_experience(role, quest.experience)
-                self.publish_bag_slots(slots)
-                if balances:
-                    self.publish_wallet(balances)
-        else:
-            entry = blob(1, quest.entry(ACCEPTED, scene_class=self.scene.class_id)) if success else b""
-            self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, success))
-            if success and quest.complete_on_accept:
-                self.reply(MISSION_STATE, integer(1, mission_id) + integer(2, 0) + integer(3, ACCEPTED))
-                self.publish_completed_mission(mission_id)
+        if not commit:
+            self.publish_mission_acceptance(quest if result is not None else None)
+            return
+        response = integer(1, mission_id) + integer(2, result is not None)
+        if result is None:
+            self.reply(MISSION_COMMIT_RESULT, response)
+            return
+        role, slots, balances, follow_up = result
+        if quest.auto_accept_next is None:
+            self.reply(MISSION_COMMIT_RESULT, response)
+            if quest.experience:
+                self.publish_experience(role, quest.experience)
+            self.publish_bag_slots(slots)
+            if balances:
+                self.publish_wallet(balances)
+            return
+        if quest.experience:
+            self.reply(GET_EXPERIENCE, integer(1, quest.experience))
+        self.publish_bag_slots(slots)
+        if follow_up is not None:
+            record("game_mission_accepted", role_id=self.role_id, mission_id=follow_up.mission_id,
+                   predecessor_mission_id=mission_id)
+            self.publish_mission_acceptance(follow_up)
+        attributes = {9: role["experience"]} if quest.experience else {}
+        attributes.update({WALLET_FIELDS[currency]: balance for currency, balance in balances.items()})
+        if attributes:
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
+        self.reply(MISSION_COMMIT_RESULT, response)
+
+    def publish_mission_acceptance(self, quest):
+        entry = blob(1, quest.entry(ACCEPTED, scene_class=self.scene.class_id)) if quest is not None else b""
+        self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, quest is not None))
+        if quest is not None and quest.complete_on_accept:
+            self.reply(MISSION_STATE, integer(1, quest.mission_id) + integer(2, 0) + integer(3, ACCEPTED))
+            self.publish_completed_mission(quest.mission_id)
 
     def enter_mission_copy_scene(self, payload):
         mission_id = requested_mission_id(payload)
@@ -2515,7 +2534,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if not commit:
                 if quest.copy_scene is not None and not quest.copy_scene.admits(database, role):
                     return None
-                return (role, {}, {}) if quest.accept(database, role_id) else None
+                return True if quest.accept(database, role_id) else None
             if quest.experience and (role["experience"] is None
                                      or role["experience"] > MAX_EXPERIENCE - quest.experience):
                 return None
@@ -2538,7 +2557,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 role = credit_experience(database, role, quest.experience)
             if balances:
                 save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
-            return role, slots, balances
+            follow_up = self.missions.get(quest.auto_accept_next)
+            if follow_up is not None and not follow_up.accept(database, role_id):
+                if mission_stage(database, role_id, follow_up.mission_id) is None:
+                    database.rollback()
+                    return None
+                follow_up = None
+            return role, slots, balances, follow_up
 
     def advance_level(self, account_id, role_id):
         if not self.progression:

@@ -3,6 +3,8 @@ import tempfile
 import unittest
 
 from build_global_craft_profile import craft_profile, rank_profile
+from global_craft import parse_craft
+from global_inventory import parse_bag
 
 
 class GlobalCraftProfileTest(unittest.TestCase):
@@ -53,6 +55,35 @@ class GlobalCraftProfileTest(unittest.TestCase):
         self.recipes[6200]["m_MaterialID"] = 7200
         with self.assertRaisesRegex(ValueError, "gathered material"):
             self.profile(0)
+
+    def test_imports_byproducts_only_for_opted_in_recipes(self):
+        (self.tables / "LifeSkillMaking_JD.txt").write_text(
+            "Id\tProductNum\tConcomitantChance\tConconmitantID\tConcomitantNum\n"
+            "6002\t5\t0.5\t7302\t1\n6200\t50\t0.5\t7300\t1\n", encoding="utf-8",
+        )
+        for recipe_id, skill_type, material, byproduct in ((6002, 12, 7002, 7302), (6200, 11, 7100, 7300)):
+            with self.subTest(recipe=recipe_id):
+                self.sources[301]["m_Produce"] = material
+                self.recipes[recipe_id] = self.recipes[6200] | {
+                    "m_BelongTypeID": skill_type, "m_MaterialID": material, "m_ConconmitantID": byproduct,
+                }
+                options = {"position_id": 7, "index": 0, "recipe_id": recipe_id, "role": self.role}
+                ordinary = craft_profile(self.tables, self.positions, self.sources, self.recipes, **options)
+                self.assertNotIn("byproduct", ordinary["recipe"])
+                opted_in = craft_profile(self.tables, self.positions, self.sources, self.recipes,
+                                         include_recipe_byproduct=True, **options)
+                self.assertEqual(opted_in["recipe"]["byproduct"], {"item_id": byproduct, "quantity": 1, "chance": 0.5})
+
+    def test_rejects_invalid_byproduct_profiles(self):
+        config = self.profile(0)
+        bag = parse_bag({"slots": 3, "items": {str(item): {"max_stack": 9999, "bound": False}
+                                               for item in (7100, 6200, 7300)}})
+        for wrong_fields in ({"chance": -0.5}, {"chance": 50}, {"chance": float("nan")},
+                             {"chance": True}, {"item_id": 7302}):
+            with self.subTest(wrong_fields=wrong_fields):
+                config["recipe"]["byproduct"] = {"item_id": 7300, "quantity": 1, "chance": 0.5} | wrong_fields
+                with self.assertRaisesRegex(ValueError, "byproduct"):
+                    parse_craft(config, bag)
 
     def test_reads_rank_requirements_for_supported_skills(self):
         rows = {

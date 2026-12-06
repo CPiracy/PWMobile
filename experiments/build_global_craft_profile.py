@@ -2,11 +2,12 @@
 """Build a Global lab gather and recipe profile from APK and CDN resources."""
 
 import argparse
+from dataclasses import asdict
 import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_craft import COOKING, HERB_GATHERING, PRODUCT_DRUG
+from global_craft import Byproduct, COOKING, HERB_GATHERING, PRODUCT_DRUG
 from global_inventory import positive_item_integer
 from global_item_data import read_selected_rows, require_rows
 from inspect_dungeon_catalog import read_table
@@ -22,7 +23,8 @@ def quantity(tables, name, entry_id, field):
     return amount
 
 
-def craft_profile(tables, positions, gathers, recipes, *, position_id, index, recipe_id, role, rich=False):
+def craft_profile(tables, positions, gathers, recipes, *, position_id, index, recipe_id, role, rich=False,
+                  include_recipe_byproduct=False):
     point = positions[position_id]
     if not 0 <= index < len(point["m_IsFly"]) or point["m_IsFly"][index] not in (0, 1):
         raise ValueError(f"GatherScenePos[{position_id}] has no active point at index {index}")
@@ -51,6 +53,16 @@ def craft_profile(tables, positions, gathers, recipes, *, position_id, index, re
     }
     if recipe_skill != COOKING:
         craft_recipe["skill_type"] = recipe_skill
+    if include_recipe_byproduct:
+        fields = ("ConconmitantID", "ConcomitantNum", "ConcomitantChance")
+        key = str(recipe_id)
+        rows = read_selected_rows(tables, "LifeSkillMaking", fields, {key})
+        require_rows("LifeSkillMaking", rows, {key})
+        row = rows[key]
+        byproduct = Byproduct(int(row["ConconmitantID"]), int(row["ConcomitantNum"]), float(row["ConcomitantChance"]))
+        if byproduct.item_id != recipe["m_ConconmitantID"]:
+            raise ValueError(f"LifeSkillMaking[{recipe_id}] byproduct ID differs between APK and CDN")
+        craft_recipe["byproduct"] = asdict(byproduct)
     return {**role, "source": craft_source, "recipe": craft_recipe}
 
 
@@ -75,6 +87,8 @@ def main():
     parser.add_argument("--point-index", type=int, required=True, help="zero-based index in the position row")
     parser.add_argument("--rich-gather-point", action="store_true", help="spawn the selected lab point as rich")
     parser.add_argument("--recipe-id", type=int, required=True, help="LifeSkillMaking row ID")
+    parser.add_argument("--include-recipe-byproduct", action="store_true",
+                        help="enable a lab recipe byproduct from the selected LifeSkillMaking row")
     parser.add_argument("--starting-vigor", type=int, required=True, help="laboratory role's initial Vigor")
     parser.add_argument("--min-role-level", type=int, required=True, help="level where the lab enables crafting")
     parser.add_argument("--gather-level", type=int, required=True, help="laboratory herbal gathering rank")
@@ -110,7 +124,8 @@ def main():
             read_table(archive, schema, table, "JD")[0] for table in ("GatherScenePos", "Gather", "LifeSkillMaking")
         )
         result = craft_profile(args.craft_tables, positions, gathers, recipes, position_id=args.position_id,
-                               index=args.point_index, recipe_id=args.recipe_id, role=role, rich=args.rich_gather_point)
+                               index=args.point_index, recipe_id=args.recipe_id, role=role, rich=args.rich_gather_point,
+                               include_recipe_byproduct=args.include_recipe_byproduct)
         if args.starting_contribution is not None:
             costs, _ = read_table(archive, schema, "LifeSkillLevelUp", "JD")
             result["rank_up"] = rank_profile(costs, args.starting_contribution,

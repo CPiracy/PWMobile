@@ -1,6 +1,7 @@
 """One ordinary gather and recipe profile for the Global lab client."""
 
 from dataclasses import dataclass, field, replace
+import random
 
 from global_inventory import Stack, add_items, load_bag, positive_item_integer
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
@@ -48,6 +49,18 @@ class GatherSource:
 
 
 @dataclass(frozen=True)
+class Byproduct:
+    item_id: int
+    quantity: int
+    chance: float
+
+    def __post_init__(self):
+        if (not positive_item_integer(self.item_id) or not positive_item_integer(self.quantity)
+                or type(self.chance) not in (int, float) or not 0 <= self.chance <= 1):
+            raise ValueError("Invalid recipe byproduct item, quantity or chance")
+
+
+@dataclass(frozen=True)
 class Recipe:
     item_id: int
     quantity: int
@@ -56,6 +69,7 @@ class Recipe:
     vigor: int
     skill_level: int
     skill_type: int = COOKING
+    byproduct: Byproduct | None = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +173,14 @@ def parse_craft(config, bag):
     if (bag is None or source.item_id != recipe.material_id or recipe.item_id == recipe.material_id
             or not {source.item_id, recipe.item_id} <= bag.items.keys() or bag.items[source.item_id].bound):
         raise ValueError("Crafting requires a backpack with ordinary material and a different product")
+    if recipe.byproduct is not None:
+        try:
+            byproduct = Byproduct(**recipe.byproduct)
+        except TypeError as error:
+            raise ValueError("Invalid recipe byproduct profile") from error
+        if byproduct.item_id not in bag.items:
+            raise ValueError("The recipe byproduct must be present in the backpack profile")
+        recipe = replace(recipe, byproduct=byproduct)
     return replace(profile, source=source, recipe=recipe, rank_up=parse_rank_up(profile.rank_up),
                    ap_caps=parse_ap_caps(profile.ap_caps))
 
@@ -294,7 +316,7 @@ def gather_once(database, role_id, bag, source, instance):
 
 
 def make_recipe(database, role_id, bag, recipe):
-    """Consume ordinary material and grant the product, with rollback required on refusal."""
+    """Consume ordinary material and grant recipe outputs, with rollback required on refusal."""
     materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
                  if stack.item_id == recipe.material_id and not stack.bound}
     needed = recipe.material_quantity
@@ -314,4 +336,11 @@ def make_recipe(database, role_id, bag, recipe):
         if not needed:
             break
     products = add_items(database, role_id, bag, recipe.item_id, recipe.quantity)
-    return None if products is None else changes | products
+    if products is None:
+        return None
+    if (byproduct := recipe.byproduct) is not None and random.random() < byproduct.chance:
+        bonus = add_items(database, role_id, bag, byproduct.item_id, byproduct.quantity)
+        if bonus is None:
+            return None
+        products.update(bonus)
+    return changes | products

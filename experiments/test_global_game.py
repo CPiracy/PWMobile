@@ -992,6 +992,94 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12343, start)
                     self.flush_commands(client)
 
+    def test_recipe_byproduct_rolls_back_both_grants_when_the_bag_has_one_free_slot(self):
+        scene = Scene(93, (256, 300, 280))
+        bag = {"slots": 4, "items": {str(item): {"max_stack": 9999, "bound": item == 6000}
+                                    for item in (7000, 6000, 7300, 707)}}
+        profile = {
+            "starting_vigor": 15, "min_role_level": 17, "gather_level": 1, "cooking_level": 1, "potion_level": 1,
+            "source": {"scene_class": 93, "pos_id": 4, "index": 0, "position": [256, 300, 280],
+                       "radius": 3, "item_id": 7000, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6000, "quantity": 5, "material_id": 7000, "material_quantity": 5,
+                       "vigor": 5, "skill_level": 1, "skill_type": 12,
+                       "byproduct": {"item_id": 7300, "quantity": 1, "chance": 0.5}},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, craft=profile)
+        make = integer(1, 6000) + integer(2, 7000)
+        initial = ((0, 7000, 21, 0, 15), (1, 707, 22, 1, 1), (2, 707, 23, 0, 1))
+
+        def slot(client):
+            fields = self.take(client, 10408)
+            item = dict(scalar_fields(fields[3]))
+            self.assertEqual(fields[1], 0)
+            return (fields[2], item[1], item[2], item[3], item[4])
+
+        def acknowledge(client, vigor, made, stacks):
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual([slot(client) for _ in stacks], list(stacks))
+            self.assertEqual(self.take(client, 12432), {1: role, 50: vigor})
+            self.assertEqual(self.take(client, 12331), {2: 1, 3: 1, 4: 1, 8: 0, 9: made})
+            self.assertEqual(self.take(client, 12143), {1: 4, 2: 0, 3: 1})
+            self.take(client, 12432)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client, patch("random.random", side_effect=[0.25, 0.25, 0.5]) as roll:
+                self.take(client, 10003)
+                role = self.create(client, "PotionBonus")
+                self.read_scene(client, role, class_id=93)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                    database.executemany("INSERT INTO global_bag VALUES (?, ?, ?, ?, ?, ?)",
+                                         ((guid, role, index, item, bound, quantity)
+                                          for index, item, guid, bound, quantity in initial))
+                acknowledge(client, 15, 0, initial)
+
+                client.send(12125, make + integer(3, 2))
+                self.flush_commands(client)
+                roll.assert_not_called()
+                client.send(12125, make + integer(3, 1))
+                self.flush_commands(client)
+                roll.assert_called_once_with()
+                with closing(web.connect()) as database:
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT slot,item_id,guid,bound,quantity FROM global_bag ORDER BY slot")], list(initial))
+                    self.assertIsNone(database.execute("SELECT 1 FROM global_craft_roles").fetchone())
+                    self.assertEqual(database.execute("SELECT seq FROM sqlite_sequence WHERE name='global_bag'")
+                                     .fetchone()[0], 23)
+
+                client.send(12172, integer(1, 23))
+                filler = slot(client)
+                self.assertEqual(filler, (1, 707, 22, 1, 2))
+                self.assertEqual(slot(client)[0], 2)
+
+                client.send(12125, make + integer(3, 1))
+                self.assertEqual(slot(client), (0, 7000, 21, 0, 10))
+                self.assertEqual(slot(client), (2, 6000, 24, 1, 5))
+                byproduct = slot(client)
+                self.assertEqual(byproduct, (3, 7300, 25, 0, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 10})
+                self.assertEqual(self.take(client, 12062), {1: 1, 2: 1})
+
+                client.send(12125, make + integer(3, 1))
+                material, product = slot(client), slot(client)
+                self.assertEqual((material, product), ((0, 7000, 21, 0, 5), (2, 6000, 24, 1, 10)))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 5})
+                self.assertEqual(self.take(client, 12062), {1: 1, 2: 2})
+                self.flush_commands(client)
+                self.assertEqual(roll.call_count, 3)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=17, class_id=93)
+                acknowledge(client, 5, 2, (material, filler, product, byproduct))
+                self.flush_commands(client)
+
     def test_potion_rank_unlocks_healing_pill_and_uses_the_same_make_count(self):
         scene = Scene(93, (256, 300, 280))
         bag = {"slots": 3, "items": {"7000": {"max_stack": 9999, "bound": False},

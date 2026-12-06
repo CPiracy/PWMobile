@@ -14,12 +14,13 @@ BUYBACK_PACK = 2
 BUYBACK_CAPACITY = 8
 MAX_BALANCE = 2**63 - 1
 MAX_PURCHASE_QUANTITY = 999
-WALLET_FIELDS = (10, 11, 12, 13, 51, 143)
+WALLET_FIELDS = (10, 11, 12, 13, 51, 143, 49)
 SILVER_COIN = 0
 YUANBAO = 2
 BOUND_INGOTS = 4
 GED_COIN = 5
-CURRENCY_BALANCE_LIMITS = {GED_COIN: 2**31 - 1}
+GLORY_COIN = 6
+CURRENCY_BALANCE_LIMITS = dict.fromkeys((GED_COIN, GLORY_COIN), 2**31 - 1)
 CURRENCY_IDS = {str(currency) for currency in range(len(WALLET_FIELDS))}
 OFFER_INDICES = {str(index) for index in range(80)}
 WALLET_SCHEMA = """
@@ -46,10 +47,13 @@ BUYBACK_SCHEMA = """
 
 def initialize_wallet(database, starting_balances):
     database.execute(WALLET_SCHEMA)
-    if GED_COIN in starting_balances and database.execute("""
-        SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
-    """, (GED_COIN, CURRENCY_BALANCE_LIMITS[GED_COIN])).fetchone():
-        raise ValueError("Stored GEDCoin balance exceeds the client field range")
+    for currency in starting_balances.keys() & CURRENCY_BALANCE_LIMITS.keys():
+        if database.execute("""
+            SELECT 1 FROM global_wallet WHERE currency_type = ? AND balance > ? LIMIT 1
+        """, (currency, CURRENCY_BALANCE_LIMITS[currency])).fetchone():
+            name = "GEDCoin" if currency == GED_COIN else "GloryCoins"
+            raise ValueError(f"Stored {name} balance exceeds the client field range")
+
 
 
 def wallet_balance(database, role_id, currency, default):

@@ -24,6 +24,7 @@ from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
     equipment_guid, load_equipment, move_equipment, weapon_visual_id,
 )
+from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
 from global_ground_items import (
     DROP_ITEM_INFO, GROUND_DROP_SCHEMA, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, load_ground_drops,
     pickup_object_id, place_ground_drop,
@@ -59,7 +60,8 @@ from global_missions import (
     parse_missions,
 )
 from global_shop import (
-    BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
+    BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, GLORY_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL,
+    SILVER_COIN,
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_wire import (
@@ -457,7 +459,8 @@ class GameHandler(BaseRequestHandler):
         self.equipment_slots = set()
         self.mail_expirations = {}
         self.attack_sequence = None
-        self.mall_purchase_sequence = None
+        self.store_purchase_sequence = None
+        self.exchange_day = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
@@ -532,8 +535,8 @@ class GameHandler(BaseRequestHandler):
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
             self.trade_at_market(message, transform(body, self.nonce))
             return
-        if message == MALL_BUY and self.server.mall is not None and self.scene_acknowledged:
-            self.buy_at_mall(transform(body, self.nonce), sequence)
+        if message in (MALL_BUY, EXCHANGE_BUY) and self.scene_acknowledged:
+            self.buy_at_store(message, transform(body, self.nonce), sequence)
             return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
             self.update_mailbox(transform(body, self.nonce))
@@ -583,6 +586,7 @@ class GameHandler(BaseRequestHandler):
                                 for currency, initial in sorted(self.server.wallet_defaults.items())
                             }
                         self.publish_wallet(balances)
+                    self.sync_exchange_count(time())
                     if self.server.mail is not None:
                         self.sync_mail()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
@@ -694,11 +698,18 @@ class GameHandler(BaseRequestHandler):
                 self.publish_buyback_slots(result.buyback_slots)
             self.publish_wallet({result.currency: result.balance})
 
-    def buy_at_mall(self, payload, sequence):
-        if sequence is None or (self.mall_purchase_sequence is not None
-                                and not 0 < (sequence - self.mall_purchase_sequence) % (2**32) < 2**31):
+    def buy_at_store(self, message, payload, sequence):
+        if (sequence is None or (self.store_purchase_sequence is not None
+                                 and not 0 < (sequence - self.store_purchase_sequence) % (2**32) < 2**31)):
             return
-        self.mall_purchase_sequence = sequence
+        if message == MALL_BUY and self.server.mall is not None:
+            self.store_purchase_sequence = sequence
+            self.buy_at_mall(payload)
+        elif message == EXCHANGE_BUY and self.server.exchange is not None:
+            self.store_purchase_sequence = sequence
+            self.buy_at_exchange(payload)
+
+    def buy_at_mall(self, payload):
         arguments = mall_arguments(payload)
         if arguments is None:
             return
@@ -710,6 +721,35 @@ class GameHandler(BaseRequestHandler):
                    cost=arguments[3], slots=list(result.bag_slots))
             self.publish_bag_slots(result.bag_slots)
             self.publish_wallet({result.currency: result.balance})
+
+    def buy_at_exchange(self, payload):
+        arguments = shop_arguments(EXCHANGE_BUY, payload)
+        if arguments is None:
+            return
+        exchange = self.server.exchange
+        day = exchange.day(time())
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            result = exchange.buy(database, role, self.server.bag, *arguments, day)
+        if result is not None:
+            trade, purchased = result
+            record("game_exchange_purchase", role_id=self.role_id, goods_id=arguments[0], count=arguments[1],
+                   purchased=purchased, slots=list(trade.bag_slots))
+            self.publish_bag_slots(trade.bag_slots)
+            self.publish_wallet({trade.currency: trade.balance})
+            self.reply(EXCHANGE_COUNT, exchange_count_message(purchased))
+            self.exchange_day = day
+
+    def sync_exchange_count(self, now):
+        if (exchange := self.server.exchange) is None or self.exchange_day == (day := exchange.day(now)):
+            return
+        with closing(self.server.world.connect()) as database:
+            purchased = exchange.purchased(database, self.role_id, day)
+        self.reply(EXCHANGE_COUNT, exchange_count_message(purchased))
+        self.exchange_day = day
 
 
     def publish_wallet(self, balances):
@@ -1151,6 +1191,7 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
+            self.exchange_day = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None
                 self.mail_expirations.clear()
@@ -1243,7 +1284,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-                 mail=None, market=None, mall=None):
+                 mail=None, market=None, mall=None, exchange=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1264,6 +1305,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
         self.shop = parse_shop(shop, self.bag)
         self.mall = parse_mall(mall, self.bag)
+        self.exchange = parse_exchange(exchange, self.bag)
         self.market = parse_market_lab(market, self.bag)
         self.mail = parse_mail([] if self.market is not None and mail is None else mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
@@ -1274,6 +1316,10 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.mall is not None:
             if self.wallet_defaults.setdefault(YUANBAO, self.mall.starting_yuanbao) != self.mall.starting_yuanbao:
                 raise ValueError("Mall and other shop profiles disagree on the initial YuanBao balance")
+        if self.exchange is not None:
+            initial = self.exchange.starting_glory_coins
+            if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:
+                raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
         if self.mail is not None or any(quest.silver for quest in self.missions.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None:
@@ -1366,6 +1412,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_wallet(database, self.wallet_defaults)
             if self.shop is not None and self.shop.buyback:
                 database.execute(BUYBACK_SCHEMA)
+            if self.exchange is not None:
+                database.execute(EXCHANGE_SCHEMA)
             if self.mail is not None:
                 initialize_mail(database)
                 if any(database.execute(
@@ -1455,6 +1503,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         wall_time = int(time())
                         if handler.scene_acknowledged:
                             handler.expire_mail(wall_time)
+                            handler.sync_exchange_count(wall_time)
                         handler.reply(HEARTBEAT, integer(1, wall_time))
                     except OSError:
                         pass

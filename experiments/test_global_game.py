@@ -87,7 +87,7 @@ class GlobalGameTest(unittest.TestCase):
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-              mail=None, market=None, mall=None, game_factory=GlobalGameServer):
+              mail=None, market=None, mall=None, exchange=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
@@ -97,7 +97,8 @@ class GlobalGameTest(unittest.TestCase):
                               **({"combat": combat} if combat is not None else {}),
                               **({"mail": mail} if mail is not None else {}),
                               **({"market": market} if market is not None else {}),
-                              **({"mall": mall} if mall is not None else {})) as game:
+                              **({"mall": mall} if mall is not None else {}),
+                              **({"exchange": exchange} if exchange is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -522,6 +523,100 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 4})
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), costume)
                 self.assertEqual(self.take(client, 12432), {1: role, 12: 158})
+
+
+    def test_hero_exchange_enforces_daily_limit_and_persists_settlement(self):
+        exchange = {
+            "starting_glory_coins": 530, "day_start_hour_utc": 16,
+            "offers": {"1": {"item_id": 929, "price": 10, "daily_limit": 50,
+                             "max_purchase": 50, "min_level": 30, "bound": True}},
+        }
+        bag = {"slots": 1, "items": {"929": {"max_stack": 9999, "bound": True}}}
+
+        def request_exchange(client, count, offer=1):
+            client.send(10668, integer(1, offer) + integer(2, count))
+
+        def select(client, role, *, level=30, coins, bought, item=None):
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, level)
+            request_exchange(client, 1)
+            self.flush_commands(client)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            if item is not None:
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), item)
+            self.assertEqual(self.take(client, 12432), {1: role, 49: coins})
+            self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: bought})
+            self.take(client, 12432)
+
+        with patch("global_game.time", return_value=1796572800 - 1) as clock:
+            with self.serve(bag=bag, exchange=exchange) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "HeroOrderBuyer")
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    self.assertEqual(self.take(client, 12432), {1: role, 49: 530})
+                    self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: 0})
+                    request_exchange(client, 1)
+                    self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            INSERT INTO global_role_stats (
+                                character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
+                            ) VALUES (?, 30, 50, 50, 50, 50, 0, 7, 9, 8, 6)
+                        """, (role,))
+                        database.execute("""
+                            INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
+                            VALUES (?, 0, 929, 1, 9998)
+                        """, (role,))
+                        guid = database.execute("SELECT guid FROM global_bag WHERE character_id = ?", (role,)).fetchone()[0]
+                    item = {1: 929, 2: guid, 3: 1, 4: 9998}
+                    select(client, role, coins=530, bought=0, item=item)
+                    request_exchange(client, 2)
+                    self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        quantity = database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,)).fetchone()[0]
+                        self.assertEqual(quantity, 9998)
+                        database.execute("UPDATE global_bag SET quantity = 1 WHERE guid = ?", (guid,))
+
+                    for offer, count in ((1, 0), (1, 51), (2, 1)):
+                        request_exchange(client, count, offer)
+                        self.flush_commands(client)
+                    replayable_sequence = client.sequence
+                    request_exchange(client, 1)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 2})
+                    self.assertEqual(self.take(client, 12432), {1: role, 49: 520})
+                    self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: 1})
+                    client.sequence = replayable_sequence
+                    request_exchange(client, 1)
+                    self.flush_commands(client)
+                    request_exchange(client, 49)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 51})
+                    self.assertEqual(self.take(client, 12432), {1: role, 49: 30})
+                    self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: 50})
+                    request_exchange(client, 1)
+                    self.flush_commands(client)
+
+            with self.serve(bag=bag, exchange=exchange) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    select(client, role, coins=30, bought=50, item={**item, 4: 51})
+                    request_exchange(client, 1)
+                    self.flush_commands(client)
+                    clock.return_value += 1
+                    game.next_heartbeat = 0
+                    self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: 0})
+                    request_exchange(client, 4)
+                    self.flush_commands(client)
+                    request_exchange(client, 3)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 54})
+                    self.assertEqual(self.take(client, 12432), {1: role, 49: 0})
+                    self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: 3})
 
 
     def test_local_shop_settles_goods_and_balance_only_for_authorized_trades(self):

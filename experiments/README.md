@@ -177,6 +177,28 @@ jq .backpack_selection "$lab/mall-profiles.json" > "$lab/mall-bag.json"
 входа сравните баланс и количество. [Границы сценария на стенде](../research/ui-acceptance.md#обычная-витрина-mall)
 
 
+### Обмен Hero’s Order
+
+Соберите профиль из тех же таблиц Global. Первая строка `ExchangeShop`
+выдаёт Lv.1 Dark Sigil за 10 Hero’s Order на роли от 30 уровня.
+
+```bash
+python3 experiments/build_global_exchange_profile.py \
+  --item-tables "$global_tables" --starting-glory-coins 530 \
+  --day-start-hour-utc 16 --bag-slots 20 > "$lab/exchange-profiles.json"
+jq .exchange "$lab/exchange-profiles.json" > "$lab/exchange.json"
+jq .backpack_selection "$lab/exchange-profiles.json" > "$lab/exchange-bag.json"
+```
+
+Передайте `--game-exchange "$lab/exchange.json"` и добавьте предметы из
+`backpack_selection` к используемому профилю сумки или передайте
+`--game-bag "$lab/exchange-bag.json" --game-bag-data "$global_tables"`.
+Параметр `--day-start-hour-utc` задаёт час сброса для локального мира.
+В примере 16:00 UTC соответствует полуночи UTC+8. Серверное правило
+оригинального обмена известно с точностью до суточной периодичности.
+[Пакеты и проверка](../research/ui-acceptance.md#обмен-heros-order)
+
+
 ### Повтор покупки у Forger в Global APK
 
 Используйте копию локальной базы с ролью Blade Soul в Tellus City, балансом 100 серебра в таблице кошелька и без River Journey в сумке. Запустите оригинальный профиль Forger на изолированном Android, запишите смещение журнала перед входом, откройте нужную роль и выберите Forger, чтобы появилась кнопка Speak. Координаты кнопки задаются для кадра 960×540. Инструмент проверяет запись нового слота, цену и событие покупки. Файлы каждого прогона сохраняются в новом каталоге.

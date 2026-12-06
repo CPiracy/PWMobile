@@ -83,16 +83,21 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
     return GroundDrop(obj_id, role_id, item_id, bound, quantity, position)
 
 
-def claim_ground_drop(database, role_id, scene, position, profile, obj_id):
-    """Move a nearby drop wholly into its owner's bag in the caller's transaction."""
+def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, kitbag_items=None):
+    """Move a nearby drop wholly into one of its owner's containers in the caller's transaction."""
     drops = load_ground_drops(database, role_id, scene, obj_id=obj_id)
     if not drops:
         return None
     drop = drops[0]
     if drop.item_id not in profile.items or dist(position, drop.position) > PICKUP_RADIUS:
         return None
-    slots = add_items(database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound)
+    slots = None
+    if kitbag_items is not None and drop.item_id in kitbag_items:
+        slots = add_items(database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound, kitbag=True)
+    in_kitbag = slots is not None
+    if not in_kitbag:
+        slots = add_items(database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound)
     if slots is None:
         return None
     database.execute("DELETE FROM global_ground_drops WHERE obj_id = ?", (obj_id,))
-    return slots
+    return slots, in_kitbag

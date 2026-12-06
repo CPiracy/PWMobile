@@ -2361,13 +2361,13 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12535, guid)
                 self.flush_commands(client)
 
-    def pickup_bag_from_tables(self):
+    def pickup_bag_from_tables(self, *, slots=1, crimson_stack=1, crimson_bind=0):
         from global_item_data import backpack_from_tables
 
         common = (
             "Id\tMaxStackSize\tBindType\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
             "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\n"
-            "5000\t1\t0\t0\t1\t999\t-1\t0\t-1\t-1\n"
+            f"5000\t{crimson_stack}\t{crimson_bind}\t0\t1\t999\t-1\t0\t-1\t-1\n"
             "6000\t5\t1\t0\t1\t999\t-1\t0\t-1\t-1\n"
             "36179\t1\t2\t0\t1\t999\t-1\t0\t-1\t-1\n"
         )
@@ -2375,7 +2375,7 @@ class GlobalGameTest(unittest.TestCase):
         (self.directory / "CommonItem_JD.txt").write_text(common, encoding="utf-8")
         (self.directory / "UsableItem_JD.txt").write_text(uses, encoding="utf-8")
         items = {str(item): {"bound": False} for item in (5000, 6000, 36179)}
-        return backpack_from_tables(self.directory, {"slots": 1, "items": items})
+        return backpack_from_tables(self.directory, {"slots": slots, "items": items})
 
     def test_private_drop_pickup_retries_after_full_bag_and_disconnect(self):
         bag = self.pickup_bag_from_tables()
@@ -2459,25 +2459,37 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(row), (6000, 1, 2))
 
     def test_private_drop_rolls_back_if_claim_write_fails(self):
-        bag = self.pickup_bag_from_tables()
-        with self.serve(bag=bag) as (web, game):
+        self.check_pickup_rollback(6000)
+
+    def test_knapsack_pickup_rolls_back_if_claim_write_fails(self):
+        self.check_pickup_rollback(5000, kitbag_items={5000})
+
+    def check_pickup_rollback(self, item_id, *, kitbag_items=None):
+        bag = (self.pickup_bag_from_tables() if kitbag_items is None else
+               self.pickup_bag_from_tables(slots=60, crimson_stack=999, crimson_bind=1))
+        target = "global_bag" if kitbag_items is None else "global_kitbag"
+        game_factory = partial(GlobalGameServer, kitbag_items=kitbag_items)
+        with self.serve(bag=bag, game_factory=game_factory) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "DropRollback")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=None if kitbag_items is None else {587: 0, 1946: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
+                if kitbag_items is not None:
+                    self.take(client, 11606)
                 client.send(10483, integer(1, 123))
                 client.send(1)
                 self.assertEqual(self.take(client, 12749), {1: 123, 2: 1})
                 self.assertEqual(self.take(client, 2), {})
 
-                obj_id = game.spawn_bag_drop("local", role, 6000, 2)
+                obj_id = game.spawn_bag_drop("local", role, item_id, 2)
                 self.assertEqual(self.take(client, 11292)[1], obj_id)
                 with closing(web.connect()) as database:
-                    database.execute("""
+                    database.execute(f"""
                         CREATE TRIGGER reject_pickup BEFORE DELETE ON global_ground_drops
+                        WHEN EXISTS (SELECT 1 FROM {target} WHERE item_id = OLD.item_id)
                         BEGIN SELECT RAISE(FAIL, 'test claim write failure'); END
                     """)
                 client.send(10483, integer(1, obj_id))
@@ -2489,8 +2501,120 @@ class GlobalGameTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 self.assertIsNone(database.execute("SELECT guid FROM global_bag WHERE character_id = ?",
                                                    (role,)).fetchone())
+                if kitbag_items is not None:
+                    self.assertIsNone(database.execute("SELECT guid FROM global_kitbag").fetchone())
+                    self.assertIsNone(database.execute("SELECT seq FROM sqlite_sequence WHERE name='global_bag'")
+                                      .fetchone())
                 self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id = ?",
                                                   (obj_id,)).fetchone()[0], 2)
+
+    def test_private_pickup_prefers_knapsack_and_preserves_a_shared_sequence(self):
+        bag = self.pickup_bag_from_tables(slots=60, crimson_stack=999, crimson_bind=1)
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, kitbag_items={5000}))
+        saved_guid = 2**40
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "KnapsackPickup")
+                self.read_scene(client, role, config={587: 0, 1946: 1})
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    INSERT INTO global_kitbag (guid, character_id, slot, item_id, bound, quantity)
+                    VALUES (?, ?, 3, 5000, 1, 999)
+                """, (saved_guid, role))
+
+        @contextmanager
+        def reconnect(web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, config={587: 0, 1946: 1})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 60, 3: 0})
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 40, 3: 9})
+                yield client
+
+        def read_item(client, index, item_id, guid, count, *, bound=1):
+            update = self.take(client, 10408)
+            self.assertEqual((update[1], update[2], update[4]), (0, index, 0))
+            self.assertEqual(dict(scalar_fields(update[3])), {1: item_id, 2: guid, 3: bound, 4: count})
+
+        def pickup(client, game, item_id, count, index, guid, total):
+            obj_id = game.spawn_bag_drop("local", role, item_id, count)
+            self.assertIsNotNone(obj_id)
+            drop = self.take(client, 11292)
+            self.assertEqual((drop[1], drop[2], drop[3], drop[8]), (obj_id, role, item_id, count))
+            client.send(10483, integer(1, obj_id))
+            read_item(client, index, item_id, guid, total)
+            self.assertEqual(self.take(client, 12749), {1: obj_id, 2: 0})
+            client.send(10483, integer(1, obj_id))
+            self.assertEqual(self.take(client, 12749), {1: obj_id, 2: 1})
+            self.flush_commands(client)
+
+        with serve() as (web, game), reconnect(web, game) as client:
+            read_item(client, 63, 5000, saved_guid, 999)
+            pickup(client, game, 6000, 2, 0, saved_guid + 1, 2)
+            pickup(client, game, 5000, 1, 60, saved_guid + 2, 1)
+            pickup(client, game, 5000, 1, 60, saved_guid + 2, 2)
+            self.assertTrue(game.grant_item("local", role, 5000, 1))
+            read_item(client, 1, 5000, saved_guid + 3, 1, bound=0)
+            with closing(web.connect()) as database, database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
+                database.execute("UPDATE global_kitbag SET guid=? WHERE character_id=? AND slot=3",
+                                 (2**63 - 1, role))
+
+        with serve() as (web, game), reconnect(web, game) as client:
+            read_item(client, 0, 6000, saved_guid + 1, 2)
+            read_item(client, 1, 5000, saved_guid + 3, 1, bound=0)
+            read_item(client, 60, 5000, saved_guid + 2, 2)
+            read_item(client, 63, 5000, 2**63 - 1, 999)
+            self.flush_commands(client)
+            obj_id = game.spawn_bag_drop("local", role, 5000, 999)
+            self.assertIsNotNone(obj_id)
+            self.assertEqual(self.take(client, 11292)[1], obj_id)
+            client.send(10483, integer(1, obj_id))
+            self.assertEqual(self.take(client, 12749), {1: obj_id, 2: 1})
+            pickup(client, game, 5000, 1, 60, saved_guid + 2, 3)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id=?",
+                                                  (obj_id,)).fetchone()[0], 999)
+
+    def test_partial_knapsack_fit_does_not_change_its_stacks(self):
+        bag = self.pickup_bag_from_tables(slots=60, crimson_stack=999, crimson_bind=1)
+        game_factory = partial(GlobalGameServer, kitbag_items={5000})
+        with self.serve(bag=bag, game_factory=game_factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "NearlyFullKnapsack")
+                self.read_scene(client, role, config={587: 0, 1946: 1})
+                with closing(web.connect()) as database, database:
+                    database.executemany("""
+                        INSERT INTO global_kitbag (guid, character_id, slot, item_id, bound, quantity)
+                        VALUES (?, ?, ?, 5000, 1, ?)
+                    """, ((100 + slot, role, slot, 998 if slot == 0 else 999) for slot in range(40)))
+                    database.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('global_bag', 139)")
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 11606)
+                for slot in range(40):
+                    self.assertEqual(self.take(client, 10408)[2], 60 + slot)
+                obj_id = game.spawn_bag_drop("local", role, 5000, 2)
+                self.assertIsNotNone(obj_id)
+                self.assertEqual(self.take(client, 11292)[1], obj_id)
+                client.send(10483, integer(1, obj_id))
+                update = self.take(client, 10408)
+                self.assertEqual((update[1], update[2]), (0, 0))
+                item = dict(scalar_fields(update[3]))
+                self.assertEqual((item[1], item[3], item[4]), (5000, 1, 2))
+                self.assertEqual(self.take(client, 12749), {1: obj_id, 2: 0})
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT SUM(quantity) FROM global_kitbag").fetchone()[0],
+                                 40 * 999 - 1)
 
     def test_bag_merge_keeps_bound_stack_and_survives_restart(self):
         bag = {"slots": 7, "items": {str(item): {"max_stack": 5, "bound": True} for item in (5000, 6000, 6001)}}

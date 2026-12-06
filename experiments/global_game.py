@@ -48,8 +48,8 @@ from global_inventory import (
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_arguments,
-    load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, resize_message,
-    sort_bag,
+    load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, reserve_bag_guids,
+    resize_message, sort_bag,
 )
 from global_mail import (
     CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, MAIL_DELETE, MAIL_OPERATION,
@@ -1361,9 +1361,8 @@ class GameHandler(BaseRequestHandler):
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
         self.publish_bag_slots(slots)
         if kitbag is not None:
-            for slot in sorted(self.kitbag_slots | kitbag.keys()):
-                self.reply(UPDATE_ITEM, item_message(capacity + slot, kitbag.get(slot)))
-            self.kitbag_slots = set(kitbag)
+            kitbag.update(dict.fromkeys(self.kitbag_slots - kitbag.keys()))
+            self.publish_bag_slots(kitbag, kitbag=True)
         if depot is not None:
             capacity = max(self.server.depot.slots, max(depot, default=-1) + 1)
             self.reply(RESIZE_BAG, resize_message(capacity, pack_type=DEPOT_PACK))
@@ -1380,13 +1379,15 @@ class GameHandler(BaseRequestHandler):
         for drop in drops:
             self.reply(DROP_ITEM_INFO, drop.packet())
 
-    def publish_bag_slots(self, slots):
+    def publish_bag_slots(self, slots, *, kitbag=False):
+        occupied = self.kitbag_slots if kitbag else self.bag_slots
+        offset = self.bag_capacity if kitbag else 0
         for slot, stack in sorted(slots.items()):
-            self.reply(UPDATE_ITEM, item_message(slot, stack))
+            self.reply(UPDATE_ITEM, item_message(offset + slot, stack))
             if stack is None:
-                self.bag_slots.discard(slot)
+                occupied.discard(slot)
             else:
-                self.bag_slots.add(slot)
+                occupied.add(slot)
 
     def publish_equipment_slot(self, slot, stack):
         self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=EQUIPMENT_PACK))
@@ -1492,16 +1493,18 @@ class GameHandler(BaseRequestHandler):
     def pickup_item(self, payload):
         if (obj_id := pickup_object_id(payload)) is None:
             return
-        slots = None
+        pickup = None
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
             if role is not None:
-                slots = claim_ground_drop(database, self.role_id, self.scene, self.position, self.server.bag, obj_id)
-        if slots is not None:
-            record("game_bag_drop_picked_up", role_id=self.role_id, obj_id=obj_id, slots=sorted(slots))
-            self.publish_bag_slots(slots)
-        self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, slots is None))
+                pickup = claim_ground_drop(database, self.role_id, self.scene, self.position, self.server.bag,
+                                           obj_id, kitbag_items=self.server.kitbag_items)
+        if pickup is not None:
+            slots, kitbag = pickup
+            record("game_bag_drop_picked_up", role_id=self.role_id, obj_id=obj_id, slots=sorted(slots), kitbag=kitbag)
+            self.publish_bag_slots(slots, kitbag=kitbag)
+        self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, pickup is None))
 
     def use_bag_item(self, payload):
         if (arguments := item_use_arguments(payload)) is None:
@@ -2000,6 +2003,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("A prepared Knapsack item is missing from its catalogue or backpack profile")
                 if database.execute("SELECT 1 FROM global_kitbag JOIN global_bag USING (guid) LIMIT 1").fetchone():
                     raise ValueError("A prepared Knapsack GUID still exists in the regular backpack")
+                reserve_bag_guids(database)
             if self.wallet_defaults:
                 initialize_wallet(database, self.wallet_defaults)
             if self.depot is not None:

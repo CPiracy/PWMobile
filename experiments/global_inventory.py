@@ -19,6 +19,7 @@ KITBAG = 9
 KITBAG_SLOTS = 40
 DEFAULT_BACKPACK_SLOTS = 40
 MAX_ITEM_INTEGER = 2**31 - 1
+MAX_BAG_GUID = 2**63 - 1
 MAX_BACKPACK_SLOTS_WITH_KITBAG = MAX_ITEM_INTEGER - (KITBAG_SLOTS - 1)
 BAG_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_bag (
@@ -306,16 +307,34 @@ def consume_restorative(database, role, profile, guid, count, now_ms):
     return {slot: stack}, item, min(value, maximum)
 
 
-def add_items(database, role_id, profile, item_id, quantity, *, bound=None):
+def reserve_bag_guids(database, count=0):
+    """Reserve shared GUIDs for Knapsack in a write transaction, or reconcile existing stacks at startup."""
+    high_water, = database.execute("""
+        SELECT max(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='global_bag'), 0),
+                   COALESCE((SELECT max(guid) FROM global_bag), 0),
+                   COALESCE((SELECT max(guid) FROM global_kitbag), 0))
+    """).fetchone()
+    reserved = high_water + count
+    if reserved > MAX_BAG_GUID:
+        return None
+    if reserved:
+        updated = database.execute("UPDATE sqlite_sequence SET seq=? WHERE name='global_bag'", (reserved,))
+        if not updated.rowcount:
+            database.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('global_bag', ?)", (reserved,))
+    return iter(range(high_water + 1, reserved + 1))
+
+
+def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitbag=False):
     """Add an entire grant inside the caller's write transaction if it fits."""
     item = profile.items[item_id]
     limit = item.max_stack
+    capacity = KITBAG_SLOTS if kitbag else profile.slots
     if bound is None:
         bound = item.bound
-    occupied = load_bag(database, role_id)
+    occupied = load_bag(database, role_id, kitbag=kitbag)
     merges = ((slot, stack) for slot, stack in occupied.items()
-              if slot < profile.slots and stack.item_id == item_id and stack.bound == bound and stack.quantity < limit)
-    empty = ((slot, None) for slot in range(profile.slots) if slot not in occupied)
+              if slot < capacity and stack.item_id == item_id and stack.bound == bound and stack.quantity < limit)
+    empty = ((slot, None) for slot in range(capacity) if slot not in occupied)
     pending = []
     for slot, stack in chain(merges, empty):
         current = stack.quantity if stack is not None else 0
@@ -327,16 +346,27 @@ def add_items(database, role_id, profile, item_id, quantity, *, bound=None):
     if quantity:
         return None
 
+    guids = None
+    if new_stacks := sum(stack is None for _, stack, _ in pending):
+        if kitbag:
+            guids = reserve_bag_guids(database, new_stacks)
+            if guids is None:
+                return None
+        elif database.execute("SELECT 1 FROM sqlite_sequence WHERE name='global_bag' AND seq > ?",
+                              (MAX_BAG_GUID - new_stacks,)).fetchone():
+            return None
+
+    table = "global_kitbag" if kitbag else "global_bag"
     updated = {}
     for slot, stack, count in pending:
         if stack is None:
-            result = database.execute("""
-                INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
-                VALUES (?, ?, ?, ?, ?)
-            """, (role_id, slot, item_id, bound, count))
+            result = database.execute(f"""
+                INSERT INTO {table} (guid, character_id, slot, item_id, bound, quantity)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (next(guids) if guids is not None else None, role_id, slot, item_id, bound, count))
             guid = result.lastrowid
         else:
             guid = stack.guid
-            database.execute("UPDATE global_bag SET quantity = ? WHERE guid = ?", (count, guid))
+            database.execute(f"UPDATE {table} SET quantity = ? WHERE guid = ?", (count, guid))
         updated[slot] = Stack(item_id, guid, bound, count)
     return updated

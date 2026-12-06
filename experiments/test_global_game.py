@@ -7910,6 +7910,123 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([value for field, value in restored if field == 5], [leader_id, invitee_id])
                 self.assertEqual([value for field, value in restored if field == 16], [2, 0])
 
+    def test_competing_team_invitations_settle_once_and_preserve_the_surviving_team(self):
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
+        run = partial(self.serve, accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True))
+        no_team = 2**64 - 1
+
+        def invite(client, target):
+            client.send(11649, integer(1, target) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+
+        def roster(client, members):
+            fields = self.take(client, 11665, repeated=True)
+            self.assertEqual([value for field, value in fields if field == 5], members)
+            return dict(fields)[1]
+
+        with run() as (web, game):
+            web.clock = lambda: 1000
+            _, invitee_ticket = self.ticket(web, TEST_KEY)
+            _, first_ticket = self.ticket(web, OTHER_KEY)
+            _, second_ticket = self.ticket(web, accounts["third"])
+            with (self.connect(game, invitee_ticket) as invitee, self.connect(game, first_ticket) as first,
+                  self.connect(game, second_ticket) as second):
+                participants = (invitee, first, second)
+                names = ("RaceTarget", "RaceNorth", "RaceSouth")
+                roles = []
+                for index, (client, name) in enumerate(zip(participants, names)):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    roles.append(role)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    for peer, peer_id in zip(participants[:index], roles[:index]):
+                        self.assertEqual(self.take(client, 12507)[4], peer_id)
+                        self.assertEqual(self.take(peer, 12507)[4], role)
+                    self.flush_commands(client)
+                target_id, first_id, second_id = roles
+                names_by_role = dict(zip(roles, names))
+                invite(first, no_team)
+                winning_team = roster(first, [first_id])
+                invite(second, no_team)
+                losing_team = roster(second, [second_id])
+                self.assertNotEqual(winning_team, losing_team)
+
+                barrier = Barrier(2)
+
+                def send_invite(client):
+                    barrier.wait(timeout=3)
+                    invite(client, target_id)
+
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    sends = [workers.submit(send_invite, client) for client in (first, second)]
+                    for send in sends:
+                        send.result(timeout=3)
+                invitations = [self.take(invitee, 11422) for _ in range(2)]
+                signs = {fields[1]: fields[3] for fields in invitations}
+                self.assertEqual(set(signs), {first_id, second_id})
+                self.assertNotEqual(signs[first_id], signs[second_id])
+
+                def accept(inviter_id, sign):
+                    invitee.send(12720, integer(1, 1) + integer(2, 0) + integer(3, inviter_id)
+                                 + text(4, names_by_role[inviter_id]) + integer(5, sign)
+                                 + integer(6, no_team) + integer(7, 0))
+
+                accept(first_id, signs[second_id])
+                for client in participants:
+                    self.flush_commands(client)
+
+                accept(first_id, signs[first_id])
+                accept(first_id, signs[first_id])
+                accept(second_id, signs[second_id])
+                self.assertEqual(roster(invitee, [first_id, target_id]), winning_team)
+                self.assertEqual(self.take(invitee, 10936), {1: target_id, 2: winning_team})
+                self.assertEqual(roster(first, [first_id, target_id]), winning_team)
+                for client in participants:
+                    self.flush_commands(client)
+
+                invitee.send(10775)
+                self.assertEqual(roster(invitee, []), no_team)
+                self.assertEqual(roster(first, [first_id]), winning_team)
+                accept(second_id, signs[second_id])
+                for client in participants:
+                    self.flush_commands(client)
+
+                invite(first, target_id)
+                renewed = self.take(invitee, 11422)
+                self.assertEqual(renewed[1], first_id)
+                self.assertNotIn(renewed[3], signs.values())
+                accept(first_id, renewed[3])
+                self.assertEqual(roster(invitee, [first_id, target_id]), winning_team)
+                self.assertEqual(self.take(invitee, 10936), {1: target_id, 2: winning_team})
+                self.assertEqual(roster(first, [first_id, target_id]), winning_team)
+                accept(first_id, signs[first_id])
+                self.flush_commands(invitee)
+
+                first.send(10775)
+                self.assertEqual(roster(first, []), no_team)
+                self.assertEqual(roster(invitee, [target_id]), winning_team)
+                second.send(10775)
+                self.assertEqual(roster(second, []), no_team)
+                for client in participants:
+                    self.flush_commands(client)
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as reconnected:
+                self.take(reconnected, 10003)
+                reconnected.send(11271, integer(1, target_id))
+                self.assertEqual(self.take(reconnected, 12354), {1: 0, 2: target_id})
+                self.read_scene(reconnected, target_id)
+                reconnected.send(10276, integer(1, 1))
+                self.assertEqual(roster(reconnected, [target_id]), winning_team)
+                self.flush_commands(reconnected)
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute("SELECT id, leader_id FROM parties")],
+                                 [(winning_team, target_id)])
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT party_id, character_id FROM party_members"
+                )], [(winning_team, target_id)])
+
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
         world = integer(2, 1)

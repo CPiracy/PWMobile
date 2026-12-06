@@ -4,6 +4,7 @@
 import argparse
 from io import BytesIO
 from pathlib import Path
+import re
 import subprocess
 
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
@@ -26,6 +27,11 @@ def adb(command, *args):
     return subprocess.run(
         [*command, *map(str, args)], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=25
     ).stdout
+
+
+def read_device(command):
+    serial = adb(command, "get-serialno").decode("utf-8", errors="replace").strip()
+    return serial if re.fullmatch(r"emulator-\d+", serial) else "Android device"
 
 
 def read_gles(command):
@@ -51,7 +57,7 @@ def renderer_label(gles):
     return f"GLES · {renderer}"
 
 
-def image(command, path, *, gles):
+def image(command, path, *, gles, device=None):
     frame = adb(command, "exec-out", "screencap", "-p")
     if not frame.startswith(PNG_HEADER) or frame[12:16] != b"IHDR":
         raise ValueError(f"Invalid Android screenshot for {path.name}")
@@ -63,6 +69,9 @@ def image(command, path, *, gles):
     font = ImageFont.load_default(size=18)
     metadata = PngImagePlugin.PngInfo()
     metadata.add_itxt("GLES", gles or "unknown")
+    if device:
+        metadata.add_text("Device", device)
+        label = f"{label}  |  {device}"
     metadata.add_itxt("Description", label)
     with Image.open(BytesIO(frame)) as source:
         width, height = source.size
@@ -84,7 +93,7 @@ def main():
     add_device_arguments(parser)
     args = parser.parse_args()
     command = adb_command(args)
-    image(command, args.out, gles=read_gles(command))
+    image(command, args.out, gles=read_gles(command), device=read_device(command))
 
 
 if __name__ == "__main__":

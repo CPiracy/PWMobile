@@ -59,7 +59,7 @@ mv "$lab/transfer.next" "$lab/transfer.json"
 
 Для съёмки входа, движения и ракурсов на копии базы используйте `capture_global_map_views.py`. Выберите тестовый ADB serial, убедитесь, что персонаж в игровом мире и активна камера 2.5D. Стенд пишет JSON-журнал сервера в файл, указанный через `--server-log`.
 
-Для съёмки нужен Pillow 10.1+. Инструмент сохраняет исходные PNG для автоматического сравнения. Копии в каталоге `review/` подписаны снизу фактическим рендерером GLES из Android. Полная строка GLES доступна в метаданных подписанного PNG и в JSON сцены. Если Android не сообщает рендерер, подпись показывает `GLES · unknown`. [Пример из Etherblade](../research/screenshots/bugs/etherblade-terrain-122/mesa-gles-sample.png). Одиночный кадр без перемещения персонажа снимает следующая команда.
+Для съёмки нужен Pillow 10.1+. Инструмент сохраняет исходные PNG для автоматического сравнения. Копии в каталоге `review/` подписаны снизу рендерером GLES из Android. Подпись указывает фактическое ADB-имя эмулятора. Для физического устройства указывается Android device. Полная строка GLES доступна в метаданных подписанного PNG и в JSON сцены. Если Android не сообщает рендерер, подпись показывает `GLES · unknown`. [Пример из Etherblade](../research/screenshots/bugs/etherblade-terrain-122/mesa-gles-sample.png). Одиночный кадр без перемещения персонажа снимает следующая команда.
 
 ```sh
 python3 -B experiments/capture_android_frame.py --serial emulator-5554 --out "$lab/etherblade.png"

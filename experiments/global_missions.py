@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import dist
+from time import time
 
 from global_inventory import positive_item_integer
 from global_shop import MAX_BALANCE
@@ -176,11 +177,13 @@ class MissionProfile:
     def prerequisite_met(self, database, role_id):
         return self.prerequisite_id is None or mission_is_turned_in(database, role_id, self.prerequisite_id)
 
-    def accept(self, database, role_id, *, now):
+    def accept(self, database, role_id, *, now=None):
         if not self.prerequisite_met(database, role_id):
             return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
-        deadline = now + self.countdown_seconds if self.countdown_seconds is not None else None
+        deadline = None
+        if self.countdown_seconds is not None:
+            deadline = (time() if now is None else now) + self.countdown_seconds
         return database.execute("""
             INSERT INTO global_missions (character_id, mission_id, stage, timer_deadline) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, mission_id) DO NOTHING

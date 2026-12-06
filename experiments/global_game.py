@@ -1666,6 +1666,9 @@ class GameHandler(BaseRequestHandler):
         else:
             entry = blob(1, quest.entry(ACCEPTED, scene_class=self.scene.class_id)) if success else b""
             self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, success))
+            if success and quest.complete_on_accept:
+                self.reply(MISSION_STATE, integer(1, mission_id) + integer(2, 0) + integer(3, ACCEPTED))
+                self.publish_completed_mission(mission_id)
 
     def enter_mission_copy_scene(self, payload):
         mission_id = requested_mission_id(payload)

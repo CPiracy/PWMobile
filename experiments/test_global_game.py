@@ -5377,6 +5377,120 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
 
+    def test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene(self):
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        targets = range(2001310, 2001314)
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                       npcs=tuple(SceneNpc(target, 6191, (0.75, 2.5, 0.25), 1, 2) for target in targets))
+        destination = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11)
+        common = {"scene_class": 11, "npc": {"data_id": 5657, "position": list(source.spawn), "radius": 2}}
+        quests = [
+            dict(common, mission_id=254, action={"position": list(source.spawn), "radius": 1}),
+            dict(common, mission_id=321, experience=73, silver=117,
+                 action={"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 1}}),
+            dict(common, mission_id=945, action={"complete_on_accept": True}),
+            dict(common, mission_id=713, action={"copy_scene": {
+                "scene_class": 185, "min_level": 1, "profession": 4, "excluded_missions": [],
+            }}),
+        ]
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": 42001, "min_level": 1,
+                         "damage": 80, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 11, "server_id": target, "hp": 80, "requires_mission": 321}
+                        for target in targets],
+        }
+        serve = partial(self.serve, source, extra_scenes=(destination,), quest=quests, combat=combat,
+                        starting_stats={"4:0": LAB_STARTING_STATS["1:0"]})
+        now = [1_000_000_000]
+        with patch("global_game.time_ns", side_effect=lambda: now[0]), serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LeafDeliveryCopy", profession=4)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                for target in targets:
+                    npc = dict(scalar_fields(self.take(client, 10870)[1]))
+                    self.assertEqual((npc[1], npc[2], npc[12]), (target, 6191, 80))
+                self.take(client, 11754)
+                self.take(client, 12914)
+                self.take(client, 12432)
+                self.take(client, 12432)
+                self.take(client, 11306)
+
+                for mission in (321, 945, 713):
+                    client.send(11257, integer(1, mission))
+                    self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(11257, integer(1, 254))
+                self.assert_mission_entry(self.take(client, 10482)[1], 254, 1)
+                client.send(13032, position(destination.spawn))
+                self.assertEqual(self.take(client, 11827), {1: 254, 2: 0, 3: 2})
+                client.send(12895, integer(1, 254))
+                self.assertEqual(self.take(client, 12550), {1: 254, 2: 1})
+
+                client.send(11257, integer(1, 321))
+                self.assert_mission_entry(self.take(client, 10482)[1], 321, 1)
+                for count, target in enumerate(targets, 1):
+                    attack = integer(1, 42001) + integer(2, target)
+                    client.send(12890, attack)
+                    self.take(client, 10639)
+                    self.assertEqual(self.take(client, 10672), {1: target, 2: 0})
+                    self.take(client, 10708)
+                    self.take(client, 10937)
+                    self.take(client, 10716)
+                    self.take(client, 10528)
+                    self.assertEqual(self.take(client, 11525), {1: 321, 2: 0, 3: 0, 4: count})
+                    if count == 4:
+                        self.assertEqual(self.take(client, 11827), {1: 321, 2: 0, 3: 2})
+                    now[0] += 1_000_000_000
+                    client.send(12890, attack)
+                    self.flush_commands(client)
+
+                client.send(12895, integer(1, 321))
+                self.assertEqual(self.take(client, 12550), {1: 321, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 73)
+                self.assertEqual(self.take(client, 11468), {1: 73})
+                self.assertEqual(self.take(client, 12432)[10], 117)
+                client.send(12895, integer(1, 321))
+                self.assertEqual(self.take(client, 12550), {1: 321, 2: 0})
+
+                client.send(11257, integer(1, 945))
+                self.assert_mission_entry(self.take(client, 10482)[1], 945, 1)
+                self.assertEqual(self.take(client, 11827), {1: 945, 2: 0, 3: 1})
+                self.assertEqual(self.take(client, 11827), {1: 945, 2: 0, 3: 2})
+                client.send(11257, integer(1, 945))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(11257, integer(1, 713))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(12895, integer(1, 945))
+                self.assertEqual(self.take(client, 12550), {1: 945, 2: 1})
+                client.send(11257, integer(1, 713))
+                self.assert_mission_entry(self.take(client, 10482)[1], 713, 3)
+                client.send(11385, integer(1, 713))
+                self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 1})
+                self.assertEqual(self.read_scene(client, role, class_id=185, include_config=False), destination.spawn)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=185)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11754)
+                self.take(client, 12914)
+                self.assertEqual(self.take(client, 12432)[10], 117)
+                self.assertEqual(self.take(client, 12432)[9], 73)
+                fields = self.take(client, 11306, repeated=True)
+                self.assert_mission_entry(fields[0][1], 713, 1)
+                done = [value for tag, value in fields if tag == 2]
+                for mission in (254, 321, 945):
+                    self.assertTrue(done[mission // 32] & (1 << (mission % 32)))
+
     def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
         from inspect_poles import PoleGrid
 

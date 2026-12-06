@@ -139,6 +139,7 @@ class MissionProfile:
     silver: int = 0
     loot: MissionLoot | None = None
     copy_scene: MissionCopyScene | None = None
+    complete_on_accept: bool = False
 
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
@@ -153,10 +154,11 @@ class MissionProfile:
     def accept(self, database, role_id):
         if not self.prerequisite_met(database, role_id):
             return False
+        stage = COMPLETED if self.complete_on_accept else ACCEPTED
         return database.execute("""
             INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)
             ON CONFLICT (character_id, mission_id) DO NOTHING
-        """, (role_id, self.mission_id, ACCEPTED)).rowcount == 1
+        """, (role_id, self.mission_id, stage)).rowcount == 1
 
     def advance(self, database, role_id, previous, stage):
         return database.execute("""
@@ -245,6 +247,7 @@ def parse_mission(profile, previous_mission_id):
     area = None
     requires_interaction = False
     copy_scene = None
+    complete_on_accept = False
     if action.keys() == {"loot"}:
         values = action["loot"]
         if (not isinstance(values, dict) or values.keys() != {"npc_data_id", "count", "per_defeat"}
@@ -263,6 +266,8 @@ def parse_mission(profile, previous_mission_id):
                 or len(excluded) != len(set(excluded)) or {mission_id, prerequisite_id}.intersection(excluded)):
             raise ValueError("Invalid mission copy scene requirements")
         copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded))
+    elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
+        complete_on_accept = True
     else:
         if action.keys() - {"requires_interaction"} != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
@@ -282,4 +287,5 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Mission items require positive item_id and quantity")
     return MissionProfile(scene_class, mission_id, npc, turn_in_npc, area, experience, prerequisite_id,
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
-                          requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene)
+                          requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene,
+                          complete_on_accept=complete_on_accept)

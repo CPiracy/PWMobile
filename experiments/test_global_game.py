@@ -1214,9 +1214,9 @@ class GlobalGameTest(unittest.TestCase):
             self.read_scene(client, role)
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
-            for _ in range(bag_slots):
-                self.take(client, 10408)
+            stacks = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(bag_slots)]
             self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 51: 0})
+            return stacks
 
         bag = {**HEALING_BAG, "slots": 1}
         with self.serve(bag=bag) as (web, game):
@@ -1272,19 +1272,18 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as recipient:
                 select(recipient, role)
                 self.assertEqual(self.take(recipient, 10041), read_letter)
-                request_mail(recipient, 1)
-                stack = dict(scalar_fields(self.take(recipient, 10408)[3]))
+                with patch.object(GameHandler, "publish_wallet", side_effect=BrokenPipeError) as publish:
+                    request_mail(recipient, 1)
+                    stack = dict(scalar_fields(self.take(recipient, 10408)[3]))
+                    self.assertIsNone(recipient.receive())
+                publish.assert_called_once_with({0: 17})
                 self.assertEqual((stack[1], stack[3], stack[4]), (6000, 1, 2))
-                self.assertEqual(self.take(recipient, 12432), {1: role, 10: 17})
-                self.assertEqual(self.take(recipient, 10041), read_letter | {19: 1})
-                request_mail(recipient, 1)
-                self.flush_commands(recipient)
 
         for deleted in (False, True):
             with self.serve(bag=bag, mail=[delivery]) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as recipient:
-                    select(recipient, role, bag_slots=1, silver=17)
+                    self.assertEqual(select(recipient, role, bag_slots=1, silver=17), [stack])
                     if not deleted:
                         self.assertEqual(self.take(recipient, 10041), read_letter | {19: 1})
                         request_mail(recipient, 1)
@@ -1447,7 +1446,7 @@ class GlobalGameTest(unittest.TestCase):
             "items": {"2301": {"quota": 10, "currency": 2, "price_min": 100, "price_max": 800, "price_step": -1}},
         }
 
-        def enter(client, *, name=None, role=None, silver=200000, gold=300, show_stall=False):
+        def enter(client, *, name=None, role=None, silver=200000, gold=300, bound_gold=0, show_stall=False):
             self.take(client, 10003)
             if name is not None:
                 role = self.create(client, name)
@@ -1460,7 +1459,7 @@ class GlobalGameTest(unittest.TestCase):
             if show_stall:
                 self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[2], 3789)
             self.take(client, 11606)
-            self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 12: gold, 51: 0})
+            self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 12: gold, 51: bound_gold})
             return role
 
         with self.serve(scene, bag=bag, market=profile) as (web, game):
@@ -1504,8 +1503,9 @@ class GlobalGameTest(unittest.TestCase):
                 buyer.send(11762, purchase)
                 self.flush_commands(buyer)
                 buyer.send(10210, integer(1, 1) + integer(2, received[1]))
-                self.assertEqual(dict(scalar_fields(self.take(buyer, 10408)[3]))[4], 2)
-                self.assertEqual(self.take(buyer, 10041)[19], 1)
+                bought_stack = dict(scalar_fields(self.take(buyer, 10408)[3]))
+                self.assertEqual((bought_stack[1], bought_stack[4]), (2301, 2))
+                self.assertEqual(self.take(buyer, 10041), received | {19: 1})
 
             self.assertTrue(game.approve_market_deal(1))
             self.assertFalse(game.approve_market_deal(1))
@@ -1538,8 +1538,12 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(buyer, 12354)
                     self.read_scene(buyer, buyer_id)
                     buyer.send(10276, integer(1, 1))
-                    for opcode in (10870, 10870, 11606, 10408, 12432, 10041, 12599):
+                    for opcode in (10870, 10870, 11606):
                         self.take(buyer, opcode)
+                    self.assertEqual(dict(scalar_fields(self.take(buyer, 10408)[3])), bought_stack)
+                    self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 10: 200000, 12: 100, 51: 0})
+                    self.assertEqual(self.take(buyer, 10041), received | {19: 1})
+                    self.take(buyer, 12599)
                     buyer.send(11762, integer(1, market_id) + integer(2, new_lot) + integer(3, 1))
                     self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 0})
                     self.take(buyer, 10041)
@@ -1565,6 +1569,17 @@ class GlobalGameTest(unittest.TestCase):
                 buyer.send(11634, integer(1, seller_id))
                 closed = self.take(buyer, 10486)
                 self.assertEqual((closed[3], closed[11]), (seller_id, 2**64 - 1))
+
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, seller_ticket) as seller:
+                enter(seller, role=seller_id, silver=20000, bound_gold=180)
+                letters = [self.take(seller, 10041) for _ in range(2)]
+                self.assertEqual({letter[1]: letter for letter in letters}, {
+                    payout[1]: payout | {19: 1}, online_payout[1]: online_payout,
+                })
+                self.take(seller, 12599)
+                seller.send(10210, claim)
+                self.flush_commands(seller)
 
     def test_expired_system_mail_is_removed_in_an_active_session(self):
         with self.serve() as (web, game):

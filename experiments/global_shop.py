@@ -153,18 +153,18 @@ class Shop:
         save_wallet_balance(database, role_id, currency, balance)
         updates = None
         if self.buyback and positive_item_integer(payment):
-            recent = load_buyback(database, role_id)
-            buyback_slot = next((index for index in range(BUYBACK_CAPACITY) if index not in recent), None)
-            if buyback_slot is None:
-                buyback_slot = next(iter(recent))
-                database.execute(
-                    "DELETE FROM global_shop_buyback WHERE character_id = ? AND slot = ?", (role_id, buyback_slot)
-                )
-            database.execute("""
+            recent = list(load_buyback(database, role_id).values())
+            recent.append(Stack(item_id, guid, bool(bound), quantity))
+            recent = recent[-BUYBACK_CAPACITY:]
+            occupied = dict(enumerate(recent, BUYBACK_CAPACITY - len(recent)))
+            database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
+            database.executemany("""
                 INSERT INTO global_shop_buyback (character_id, slot, guid, item_id, bound, quantity)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (role_id, buyback_slot, guid, item_id, bound, quantity))
-            updates = {buyback_slot: Stack(item_id, guid, bool(bound), quantity)}
+            """, ((role_id, index, stack.guid, stack.item_id, stack.bound, stack.quantity)
+                  for index, stack in occupied.items()))
+            updates = dict.fromkeys(range(BUYBACK_CAPACITY))
+            updates.update(occupied)
         return Trade({slot: None}, currency, balance, updates)
 
     def repurchase(self, database, role_id, bag, shop_id, guid):

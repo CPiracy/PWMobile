@@ -1972,6 +1972,13 @@ class GlobalGameTest(unittest.TestCase):
             fields = self.take(client, 10408)
             return fields[1], fields[2], dict(scalar_fields(fields[3]))
 
+        empty = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+
+        def check_buyback_snapshot(client, *stacks):
+            expected = [empty] * (8 - len(stacks)) + list(stacks)
+            self.assertEqual([slot(client) for _ in range(8)],
+                             [(2, index, stack) for index, stack in enumerate(expected)])
+
         with self.serve(scene, bag=bag, shop=shop) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -1995,14 +2002,14 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
                 sale_sequence = client.sequence
                 client.send(11596, sell)
-                self.assertEqual(slot(client), (0, 0, {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
-                self.assertEqual(slot(client), (2, 0, pill_stack))
+                self.assertEqual(slot(client), (0, 0, empty))
+                check_buyback_snapshot(client, pill_stack)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 10202})
                 client.send(11596, sell)
                 self.flush_commands(client)
                 client.send(12393, repurchase)
                 self.assertEqual(slot(client), (0, 0, pill_stack))
-                self.assertEqual(slot(client), (2, 0, {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
+                self.assertEqual(slot(client), (2, 7, empty))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 10200})
                 next_sequence = client.sequence
                 client.sequence = sale_sequence
@@ -2011,7 +2018,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
                 client.send(11596, sell)
                 self.assertEqual(slot(client)[0], 0)
-                self.assertEqual(slot(client), (2, 0, pill_stack))
+                check_buyback_snapshot(client, pill_stack)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 10202})
                 purchase(client, 4, 0, 1)
                 pack, index, firework_stack = slot(client)
@@ -2021,7 +2028,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
                 client.send(11596, integer(1, 0) + integer(2, firework_stack[2]))
                 self.assertEqual(slot(client)[0], 0)
-                self.assertEqual(slot(client), (2, 1, firework_stack))
+                check_buyback_snapshot(client, pill_stack, firework_stack)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 10203})
                 for invalid in (integer(1, 3) + integer(2, pill_stack[2]), integer(1, 4) + integer(2, 0)):
                     client.send(12393, invalid)
@@ -2040,7 +2047,7 @@ class GlobalGameTest(unittest.TestCase):
                 with patch("global_game.GameHandler.publish_wallet", side_effect=BrokenPipeError):
                     client.send(12393, repurchase)
                     self.assertEqual(slot(client), (0, 0, pill_stack))
-                    self.assertEqual(slot(client), (2, 0, {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
+                    self.assertEqual(slot(client), (2, 6, empty))
                     self.assertIsNone(client.receive())
 
         with self.serve(scene, bag={**bag, "slots": 2}, shop=shop) as (web, game):
@@ -2060,6 +2067,69 @@ class GlobalGameTest(unittest.TestCase):
                     self.flush_commands(client)
             with closing(web.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_shop_buyback").fetchone()[0], 0)
+
+    def test_shop_buyback_sends_a_full_snapshot_and_evicts_the_oldest_sale(self):
+        shop = {
+            "shop_id": 4, "scene_class": 11, "npc_data_id": 612, "radius": 2, "buyback": True,
+            "starting_balances": {"0": 300},
+            "offers": {"4": {"item_id": 6600, "buy_currency": 0, "buy_price": 10,
+                             "sell_currency": 0, "sell_price": 1}},
+        }
+        bag = {"slots": 1, "items": {"6600": {"max_stack": 10, "bound": True}}}
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
+        empty = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+        sold = []
+        balance = 300
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "BuybackOrder")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+
+                for sale_index in range(10):
+                    count = sale_index % 2 + 1
+                    client.send(12131, integer(1, 4) + integer(2, 4) + integer(3, count))
+                    purchase = self.take(client, 10408)
+                    self.assertEqual((purchase[1], purchase[2]), (0, 0))
+                    stack = dict(scalar_fields(purchase[3]))
+                    self.assertEqual((stack[1], stack[3], stack[4]), (6600, 1, count))
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: balance - 10 * count})
+                    sold.append(stack)
+
+                    client.send(11596, integer(1, 0) + integer(2, stack[2]))
+                    cleared = self.take(client, 10408)
+                    self.assertEqual((cleared[1], cleared[2], dict(scalar_fields(cleared[3]))), (0, 0, empty))
+                    recent = sold[-8:]
+                    expected = [empty] * (8 - len(recent)) + recent
+                    for slot, wanted in enumerate(expected):
+                        update = self.take(client, 10408)
+                        self.assertEqual((update[1], update[2], dict(scalar_fields(update[3]))),
+                                         (2, slot, wanted), f"sale {sale_index + 1}")
+                    balance -= 9 * count
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+
+                for old in sold[:2]:
+                    client.send(12393, integer(1, 4) + integer(2, old[2]))
+                    self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    rows = database.execute("""
+                        SELECT slot, guid, bound, quantity FROM global_shop_buyback
+                        WHERE character_id = ? ORDER BY sale_id
+                    """, (role,)).fetchall()
+                    self.assertEqual([tuple(row) for row in rows],
+                                     [(slot, stack[2], 1, stack[4]) for slot, stack in enumerate(sold[-8:])])
+                    self.assertEqual(database.execute(
+                        "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,),
+                    ).fetchone()[0], balance)
+                    self.assertEqual(database.execute(
+                        "SELECT COUNT(*) FROM global_bag WHERE character_id = ?", (role,),
+                    ).fetchone()[0], 0)
 
     def test_shop_records_committed_purchase_when_wallet_reply_fails(self):
         shop = {

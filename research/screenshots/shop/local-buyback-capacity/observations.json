@@ -1,0 +1,102 @@
+[
+  {
+    "sales": 8,
+    "bag": {
+      "8": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 9
+      }
+    },
+    "buyback": {
+      "0": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 1
+      },
+      "1": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 2
+      },
+      "2": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 3
+      },
+      "3": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 4
+      },
+      "4": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 5
+      },
+      "5": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 6
+      },
+      "6": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 7
+      },
+      "7": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 8
+      }
+    },
+    "silver": 186
+  },
+  {
+    "sales": 9,
+    "bag": {},
+    "buyback": {
+      "0": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 2
+      },
+      "1": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 3
+      },
+      "2": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 4
+      },
+      "3": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 5
+      },
+      "4": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 6
+      },
+      "5": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 7
+      },
+      "6": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 8
+      },
+      "7": {
+        "bound": true,
+        "original_guid": true,
+        "quantity": 9
+      }
+    },
+    "silver": 195
+  }
+]

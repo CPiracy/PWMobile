@@ -594,6 +594,10 @@ Seedling ×1. SQLite сохранила исходный GUID 3 и привяз�
 
 В доступных штатных данных подтверждена одна карточка NPC для обычного Store. Первые четыре записи исходного подключения содержали вход и характеристики. Позднее на оригинале проверен Forger для Blade Soul. Серверное размещение других NPC с обычным Store и физический вход Blademaster остаются открытыми.
 
+#### Порядок восьми записей выкупа в Global 17990
+
+На отдельной LabForger в Tellus City в Bag положены девять независимых привязанных стаков Defense Charm 6610, от ×1 до ×9. При 150 серебра все продажи выполнены через штатные Bag → Sell → Confirm. После восьмой продажи Store → Repurchase показал стаки и цены 1–8 и 186 серебра. После девятой продажи восьмиместная витрина показала 2–9 и 195 серебра. Сохранены исходный GUID и привязка всех оставшихся записей. TCP-регрессия дополнительно проверяет десятую продажу, полный Pack 2 и отказ выкупа по GUID вытесненной записи. [После восьмой](screenshots/shop/local-buyback-capacity/repurchase-after-eight.png) · [После девятой](screenshots/shop/local-buyback-capacity/repurchase-after-nine.png) · [Снимки SQLite](screenshots/shop/local-buyback-capacity/observations.json) · [#173](https://github.com/CPiracy/PWMobile/issues/173)
+
 #### Обычная торговля и выкуп на исходном Conquest
 
 6 декабря 2026 года новая гостевая Blade Soul на Global AppGallery 17990 / ASTC 3715 открыла `Tellus City → NPC → Forger → Buy Weapon` в ходе `Aura of Artifact`, до 5612. Продажа выполнялась через `Bag → Sell → Confirm`, а выкуп также появился вдали от NPC через `Trade → Store → Repurchase`.

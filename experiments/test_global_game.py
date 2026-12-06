@@ -3119,6 +3119,111 @@ class GlobalGameTest(unittest.TestCase):
                                  .fetchone()[0], 1)
                 self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 9)
 
+    def mount_skin_items_from_tables(self, *, selection=None):
+        from global_item_data import backpack_from_tables
+
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
+                  "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tIsCanBatchUse\n")
+        usable = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tUseParamC\tUseParamD\t"
+                  "UseParamE\tUseParamF\tCoolDownId\n")
+        items = {20136: (1, 0, -1, 1), 20137: (999, 1, 10080, 0),
+                 20138: (1, 1, -1, 0), 20140: (1, 2, -1, 0)}
+        for item, (stack, color_index, duration, flag) in items.items():
+            common += f"{item}\t{stack}\t1\t1\t999\t-1\t0\t-1\t-1\t8\t1\t1\t0\n"
+            usable += f"{item}\t221\t0\t1\t91\t{color_index}\t{duration}\t{flag}\t0\t0\t-1\n"
+        (self.directory / "CommonItem_JD.txt").write_text(common, encoding="utf-8-sig")
+        (self.directory / "UsableItem_JD.txt").write_text(usable, encoding="utf-8-sig")
+        bag = {"slots": 4, "items": {str(item): {"bound": True} for item in (selection or items)}}
+        return backpack_from_tables(self.directory, bag,
+                                    mount_skins={"91": [22, 7, 1, -1, -1]})
+
+    def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
+        bag = self.mount_skin_items_from_tables()
+        for item, index, color in ((20138, 1, 7), (20140, 2, 1)):
+            with self.subTest(item=item):
+                self.database = self.directory / f"game-{item}.sqlite3"
+                expected_skin = [(1, 91), (2, 2**64 - 1), *((3, int(pos == index)) for pos in range(5)),
+                                 (4, 100000000 + color)]
+
+                with self.serve(bag=bag) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "MountOwner", profession=4)
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        client.send(1)
+                        self.take(client, 11606)
+                        self.assertEqual(self.take(client, 10431), {})
+                        self.take(client, 2)
+
+                        kept = []
+                        for rejected in (20136, 20137):
+                            self.assertTrue(game.grant_item("local", role, rejected, 1))
+                            stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                            kept.append(stack)
+                            client.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                            self.flush_commands(client)
+
+                        self.assertTrue(game.grant_item("local", role, item, 1))
+                        stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                        self.assertEqual((stack[1], stack[3]), (item, 1))
+                        request = integer(1, 0) + integer(2, stack[2]) + integer(3, 1)
+                        client.send(10894, request)
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 0)
+                        add = self.take(client, 13062)
+                        self.assertEqual(list(scalar_fields(add[1])), expected_skin)
+                        client.send(10894, request)
+                        self.flush_commands(client)
+
+                        other = 20140 if item == 20138 else 20138
+                        self.assertTrue(game.grant_item("local", role, other, 1))
+                        duplicate = dict(scalar_fields(self.take(client, 10408)[3]))
+                        kept.append(duplicate)
+                        client.send(10894, integer(1, 0) + integer(2, duplicate[2]) + integer(3, 1))
+                        self.flush_commands(client)
+
+                with self.serve(bag=self.mount_skin_items_from_tables(selection=(20136, 20137))) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        for stack in kept:
+                            self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stack)
+                        client.send(1)
+                        sync = self.take(client, 10431, repeated=True)
+                        self.assertEqual([field for field, _ in sync], [1])
+                        self.assertEqual(list(scalar_fields(sync[0][1])), expected_skin)
+
+    def test_mount_skin_use_rolls_back_ownership_when_backpack_write_fails(self):
+        bag = self.mount_skin_items_from_tables()
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MountRollback", profession=4)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10431)
+                self.assertTrue(game.grant_item("local", role, 20138, 1))
+                guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                with closing(web.connect()) as database, database:
+                    database.execute(f"""
+                        CREATE TRIGGER reject_mount_item BEFORE DELETE ON global_bag WHEN OLD.guid = {guid}
+                        BEGIN SELECT RAISE(FAIL, 'test backpack write failure'); END
+                    """)
+                client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                self.assertIsNone(client.receive())
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mount_skins").fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid=?", (guid,))
+                                 .fetchone()[0], 1)
+
     def test_ap_potions_use_source_effects_and_persist_without_exceeding_the_level_cap(self):
         from global_item_data import backpack_from_tables
 

@@ -542,6 +542,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
+    parser.add_argument("--game-mount-skins", type=Path, help="Global export of mount skin color arrays by FashionBase ID")
     parser.add_argument("--game-knapsack-catalog", type=Path,
                         help="APK row-identifiers.tsv.gz for displaying prepared personal Knapsack stacks")
     parser.add_argument("--game-depot-slots", type=int, help="enable a personal Depot at NPCs with a Depot dialogue")
@@ -564,6 +565,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--tls-cert and --tls-key are required together")
     if args.game_bag_data is not None and args.game_bag is None:
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
+    if args.game_mount_skins is not None and args.game_bag_data is None:
+        parser.error("--game-mount-skins requires --game-bag-data for item eligibility")
     if args.game_knapsack_catalog is not None and args.game_bag is None:
         parser.error("--game-knapsack-catalog requires --game-bag with backpack capacity and item selection")
     if args.game_depot_slots is not None and args.game_bag_data is None:
@@ -630,7 +633,11 @@ def main(argv=None, *, game_factory=None):
                     if args.game_bag_data is not None:
                         from global_item_data import backpack_from_tables
 
-                        bag = backpack_from_tables(args.game_bag_data, bag)
+                        mount_skins = (None if args.game_mount_skins is None else
+                                       json.loads(args.game_mount_skins.read_text(encoding="utf-8-sig")))
+                        if args.game_mount_skins is not None and mount_skins is None:
+                            raise ValueError("--game-mount-skins requires a JSON object")
+                        bag = backpack_from_tables(args.game_bag_data, bag, mount_skins=mount_skins)
                 shop = None
                 if args.game_shop is not None:
                     shop = json.loads(args.game_shop.read_text(encoding="utf-8"))

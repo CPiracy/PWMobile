@@ -126,7 +126,8 @@ def decoded_table(archive, schema, table, variant="JD"):
     fields = schema_fields(schema, table)
     reader, ids, meta = object_header(archive, table, variant)
     functions = {"int": reader.read_int, "float": reader.read_float,
-                 "string": reader.read_aligned_string, "int[]": reader.read_int_array}
+                 "string": reader.read_aligned_string, "int[]": reader.read_int_array,
+                 "string[]": lambda: [reader.read_aligned_string() for _ in range(reader.read_int())]}
     row_readers = [(name, functions[kind]) for kind, name in fields]
     rows = {index: {name: read() for name, read in row_readers} for index in ids}
     assert len(rows) == len(ids), table

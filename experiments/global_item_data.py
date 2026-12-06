@@ -5,11 +5,13 @@ from dataclasses import replace
 
 from global_equipment import WEAPON_SLOT
 from global_inventory import EquipmentRule, parse_bag, positive_item_integer
+from global_mount_skins import MountSkin, parse_mount_skin_colors
 
 
 AP_POTION_SCRIPT = "283"
 CONTRIBUTION_SCRIPT = "232"
 CURRENCY_ITEM_SCRIPT = "233"
+FASHION_ITEM_SCRIPT = "221"
 ITEM_WALLET_CURRENCIES = {"0", "1", "2", "3", "4"}
 
 
@@ -42,8 +44,9 @@ def require_rows(table, rows, wanted):
         raise ValueError(f"{table}_JD.txt has no rows for IDs {', '.join(sorted(missing))}")
 
 
-def backpack_from_tables(directory, selection):
+def backpack_from_tables(directory, selection, *, mount_skins=None):
     """Expand selected IDs and grant binding into a standard backpack profile."""
+    colors_by_id = {} if mount_skins is None else parse_mount_skin_colors(mount_skins)
     if not isinstance(selection, dict) or selection.keys() != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]
@@ -62,7 +65,8 @@ def backpack_from_tables(directory, selection):
                                 optional_blank=("IsCanBatchUse",))
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
-    uses = read_selected_rows(directory, "UsableItem", use_fields, items)
+    uses = read_selected_rows(directory, "UsableItem", use_fields, items,
+                              optional_blank=("UseParamC", "UseParamD", "UseParamE", "UseParamF"))
     restore_fields = {"1": "restore_hp", "2": "restore_mp"}
     usable = {
         key: use for key, use in uses.items()
@@ -79,12 +83,19 @@ def backpack_from_tables(directory, selection):
     currency_items = {key: use for key, use in usable.items()
                       if use["ScriptId"] == CURRENCY_ITEM_SCRIPT and use["CoolDownId"] == "-1"
                       and use["UseParamA"] in ITEM_WALLET_CURRENCIES}
+    mount_items = {
+        key: use for key, use in usable.items() if colors_by_id
+        and (use["ScriptId"], use["CoolDownId"]) == (FASHION_ITEM_SCRIPT, "-1")
+        and tuple(use.get(f"UseParam{field}") for field in "CDEF") == ("-1", "0", "0", "0")
+        and (common[key].get("ClassID"), common[key].get("SubClassID"), common[key].get("IsCanBatchUse"))
+        == ("8", "1", "0")
+    }
     cooldown_ids = {row["CoolDownId"] for row in restorative.values()}
     cooldowns = read_selected_rows(directory, "CoolDownTimeInfo", ("CDTime",), cooldown_ids)
     require_rows("CoolDownTimeInfo", cooldowns, cooldown_ids)
 
     result = {}
-    currency_effects = {}
+    table_effects = {}
     for key, entry in items.items():
         row = common[key]
         item = {"max_stack": int(row["MaxStackSize"]), "bound": entry["bound"]}
@@ -107,15 +118,27 @@ def backpack_from_tables(directory, selection):
             minimum, maximum = int(row["MinLevelRequire"]), int(row["MaxLevelRequire"])
             if not positive_item_integer(amount) or not positive_item_integer(maximum) or not 0 <= minimum <= maximum:
                 raise ValueError("Invalid currency item amount or level limits")
-            currency_effects[int(key)] = {"wallet_credit": (int(use["UseParamA"]), amount),
-                                          "min_level": minimum, "max_level": maximum,
-                                          "can_batch_use": row.get("IsCanBatchUse") == "1"}
+            table_effects[int(key)] = {"wallet_credit": (int(use["UseParamA"]), amount),
+                                       "min_level": minimum, "max_level": maximum,
+                                       "can_batch_use": row.get("IsCanBatchUse") == "1"}
+        elif key in mount_items:
+            use = mount_items[key]
+            fashion_id, color_index = int(use["UseParamA"]), int(use["UseParamB"])
+            colors = colors_by_id.get(fashion_id, ())
+            if 0 <= color_index < len(colors) and colors[color_index] >= 0:
+                minimum, maximum = int(row["MinLevelRequire"]), int(row["MaxLevelRequire"])
+                if not positive_item_integer(maximum) or not 0 <= minimum <= maximum:
+                    raise ValueError("Invalid mount skin level limits")
+                table_effects[int(key)] = {
+                    "mount_skin": MountSkin(fashion_id, color_index, colors[color_index], len(colors)),
+                    "min_level": minimum, "max_level": maximum,
+                }
         result[key] = item
     profile = parse_bag({"slots": selection["slots"], "items": result})
     pickup_binding = {"0": False, "1": True}
     bound_items = {
         item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")),
-                         **currency_effects.get(item_id, {}))
+                         **table_effects.get(item_id, {}))
         for item_id, item in profile.items.items()
     }
     equipment = {}
@@ -140,4 +163,4 @@ def backpack_from_tables(directory, selection):
                 raise ValueError(f"Invalid visual ID for EquipAttr item {key}")
             item_id = int(key)
             equipment[item_id] = replace(equipment[item_id], visual_id=visual_id)
-    return replace(profile, items=bound_items, equipment=equipment)
+    return replace(profile, items=bound_items, equipment=equipment, mount_skins_enabled=bool(colors_by_id))

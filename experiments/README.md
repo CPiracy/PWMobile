@@ -115,6 +115,18 @@ python3 experiments/build_global_airbus_profile.py --apk "$apk" --schema "$dump"
 
 Для проверки сумки подайте профиль через `--game-bag`. Для чтения стака, допуска и восстановления HP или MP из сохранённых данных добавьте `--game-bag-data /path/to/ResData/EN/Table`. Предмет из каталога выдаётся вызовом `GlobalGameServer.grant_item` из кода стенда. [Формат и прогон сумки](../research/inventory.md)
 
+### Постоянные облики маунтов
+
+Экспортируйте массивы цветов из совпадающих Global APK, дампа IL2CPP и текстовых таблиц JD.
+
+```bash
+python3 experiments/build_global_mount_skin_profile.py \
+  --apk "$global_apk" --schema "$global_dump" --tables "$global_tables" \
+  --base-id 91 > "$lab/mount-skins.json"
+```
+
+Для прогона добавьте `--game-mount-skins "$lab/mount-skins.json"` к `--game-bag-data "$global_tables"` и включите в каталог `--game-bag` предмет 20138 Gale: Yellow или 20140 Gale: Plain. Выдайте один предмет новой роли стенда через `GlobalGameServer.grant_item`, примените его в сумке и проверьте владение в Skins → Mount после повторного входа. Применение сохраняет запись коллекции и цвет. Действия экипировки и езды требуют отдельного прогона. [Поля Global и ограничение для Amber](../research/inventory.md#постоянные-облики-маунтов)
+
 Для проверки почты подайте через `--game-mail` JSON-массив системных писем на уже созданные роли. Вложения выдаются из каталога сумки, серебро зачисляется в общий кошелёк. [Формат профиля и сценарий](../research/mail.md#системное-письмо-на-стенде)
 
 Для лабораторной проверки Riverside Market передайте `--game-market` с профилем торговца, квот, часов и выбранных товаров Global. [Профиль из APK и сквозной сценарий](../research/riverside-market.md#как-повторить-на-стенде)

@@ -78,6 +78,7 @@ from global_missions import (
     TURNED_IN, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot, mission_stage,
     parse_missions, requested_mission_id,
 )
+from global_mount_skins import FASHION_ADD, FASHION_SYNC, MOUNT_SKIN_SCHEMA, collect_mount_skin, load_mount_skins
 from global_personal_chat import (
     RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request, tell_chat_delivery,
     tell_chat_request,
@@ -851,6 +852,10 @@ class GameHandler(BaseRequestHandler):
                         self.sync_combat_skills(role)
                     if self.server.bag is not None:
                         self.sync_bag()
+                        if self.server.bag.mount_skins_enabled:
+                            with closing(self.server.world.connect()) as database:
+                                skins = load_mount_skins(database, self.role_id)
+                            self.reply(FASHION_SYNC, b"".join(blob(1, skin.packet()) for skin in skins))
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
                     if self.server.wallet_defaults:
@@ -1581,6 +1586,12 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
             self.publish_wallet(balances)
             return
+        if item.mount_skin is not None:
+            record("game_mount_skin_collected", role_id=self.role_id, fashion_id=item.mount_skin.fashion_id,
+                   color_index=item.mount_skin.color_index)
+            self.publish_bag_slots(slots)
+            self.reply(FASHION_ADD, blob(1, item.mount_skin.packet()))
+            return
         resource = item.restore_resource
         record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
         self.publish_bag_slots(slots)
@@ -2094,6 +2105,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)
                 database.execute(EQUIPMENT_SCHEMA)
+                if self.bag.mount_skins_enabled:
+                    database.execute(MOUNT_SKIN_SCHEMA)
             if self.kitbag_items is not None:
                 oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
                                              (MAX_BACKPACK_SLOTS_WITH_KITBAG,)).fetchone()
@@ -2502,6 +2515,10 @@ class GlobalGameServer(ThreadingTCPServer):
             if prepared is None:
                 return None
             slot, stack, item = prepared
+            if item.mount_skin is not None:
+                if not collect_mount_skin(database, role_id, item.mount_skin):
+                    return None
+                return role, consume_item_stack(database, role_id, slot, stack, count), item, {}
             if item.wallet_credit is not None:
                 currency, amount = item.wallet_credit
                 balance = wallet_balance(database, role_id, currency, self.wallet_defaults[currency]) + amount * count

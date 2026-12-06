@@ -4,7 +4,9 @@ import csv
 import gzip
 from dataclasses import dataclass, field
 from itertools import chain
+from sqlite3 import IntegrityError
 
+from global_mount_skins import MountSkin
 from global_wire import blob, integer, scalar_fields
 
 
@@ -66,6 +68,7 @@ class BagItem:
     pickup_bound: bool | None = None
     can_batch_use: bool = False
     wallet_credit: tuple[int, int] | None = None
+    mount_skin: MountSkin | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,7 @@ class BagProfile:
     slots: int
     items: dict[int, BagItem]
     equipment: dict[int, EquipmentRule] = field(default_factory=dict)
+    mount_skins_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -280,7 +284,7 @@ def item_for_use(database, role, profile, guid, count):
     item = profile.items.get(item_id)
     if item is None or not item.min_level <= role["level"] <= item.max_level or not 0 < count <= quantity:
         return None
-    if item.restore_resource is None and item.wallet_credit is None:
+    if item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None:
         return None
     if count != 1 and item.restore_resource != "vigor" and not item.can_batch_use:
         return None
@@ -290,12 +294,14 @@ def item_for_use(database, role, profile, guid, count):
 def consume_item_stack(database, role_id, slot, stack, count):
     """Remove a validated amount from a backpack stack in the caller's write transaction."""
     remaining = stack.quantity - count
-    if not remaining:
-        database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, stack.guid))
-        return {slot: None}
-    database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
-                     (remaining, role_id, stack.guid))
-    return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining)}
+    if remaining:
+        write = database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
+                                 (remaining, role_id, stack.guid))
+    else:
+        write = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, stack.guid))
+    if write.rowcount != 1:
+        raise IntegrityError("Could not consume the validated backpack stack")
+    return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining) if remaining else None}
 
 
 def consume_restorative(database, role, slot, stack, item, count, now_ms):

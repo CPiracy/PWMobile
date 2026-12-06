@@ -93,6 +93,26 @@ python3 experiments/build_global_airbus_profile.py --apk "$apk" --schema "$dump"
 
 ### Сбор овощей и изготовление Grass Dew
 
+#### Живой прогон Global 17990
+
+В Celestial Vale (93) использована отдельная роль уровня 17 со стартовыми 20 AP,
+2500 серебра, 3 вклада и одним Vegetable Bud. Гостевой Android использовал
+SwiftShader (`emulator-5582`). Кадры подтверждают интерфейс и действия ремесла.
+
+| Действие | Результат |
+| --- | --- |
+| Перейти к сбору без ранга | Клиент показывает `Requires 1 level Gather`, в меню Gathering указан `Not Learned`. [Допуск](../research/screenshots/craft/labforger-gather-rank-required.png) · [Ранг](../research/screenshots/craft/labforger-gathering-unlearned.png) |
+| Нажать Learn у Gathering и Cooking | Два запроса `12358` перевели ранги с 0 на 1. Каждый списал 1000 серебра и 1 вклад, итог 500 серебра и 1 вклад. [Ранг Cooking](../research/screenshots/craft/labforger-cooking-learned.png) |
+| Собрать Vegetable Bud | Штатный запрос `12377` выдал 10 предметов и списал 10 AP. Точка исчезла, в мешке стало 11 овощей. [Сбор](../research/screenshots/craft/labforger-gathered.png) |
+| Дважды приготовить Grass Dew | Два запроса `12125` выдали по 50 Grass Dew. В SQLite и сумке остался один овощ, появился стак из 100 порций, AP уменьшились с 10 до 0. [Сумка](../research/screenshots/craft/labforger-grass-dew.png) |
+| Применить один AP Potion (S) | Штатный запрос `10894` уменьшил стак с 2 до 1 и повысил AP с 0 до 50. SQLite и окно Cooking показали 50 AP. [Описание](../research/screenshots/craft/labforger-ap-potion.png) · [Новый баланс](../research/screenshots/craft/labforger-ap-potion-applied.png) |
+
+Экран с одним овощем из пяти показывает нехватку материала. Нажатие Craft
+не изменило состояние SQLite. Сохранение после перезапуска, отказы и лимиты
+проверены в автоматическом тесте TCP. Для всей группы остаются живой Potion,
+начисление вклада в обычном цикле, правила суточного сброса, восстановление
+точки и возможные побочные результаты.
+
 Соберите профиль из APK и оригинальных таблиц CDN. В Global 17990 подходят `Gather_JD.txt` и `LifeSkillMaking_JD.txt` из `UpdateResPackage/ResData/GER/Table`. Положение, требования и расход берутся из APK, количества продукта берутся из CDN. Начальные значения роли задаёт стенд.
 
 ```sh

@@ -99,6 +99,52 @@
 | Уровень 2 и обновлённые характеристики. [Состояние SQLite](screenshots/progression/labchain-promote-after.json) | ![Stats после повышения](screenshots/progression/labchain-promote-after.png) |
 | Повторный вход после рестарта сервера и APK. SQLite подтвердила те же характеристики и две сдачи | ![Stats после повторного входа](screenshots/progression/labchain-promote-reentry.png) |
 
-Формулы оригинального роста по классам, автоматическое повышение, остальные
-пороги и условия умений требуют отдельных проверок. В контрольном диалоге
-часть умений отображалась неизученной, обычный Promote отправил запрос.
+Формулы серверных прибавок по классам, автоматическое повышение и условия
+умений требуют отдельных проверок. В контрольном диалоге часть умений
+отображалась неизученной, обычный Promote отправил запрос.
+
+## Пороги и базовые показатели в ресурсах Global 17990
+
+`assets/ResData/common/table.data` содержит 799 строк `LevelUp` для JD и 119 для HJ. `ExpNeed` индексируется текущим уровнем и действует для всех профессий. В обеих редакциях первые четыре порога составляют 41, 105, 184 и 281. Значения совпадают по уровень 20 включительно. На уровне 21 требуется 9898 EXP в JD и 8980 в HJ. У `MisBonus` значения тоже зависят от редакции. Задания 105, 254 и 321 дают 16, 27 и 73 EXP в JD и 20, 21 и 105 в HJ.
+
+`PlayerAttrInitial` из того же файла задаёт базовый HP и диапазоны физической и магической атаки, которые показывает подсказка Stats. `RoleInfoLogic.GetPropertyTipsText` (`0x340030C`) вызывает `GetBaseAttrVal` (`0x3403B24`) для `HPMAX`, `PHYSICALATTACK` и `MAGICALATTACK`. Инструкция `madd` на `0x3403C18` вычисляет ключ `1000 * profession + level`. Пол в ключе отсутствует. JD покрывает профессии 0–14 и уровни 0–799, всего 12 000 строк с одинаковой кривой HP у всех профессий. Отдельно присутствуют 15 записей 99000–99014. HJ имеет 1452 строки с ключами профессий 0–11 и уровней 0–120. Доступность профессии при создании роли задаётся отдельно в `ProfessionConfigCom`.
+
+| Профессия JD | Ключи уровней 1 и 2 | Базовый HP | Базовая атака |
+| --- | --- | --- | --- |
+| Blademaster (4) | 4001 → 4002 | 328 → 355 | PATK 9–12 → 18–24 |
+| Wizard (5) | 5001 → 5002 | 328 → 355 | MATK 9–12 → 18–24 |
+
+В сохранённой штатной записи `stats-reference-active.pcap` ответ `GC_RET_SELFROLEVIEWINFO` (10333) от 4 декабря в `01:45:44.561 UTC` содержит профессию 4 и уровень 2 в тегах 2–3, HP `326/384` и MP `355/355` в тегах 6–9, `99 EXP` в теге 12, `STR/AGI/VIT/SPI = 2/0/2/0` в тегах 13–16 и `Luck = 0` в теге 104. У этой роли итоговый максимальный HP 384 при базовом 355. Четыре сохранённых захвата Stats дают этот единственный снимок. Сравнение Wizard подтверждено по таблице APK. Для формулы итоговых характеристик нужны исходные данные до и после повышения у нескольких профессий с зафиксированной экипировкой, эффектами и состоянием HP и MP. [Поля штатной записи](network.md#окно-характеристик) · [Приёмка #12](https://github.com/CPiracy/PWMobile/issues/12)
+
+В Classic 1.7.6 `LevelUp` вычитает порог, обновляет базовые параметры через шаблон класса, пересчитывает итоговые свойства и восполняет HP и MP живой роли. В контрольном Global LabChain сохранилось `49 HP` при увеличении максимума `49 → 60`. Это подтверждает поведение лабораторного профиля. Правило восстановления HP и MP при повышении у издателя Global требует отдельного измерения. [Расчёт Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L3045-L3095)
+
+### Уровень в уже открытой сцене второго игрока
+
+В Classic `level_up()` рассылает изменение в области видимости. Клиент Global принимает уровень в пакете `GC_BROADCAST_ATTR` (10716), тег 20. Обработчик по `0x58AA45C` ищет уже созданный объект по тегу 1 `objId`, а вызов по `0x5505460` устанавливает ему уровень. Стенд после повышения посылает `10716` владельцу. Для проверки наблюдателя нужны получение этого пакета соседом на том же соединении, актуальный уровень в `GC_CREATE_PLAYER` при позднем входе и отсутствие рассылки в другой экземпляр. Условия исходной рассылки Global остаются открытыми. [Рассылка Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player_dispatcher.cpp#L661-L670)
+
+### Повтор разбора таблиц
+
+Из корня репозитория запустить Python с UnityPy. В PowerShell передать путь к APK в `$apk` и к его дампу IL2CPP в `$dump`.
+
+```powershell
+@'
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+import UnityPy
+
+sys.path.insert(0, "experiments")
+from probe_resources import BUNDLE_PATH, decoded_table
+
+with ZipFile(sys.argv[1]) as apk:
+    bundle = UnityPy.load(apk.read(BUNDLE_PATH))
+schema = Path(sys.argv[2]).read_text(encoding="utf-8-sig")
+for variant in ("JD", "HJ"):
+    thresholds, level_meta = decoded_table(bundle, schema, "LevelUp", variant)
+    base, base_meta = decoded_table(bundle, schema, "PlayerAttrInitial", variant)
+    print(variant, level_meta["path"], len(thresholds), base_meta["path"], len(base))
+    print({level: thresholds[level]["m_ExpNeed"] for level in (1, 2, 3, 4, 20, 21)})
+    print({key: base[key] for key in (4001, 4002, 5001, 5002)})
+'@ | python -B - $apk $dump
+```

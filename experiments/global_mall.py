@@ -14,6 +14,10 @@ SERVER_UTC_OFFSET = 8 * 60 * 60
 DATE_FORMAT = "%Y%m%d%H%M%S"
 
 
+def shop_date(now):
+    return int(strftime(DATE_FORMAT, gmtime(now + SERVER_UTC_OFFSET)))
+
+
 @dataclass(frozen=True)
 class MallOffer:
     item_id: int
@@ -44,8 +48,7 @@ class Mall:
         offer = self.offers.get(goods_id)
         if offer is None or bound_currency or not positive_item_integer(count):
             return None
-        server_date = int(strftime(DATE_FORMAT, gmtime(now + SERVER_UTC_OFFSET)))
-        cost = offer.unit_price(server_date) * count
+        cost = offer.unit_price(shop_date(now)) * count
         if not positive_item_integer(cost) or cost != quoted_cost:
             return None
         balance = wallet_balance(database, role_id, YUANBAO, self.starting_yuanbao) - cost

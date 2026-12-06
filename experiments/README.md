@@ -199,6 +199,25 @@ jq .backpack_selection "$lab/exchange-profiles.json" > "$lab/exchange-bag.json"
 [Пакеты и проверка](../research/ui-acceptance.md#обмен-heros-order)
 
 
+### Историческая витрина Token Exchange
+
+Соберите профиль события 147 из сохранённых таблиц Global.
+
+```bash
+python3 experiments/build_global_token_shop_profile.py \
+  --item-tables "$global_tables" --starting-yuanbao 2500 --bag-slots 20 > "$lab/token-profiles.json"
+jq .token_shop "$lab/token-profiles.json" > "$lab/token-shop.json"
+jq .backpack_selection "$lab/token-profiles.json" > "$lab/token-bag.json"
+```
+
+Передайте `--game-token-shop "$lab/token-shop.json" --game-bag "$lab/token-bag.json"
+--game-bag-data "$global_tables"`. В совмещённом профиле используйте одно
+начальное значение YuanBao и добавьте предметы из `backpack_selection` к
+профилю сумки. Даты берутся из оригинального периода 25 ноября — 1 декабря
+2026 года в UTC+8. В протокольном тесте серверные часы находятся внутри
+этого окна. [Пакеты и условия](../research/ui-acceptance.md#историческая-витрина-token-exchange)
+
+
 ### Повтор покупки у Forger в Global APK
 
 Используйте копию локальной базы с ролью Blade Soul в Tellus City, балансом 100 серебра в таблице кошелька и без River Journey в сумке. Запустите оригинальный профиль Forger на изолированном Android, запишите смещение журнала перед входом, откройте нужную роль и выберите Forger, чтобы появилась кнопка Speak. Координаты кнопки задаются для кадра 960×540. Инструмент проверяет запись нового слота, цену и событие покупки. Файлы каждого прогона сохраняются в новом каталоге.

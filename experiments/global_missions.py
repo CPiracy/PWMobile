@@ -181,17 +181,23 @@ def parse_missions(profile):
         mission = parse_mission(entry, prerequisite_id)
         if mission.mission_id in missions:
             raise ValueError("Duplicate mission ID")
+        if mission.prerequisite_id is not None and mission.prerequisite_id not in missions:
+            raise ValueError("A mission prerequisite must refer to an earlier mission")
         missions[mission.mission_id] = mission
         prerequisite_id = mission.mission_id
     return missions
 
 
-def parse_mission(profile, prerequisite_id):
-    if not isinstance(profile, dict) or profile.keys() - {"experience", "items", "turn_in_npc", "silver"} != {
-        "scene_class", "mission_id", "npc", "action",
-    }:
+def parse_mission(profile, previous_mission_id):
+    optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id"}
+    if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
+    prerequisite_id = profile.get("prerequisite_id", previous_mission_id)
+    if prerequisite_id is not None and (
+        type(prerequisite_id) is not int or not 1 <= prerequisite_id <= MAX_MISSION_ID
+    ):
+        raise ValueError("Invalid mission prerequisite ID")
     action = profile["action"]
     experience = profile.get("experience", 0)
     silver = profile.get("silver", 0)

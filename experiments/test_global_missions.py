@@ -1,0 +1,55 @@
+from contextlib import closing
+import sqlite3
+import unittest
+
+from global_missions import ACCEPTED, COMPLETED, TURNED_IN, initialize_missions, parse_missions
+
+
+GUIDE = {
+    "scene_class": 11,
+    "npc": {"data_id": 5657, "position": [120, 299, 72], "radius": 4},
+    "action": {"position": [123, 299, 72], "radius": 2},
+}
+LOST_SWORD = dict(GUIDE, mission_id=2447, prerequisite_id=None,
+                  npc={"data_id": 6386, "position": [256.69, 295.65, 46.39], "radius": 2})
+
+
+class MissionPrerequisiteTest(unittest.TestCase):
+    def test_accepts_independent_branch_and_checks_configured_turn_in_on_the_same_role(self):
+        missions = parse_missions([
+            dict(GUIDE, mission_id=105),
+            dict(GUIDE, mission_id=254),
+            LOST_SWORD,
+            dict(GUIDE, mission_id=321, prerequisite_id=254,
+                 action={"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 2}}),
+        ])
+        with closing(sqlite3.connect(":memory:")) as database:
+            database.execute("PRAGMA foreign_keys = ON")
+            database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+            database.execute("INSERT INTO global_roles VALUES (1), (2)")
+            initialize_missions(database)
+
+            self.assertTrue(missions[2447].accept(database, 1))
+            self.assertFalse(missions[254].accept(database, 1))
+            self.assertFalse(missions[321].accept(database, 1))
+
+            self.assertTrue(missions[105].accept(database, 1))
+            self.assertTrue(missions[105].advance(database, 1, ACCEPTED, COMPLETED))
+            self.assertTrue(missions[105].advance(database, 1, COMPLETED, TURNED_IN))
+            self.assertTrue(missions[254].accept(database, 1))
+            self.assertTrue(missions[254].advance(database, 1, ACCEPTED, COMPLETED))
+            self.assertFalse(missions[321].accept(database, 1))
+
+            self.assertTrue(missions[254].advance(database, 1, COMPLETED, TURNED_IN))
+            self.assertFalse(missions[321].accept(database, 2))
+            self.assertTrue(missions[321].accept(database, 1))
+            self.assertFalse(missions[321].accept(database, 1))
+
+    def test_rejects_invalid_or_unavailable_prerequisites(self):
+        for prerequisite in (True, "105", 0, -1, 8192, 2447, 2448, 999):
+            with self.subTest(prerequisite=prerequisite), self.assertRaisesRegex(ValueError, "prerequisite"):
+                parse_missions([
+                    dict(GUIDE, mission_id=105),
+                    dict(LOST_SWORD, prerequisite_id=prerequisite),
+                    dict(GUIDE, mission_id=2448),
+                ])

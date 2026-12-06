@@ -53,3 +53,23 @@ class MissionPrerequisiteTest(unittest.TestCase):
                     dict(LOST_SWORD, prerequisite_id=prerequisite),
                     dict(GUIDE, mission_id=2448),
                 ])
+
+    def test_copy_scene_admission_checks_level_and_excluded_mission_on_the_same_role(self):
+        portal = {"scene_class": 185, "min_level": 2, "profession": 4, "excluded_missions": [1982]}
+        alternate = dict(GUIDE, mission_id=1982)
+        main = dict(GUIDE, mission_id=713, prerequisite_id=None, action={"copy_scene": portal})
+        missions = parse_missions([alternate, main])
+        copy_scene = missions[713].copy_scene
+        role = {"id": 1, "level": 2, "profession": 4}
+        with closing(sqlite3.connect(":memory:")) as database:
+            initialize_missions(database)
+            self.assertTrue(copy_scene.admits(database, role))
+            self.assertFalse(copy_scene.admits(database, dict(role, level=1)))
+            self.assertFalse(copy_scene.admits(database, dict(role, profession=1)))
+            self.assertTrue(missions[1982].accept(database, 2))
+            self.assertTrue(copy_scene.admits(database, role))
+            self.assertTrue(missions[1982].accept(database, 1))
+            self.assertFalse(copy_scene.admits(database, role))
+            self.assertTrue(missions[1982].advance(database, 1, ACCEPTED, COMPLETED))
+            self.assertTrue(missions[1982].advance(database, 1, COMPLETED, TURNED_IN))
+            self.assertFalse(copy_scene.admits(database, role))

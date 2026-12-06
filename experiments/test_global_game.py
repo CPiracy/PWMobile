@@ -4912,6 +4912,109 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
 
+    def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        destination = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11)
+        npc = {"data_id": 5657, "position": list(source.spawn), "radius": 0.5}
+        objective = (1.25, 2.5, 0.25)
+        predecessor = {"mission_id": 945, "scene_class": 11, "npc": npc,
+                       "action": {"position": list(objective), "radius": 0.125}}
+        quest = {"mission_id": 713, "scene_class": 11, "npc": npc, "prerequisite_id": 945,
+                 "action": {"copy_scene": {"scene_class": 185, "min_level": 1, "profession": 4,
+                                          "excluded_missions": [1982, 705, 137]}}}
+        serve = partial(self.serve, source, extra_scenes=(destination,), quest=[predecessor, quest])
+        request = integer(1, 713)
+        prior = integer(1, 945)
+
+        def finish_prerequisite(client):
+            client.send(11257, prior)
+            self.assert_mission_entry(self.take(client, 10482)[1], 945, 1)
+            client.send(13032, position(objective))
+            self.assertEqual(self.take(client, 11827), {1: 945, 2: 0, 3: 2})
+            client.send(13032, position(source.spawn))
+            client.send(12895, prior)
+            self.assertEqual(self.take(client, 12550), {1: 945, 2: 1})
+
+        def snapshot(client, waiting=None):
+            client.send(10276, integer(1, 1))
+            fields = self.take(client, 11306, repeated=True)
+            if waiting is not None:
+                self.assertEqual(fields[0][0], 1)
+                self.assert_mission_entry(fields[0][1], 713, waiting)
+            return [value for tag, value in fields if tag == 2]
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                wrong = self.create(client, "WrongCopyProfession", profession=1)
+                self.read_scene(client, wrong)
+                snapshot(client)
+                finish_prerequisite(client)
+                client.send(11257, request)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+
+                role = self.create(client, "CopyQuest", profession=4)
+                self.read_scene(client, role)
+                client.send(11385, request)
+                self.flush_commands(client)
+                snapshot(client)
+                client.send(11257, request)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(11385, request)
+                self.flush_commands(client)
+                finish_prerequisite(client)
+                client.send(11257, request)
+                self.assert_mission_entry(self.take(client, 10482)[1], 713, 3)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(11385, request)
+                self.flush_commands(client)
+                done = snapshot(client, waiting=3)
+                self.assertEqual(done[945 // 32], 1 << (945 % 32))
+                self.assertEqual(done[713 // 32], 0)
+                for payload in (b"", request + request, prior):
+                    client.send(11385, payload)
+                client.send(13032, position(objective))
+                client.send(11385, request)
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
+                client.send(13032, position(source.spawn))
+                client.send(11385, request)
+                self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 1})
+                self.assertEqual(self.read_scene(client, role, class_id=185, include_config=False), destination.spawn)
+                client.send(10276, integer(1, 1))
+                client.send(11385, request)
+                client.send(12895, request)
+                self.assertEqual(self.take(client, 12550), {1: 713, 2: 0})
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=185), destination.spawn)
+                self.assertEqual(snapshot(client, waiting=1), done)
+                self.flush_commands(client)
+
+        for extra_scenes in ((), (Scene(185, destination.spawn),)):
+            with (self.subTest(extra_scenes=extra_scenes),
+                  self.assertRaisesRegex(ValueError, "checked ground"),
+                  self.serve(source, extra_scenes=extra_scenes, quest=[predecessor, quest])):
+                self.fail("Server started without a checked destination")
+
     def test_rejects_empty_or_ambiguous_mission_chains(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         for profiles, error in (

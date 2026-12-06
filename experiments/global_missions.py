@@ -12,6 +12,7 @@ MISSION_ACCEPT = 11257
 MISSION_ACCEPT_RESULT = 10482
 MISSION_STATE = 11827
 MISSION_STATE_REQUEST = 12040
+MISSION_SPECIAL_OPERATE = 11385
 MISSION_COMMIT = 12895
 MISSION_COMMIT_RESULT = 12550
 MISSION_LIST = 11306
@@ -19,6 +20,7 @@ MISSION_PARAM = 11525
 ACCEPTED = 1
 COMPLETED = 2
 TURNED_IN = 3
+WAIT_ENTER_COPY_SCENE = 3
 DONE_FLAG_WORDS = 256
 MAX_MISSION_ID = 32 * DONE_FLAG_WORDS - 1
 MAX_EXPERIENCE = 2**63 - 1
@@ -64,6 +66,17 @@ def mission_is_turned_in(database, role_id, mission_id):
     return mission_stage(database, role_id, mission_id) == TURNED_IN
 
 
+def requested_mission_id(payload):
+    """Read the single mission ID shared by accept, commit and special operate."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (IndexError, ValueError):
+        return None
+    if len(fields) == 1 and positive_item_integer(fields[0][1]):
+        return fields[0][1]
+    return None
+
+
 def interaction_mission_id(payload):
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
@@ -100,6 +113,19 @@ class MissionLoot:
 
 
 @dataclass(frozen=True)
+class MissionCopyScene:
+    scene_class: int
+    min_level: int
+    profession: int
+    excluded_missions: tuple[int, ...]
+
+    def admits(self, database, role):
+        return (role["level"] >= self.min_level and role["profession"] == self.profession
+                and not any(mission_stage(database, role["id"], mission_id) is not None
+                            for mission_id in self.excluded_missions))
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
@@ -112,14 +138,20 @@ class MissionProfile:
     requires_interaction: bool = False
     silver: int = 0
     loot: MissionLoot | None = None
+    copy_scene: MissionCopyScene | None = None
 
-    def entry(self, state, loot_count=0):
+    def entry(self, state, loot_count=0, *, scene_class=None):
+        if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
+            state = WAIT_ENTER_COPY_SCENE
         active = blob(3, integer(1, state) + integer(2, loot_count) + integer(2, 0) * 4)
         unused = blob(3, integer(1, 0) + integer(2, 0) * 5)
         return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
 
+    def prerequisite_met(self, database, role_id):
+        return self.prerequisite_id is None or mission_is_turned_in(database, role_id, self.prerequisite_id)
+
     def accept(self, database, role_id):
-        if self.prerequisite_id is not None and not mission_is_turned_in(database, role_id, self.prerequisite_id):
+        if not self.prerequisite_met(database, role_id):
             return False
         return database.execute("""
             INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)
@@ -152,7 +184,7 @@ def initialize_missions(database):
         """)
 
 
-def mission_snapshot(database, missions, role_id):
+def mission_snapshot(database, missions, role_id, *, scene_class=None):
     done_flags = [0] * DONE_FLAG_WORDS
     active = []
     for mission_id, stage, loot_count in database.execute("""
@@ -165,7 +197,7 @@ def mission_snapshot(database, missions, role_id):
             word, bit = divmod(mission_id, 32)
             done_flags[word] |= 1 << bit
         else:
-            active.append(blob(1, mission.entry(stage, loot_count)))
+            active.append(blob(1, mission.entry(stage, loot_count, scene_class=scene_class)))
     return b"".join(active) + b"".join(integer(2, word) for word in done_flags)
 
 
@@ -212,12 +244,25 @@ def parse_mission(profile, previous_mission_id):
     loot = None
     area = None
     requires_interaction = False
+    copy_scene = None
     if action.keys() == {"loot"}:
         values = action["loot"]
         if (not isinstance(values, dict) or values.keys() != {"npc_data_id", "count", "per_defeat"}
                 or not all(map(positive_item_integer, values.values()))):
             raise ValueError("A mission loot objective requires positive npc_data_id, count and per_defeat")
         loot = MissionLoot(**values)
+    elif action.keys() == {"copy_scene"}:
+        values = action["copy_scene"]
+        if not isinstance(values, dict) or values.keys() != {"scene_class", "min_level", "profession", "excluded_missions"}:
+            raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
+        destination, level, profession, excluded = (values[key] for key in
+                                                    ("scene_class", "min_level", "profession", "excluded_missions"))
+        if (not all(map(positive_item_integer, (destination, level, profession))) or destination == scene_class
+                or not isinstance(excluded, list)
+                or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in excluded)
+                or len(excluded) != len(set(excluded)) or {mission_id, prerequisite_id}.intersection(excluded)):
+            raise ValueError("Invalid mission copy scene requirements")
+        copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded))
     else:
         if action.keys() - {"requires_interaction"} != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
@@ -237,4 +282,4 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Mission items require positive item_id and quantity")
     return MissionProfile(scene_class, mission_id, npc, turn_in_npc, area, experience, prerequisite_id,
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
-                          requires_interaction=requires_interaction, silver=silver, loot=loot)
+                          requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene)

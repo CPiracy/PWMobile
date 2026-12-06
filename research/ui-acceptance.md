@@ -392,6 +392,8 @@ Axe and Hammer. Выбор Tiger Maw и нажатие ячейки переда
 вторую отправил только `10579 [2,41101]`. Профиль проверяет одну
 редактируемую позицию и оставил сохранённое состояние прежним.
 
+В штатном Global 17990 на Conquest Blademaster уровня 4 открывает Skills и видит изученный Tiger Maw, а Skill Config остаётся закрыт. `SkillInfoViewLogic.OnEnable` по 0x3470930 проверяет `FUNCTION_SKILL_BAR_VIEW=25` и по 0x34709BC окрашивает кнопку при закрытой функции. У `UnlockNewFunction[25]` в JD указано `NeedLevel=(15,1)`, без условий задания и культивации. `UnlockLevel` по 0x2B2F6E0 выбирает 15 в обычном мире и 1 только при `IsInBatWorld && InTimeHuntingScene`. [Кнопка на уровне 4](screenshots/skill-bar/original-skill-config-locked-lv4.png).
+
 Исход `12914` при перемещении и замене занятого слота в оригинале открыт.
 Отпускание вне панели по нативному пути не посылает запрос. Quick Config
 передаёт `isChangeAll=true`, а Reset в окне Skills вызывает отдельный

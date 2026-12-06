@@ -526,6 +526,44 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 12: 158})
 
 
+    def test_mall_guild_speaker_uses_the_last_thirty_yuanbao(self):
+        mall = {
+            "starting_yuanbao": 30,
+            "offers": {
+                "3224": {"item_id": 35053, "stack": 1, "price": 30, "discount": 30,
+                         "sell_start": -1, "sell_end": -1, "sale_start": -1, "sale_end": -1},
+            },
+        }
+        bag = {"slots": 2, "items": {"35053": {"max_stack": 999, "bound": True}}}
+        buy = integer(1, 3224) + integer(2, 1) + integer(3, 0) + integer(4, 30)
+        with self.serve(bag=bag, mall=mall) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "GuildSpeaker")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 30})
+                client.send(10148, buy)
+                stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((stack[1], stack[3], stack[4]), (35053, 1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 0})
+                client.send(10148, buy)
+                self.flush_commands(client)
+
+        with self.serve(bag=bag, mall=mall) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stack)
+                self.assertEqual(self.take(client, 12432), {1: role, 12: 0})
+
     def test_hero_exchange_enforces_daily_limit_and_persists_settlement(self):
         exchange = {
             "starting_glory_coins": 530, "day_start_hour_utc": 16,

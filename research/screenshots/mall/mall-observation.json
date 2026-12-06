@@ -1,0 +1,62 @@
+{
+  "device": "emulator-5596",
+  "renderer": "Mesa llvmpipe",
+  "apk": "Global AppGallery 1.799.0 (17990)",
+  "resources": "ASTC 3715 EN",
+  "scene": 592,
+  "role": "LabForger",
+  "offers": {
+    "3213": {
+      "item_id": 2028,
+      "stack": 1,
+      "price": 6,
+      "discount": 6,
+      "sell_start": -1,
+      "sell_end": -1,
+      "sale_start": -1,
+      "sale_end": -1
+    },
+    "3224": {
+      "item_id": 35053,
+      "stack": 1,
+      "price": 30,
+      "discount": 30,
+      "sell_start": -1,
+      "sell_end": -1,
+      "sale_start": -1,
+      "sale_end": -1
+    }
+  },
+  "before": {
+    "yuanbao": 30,
+    "mall_items": []
+  },
+  "after": {
+    "yuanbao": 30,
+    "mall_items": []
+  },
+  "wire": [
+    {
+      "time": "2026-12-06T02:18:16+00:00",
+      "event": "game_login_accepted",
+      "roles": 1
+    }
+  ],
+  "native_buy_verified": false,
+  "frames": [
+    "hud-mall.png",
+    "guild-speaker-offer.png",
+    "inheritance-search.png"
+  ],
+  "inheritance_stone_search": {
+    "goods_id": 3213,
+    "path": "HUD > Mall > Character Boost > Search",
+    "result": "No results with exact or partial name and ordinary YuanBao selected",
+    "frames": [
+      "review/17-mall-offer.png",
+      "review/22-mall-unbound-selected.png",
+      "review/23-mall-inheritance-unbound.png"
+    ],
+    "log": "world-mall-inheritance.log"
+  }
+}

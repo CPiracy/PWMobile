@@ -1,0 +1,51 @@
+{
+  "device": "emulator-5596",
+  "renderer": "Mesa llvmpipe",
+  "apk": "Global AppGallery 1.799.0 (17990)",
+  "resources": "ASTC 3715 EN",
+  "role": 1,
+  "level": 9,
+  "claim_request": {
+    "time": "2026-12-06T01:29:45+00:00",
+    "event": "bound_mail_request",
+    "role_id": 1,
+    "operation": 1,
+    "guids": [
+      910101
+    ]
+  },
+  "wallet_attribute_51": [
+    0,
+    37
+  ],
+  "last_mail_update_10041": {
+    "time": "2026-12-06T01:29:45+00:00",
+    "event": "bound_mail_update",
+    "role_id": 1,
+    "guid": 910101,
+    "bound_ingots": 37,
+    "claimed": 1,
+    "read_at": 1796520569
+  },
+  "sqlite_wallet": [
+    [
+      0,
+      50
+    ],
+    [
+      4,
+      37
+    ]
+  ],
+  "sqlite_mail": [
+    910101,
+    1,
+    37,
+    null,
+    0
+  ],
+  "frames": [
+    "bound-unclaimed.png",
+    "bound-claimed.png"
+  ]
+}

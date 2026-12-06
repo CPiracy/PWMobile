@@ -87,7 +87,7 @@ class GlobalGameTest(unittest.TestCase):
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-              mail=None, game_factory=GlobalGameServer):
+              mail=None, market=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
@@ -95,7 +95,8 @@ class GlobalGameTest(unittest.TestCase):
                               bag=bag, **({"shop": shop} if shop is not None else {}),
                               **({"level_gate": level_gate} if level_gate is not None else {}),
                               **({"combat": combat} if combat is not None else {}),
-                              **({"mail": mail} if mail is not None else {})) as game:
+                              **({"mail": mail} if mail is not None else {}),
+                              **({"market": market} if market is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -171,7 +172,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 11606)
             for _ in range(bag_slots):
                 self.take(client, 10408)
-            self.assertEqual(self.take(client, 12432), {1: role, 10: silver})
+            self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 51: 0})
 
         bag = {**HEALING_BAG, "slots": 1}
         with self.serve(bag=bag) as (web, game):
@@ -247,6 +248,166 @@ class GlobalGameTest(unittest.TestCase):
                         request_mail(recipient, 0)
                         self.assertEqual(self.take(recipient, 12524), {1: guid})
                     self.flush_commands(recipient)
+
+    def test_bound_ingot_delivery_updates_only_the_bound_wallet_and_survives_restart(self):
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MarketPayout")
+                self.read_scene(client, role)
+
+        delivery = {"guid": 910002, "role_id": role, "writer": "Riverside Market", "content": "Sale proceeds",
+                    "sent_at": int(time()) - 1, "bound_ingots": 37}
+        for restart in (False, True):
+            with self.serve(mail=[] if restart else [delivery]) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: 0, 51: 37 if restart else 0})
+                    letter = self.take(client, 10041)
+                    self.assertEqual((letter[12], letter[19]), (37, int(restart)))
+                    self.assertNotIn(9, letter)
+                    request = integer(1, 1) + integer(2, delivery["guid"])
+                    client.send(10210, request)
+                    if not restart:
+                        self.assertEqual(self.take(client, 12432), {1: role, 51: 37})
+                        self.assertEqual(self.take(client, 10041), letter | {19: 1})
+                        client.send(10210, request)
+                    self.flush_commands(client)
+
+    def test_two_accounts_settle_market_purchase_and_claim_offline_payout(self):
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
+        bag = {"slots": 2, "items": {"2301": {"max_stack": 10, "bound": False}}}
+        profile = {
+            "scene_class": 11, "npc_data_id": 612, "radius": 2, "seller_quotas": {"1": 60},
+            "open_windows": [[0, 1440]], "offset_minutes": 0, "slots": 2,
+            "listing_tax": 10, "deal_tax": 10, "starting_balances": {"0": 200000, "2": 300},
+            "items": {"2301": {"quota": 10, "currency": 2, "price_min": 100, "price_max": 800, "price_step": -1}},
+        }
+
+        def enter(client, *, name=None, role=None, silver=200000, gold=300, show_stall=False):
+            self.take(client, 10003)
+            if name is not None:
+                role = self.create(client, name)
+            else:
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            if show_stall:
+                self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[2], 3789)
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 12: gold, 51: 0})
+            return role
+
+        with self.serve(scene, bag=bag, market=profile) as (web, game):
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, seller_ticket) as seller:
+                seller_id = enter(seller, name="MarketSeller")
+                quota = self.take(seller, 12599)
+                self.assertEqual((quota[5], quota[6]), (0, 60))
+                self.assertTrue(game.grant_item("local", seller_id, 2301, 2))
+                source_guid = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+
+                seller.send(10974, text(1, "Local Stock"))
+                market = self.take(seller, 12599)
+                self.assertEqual(market[1], 1)
+                stalled_object = self.take(seller, 10870)
+                stall = dict(scalar_fields(stalled_object[1]))
+                self.assertEqual((stall[2], stall[7], stall[11], stalled_object[14]),
+                                 (3789, b"Local Stock", 10, seller_id))
+                seller.send(10223, integer(1, source_guid) + integer(2, 100) + integer(3, 2))
+                self.take(seller, 10408)
+                self.assertEqual(self.take(seller, 12432), {1: seller_id, 10: 80000})
+                market = self.take(seller, 12599)
+                offer = dict(scalar_fields(market[20]))
+                lot_guid = dict(scalar_fields(offer[2]))[2]
+                self.assertNotEqual(source_guid, lot_guid)
+                market_id = market[23]
+
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, buyer_ticket) as buyer:
+                buyer_id = enter(buyer, name="MarketBuyer", show_stall=True)
+                self.assertEqual(self.take(buyer, 12599)[5], 0)
+                buyer.send(11454, integer(1, stall[1]) + integer(2, 3789))
+                listing = self.take(buyer, 10486)
+                self.assertEqual((listing[3], listing[11], listing[9]), (seller_id, market_id, market[20]))
+                purchase = integer(1, market_id) + integer(2, lot_guid) + integer(3, 2)
+                buyer.send(11762, purchase)
+                self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
+                received = self.take(buyer, 10041)
+                self.assertEqual(dict(scalar_fields(received[16]))[1], 2301)
+                self.assertNotIn(9, self.take(buyer, 10486))
+                buyer.send(11762, purchase)
+                self.flush_commands(buyer)
+                buyer.send(10210, integer(1, 1) + integer(2, received[1]))
+                self.assertEqual(dict(scalar_fields(self.take(buyer, 10408)[3]))[4], 2)
+                self.assertEqual(self.take(buyer, 10041)[19], 1)
+
+            self.assertTrue(game.approve_market_deal(1))
+            self.assertFalse(game.approve_market_deal(1))
+
+        with self.serve(scene, bag=bag, market=profile) as (web, game):
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, seller_ticket) as seller:
+                enter(seller, role=seller_id, silver=80000, show_stall=True)
+                payout = self.take(seller, 10041)
+                self.assertEqual((payout[6], payout[12], payout[19]), (seller_id, 180, 0))
+                self.take(seller, 12599)
+                claim = integer(1, 1) + integer(2, payout[1])
+                seller.send(10210, claim)
+                self.assertEqual(self.take(seller, 12432), {1: seller_id, 51: 180})
+                self.assertEqual(self.take(seller, 10041)[19], 1)
+                seller.send(10210, claim)
+                self.flush_commands(seller)
+
+                self.assertTrue(game.grant_item("local", seller_id, 2301, 1))
+                new_stack = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+                seller.send(10223, integer(1, new_stack) + integer(2, 100) + integer(3, 1))
+                self.take(seller, 10408)
+                self.assertEqual(self.take(seller, 12432), {1: seller_id, 10: 20000})
+                offer = dict(scalar_fields(self.take(seller, 12599)[20]))
+                new_lot = dict(scalar_fields(offer[2]))[2]
+                _, buyer_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, buyer_ticket) as buyer:
+                    self.take(buyer, 10003)
+                    buyer.send(11271, integer(1, buyer_id))
+                    self.take(buyer, 12354)
+                    self.read_scene(buyer, buyer_id)
+                    buyer.send(10276, integer(1, 1))
+                    for opcode in (10870, 10870, 11606, 10408, 12432, 10041, 12599):
+                        self.take(buyer, opcode)
+                    buyer.send(11762, integer(1, market_id) + integer(2, new_lot) + integer(3, 1))
+                    self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 0})
+                    self.take(buyer, 10041)
+                    self.take(buyer, 10486)
+                self.assertTrue(game.approve_market_deal(2))
+                online_payout = self.take(seller, 10041)
+                self.assertEqual((online_payout[6], online_payout[12], online_payout[19]), (seller_id, 90, 0))
+
+                seller.send(11426)
+                closed = self.take(seller, 12599)
+                self.assertEqual((closed[1], closed[5], closed[6]), (0, 30, 60))
+                self.assertEqual(self.take(seller, 10528), {1: stall[1]})
+
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, buyer_ticket) as buyer:
+                self.take(buyer, 10003)
+                buyer.send(11271, integer(1, buyer_id))
+                self.take(buyer, 12354)
+                self.read_scene(buyer, buyer_id)
+                buyer.send(10276, integer(1, 1))
+                for opcode in (10870, 11606, 10408, 12432, 10041, 10041, 12599):
+                    self.take(buyer, opcode)
+                buyer.send(11634, integer(1, seller_id))
+                closed = self.take(buyer, 10486)
+                self.assertEqual((closed[3], closed[11]), (seller_id, 2**64 - 1))
 
     def test_expired_system_mail_is_removed_in_an_active_session(self):
         with self.serve() as (web, game):

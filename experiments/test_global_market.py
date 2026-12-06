@@ -1,0 +1,208 @@
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from threading import Barrier
+import unittest
+
+from global_inventory import BAG_SCHEMA, BagItem, BagProfile, add_items, load_bag
+from global_mail import claim, inbox, initialize_mail
+from global_market import (
+    GOLD_INGOTS, MarketItem, MarketProfile, approve, cancel, close_market, initialize_market,
+    load_deals, load_lots, market_for_owner, open_market, purchase, reserve,
+)
+from global_shop import BOUND_INGOTS, SILVER_COIN, WALLET_SCHEMA, save_wallet_balance, wallet_balance
+
+
+SELLER = 1
+BUYER = 2
+OTHER = 3
+WRAITH_BLOOD = 2301
+NOW = 1_800_000_000
+
+
+class GlobalMarketTest(unittest.TestCase):
+    def setUp(self):
+        self.database = sqlite3.connect(":memory:")
+        self.addCleanup(self.database.close)
+        self.database.execute("PRAGMA foreign_keys = ON")
+        self.database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        self.database.execute(BAG_SCHEMA)
+        self.database.execute(WALLET_SCHEMA)
+        initialize_market(self.database)
+        initialize_mail(self.database)
+        self.bag = BagProfile(4, {WRAITH_BLOOD: BagItem(9999, False)})
+        self.profile = MarketProfile(
+            items={WRAITH_BLOOD: MarketItem(10, GOLD_INGOTS, 100, 800, -1)},
+            slots=2, listing_tax=10, deal_tax=10,
+            starting_balances={SILVER_COIN: 130_000, GOLD_INGOTS: 600},
+        )
+        with self.database:
+            self.database.executemany("INSERT INTO global_roles VALUES (?)", ((SELLER,), (BUYER,), (OTHER,)))
+            self.market = open_market(self.database, SELLER, "Supply", quota=60)
+            self.stack = add_items(self.database, SELLER, self.bag, WRAITH_BLOOD, 2)[0]
+
+    def reserve(self, *, role=SELLER, price=100, quantity=2):
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            return reserve(self.database, self.profile, role, self.stack.guid, price, quantity, NOW)
+
+    def purchase(self, lot, buyer=BUYER, *, quantity=2):
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            return purchase(self.database, self.profile, buyer, lot.market_id, lot.guid, quantity, NOW)
+
+    def balance(self, role, currency):
+        return wallet_balance(self.database, role, currency, self.profile.starting_balances.get(currency, 0))
+
+    def test_purchase_then_review_delivers_each_recipient_only_once(self):
+        listing = self.reserve()
+        lot = listing.lot
+        self.assertNotEqual(lot.guid, self.stack.guid)
+        self.assertEqual(lot.market_id, self.market.id)
+        self.assertEqual(lot.listed_at, NOW)
+        self.assertEqual(lot.stack.quantity, 2)
+        self.assertEqual(load_lots(self.database, self.market.id), [lot])
+        self.assertEqual(listing.bag_slots, {0: None})
+        self.assertEqual(listing.silver, 10_000)
+        self.assertEqual(load_bag(self.database, SELLER), {})
+        self.assertIsNone(self.reserve())
+
+        bought = self.purchase(lot)
+        self.assertEqual(bought.balance, 400)
+        self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 400)
+        self.assertEqual(load_lots(self.database, self.market.id), [])
+        self.assertEqual(market_for_owner(self.database, SELLER).quota, 40)
+        self.assertIsNone(self.purchase(lot, OTHER))
+        self.assertEqual(self.balance(OTHER, GOLD_INGOTS), 600)
+        self.assertEqual(inbox(self.database, SELLER, NOW), [])
+        self.assertEqual(inbox(self.database, BUYER, NOW), [bought.mail])
+        self.assertEqual(load_bag(self.database, BUYER), {})
+
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            payout = approve(self.database, bought.deal.id, NOW + 1)
+            self.assertIsNone(approve(self.database, bought.deal.id, NOW + 2))
+        self.assertEqual(payout.bound_ingots, 180)
+        self.assertEqual(inbox(self.database, SELLER, NOW + 2), [payout])
+        self.assertEqual(self.balance(SELLER, BOUND_INGOTS), 0)
+        review, = load_deals(self.database, self.market.id)
+        self.assertEqual(review.approved_at, NOW + 1)
+        self.assertEqual((review.item_id, review.unit_price, review.currency, review.quantity),
+                         (WRAITH_BLOOD, 100, GOLD_INGOTS, 2))
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            self.assertIsNotNone(claim(self.database, BUYER, bought.mail.guid, NOW + 2, self.bag, {}))
+            self.assertIsNone(claim(self.database, BUYER, bought.mail.guid, NOW + 2, self.bag, {}))
+            self.assertIsNotNone(claim(self.database, SELLER, payout.guid, NOW + 2, self.bag, {}))
+            self.assertIsNone(claim(self.database, SELLER, payout.guid, NOW + 2, self.bag, {}))
+        self.assertEqual(load_bag(self.database, BUYER)[0].quantity, 2)
+        self.assertEqual(self.balance(SELLER, BOUND_INGOTS), 180)
+
+    def test_invalid_listing_and_purchase_leave_item_lot_and_wallet_unchanged(self):
+        for kwargs in ({"role": OTHER}, {"price": 99}, {"price": 801}, {"quantity": 1}, {"quantity": 3}):
+            with self.subTest(kwargs=kwargs):
+                self.assertIsNone(self.reserve(**kwargs))
+        self.assertEqual(load_bag(self.database, SELLER), {0: self.stack})
+        self.assertEqual(self.balance(SELLER, SILVER_COIN), 130_000)
+        lot = self.reserve().lot
+
+        for buyer, quantity in ((SELLER, 2), (BUYER, 1), (BUYER, 3)):
+            with self.subTest(buyer=buyer, quantity=quantity):
+                self.assertIsNone(self.purchase(lot, buyer, quantity=quantity))
+        self.assertEqual(load_lots(self.database, self.market.id), [lot])
+        self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 600)
+        self.assertEqual(inbox(self.database, BUYER, NOW), [])
+
+    def test_offshelf_and_close_deliver_item_back_instead_of_granting_bag(self):
+        first = self.reserve().lot
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            self.assertIsNone(cancel(self.database, OTHER, first.guid, NOW))
+            withdrawn = cancel(self.database, SELLER, first.guid, NOW)
+            self.assertIsNone(cancel(self.database, SELLER, first.guid, NOW))
+        self.assertEqual(inbox(self.database, SELLER, NOW), [withdrawn])
+        self.assertEqual((withdrawn.item_id, withdrawn.quantity), (WRAITH_BLOOD, 2))
+        self.assertEqual(load_bag(self.database, SELLER), {})
+        self.assertIsNone(self.purchase(first))
+
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            self.assertIsNotNone(claim(self.database, SELLER, withdrawn.guid, NOW, self.bag, {}))
+            new_stack = load_bag(self.database, SELLER)[0]
+            self.assertIsNone(reserve(self.database, self.profile, SELLER, new_stack.guid, 100, 2, NOW))
+            save_wallet_balance(self.database, SELLER, SILVER_COIN, 130_000)
+            remaining = reserve(self.database, self.profile, SELLER, new_stack.guid, 100, 2, NOW).lot
+            returned, = close_market(self.database, SELLER, NOW)
+            self.assertIsNone(close_market(self.database, SELLER, NOW))
+        self.assertNotEqual(returned.guid, withdrawn.guid)
+        self.assertEqual((returned.item_id, returned.quantity), (WRAITH_BLOOD, 2))
+        self.assertIsNone(market_for_owner(self.database, SELLER))
+        self.assertIsNone(self.purchase(remaining))
+        self.assertEqual(self.balance(SELLER, SILVER_COIN), 10_000)
+
+    def test_purchase_rolls_back_when_mail_cannot_be_written(self):
+        lot = self.reserve().lot
+        self.database.execute("""
+            CREATE TRIGGER reject_market_mail BEFORE INSERT ON global_mail
+            BEGIN SELECT RAISE(ABORT, 'mail unavailable'); END
+        """)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "mail unavailable"):
+            self.purchase(lot)
+        self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 600)
+        self.assertEqual(market_for_owner(self.database, SELLER).quota, 60)
+        self.assertEqual(load_lots(self.database, self.market.id), [lot])
+        self.assertEqual(load_deals(self.database, self.market.id), [])
+        self.database.execute("DROP TRIGGER reject_market_mail")
+        self.assertIsNotNone(self.purchase(lot))
+
+    def test_failed_seller_delivery_leaves_review_pending_for_retry(self):
+        bought = self.purchase(self.reserve().lot)
+        self.database.execute("""
+            CREATE TRIGGER reject_market_mail BEFORE INSERT ON global_mail
+            BEGIN SELECT RAISE(ABORT, 'mail unavailable'); END
+        """)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "mail unavailable"):
+            with self.database:
+                self.database.execute("BEGIN IMMEDIATE")
+                approve(self.database, bought.deal.id, NOW + 1)
+        self.assertIsNone(load_deals(self.database, self.market.id)[0].approved_at)
+        self.assertEqual(inbox(self.database, SELLER, NOW + 1), [])
+        self.database.execute("DROP TRIGGER reject_market_mail")
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            self.assertIsNotNone(approve(self.database, bought.deal.id, NOW + 2))
+
+    def test_only_one_buyer_claims_a_lot_across_connections(self):
+        lot = self.reserve().lot
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        path = directory / "market.sqlite3"
+        with sqlite3.connect(path) as database:
+            self.database.backup(database)
+        database.close()
+        ready = Barrier(2, timeout=5)
+
+        def buy(buyer):
+            database = sqlite3.connect(path)
+            try:
+                ready.wait()
+                with database:
+                    database.execute("BEGIN IMMEDIATE")
+                    return purchase(database, self.profile, buyer, lot.market_id, lot.guid, 2, NOW)
+            finally:
+                database.close()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            buyers = (BUYER, OTHER)
+            outcome = dict(zip(buyers, workers.map(buy, buyers)))
+        won, = (buyer for buyer, result in outcome.items() if result is not None)
+        database = sqlite3.connect(path)
+        try:
+            self.assertEqual(load_lots(database, self.market.id), [])
+            self.assertEqual(wallet_balance(database, won, GOLD_INGOTS, 600), 400)
+            self.assertEqual(len(inbox(database, won, NOW)), 1)
+            lost, = (buyer for buyer in buyers if buyer != won)
+            self.assertEqual(wallet_balance(database, lost, GOLD_INGOTS, 600), 600)
+            self.assertEqual(inbox(database, lost, NOW), [])
+        finally:
+            database.close()

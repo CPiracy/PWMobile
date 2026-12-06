@@ -35,9 +35,21 @@ from global_inventory import (
     sort_bag,
 )
 from global_mail import (
-    CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, MAIL_DELETE, MAIL_OPERATION, MAIL_SCHEMA,
+    CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, MAIL_DELETE, MAIL_OPERATION,
     MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
-    mail_arguments, parse_mail, read as read_mail,
+    find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail,
+)
+from global_market import (
+    approve as approve_market_purchase, cancel as cancel_market_listing, close_market,
+    initialize_market, load_lots, market_for_owner, market_quota, open_market, open_markets,
+    purchase as purchase_market_item,
+    reserve as reserve_market_item,
+)
+from global_market_profile import parse_market_lab
+from global_market_wire import (
+    BUY_MARKET_ITEM, CLOSE_MARKET, GET_MARKET, MARKET_INFO, MARKET_OBJECT_DATA_ID, MARKET_OBJECT_GROUP,
+    MY_MARKET_INFO, OPEN_MARKET, REQUEST_FIELDS, RESERVE_MARKET_ITEM, RETURN_MARKET_ITEM, VISIT_MARKET,
+    closed_market_message, market_arguments, own_market_message, public_market_message,
 )
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
@@ -46,7 +58,7 @@ from global_missions import (
     parse_missions,
 )
 from global_shop import (
-    BUYBACK_PACK, BUYBACK_SCHEMA, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
+    BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
     WALLET_FIELDS, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_wire import (
@@ -365,13 +377,16 @@ def encode_attributes(values):
     return b"".join(integer(field, value) for field, value in values.items())
 
 
-def npc_message(npc, *, hp=None, max_hp=None):
+def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
     attributes = (integer(1, npc.server_id) + integer(2, npc.data_id)
                   + b"".join(real(field, value) for field, value in enumerate(npc.position, 3))
                   + integer(6, npc.force) + integer(11, npc.level))
+    if name is not None:
+        attributes += blob(7, name.encode())
     if hp is not None:
         attributes += integer(12, hp) + integer(15, max_hp)
-    return blob(1, attributes)
+    packet = blob(1, attributes)
+    return packet if owner_id is None else packet + integer(14, owner_id)
 
 
 def role_view_message(role, level_fields=None):
@@ -512,6 +527,9 @@ class GameHandler(BaseRequestHandler):
         if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
             self.trade_at_shop(message, transform(body, self.nonce))
             return
+        if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
+            self.trade_at_market(message, transform(body, self.nonce))
+            return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
             self.update_mailbox(transform(body, self.nonce))
             return
@@ -543,6 +561,11 @@ class GameHandler(BaseRequestHandler):
                         record("game_environment_sent", role_id=self.role_id, scene=self.scene.class_id,
                                environment_id=environment_id)
                     self.publish_scene_npcs()
+                    if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
+                        with closing(self.server.world.connect()) as database:
+                            stalls = open_markets(database)
+                        for stall in stalls:
+                            self.publish_market_stall(stall)
                     if role is not None and (attack := self.server.basic_attack_for(role)) is not None:
                         self.reply(SYNC_SKILLS, basic_skill_message(attack.skill_id))
                         self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
@@ -557,6 +580,8 @@ class GameHandler(BaseRequestHandler):
                         self.publish_wallet(balances)
                     if self.server.mail is not None:
                         self.sync_mail()
+                    if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
+                        self.reply(MY_MARKET_INFO, self.market_snapshot(int(time())))
             self.sync_attributes(role)
             if (self.server.missions and role is not None
                     and self.scene_acknowledged and not self.mission_list_sent):
@@ -668,15 +693,108 @@ class GameHandler(BaseRequestHandler):
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
 
+    def publish_market_stall(self, market):
+        object_id = MARKET_OBJECT_GROUP + market.id
+        npc = SceneNpc(object_id, MARKET_OBJECT_DATA_ID, self.scene.spawn, 10, 1)
+        self.reply(CREATE_NPC, npc_message(npc, name=market.name, owner_id=market.owner_id))
+
+    def market_snapshot(self, now, owner_id=None):
+        lab = self.server.market
+        with closing(self.server.world.connect()) as database:
+            database.execute("BEGIN")
+            market = market_for_owner(database, self.role_id if owner_id is None else owner_id)
+            lots = load_lots(database, market.id) if market else ()
+            if owner_id is not None:
+                if market is None:
+                    return closed_market_message(owner_id)
+                owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner_id,)).fetchone()[0]
+                return public_market_message(market, owner_name, lab.catalog, self.scene.class_id,
+                                             self.scene.spawn, lots)
+            quota, quota_max = market_quota(database, self.role_id, lab.seller_quotas.get(self.role_id, 0))
+            return own_market_message(market, quota, quota_max, lab.catalog, self.scene.class_id,
+                                      self.scene.spawn, lots, available=lab.is_open(now))
+
+    def trade_at_market(self, message, payload):
+        lab = self.server.market
+        request = market_arguments(message, payload)
+        now = int(time())
+        if request is None or self.scene.class_id != lab.scene_class or not lab.is_open(now):
+            return
+        if message in (GET_MARKET, VISIT_MARKET, BUY_MARKET_ITEM):
+            if math.dist(self.position, self.scene.spawn) > 2:
+                return
+        elif not any(npc.data_id == lab.npc_data_id and math.dist(self.position, npc.position) <= lab.radius
+                     for npc in self.scene.npcs):
+            return
+        if message == GET_MARKET:
+            self.reply(MARKET_INFO, self.market_snapshot(now, request[0]))
+            return
+        if message == VISIT_MARKET:
+            with closing(self.server.world.connect()) as database:
+                owner = database.execute("SELECT owner_id FROM global_markets WHERE id = ? AND closed = 0",
+                                         (request[0] - MARKET_OBJECT_GROUP,)).fetchone()
+            if owner is not None:
+                self.reply(MARKET_INFO, self.market_snapshot(now, owner[0]))
+            return
+        quota = lab.seller_quotas.get(self.role_id, 0)
+        if message != BUY_MARKET_ITEM and not quota:
+            return
+
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if message == OPEN_MARKET:
+                result = open_market(database, self.role_id, request[0], quota=quota)
+            elif message == RESERVE_MARKET_ITEM:
+                result = reserve_market_item(database, lab.catalog, self.role_id, *request, now)
+            elif message == BUY_MARKET_ITEM:
+                result = purchase_market_item(database, lab.catalog, self.role_id, *request, now)
+                if result is not None:
+                    owner_id = database.execute(
+                        "SELECT owner_id FROM global_markets WHERE id = ?", (request[0],)
+                    ).fetchone()[0]
+            elif message == RETURN_MARKET_ITEM:
+                result = cancel_market_listing(database, self.role_id, request[0], now)
+            else:
+                closing_market = market_for_owner(database, self.role_id)
+                result = close_market(database, self.role_id, now)
+        if result is None:
+            return
+
+        if message == RESERVE_MARKET_ITEM:
+            self.publish_bag_slots(result.bag_slots)
+            self.publish_wallet({SILVER_COIN: result.silver})
+        elif message == BUY_MARKET_ITEM:
+            self.publish_wallet({result.currency: result.balance})
+            self.sync_deliveries([result.mail], now)
+            self.reply(MARKET_INFO, self.market_snapshot(now, owner_id))
+            return
+        elif message in (RETURN_MARKET_ITEM, CLOSE_MARKET):
+            self.sync_deliveries([result] if message == RETURN_MARKET_ITEM else result, now)
+        self.reply(MY_MARKET_INFO, self.market_snapshot(now))
+        if message == OPEN_MARKET:
+            self.server.broadcast_market_stall(self.scene, result, opened=True)
+        elif message == CLOSE_MARKET:
+            self.server.broadcast_market_stall(self.scene, closing_market, opened=False)
+
+    def sync_deliveries(self, deliveries, now):
+        with closing(self.server.world.connect()) as database:
+            for delivery in deliveries:
+                mail = find_mail(database, self.role_id, delivery.guid, now)
+                if mail is not None:
+                    self.publish_mail(mail)
+
+    def publish_mail(self, mail):
+        self.reply(MAIL_UPDATE, mail.packet())
+        if mail.expires_at is not None:
+            self.mail_expirations[mail.guid] = mail.expires_at
+
     def sync_mail(self):
         now = int(time())
         self.expire_mail(now)
         with closing(self.server.world.connect()) as database:
             inbox = mail_inbox(database, self.role_id, now)
         for mail in inbox:
-            self.reply(MAIL_UPDATE, mail.packet())
-            if mail.expires_at is not None:
-                self.mail_expirations[mail.guid] = mail.expires_at
+            self.publish_mail(mail)
 
     def expire_mail(self, now):
         for guid, expires_at in tuple(self.mail_expirations.items()):
@@ -697,8 +815,10 @@ class GameHandler(BaseRequestHandler):
             if operation == READ_MAIL:
                 updates = [read_mail(database, self.role_id, guid, now) for guid in guids]
             elif operation == CLAIM_MAIL:
-                initial = self.server.wallet_defaults[SILVER_COIN]
-                updates = [claim_mail(database, self.role_id, guid, now, self.server.bag, initial) for guid in guids]
+                updates = [
+                    claim_mail(database, self.role_id, guid, now, self.server.bag, self.server.wallet_defaults)
+                    for guid in guids
+                ]
             else:
                 updates = [guid for guid in guids if delete_mail(database, self.role_id, guid, now)]
         for update in updates:
@@ -708,8 +828,8 @@ class GameHandler(BaseRequestHandler):
                 self.reply(MAIL_UPDATE, update.packet())
             elif operation == CLAIM_MAIL:
                 self.publish_bag_slots(update.slots)
-                if update.silver is not None:
-                    self.publish_wallet({SILVER_COIN: update.silver})
+                if update.balances:
+                    self.publish_wallet(update.balances)
                 self.reply(MAIL_UPDATE, update.mail.packet())
             else:
                 self.reply(MAIL_DELETE, integer(1, update))
@@ -1099,7 +1219,7 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None, mail=None):
+                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None, mail=None, market=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1119,10 +1239,17 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
         self.shop = parse_shop(shop, self.bag)
-        self.mail = parse_mail(mail, self.bag, int(time()))
+        self.market = parse_market_lab(market, self.bag)
+        self.mail = parse_mail([] if self.market is not None and mail is None else mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
+        if self.market is not None:
+            for currency, balance in self.market.catalog.starting_balances.items():
+                if self.wallet_defaults.setdefault(currency, balance) != balance:
+                    raise ValueError("Shop and market need the same starting wallet balances")
         if self.mail is not None or any(quest.silver for quest in self.missions.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
+        if self.mail is not None:
+            self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
@@ -1132,6 +1259,10 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Scene exit destination is missing from the game profiles")
         if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
+        if self.market is not None:
+            market_scene = self.scenes.get(self.market.scene_class)
+            if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
+                raise ValueError("Market entrance NPC is missing from the game scene")
         self.attacks, self.combat_targets = parse_combat(combat, self.scenes, self.missions)
         if self.shop is not None:
             vendor_scene = self.scenes.get(self.shop.scene_class)
@@ -1208,15 +1339,54 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.shop is not None and self.shop.buyback:
                 database.execute(BUYBACK_SCHEMA)
             if self.mail is not None:
-                database.execute(MAIL_SCHEMA)
-                database.execute("CREATE INDEX IF NOT EXISTS global_mail_by_role ON global_mail (role_id)")
+                initialize_mail(database)
                 if any(database.execute(
                     "SELECT 1 FROM global_roles WHERE character_id = ?", (mail.role_id,)
                 ).fetchone() is None for mail in self.mail):
                     raise ValueError("Mail recipient is missing from the game database")
                 for mail in self.mail:
                     deliver_mail(database, mail)
+            if self.market is not None:
+                initialize_market(database)
         super().__init__(("127.0.0.1", port), GameHandler)
+
+    def broadcast_market_stall(self, scene, market, *, opened):
+        with self.connections_lock:
+            peers = tuple(self.connections)
+        for peer in peers:
+            if (not peer.scene_acknowledged or peer.scene is not scene
+                    or peer.account.game_socket is not peer.request
+                    or not self.session_valid(peer.account, peer.token)):
+                continue
+            try:
+                if opened:
+                    peer.publish_market_stall(market)
+                else:
+                    peer.reply(DELETE_OBJECT, integer(1, MARKET_OBJECT_GROUP + market.id))
+            except OSError:
+                pass
+
+    def approve_market_deal(self, deal_id):
+        """Apply an explicit approval from the Riverside test harness."""
+        if self.market is None or not positive_item_integer(deal_id):
+            return False
+        now = int(time())
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            mail = approve_market_purchase(database, deal_id, now)
+            if mail is None:
+                return False
+            account_id = database.execute("SELECT account_id FROM characters WHERE id = ?", (mail.role_id,)).fetchone()[0]
+        account = self.world.account_for_session(account_id)
+        if account is not None:
+            with account.lock:
+                handler = self.active_handler(account, mail.role_id)
+                if handler is not None:
+                    try:
+                        handler.sync_deliveries([mail], now)
+                    except OSError:
+                        pass
+        return True
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
         stats = self.starting_stats.get((profession, sex))

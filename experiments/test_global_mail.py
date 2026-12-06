@@ -3,7 +3,8 @@ import unittest
 
 import global_mail
 from global_inventory import BAG_SCHEMA, load_bag, parse_bag
-from global_shop import WALLET_SCHEMA, wallet_balance
+from global_shop import MAX_BALANCE, WALLET_SCHEMA, save_wallet_balance, wallet_balance
+from global_wire import scalar_fields
 
 
 class MailStateTest(unittest.TestCase):
@@ -23,17 +24,17 @@ class MailStateTest(unittest.TestCase):
         mail = m.Mail(100, 7, "Lab", "Test attachment", 100, 6000, 3, 5)
         self.assertTrue(m.deliver(db, mail))
         self.assertEqual(m.inbox(db, 8, 110), [])
-        self.assertIsNone(m.claim(db, 8, 100, 110, self.bag, 0))
+        self.assertIsNone(m.claim(db, 8, 100, 110, self.bag, {}))
 
         db.execute("INSERT INTO global_bag (character_id,slot,item_id,bound,quantity) VALUES (7,0,6100,0,1)")
-        self.assertIsNone(m.claim(db, 7, 100, 110, self.bag, 0))
+        self.assertIsNone(m.claim(db, 7, 100, 110, self.bag, {}))
         self.assertEqual(wallet_balance(db, 7, 0, 0), 0)
         self.assertFalse(m.inbox(db, 7, 110)[0].claimed)
 
         db.execute("DELETE FROM global_bag WHERE character_id=7")
-        result = m.claim(db, 7, 100, 111, self.bag, 0)
+        result = m.claim(db, 7, 100, 111, self.bag, {})
         self.assertTrue(result.mail.claimed)
-        self.assertEqual(m.claim(db, 7, 100, 112, self.bag, 0), None)
+        self.assertEqual(m.claim(db, 7, 100, 112, self.bag, {}), None)
         self.assertEqual(load_bag(db, 7)[0].quantity, 3)
         self.assertEqual(wallet_balance(db, 7, 0, 0), 5)
 
@@ -64,7 +65,7 @@ class MailStateTest(unittest.TestCase):
                 BEGIN SELECT RAISE(ABORT, 'claim failed'); END
             """)
         with self.assertRaisesRegex(sqlite3.IntegrityError, "claim failed"), db:
-            m.claim(db, 7, 101, 110, self.bag, 0)
+            m.claim(db, 7, 101, 110, self.bag, {})
         self.assertEqual(load_bag(db, 7), {})
         self.assertEqual(wallet_balance(db, 7, 0, 0), 0)
         self.assertFalse(m.inbox(db, 7, 110)[0].claimed)
@@ -78,7 +79,51 @@ class MailStateTest(unittest.TestCase):
         after_plain_expiry = m.inbox(db, 7, 101 + 4 * 86400)
         self.assertEqual([item.guid for item in after_plain_expiry], [52, *range(50, 0, -1)])
         self.assertIsNone(m.read(db, 7, 51, 101 + 4 * 86400))
-        self.assertIsNone(m.claim(db, 7, 52, 101 + 10 * 86400, self.bag, 0))
+        self.assertIsNone(m.claim(db, 7, 52, 101 + 10 * 86400, self.bag, {}))
+
+    def test_bound_ingots_use_the_market_payout_field_and_long_retention(self):
+        m, db = global_mail, self.database
+        for guid in range(1, 51):
+            m.deliver(db, m.Mail(guid, 7, "Market", "Earlier notice", 100))
+        payout = m.Mail(51, 7, "Market", "Sale proceeds", 101, bound_ingots=17)
+        self.assertTrue(m.deliver(db, payout))
+        stored = m.inbox(db, 7, 101 + 10 * m.DAY)[0]
+        self.assertEqual(stored.expires_at, 101 + 21 * m.DAY)
+        self.assertEqual(dict(scalar_fields(stored.packet()))[12], 17)
+        self.assertNotIn(9, dict(scalar_fields(stored.packet())))
+
+        result = m.claim(db, 7, 51, 102, self.bag, {4: 5})
+        self.assertEqual(result.balances, {4: 22})
+        self.assertEqual(wallet_balance(db, 7, 4, 0), 22)
+        self.assertEqual(wallet_balance(db, 7, 0, 0), 0)
+        self.assertIsNone(m.claim(db, 7, 51, 103, self.bag, {4: 5}))
+        self.assertIsNone(m.find_mail(db, 7, 51, 101 + 21 * m.DAY))
+
+    def test_currency_overflow_rejects_the_entire_attachment(self):
+        m, db = global_mail, self.database
+        mail = m.Mail(100, 7, "Market", "Mixed contents", 100, item_id=6000, quantity=1, silver=5, bound_ingots=1)
+        m.deliver(db, mail)
+        save_wallet_balance(db, 7, 4, MAX_BALANCE)
+        self.assertIsNone(m.claim(db, 7, 100, 101, self.bag, {0: 0, 4: 0}))
+        self.assertEqual(load_bag(db, 7), {})
+        self.assertEqual(wallet_balance(db, 7, 0, 0), 0)
+        self.assertEqual(wallet_balance(db, 7, 4, 0), MAX_BALANCE)
+        self.assertFalse(m.inbox(db, 7, 101)[0].claimed)
+
+    def test_existing_mailbox_keeps_previous_delivery_when_schema_is_upgraded(self):
+        m, db = global_mail, self.database
+        db.execute("DROP TABLE global_mail")
+        legacy_schema = m.MAIL_SCHEMA.rsplit(",", 1)[0] + ")"
+        db.execute(legacy_schema)
+        db.execute("""
+            INSERT INTO global_mail (guid, role_id, writer, content, sent_at, silver, read_at, claimed)
+            VALUES (100, 7, 'Lab', 'Original delivery', 100, 5, 110, 1)
+        """)
+        m.initialize_mail(db)
+        m.initialize_mail(db)
+        previous = m.inbox(db, 7, 120)[0]
+        self.assertEqual((previous.guid, previous.read_at, previous.claimed, previous.silver, previous.bound_ingots),
+                         (100, 110, True, 5, 0))
 
     def test_wire_requires_the_native_unpacked_guid_list(self):
         parse = global_mail.mail_arguments

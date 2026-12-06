@@ -8011,9 +8011,9 @@ class GlobalGameTest(unittest.TestCase):
                     challenger.send(10117, invalid)
                     no_duel_update()
 
-                def invite():
-                    challenger.send(10117, ask)
-                    self.assertEqual(self.take(recipient, 11844), {1: first, 2: b"Challenger", 3: 12})
+                def invite(sender=challenger, inviter=first, name=b"Challenger"):
+                    sender.send(10117, ask)
+                    self.assertEqual(self.take(recipient, 11844), {1: inviter, 2: name, 3: 12})
                     no_duel_update()
 
                 invite()
@@ -8024,6 +8024,36 @@ class GlobalGameTest(unittest.TestCase):
                 no_duel_update()
                 recipient.send(12117, integer(1, 1))
                 no_duel_update()
+
+                with self.subTest("explicit refusal allows an immediate repeat"):
+                    invite()
+                    recipient.send(12117, integer(1, 1))
+                    no_duel_update()
+
+                with self.subTest("the expired dialog's timeout only clears its own slot"):
+                    invite()
+                    clock.return_value += options["confirm_seconds"]
+                    observer.send(10117, ask)
+                    self.flush_commands(observer)
+                    no_duel_update()
+                    recipient.send(12117, integer(1, 1))
+                    no_duel_update()
+                    invite(observer, third, b"Observer")
+                    recipient.send(12117, accept)
+                    for client, opponent in ((observer, second), (recipient, third)):
+                        self.assertEqual(self.take(client, 10351), {1: 0, 2: opponent, 3: clock.return_value + 3})
+                    clock.return_value += options["prepare_seconds"]
+
+                with self.subTest("a missing timeout reply does not keep the slot busy"):
+                    invite()
+                    clock.return_value += options["confirm_seconds"]
+                    observer.send(10117, ask)
+                    self.flush_commands(observer)
+                    no_duel_update()
+                    clock.return_value += 2
+                    invite(observer, third, b"Observer")
+                    recipient.send(12117, integer(1, 1))
+                    no_duel_update()
 
                 invite()
                 clock.return_value += options["confirm_seconds"]
@@ -8050,9 +8080,15 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(challenger, first, 15, include_config=False)
                 challenger.send(10276, integer(1, 1))
                 self.take(challenger, 12432)
+                observer.send(10117, ask)
+                self.flush_commands(observer)
+                no_duel_update()
                 recipient.send(12117, accept)
                 challenger.send(10117, ask)
                 recipient.send(10117, integer(1, first))
+                no_duel_update()
+                invite(observer, third, b"Observer")
+                recipient.send(12117, integer(1, 1))
                 no_duel_update()
                 recipient.send(10117, integer(1, third))
                 self.assertEqual(self.take(observer, 11844), {1: second, 2: b"Recipient", 3: 12})

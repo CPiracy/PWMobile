@@ -707,7 +707,7 @@ class GameHandler(BaseRequestHandler):
         with self.server.connections_lock:
             previous = self.scene_player
             if previous is not None and previous is not player:
-                self.server.duels.discard(previous)
+                self.server.duels.detach(previous)
             self.scene_player = player
             if player is None and previous is None:
                 return
@@ -2786,21 +2786,20 @@ class GlobalGameServer(ThreadingTCPServer):
             timing = player.scene.duel
             role_id = player.role["id"]
             now = self.world.clock()
-            pending = self.duels.active(player, now)
             responding = message == global_duels.DUEL_REPLY
             if responding:
-                if pending is None or pending.preparing or pending.recipient is not player:
-                    return
-                self.duels.discard(player)
-                if argument == global_duels.DECLINE:
+                pending = self.duels.take_invitation(player, now)
+                if pending is None or argument == global_duels.DECLINE:
                     return
                 target = pending.challenger
             else:
-                if pending is not None:
+                if self.duels.active(player, now) is not None:
                     return
                 target = handler.visible_scene_players.get(argument)
             if (target is None or target.room != player.room or self.duels.active(target, now) is not None
                     or handler.visible_scene_players.get(target.role["id"]) is not target):
+                return
+            if not responding and self.duels.awaiting_reply(target, now):
                 return
             peer = next((candidate for candidate in self.connections if candidate.owns_scene_player(target)), None)
             if peer is None or peer.visible_scene_players.get(role_id) is not player:

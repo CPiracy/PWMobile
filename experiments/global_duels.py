@@ -17,6 +17,7 @@ DUEL_REPLY = 12117
 OPEN_DUEL_FIELD = 1492
 OPEN_DUEL_LEVEL_FIELD = 1495
 OPEN_DUEL_LEVEL = 15
+REPLY_GRACE_SECONDS = 2
 ACCEPT = 0
 DECLINE = 1
 
@@ -51,20 +52,42 @@ class Duels:
 
     def __init__(self):
         self.pairs = {}
+        self.reply_deadlines = {}
 
     def active(self, player, now):
         pair = self.pairs.get(player)
         if pair is not None and pair.deadline <= now:
-            self.discard(player)
+            self.discard(player, expect_reply=True)
             return None
         return pair
+
+    def awaiting_reply(self, player, now):
+        if self.reply_deadlines.get(player, now) > now:
+            return True
+        self.reply_deadlines.pop(player, None)
+        return False
+
+    def take_invitation(self, player, now):
+        pair = self.active(player, now)
+        self.reply_deadlines.pop(player, None)
+        if pair is None or pair.preparing or pair.recipient is not player:
+            return None
+        self.discard(player)
+        return pair
+
+    def detach(self, player):
+        pair = self.pairs.get(player)
+        self.discard(player, expect_reply=pair is not None and pair.challenger is player)
+        self.reply_deadlines.pop(player, None)
 
     def reserve(self, pair):
         self.pairs[pair.challenger] = self.pairs[pair.recipient] = pair
 
-    def discard(self, player):
+    def discard(self, player, *, expect_reply=False):
         if (pair := self.pairs.get(player)) is not None:
             del self.pairs[pair.challenger], self.pairs[pair.recipient]
+            if expect_reply and not pair.preparing:
+                self.reply_deadlines[pair.recipient] = pair.deadline + REPLY_GRACE_SECONDS
 
 
 def duel_argument(message, payload):

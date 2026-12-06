@@ -42,6 +42,14 @@
 
 В классических PW 1.7.6 и 1.7.2 проверка движения возвращает позицию игрока после отказа через `trace_cur_pos`. Global получает авторитетные координаты через `GC_UPDATE_POS` после подтверждения сцены. TCP-тест проверяет отказ для нижнего слоя, разрыва и точки выше поверхности, затем обычный шаг и вход после перезапуска. [PW 1.7.6](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/actsession.cpp#L235) · [PW 1.7.2](https://github.com/code-bynary/172source/blob/1c425175ae81a35b00d44e05e8e2c64513eabf05/cgame/gs/actsession.cpp#L233) · [Результаты Global](map-off-platform-review.md#коррекция-после-отклонения-шага)
 
+## First Jump в исходном Etherblade
+
+На исходном Conquest в Global AppGallery 17990 / ASTC 3715 Blademaster уровня 4 получил цель Retrieve Box of Secrets. В штатной подсказке последовательные нажатия открывают воздушное действие у коробки, а после него появляется указание `Tap the fourth time to glide!`. В исходной сети `11827` перевёл 311 в state 2, затем `10482` создал 312 и `11827` перевёл его в state 1 и 2. Трекер показал Report to the Guard.
+
+После доклада Dorian сервер добавил `Ginkgo Kite Shard` (2080) ×1 через `10408`. Награда совпадает с `MisBonus[312]`. Подсказка 2080 описывает сбор 12 осколков для временного облика. Эти кадры подтверждают обучение прыжку и планированию. Штатный полёт со средством и посадкой проверяются в [#79](https://github.com/CPiracy/PWMobile/issues/79).
+
+[Действие у коробки](screenshots/map-acceptance/original-first-jump/box-action.png) · [Четвёртое нажатие](screenshots/map-acceptance/original-first-jump/fourth-tap.png) · [Награда за доклад](screenshots/map-acceptance/original-first-jump/shard.png) · [Навигация #39](https://github.com/CPiracy/PWMobile/issues/39)
+
 ## Высота входа в Archosaur City
 
 Проверен `SceneClass_JD[12]` с `CopyScene=6` и `SourceSceneClass=6` на Global 1.799.0, ASTC 3715. У `Entry_x/z=218.12/265.59` есть два основных интервала в `Zc_Zulongcheng.poles`. Их верхние границы равны `300.01` и `353.06`.

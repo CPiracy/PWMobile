@@ -548,6 +548,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
     parser.add_argument("--game-exchange", type=Path, help="JSON file with the Hero's Order exchange")
     parser.add_argument("--game-token-shop", type=Path, help="JSON file with a saved Global Token Exchange event")
+    parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and cooking recipe")
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
     parser.add_argument("--game-world-chat-cooldown", type=int,
@@ -563,6 +564,7 @@ def main(argv=None, *, game_factory=None):
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
             or args.game_mail or args.game_market or args.game_mall or args.game_exchange or args.game_token_shop
+            or args.game_craft
             or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -641,6 +643,11 @@ def main(argv=None, *, game_factory=None):
                     token_shop = json.loads(args.game_token_shop.read_text(encoding="utf-8"))
                     if not isinstance(token_shop, dict):
                         raise ValueError("--game-token-shop requires a JSON object")
+                craft = None
+                if args.game_craft is not None:
+                    craft = json.loads(args.game_craft.read_text(encoding="utf-8"))
+                    if not isinstance(craft, dict):
+                        raise ValueError("--game-craft requires a JSON object")
                 mail = None
                 if args.game_mail is not None:
                     mail = json.loads(args.game_mail.read_text(encoding="utf-8"))
@@ -665,6 +672,7 @@ def main(argv=None, *, game_factory=None):
                     **({"mall": mall} if mall is not None else {}),
                     **({"exchange": exchange} if exchange is not None else {}),
                     **({"token_shop": token_shop} if token_shop is not None else {}),
+                    **({"craft": craft} if craft is not None else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

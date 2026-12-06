@@ -87,7 +87,8 @@ class GlobalGameTest(unittest.TestCase):
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-              mail=None, market=None, mall=None, exchange=None, token_shop=None, game_factory=GlobalGameServer):
+              mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None,
+              game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
@@ -99,7 +100,8 @@ class GlobalGameTest(unittest.TestCase):
                               **({"market": market} if market is not None else {}),
                               **({"mall": mall} if mall is not None else {}),
                               **({"exchange": exchange} if exchange is not None else {}),
-                              **({"token_shop": token_shop} if token_shop is not None else {})) as game:
+                              **({"token_shop": token_shop} if token_shop is not None else {}),
+                              **({"craft": craft} if craft is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -164,6 +166,106 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(player[12], weapon_visual)
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
+
+    def test_gather_and_cook_use_vigor_and_backpack_atomically_across_restart(self):
+        scene = Scene(93, (118, 273, 303))
+        bag = {"slots": 2, "items": {"7100": {"max_stack": 9999, "bound": False},
+                                    "6200": {"max_stack": 9999, "bound": True},
+                                    "6000": {"max_stack": 9999, "bound": True}}}
+        profile = {
+            "starting_vigor": 20, "min_role_level": 17, "gather_level": 1, "cooking_level": 1,
+            "source": {"scene_class": 93, "pos_id": 7, "index": 0, "position": [118, 273, 303],
+                       "radius": 3, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100,
+                       "material_quantity": 5, "vigor": 5, "skill_level": 1},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, craft=profile)
+        gather = integer(1, 7) + integer(2, 0)
+        make = integer(1, 6200) + integer(2, 7100)
+        make_one = make + integer(3, 1)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client, self.connect(game, observer_ticket) as observer:
+                self.take(client, 10003)
+                role = self.create(client, "VegetableCook")
+                self.read_scene(client, role, class_id=93)
+                self.take(observer, 10003)
+                observer_role = self.create(observer, "UntrainedObserver")
+                self.read_scene(observer, observer_role, class_id=93)
+                observer.send(10276, integer(1, 1))
+                self.take(observer, 11606)
+                self.assertEqual(self.take(observer, 12143), {1: 7, 2: 0, 3: 1})
+                self.take(observer, 12432)
+                observer.send(12377, gather)
+                self.flush_commands(observer)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                client.send(12377, gather)
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 20})
+                self.assertEqual(self.take(client, 12331), {2: 1, 4: 1, 8: 0, 9: 0})
+                self.assertEqual(self.take(client, 12143), {1: 7, 2: 0, 3: 1})
+                self.take(client, 12432)
+                for message, request in ((12125, make_one), (12377, integer(1, 7) + integer(2, 1))):
+                    client.send(message, request)
+                    self.flush_commands(client)
+                client.send(13032, position((122, 273, 303)))
+                client.send(12377, gather)
+                self.flush_commands(client)
+                client.send(13032, position(scene.spawn))
+                client.send(12377, gather)
+                material = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((material[1], material[3], material[4]), (7100, 0, 10))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 10})
+                self.assertEqual(self.take(client, 12062), {1: 3, 2: 1})
+                self.assertEqual(self.take(client, 10161), {1: 7, 2: 0})
+                self.assertEqual(self.take(observer, 10161), {1: 7, 2: 0})
+                client.send(12377, gather)
+                self.flush_commands(client)
+                self.assertTrue(game.grant_item("local", role, 6000, 1))
+                self.take(client, 10408)
+                client.send(12125, make_one)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    stored = database.execute("SELECT quantity FROM global_bag WHERE guid=?", (material[2],)).fetchone()
+                    self.assertEqual(stored[0], 10)
+                    database.execute("DELETE FROM global_bag WHERE character_id=? AND item_id=6000", (role,))
+                client.send(12125, make + integer(3, 2))
+                self.flush_commands(client)
+                client.send(12125, make_one)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), material | {4: 5})
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((item[1], item[3], item[4]), (6200, 1, 50))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 5})
+                self.assertEqual(self.take(client, 12062), {1: 1, 2: 1})
+                client.sequence -= 1
+                client.send(12125, make_one)
+                self.flush_commands(client)
+                client.send(12125, make_one)
+                self.assertEqual(self.take(client, 10408)[2], 0)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((item[1], item[3], item[4]), (6200, 1, 100))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 0})
+                self.assertEqual(self.take(client, 12062), {1: 1, 2: 2})
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=17, class_id=93)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), item)
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 0})
+                self.assertEqual(self.take(client, 12331), {2: 1, 4: 1, 8: 1, 9: 2})
+                self.take(client, 12432)
+                self.flush_commands(client)
 
     def test_system_mail_is_private_and_claimed_once_across_restart(self):
         def select(client, role, *, bag_slots=0, silver=0):

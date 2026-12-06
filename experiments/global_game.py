@@ -20,6 +20,11 @@ from global_combat import (
     SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT,
     apply_hit, attack_arguments, basic_skill_message, load_target_health, parse_combat, skill_result_message,
 )
+from global_craft import (
+    CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, MAKE, MAKE_COUNT,
+    VIGOR_FIELD, cook, craft_request, craft_state, gather_once, initialize_craft, parse_craft, save_craft_state,
+    source_available,
+)
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
     equipment_guid, load_equipment, move_equipment, weapon_visual_id,
@@ -464,6 +469,7 @@ class GameHandler(BaseRequestHandler):
         self.mail_expirations = {}
         self.attack_sequence = None
         self.store_purchase_sequence = None
+        self.craft_sequence = None
         self.exchange_day = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
@@ -542,6 +548,9 @@ class GameHandler(BaseRequestHandler):
         if message in (MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.scene_acknowledged:
             self.buy_at_store(message, transform(body, self.nonce), sequence)
             return
+        if message in (GATHER, MAKE) and self.server.craft is not None and self.scene_acknowledged:
+            self.use_life_skill(message, transform(body, self.nonce), sequence)
+            return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
             if not transform(body, self.nonce):
                 self.sync_token_shop()
@@ -587,6 +596,8 @@ class GameHandler(BaseRequestHandler):
                         self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
                     if self.server.bag is not None:
                         self.sync_bag()
+                    if self.server.craft is not None and role is not None:
+                        self.sync_life_skills(role)
                     if self.server.wallet_defaults:
                         with closing(self.server.world.connect()) as database:
                             balances = {
@@ -719,6 +730,70 @@ class GameHandler(BaseRequestHandler):
         elif message in (TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.server.token_shop is not None:
             self.store_purchase_sequence = sequence
             self.buy_at_token_shop(message, payload)
+
+    def sync_life_skills(self, role):
+        profile = self.server.craft
+        source = profile.source
+        with self.server.craft_lock, closing(self.server.world.connect()) as database:
+            if role["level"] >= profile.min_role_level:
+                vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
+                self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: vigor}))
+                self.reply(LIFE_SKILL_LEVELS, encode_attributes({
+                    2: profile.gather_level, 4: profile.cooking_level, 8: gathered, 9: made,
+                }))
+            if self.scene.class_id == source.scene_class and source_available(database, source, self.scene.instance):
+                self.reply(CREATE_GATHER, source.spawn_packet())
+
+    def use_life_skill(self, message, payload, sequence):
+        if (sequence is None or self.craft_sequence is not None
+                and not 0 < (sequence - self.craft_sequence) % (2**32) < 2**31):
+            return
+        self.craft_sequence = sequence
+        profile = self.server.craft
+        source = profile.source
+        recipe = profile.recipe
+        gather = message == GATHER
+        arguments = craft_request(payload, 2 if gather else 3)
+        if arguments is None:
+            return
+        if gather:
+            if (arguments != (source.pos_id, source.index) or self.scene.class_id != source.scene_class
+                    or math.dist(self.position, source.position) > source.radius or profile.gather_level < source.skill_level):
+                return
+            cost = source.vigor
+        else:
+            if arguments != (recipe.item_id, recipe.material_id, 1) or profile.cooking_level < recipe.skill_level:
+                return
+            cost = recipe.vigor
+
+        with self.server.craft_lock:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or not role["hp"] or role["level"] < profile.min_role_level:
+                    return
+                vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
+                if vigor < cost:
+                    return
+                if gather:
+                    slots = gather_once(database, self.role_id, self.server.bag, source, self.scene.instance)
+                    gathered += 1
+                else:
+                    slots = cook(database, self.role_id, self.server.bag, recipe)
+                    made += 1
+                if slots is None:
+                    database.rollback()
+                    return
+                save_craft_state(database, self.role_id, (vigor - cost, gathered, made))
+            operation = source if gather else recipe
+            record("game_gathered" if gather else "game_crafted", role_id=self.role_id,
+                   item_id=operation.item_id, quantity=operation.quantity, vigor=vigor - cost)
+            self.publish_bag_slots(slots)
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: vigor - cost}))
+            self.reply(LIFE_SKILL_COUNT, integer(1, GATHER_COUNT if gather else MAKE_COUNT)
+                       + integer(2, gathered if gather else made))
+            if gather:
+                self.server.broadcast_gather_removed(self.scene, source)
 
     def buy_at_mall(self, payload):
         arguments = mall_arguments(payload)
@@ -1330,7 +1405,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-                 mail=None, market=None, mall=None, exchange=None, token_shop=None):
+                 mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1346,6 +1421,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.missions = parse_missions(quest)
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.bag = parse_bag(bag)
+        self.craft = parse_craft(craft, self.bag)
+        self.craft_lock = Lock()
         bag_items = self.bag.items if self.bag is not None else {}
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
@@ -1476,7 +1553,24 @@ class GlobalGameServer(ThreadingTCPServer):
                     deliver_mail(database, mail)
             if self.market is not None:
                 initialize_market(database)
+            if self.craft is not None:
+                if self.craft.source.scene_class not in self.scenes:
+                    raise ValueError("Gather source scene is missing from the game profile")
+                initialize_craft(database)
         super().__init__(("127.0.0.1", port), GameHandler)
+
+    def broadcast_gather_removed(self, scene, source):
+        with self.connections_lock:
+            peers = tuple(self.connections)
+        for peer in peers:
+            if (not peer.scene_acknowledged or peer.scene is not scene
+                    or peer.account.game_socket is not peer.request
+                    or not self.session_valid(peer.account, peer.token)):
+                continue
+            try:
+                peer.reply(DELETE_GATHER, source.point_packet())
+            except OSError:
+                pass
 
     def broadcast_market_stall(self, scene, market, *, opened):
         with self.connections_lock:

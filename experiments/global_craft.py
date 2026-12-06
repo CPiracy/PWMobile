@@ -1,0 +1,163 @@
+"""One ordinary gather and cooking profile for the Global lab client."""
+
+from dataclasses import dataclass
+
+from global_inventory import Stack, add_items, load_bag, positive_item_integer
+from global_wire import integer, scalar_fields
+
+
+GATHER = 12377
+MAKE = 12125
+CREATE_GATHER = 12143
+DELETE_GATHER = 10161
+LIFE_SKILL_LEVELS = 12331
+LIFE_SKILL_COUNT = 12062
+GATHER_COUNT = 3
+MAKE_COUNT = 1
+VIGOR_FIELD = 50
+
+
+@dataclass(frozen=True)
+class GatherSource:
+    scene_class: int
+    pos_id: int
+    index: int
+    position: tuple[float, float, float]
+    radius: float
+    item_id: int
+    quantity: int
+    vigor: int
+    skill_level: int
+
+    def spawn_packet(self):
+        return (integer(1, self.pos_id) + integer(2, 0) * (self.index + 1)
+                + integer(3, 0) * self.index + integer(3, 1))
+
+    def point_packet(self):
+        return integer(1, self.pos_id) + integer(2, self.index)
+
+
+@dataclass(frozen=True)
+class Recipe:
+    item_id: int
+    quantity: int
+    material_id: int
+    material_quantity: int
+    vigor: int
+    skill_level: int
+
+
+@dataclass(frozen=True)
+class CraftProfile:
+    starting_vigor: int
+    min_role_level: int
+    gather_level: int
+    cooking_level: int
+    source: GatherSource
+    recipe: Recipe
+
+
+def parse_craft(config, bag):
+    if config is None:
+        return None
+    try:
+        profile = CraftProfile(**config)
+        source = GatherSource(**profile.source)
+        recipe = Recipe(**profile.recipe)
+    except TypeError as error:
+        raise ValueError("Invalid gather and cooking profile") from error
+    if not all(map(positive_item_integer, (
+        profile.min_role_level, profile.gather_level, profile.cooking_level,
+        source.scene_class, source.pos_id, source.item_id, source.quantity, source.vigor, source.skill_level,
+        recipe.item_id, recipe.quantity, recipe.material_id, recipe.material_quantity, recipe.vigor, recipe.skill_level,
+    ))) or not (type(profile.starting_vigor) is int and 0 <= profile.starting_vigor < 2**31):
+        raise ValueError("Invalid gather and cooking amounts or requirements")
+    if (type(source.index) is not int or not 0 <= source.index < 4
+            or not isinstance(source.position, (list, tuple)) or len(source.position) != 3
+            or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
+            or type(source.radius) not in (float, int) or not 0 < source.radius <= 1e6):
+        raise ValueError("Invalid gather point")
+    if (bag is None or source.item_id != recipe.material_id or recipe.item_id == recipe.material_id
+            or not {source.item_id, recipe.item_id} <= bag.items.keys() or bag.items[source.item_id].bound):
+        raise ValueError("Gather and cooking require a backpack with ordinary material and a different product")
+    return CraftProfile(profile.starting_vigor, profile.min_role_level, profile.gather_level,
+                        profile.cooking_level, source, recipe)
+
+
+def craft_request(payload, fields):
+    try:
+        values = list(scalar_fields(payload, wire_types={tag: 0 for tag in range(1, fields + 1)}))
+    except (IndexError, ValueError):
+        return None
+    parsed = dict(values)
+    if len(values) == fields and parsed.keys() == set(range(1, fields + 1)):
+        return tuple(parsed[tag] for tag in range(1, fields + 1))
+
+
+def initialize_craft(database):
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS global_craft_roles (
+            role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+            vigor INTEGER NOT NULL CHECK (vigor >= 0),
+            gathered INTEGER NOT NULL CHECK (gathered >= 0),
+            made INTEGER NOT NULL CHECK (made >= 0)
+        )
+    """)
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS global_gather_depleted (
+            scene_class INTEGER NOT NULL, instance INTEGER NOT NULL, pos_id INTEGER NOT NULL, point_index INTEGER NOT NULL,
+            PRIMARY KEY (scene_class, instance, pos_id, point_index)
+        )
+    """)
+
+
+def craft_state(database, role_id, starting_vigor):
+    state = database.execute("SELECT vigor,gathered,made FROM global_craft_roles WHERE role_id=?", (role_id,)).fetchone()
+    return tuple(state) if state is not None else (starting_vigor, 0, 0)
+
+
+def save_craft_state(database, role_id, state):
+    database.execute("""
+        INSERT INTO global_craft_roles (role_id,vigor,gathered,made) VALUES (?,?,?,?)
+        ON CONFLICT(role_id) DO UPDATE SET vigor=excluded.vigor,gathered=excluded.gathered,made=excluded.made
+    """, (role_id, *state))
+
+
+def source_available(database, source, instance):
+    return database.execute("""
+        SELECT 1 FROM global_gather_depleted WHERE scene_class=? AND instance=? AND pos_id=? AND point_index=?
+    """, (source.scene_class, instance, source.pos_id, source.index)).fetchone() is None
+
+
+def gather_once(database, role_id, bag, source, instance):
+    if not source_available(database, source, instance):
+        return None
+    slots = add_items(database, role_id, bag, source.item_id, source.quantity)
+    if slots is not None:
+        database.execute("INSERT INTO global_gather_depleted VALUES (?,?,?,?)",
+                         (source.scene_class, instance, source.pos_id, source.index))
+    return slots
+
+
+def cook(database, role_id, bag, recipe):
+    """Consume ordinary material and grant the product, with rollback required on refusal."""
+    materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
+                 if stack.item_id == recipe.material_id and not stack.bound}
+    needed = recipe.material_quantity
+    if sum(stack.quantity for stack in materials.values()) < needed:
+        return None
+    changes = {}
+    for slot, stack in materials.items():
+        consumed = min(stack.quantity, needed)
+        remaining = stack.quantity - consumed
+        if remaining:
+            database.execute("UPDATE global_bag SET quantity=? WHERE guid=?", (remaining, stack.guid))
+            changes[slot] = Stack(stack.item_id, stack.guid, stack.bound, remaining)
+        else:
+            database.execute("DELETE FROM global_bag WHERE guid=?", (stack.guid,))
+            changes[slot] = None
+        needed -= consumed
+        if not needed:
+            break
+    products = add_items(database, role_id, bag, recipe.item_id, recipe.quantity)
+    return None if products is None else changes | products

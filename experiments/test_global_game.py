@@ -7059,6 +7059,163 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[9], 10)
                 self.assertEqual(self.take(client, 11468), {1: 7})
 
+    def test_blade_soul_starter_journey_persists_level_silver_and_bag(self):
+        from dataclasses import replace
+
+        from global_inventory import BagItem
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 7.0, 0.5, 10.0, 14, 1) + cell * 14)
+        walkable = {"ground": ground, "require_ground_contact": True}
+        spawn, aya_position, forger_position = (0.25, 2.5, 0.25), (1.25, 2.5, 0.25), (6.25, 2.5, 0.25)
+        starter_destination = (3.25, 2.5, 0.25)
+        ale = {"data_id": 22501, "position": list(spawn), "radius": 0.5}
+        aya = {"data_id": 22502, "position": list(aya_position), "radius": 0.5}
+        forger = SceneNpc(600, 22505, forger_position, 1, 0)
+        scene = Scene(592, spawn, npcs=(forger,), **walkable)
+        copies = (Scene(605, spawn, exit_to=592, environment_id=1, **walkable),
+                  Scene(606, spawn, exit_to=592, environment_id=-1, **walkable))
+        quests = [
+            {"mission_id": 110, "npc": None, "turn_in_npc": ale, "start_professions": [9],
+             "action": {"position": list(starter_destination), "radius": 0.5}, "experience": 28, "silver": 50},
+            {"mission_id": 5602, "npc": ale, "experience": 64, "silver": 103, "action": {"copy_scene": {
+                "scene_class": 605, "min_level": 1, "profession": 9, "excluded_missions": [],
+                "return_position": list(spawn),
+                "events": [{"story": 293}, {"cutscene": 570}, {"story": 294}],
+            }}},
+            {"mission_id": 5603, "npc": aya, "experience": 43, "silver": 69,
+             "action": {"countdown_seconds": 5}},
+            {"mission_id": 5604, "npc": aya, "experience": 93, "silver": 134,
+             "items": [{"item_id": 20136, "quantity": 1}], "action": {"copy_scene": {
+                 "scene_class": 606, "min_level": 1, "profession": 9, "excluded_missions": [],
+                 "return_position": list(aya_position), "events": [{"trigger": [1, 611]}],
+             }}},
+        ]
+        bag = self.mount_skin_items_from_tables(selection=(20136,), mount_profile={
+            "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
+        })
+        bag = replace(bag, items=bag.items | {96568: BagItem(1, True), 6600: BagItem(9999, True)})
+        shop = {
+            "shop_id": 8, "scene_class": 592, "npc_data_id": forger.data_id, "radius": 5,
+            "starting_balances": {"0": 0},
+            "offers": {"0": {"item_id": 96568, "buy_currency": 0, "buy_price": 50,
+                             "sell_currency": 0, "sell_price": 0, "profession": 9}},
+            "catalogs": {"4": {"4": {"item_id": 6600, "buy_currency": 0, "buy_price": 10,
+                                     "sell_currency": 0, "sell_price": 1}}},
+        }
+        run = partial(self.serve, scene, extra_scenes=copies,
+                      quest=[{"scene_class": 592, **quest} for quest in quests],
+                      bag=bag, shop=shop, starting_stats=EARLY_CONQUEST_STARTING_STATS,
+                      progression=EARLY_CONQUEST_PROGRESSION)
+        config = {587: 0, 801: 1}
+        empty_item = 2**64 - 1
+        empty_stack = {1: empty_item, 2: 0, 3: 0, 4: 0}
+        clock = [1000]
+
+        def exchange(client, message, payload=b""):
+            client.send(message, payload)
+            client.send(1)
+            replies = {}
+            while True:
+                packet = client.receive()
+                self.assertIsNotNone(packet)
+                reply, body = packet
+                if reply == 2:
+                    return replies
+                if reply == 1:
+                    client.send(2)
+                else:
+                    replies.setdefault(reply, []).append(dict(scalar_fields(body)))
+
+        def turn_in(client, mission, earned, experience, silver, level=None):
+            replies = exchange(client, 12895, integer(1, mission))
+            self.assertEqual(replies[12550], [{1: mission, 2: 1}])
+            self.assertEqual(replies[11468], [{1: earned}])
+            self.assertEqual([update[9] for update in replies[12432] if 9 in update], [experience])
+            self.assertIn({1: role, 10: silver}, replies[12432])
+            self.assertEqual(replies.get(10716, []), [] if level is None else [{1: role, 20: level}])
+            return replies
+
+        def complete_copy(client, mission, destination, steps):
+            replies = exchange(client, 11257, integer(1, mission))
+            self.assert_mission_entry(replies[10482][0][1], mission, 1)
+            self.assertEqual((replies[10954][0][1], replies[10954][0][5]), (destination, role))
+            exchange(client, 10276, integer(1, 1))
+            for message, payload in steps:
+                replies = exchange(client, message, payload)
+            self.assertEqual(replies[11827], [{1: mission, 2: 0, 3: 2}])
+            self.assertEqual((replies[10954][0][1], replies[10954][0][5]), (592, role))
+            exchange(client, 10276, integer(1, 1))
+
+        def bag_items(replies):
+            return [dict(scalar_fields(slot[3])) for slot in replies.get(10408, []) if slot[1] == 0]
+
+        def purchase(client, catalog, offer, quantity, item_id, silver):
+            replies = exchange(client, 12131, integer(1, catalog) + integer(2, offer) + integer(3, quantity))
+            item, = bag_items(replies)
+            self.assertEqual((item[1], item[3], item[4]), (item_id, 1, quantity))
+            self.assertEqual(replies[12432], [{1: role, 10: silver}])
+            return item
+
+        with run() as (web, game):
+            web.clock = lambda: clock[0]
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "BladeSoulJourney", profession=9)
+                self.assert_mission_entry(self.take(client, 10482)[1], 110, 1)
+                self.assertEqual(self.take(client, 11827), {1: 110, 2: 0, 3: 1})
+                self.read_scene(client, role, class_id=592, config=config)
+                replies = exchange(client, 10276, integer(1, 1))
+                self.assertIn({1: role, 10: 0}, replies[12432])
+                self.assertEqual(bag_items(replies), [])
+
+                replies = exchange(client, 13032, position(starter_destination))
+                self.assertEqual(replies[11827], [{1: 110, 2: 0, 3: 2}])
+                exchange(client, 13032, position(spawn))
+                turn_in(client, 110, 28, 28, 50)
+                complete_copy(client, 5602, 605, (
+                    (11566, integer(1, 293)), (11841, integer(1, 570)), (11566, integer(1, 294)),
+                ))
+                turn_in(client, 5602, 64, 51, 153, level=2)
+
+                exchange(client, 13032, position(aya_position))
+                replies = exchange(client, 11257, integer(1, 5603))
+                self.assertEqual(replies[11525], [{1: 5603, 2: 0, 3: 0, 4: 5}])
+                clock[0] += 5
+                self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 0})
+                self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 2})
+                turn_in(client, 5603, 43, 94, 222)
+                complete_copy(client, 5604, 606, ((11637, integer(1, 1) + integer(2, 611)),))
+                amber, = bag_items(turn_in(client, 5604, 93, 82, 356, level=3))
+                self.assertEqual((amber[1], amber[3], amber[4]), (20136, 1, 1))
+                replies = exchange(client, 10894, integer(1, 0) + integer(2, amber[2]) + integer(3, 1))
+                self.assertEqual(replies[12299], [{1: role, 2: 14, 3: 91, 4: empty_item}])
+                self.assertEqual(replies[12366], [{1: 14, 2: 0}])
+                self.assertEqual(bag_items(replies), [empty_stack])
+
+                exchange(client, 13032, position(forger_position))
+                weapon = purchase(client, 8, 0, 1, 96568, 306)
+                charm = purchase(client, 4, 4, 2, 6600, 286)
+                replies = exchange(client, 11596, integer(1, 0) + integer(2, charm[2]))
+                self.assertEqual(bag_items(replies), [empty_stack])
+                self.assertEqual(replies[12432], [{1: role, 10: 288}])
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, level=3, class_id=592, config=config)
+                replies = exchange(client, 10276, integer(1, 1))
+                self.assertIn({1: role, 10: 288}, replies[12432])
+                self.assertEqual([update[9] for update in replies[12432] if 9 in update], [82])
+                self.assertEqual(bag_items(replies), [weapon])
+                self.assertEqual(dict(scalar_fields(replies[10431][0][1]))[1], 91)
+                self.assertEqual(replies[12366], [{1: 14, 2: 0}])
+
     def test_native_mission_silver_funds_shop_after_reconnect(self):
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(600, 602, (0, 0, 0), 1, 0),))
         quest = dict(LAB_QUEST, silver=29, items=[{"item_id": 6000, "quantity": 1}])

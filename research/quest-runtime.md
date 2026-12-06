@@ -592,6 +592,14 @@ Flamefan 40901 обнулил HP пяти малых целей первым п�
 Доказательство живого локального прогона ведётся в
 [#174](https://github.com/CPiracy/PWMobile/issues/174).
 
+## Живая цепочка LabMint 321 → 945 → 713
+
+6 декабря на Global 17990 с ресурсами ASTC 3715 стартовали с сохранённой LabMint уровня 2, которой уже было принято задание 321. Штатный трекер привёл к Lil Man-eater. Четыре отдельные победы дали четыре события `11525` (1 → 4), после чего цель стала зелёной. Трекер вернул персонажа к Guide. Единственная сдача дала 73 опыта и 117 серебра. [Три листа](screenshots/quest-runtime/labmint-native-chain/leaves-three.png) · [Четвёртый лист](screenshots/quest-runtime/labmint-native-chain/leaves-complete.png)
+
+На той же роли принятие Found Wanting (945) сразу перевело цель 1 → 2. Сдача у Guide дала ещё 100 серебра (193 → 293), следующим открылось Dedicated Practice (713). Вход по трекеру назначил класс 185. Досрочный Leave вернул LabMint в класс 11 с целью 0/1. После перезапуска сервера и APK сервер восстановил 75 опыта, 293 серебра и активную 713 у той же роли. [945](screenshots/quest-runtime/labmint-native-chain/found-wanting.png) · [713 после сдачи 945](screenshots/quest-runtime/labmint-native-chain/dedicated-practice-active.png) · [После Leave](screenshots/quest-runtime/labmint-native-chain/dedicated-practice-after-leave.png) · [Повторный вход](screenshots/quest-runtime/labmint-native-chain/reentry-practice-active.png) · [Серверные события](screenshots/quest-runtime/labmint-native-chain/early-chain.jsonl)
+
+Кадры подписаны GLES SwiftShader и именем Android-эмулятора. Для приёмки поверхности нужны отдельные кадры на рендерере, прошедшем контроль ASTC. [Графический контроль](terrain-rendering.md#контроль-формата)
+
 ## Lost Sword на LabChain
 
 5 декабря 2026 года в Global AppGallery 17990, EN/JD, ASTC 3715 на Mesa

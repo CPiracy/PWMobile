@@ -6021,6 +6021,163 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12895, request)
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 0})
 
+    def test_story_copy_accepts_ordered_client_events_and_restores_the_configured_return_point(self):
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        source = Scene(592, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        actors = tuple(SceneNpc(index + 900, data_id, (0.75, 2.5, 0.25), 50, 1)
+                       for index, data_id in enumerate((22501, 22514, 22534)))
+        destination = Scene(605, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                            exit_to=592, environment_id=1, npcs=actors)
+        npc = {"data_id": 22501, "position": list(source.spawn), "radius": 0.25}
+        return_position = (1.25, 2.5, 0.25)
+        quest = {"mission_id": 5602, "scene_class": 592, "npc": npc,
+                 "turn_in_npc": dict(npc, position=list(return_position)),
+                 "action": {"copy_scene": {"scene_class": 605, "min_level": 1, "profession": 9,
+                                          "excluded_missions": [], "return_position": list(return_position),
+                                          "events": [{"story": 293, "npcs": [900]},
+                                                     {"cutscene": 570, "npcs": [901]},
+                                                     {"story": 294, "npcs": [901, 902]}]}}}
+        run = partial(self.serve, source, extra_scenes=(destination,), quest=quest)
+        mission = integer(1, 5602)
+
+        def acknowledge(client):
+            client.send(10276, integer(1, 1))
+
+        def npc_created(client, server_id):
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], server_id)
+
+        def copy_state(client, phase):
+            self.assertEqual(self.take(client, 11827), {1: 5602, 2: 0, 3: phase})
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TellusCopy", profession=9)
+                self.read_scene(client, role, class_id=592)
+                acknowledge(client)
+                self.take(client, 11306)
+                client.send(11566, integer(1, 294))
+                self.flush_commands(client)
+
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], 5602, 1)
+                copy_state(client, 1)
+                copy_state(client, 3)
+                self.assertEqual(self.read_scene(client, role, class_id=605, include_config=False), destination.spawn)
+                copy_state(client, 1)
+                client.send(11566, integer(1, 293))
+                self.flush_commands(client)
+                acknowledge(client)
+                npc_created(client, 900)
+                self.assertEqual(self.take(client, 12974), {1: 293})
+                self.assertEqual(self.take(client, 12908), {1: 1})
+                client.send(11841, integer(1, 570))
+                client.send(11566, integer(1, 294))
+                self.flush_commands(client)
+                client.send(11566, integer(1, 293))
+                npc_created(client, 901)
+                self.assertEqual(self.take(client, 10528), {1: 900})
+                self.assertEqual(self.take(client, 11370), {1: 570})
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=605), destination.spawn)
+                acknowledge(client)
+                npc_created(client, 901)
+                self.assertEqual(self.take(client, 11370), {1: 570})
+                self.assertEqual(self.take(client, 12908), {1: 1})
+                self.take(client, 11306)
+                client.send(11566, integer(1, 293))
+                self.flush_commands(client)
+                client.send(11841, integer(1, 570))
+                npc_created(client, 902)
+                self.assertEqual(self.take(client, 12974), {1: 294})
+                client.send(11566, integer(1, 294))
+                copy_state(client, 2)
+                self.assertEqual(self.take(client, 10167), {})
+                self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), return_position)
+                acknowledge(client)
+                client.send(11566, integer(1, 294))
+                self.flush_commands(client)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5602, 2: 1})
+                client.send(13032, position(source.spawn))
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+
+    def test_copy_scene_trigger_checks_its_type_and_id_before_unlocking_the_reward(self):
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        source = Scene(592, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        destination = Scene(606, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                            exit_to=592, environment_id=-1)
+        npc = {"data_id": 22502, "position": list(source.spawn), "radius": 0.25}
+        return_position = (1.25, 2.5, 0.25)
+        quest = {"mission_id": 5604, "scene_class": 592, "npc": npc,
+                 "turn_in_npc": {"position": list(return_position), "radius": 0.25},
+                 "items": [{"item_id": 20136, "quantity": 1}],
+                 "action": {"copy_scene": {"scene_class": 606, "min_level": 1, "profession": 9,
+                                          "excluded_missions": [], "return_position": list(return_position),
+                                          "events": [{"trigger": [1, 611]}]}}}
+        bag = {"slots": 2, "items": {"20136": {"max_stack": 1, "bound": True}}}
+        mission = integer(1, 5604)
+        trigger = integer(1, 1) + integer(2, 611)
+        with self.serve(source, extra_scenes=(destination,), quest=quest, bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TellusTrigger", profession=9)
+                self.read_scene(client, role, class_id=592)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 11306)
+                client.send(11637, trigger)
+                self.flush_commands(client)
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], 5604, 1)
+                self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 1})
+                self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 3})
+                self.read_scene(client, role, class_id=606, include_config=False)
+                self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 1})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12908), {1: 2**64 - 1})
+                self.take(client, 11606)
+                for payload in (integer(1, 2) + integer(2, 611), integer(1, 1) + integer(2, 610)):
+                    client.send(11637, payload)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5604, 2: 0})
+                client.send(11637, trigger)
+                self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 2})
+                self.assertEqual(self.take(client, 10167), {})
+                self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), return_position)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5604, 2: 1})
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 20136)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5604, 2: 0})
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=592), return_position)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 20136)
+
     def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
         from inspect_poles import PoleGrid
 

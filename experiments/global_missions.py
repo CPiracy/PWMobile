@@ -17,6 +17,12 @@ MISSION_COMMIT = 12895
 MISSION_COMMIT_RESULT = 12550
 MISSION_LIST = 11306
 MISSION_PARAM = 11525
+COPY_SCENE_EVENTS = {
+    "story": (11566, 12974),
+    "cutscene": (11841, 11370),
+    "trigger": (11637, None),
+}
+COPY_SCENE_EVENT_REQUESTS = frozenset(request for request, _ in COPY_SCENE_EVENTS.values())
 ACCEPTED = 1
 COMPLETED = 2
 TURNED_IN = 3
@@ -30,6 +36,7 @@ MISSION_SCHEMA = """
         mission_id INTEGER NOT NULL CHECK (mission_id BETWEEN 1 AND 8191),
         stage INTEGER NOT NULL CHECK (stage BETWEEN 1 AND 3),
         loot_count INTEGER NOT NULL DEFAULT 0 CHECK (loot_count BETWEEN 0 AND 2147483647),
+        copy_event INTEGER NOT NULL DEFAULT 0 CHECK (copy_event >= 0),
         PRIMARY KEY (character_id, mission_id)
     )
 """
@@ -91,18 +98,21 @@ def interaction_mission_id(payload):
 
 @dataclass(frozen=True)
 class MissionNpc:
-    data_id: int
+    data_id: int | None
     scene_class: int
     area: MissionArea
 
 
-def parse_mission_npc(config, scene_class):
-    if not isinstance(config, dict) or config.keys() - {"scene_class"} != {"data_id", "position", "radius"}:
+def parse_mission_npc(config, scene_class, *, allow_area=False):
+    optional = {"scene_class", "data_id"} if allow_area else {"scene_class"}
+    required = {"position", "radius"} if allow_area else {"data_id", "position", "radius"}
+    if not isinstance(config, dict) or config.keys() - optional != required:
         raise ValueError("A mission NPC requires data_id, position and radius")
     npc_scene = config.get("scene_class", scene_class)
-    if not positive_item_integer(config["data_id"]) or not positive_item_integer(npc_scene):
+    data_id = config.get("data_id")
+    if ("data_id" in config and not positive_item_integer(data_id)) or not positive_item_integer(npc_scene):
         raise ValueError("Invalid mission NPC data ID or scene class")
-    return MissionNpc(config["data_id"], npc_scene, parse_area(config["position"], config["radius"]))
+    return MissionNpc(data_id, npc_scene, parse_area(config["position"], config["radius"]))
 
 
 @dataclass(frozen=True)
@@ -113,12 +123,21 @@ class MissionLoot:
 
 
 @dataclass(frozen=True)
+class MissionCopyEvent:
+    request: tuple[int, bytes]
+    start: tuple[int, bytes] | None
+    npc_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class MissionCopyScene:
     scene_class: int
     min_level: int
     profession: int
     excluded_missions: tuple[int, ...]
     defeat_targets: tuple[int, ...] = ()
+    events: tuple[MissionCopyEvent, ...] = ()
+    return_position: tuple[float, float, float] | None = None
 
     def admits(self, database, role):
         return (role["level"] >= self.min_level and role["profession"] == self.profession
@@ -182,11 +201,24 @@ class MissionProfile:
 
 def initialize_missions(database):
     database.execute(MISSION_SCHEMA)
-    if "loot_count" not in {row[1] for row in database.execute("PRAGMA table_info(global_missions)")}:
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_missions)")}
+    if "loot_count" not in columns:
         database.execute("""
             ALTER TABLE global_missions ADD COLUMN loot_count INTEGER NOT NULL DEFAULT 0
             CHECK (loot_count BETWEEN 0 AND 2147483647)
         """)
+    if "copy_event" not in columns:
+        database.execute("""
+            ALTER TABLE global_missions ADD COLUMN copy_event INTEGER NOT NULL DEFAULT 0
+            CHECK (copy_event >= 0)
+        """)
+
+
+def current_copy_event(database, role_id, mission_id):
+    row = database.execute("""
+        SELECT copy_event FROM global_missions WHERE character_id = ? AND mission_id = ? AND stage = ?
+    """, (role_id, mission_id, ACCEPTED)).fetchone()
+    return row[0] if row is not None else None
 
 
 def mission_snapshot(database, missions, role_id, *, scene_class=None):
@@ -234,6 +266,31 @@ def parse_missions(profile):
     return missions
 
 
+def parse_copy_events(config):
+    if not isinstance(config, list) or not config:
+        raise ValueError("A scripted mission copy requires ordered events")
+    events = []
+    for event in config:
+        if not isinstance(event, dict) or len(keys := event.keys() - {"npcs"}) != 1:
+            raise ValueError("A mission copy event requires one story, cutscene or trigger")
+        kind, = keys
+        if kind not in COPY_SCENE_EVENTS:
+            raise ValueError("Unknown mission copy event")
+        values = event[kind] if kind == "trigger" else [event[kind]]
+        count = 2 if kind == "trigger" else 1
+        npc_ids = event.get("npcs", [])
+        if (not isinstance(values, list) or len(values) != count or not all(map(positive_item_integer, values))
+                or not isinstance(npc_ids, list) or not all(map(positive_item_integer, npc_ids))
+                or len(set(npc_ids)) != len(npc_ids)):
+            raise ValueError("Invalid mission copy event values or NPC IDs")
+        body = b"".join(integer(field, value) for field, value in enumerate(values, 1))
+        request, start = COPY_SCENE_EVENTS[kind]
+        events.append(MissionCopyEvent((request, body), (start, body) if start is not None else None, tuple(npc_ids)))
+    if len({event.request for event in events}) != len(events):
+        raise ValueError("Duplicate mission copy event request")
+    return tuple(events)
+
+
 def parse_mission(profile, previous_mission_id):
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
                 "start_professions"}
@@ -263,7 +320,7 @@ def parse_mission(profile, previous_mission_id):
             or len(start_professions) != len(set(start_professions))
             or (start_professions and (npc is not None or prerequisite_id is not None))):
         raise ValueError("An automatic starting mission requires unique professions and no acceptance NPC or prerequisite")
-    turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class) if "turn_in_npc" in profile else npc
+    turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
     if turn_in_npc is None:
         raise ValueError("A mission requires a turn-in NPC")
     if not isinstance(action, dict):
@@ -281,7 +338,7 @@ def parse_mission(profile, previous_mission_id):
         loot = MissionLoot(**values)
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
-        if (npc is None or not isinstance(values, dict) or values.keys() - {"defeat_targets"}
+        if (npc is None or not isinstance(values, dict) or values.keys() - {"defeat_targets", "events", "return_position"}
                 != {"scene_class", "min_level", "profession", "excluded_missions"}):
             raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
         destination, level, profession, excluded = (values[key] for key in
@@ -295,7 +352,12 @@ def parse_mission(profile, previous_mission_id):
         if (not isinstance(defeat_targets, list) or not all(map(positive_item_integer, defeat_targets))
                 or len(defeat_targets) != len(set(defeat_targets))):
             raise ValueError("Invalid mission copy scene defeat targets")
-        copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets))
+        events = parse_copy_events(values["events"]) if "events" in values else ()
+        if ("return_position" in values) != bool(events) or (events and defeat_targets):
+            raise ValueError("Scripted mission copies require a return position and cannot use defeat targets")
+        return_position = parse_area(values["return_position"], 1).position if events else None
+        copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets),
+                                      events, return_position)
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
     else:

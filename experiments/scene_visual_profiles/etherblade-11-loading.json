@@ -1,0 +1,11 @@
+{
+  "scene_class": 11,
+  "entry_xyz": [120.2242660522461, 299.4800109863281, 71.80778503417969],
+  "camera": "2.5D entry, 960x540",
+  "renderer": "Mesa llvmpipe",
+  "pixel_offset": 6,
+  "regions": [
+    {"label": "stone_path", "box": [199, 329, 437, 424], "min_score": 0.55},
+    {"label": "house_wall", "box": [40, 177, 236, 300], "min_score": 0.55}
+  ]
+}

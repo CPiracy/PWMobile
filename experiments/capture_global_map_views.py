@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture assigned map entries, movement, and camera views in an isolated Global APK."""
+"""Capture map entries, movement, and camera views in an isolated Global APK."""
 
 import argparse
 from functools import partial
@@ -8,7 +8,7 @@ from math import isclose
 from pathlib import Path
 from time import monotonic, sleep
 
-from capture_android_frame import adb, adb_command, add_device_arguments, image, read_gles
+from capture_android_frame import adb, adb_command, add_device_arguments, image, read_device, read_gles
 
 
 def events_since(log, start, end=None):
@@ -32,22 +32,31 @@ def place(args, destination, point=None):
     with pending.open("x", encoding="utf-8") as file:
         json.dump(request, file)
     pending.replace(args.request)
+    wait_for_arrival(args, destination, start, point)
+    return start
+
+
+def wait_for_arrival(args, destination, start, point):
     deadline = monotonic() + args.ack_timeout
     while monotonic() < deadline:
+        assigned = False
         for event in events_since(args.server_log, start):
-            if point is not None:
-                if (event["event"] == "map_test_point" and event.get("scene") == destination
-                        and event.get("role_id") == args.role):
-                    if event["position"] is None:
-                        raise PointDeclined(f"Scene {destination} declined point {point}")
-                    return start
+            if event.get("role_id") != args.role:
                 continue
-            if (event["event"] == "map_test_result" and event.get("destination") == destination
-                    and event.get("role_id") == args.role and not event["transferred"]):
-                raise ValueError(f"Server declined the transfer to scene {destination}")
-            if (event["event"] == "game_scene_acknowledged" and event.get("scene") == destination
-                    and event.get("role_id") == args.role):
-                return start
+            kind = event["event"]
+            if point is None and kind == "map_test_result" and event.get("destination") == destination:
+                if not event["transferred"]:
+                    raise ValueError(f"Server declined the transfer to scene {destination}")
+            if event.get("scene") != destination:
+                continue
+            if point is not None and kind == "map_test_point":
+                if event["position"] is None:
+                    raise PointDeclined(f"Scene {destination} declined point {point}")
+                return
+            if point is None:
+                if kind == "game_scene_acknowledged" and assigned:
+                    return
+                assigned |= kind == "game_scene_assigned"
         sleep(0.5)
     if point is not None:
         raise TimeoutError(f"No placement result for point {point} in scene {destination}")
@@ -86,7 +95,7 @@ def leave_copy_scene(args, command, source, point):
     start = args.server_log.stat().st_size
     adb(command, "shell", "input", "tap", *point(796, 90))
     sleep(2)
-    image(command, args.out / f"{source}-exit-confirm.png", gles=args.gles)
+    image(command, args.out / f"{source}-exit-confirm.png", gles=args.gles, device=args.device)
     adb(command, "shell", "input", "tap", *point(551, 360))
     deadline = monotonic() + args.ack_timeout
     while monotonic() < deadline:
@@ -94,23 +103,36 @@ def leave_copy_scene(args, command, source, point):
                                   args.expect_exit_to, args.expect_exit_position)
         if result is not None:
             sleep(args.settle_seconds)
-            image(command, args.out / f"{source}-exit-target.png", gles=args.gles)
+            image(command, args.out / f"{source}-exit-target.png", gles=args.gles, device=args.device)
             return result
         sleep(0.5)
     raise TimeoutError(f"APK did not acknowledge the exit from {source} to {args.expect_exit_to}")
 
 
-def capture(args, command, destination, *, point=None, label=None):
-    start = place(args, destination, point)
+def capture(args, command, destination, *, point=None, label=None, observe_entry=False):
+    if observe_entry:
+        start = args.server_log.stat().st_size
+        print(f"Waiting for role {args.role} to enter scene {destination}", flush=True)
+        wait_for_arrival(args, destination, start, None)
+    else:
+        start = place(args, destination, point)
     placed_at = monotonic()
     prefix = args.out / (label or str(destination))
-    snapshot = partial(image, command, gles=args.gles)
-    for seconds in args.sample_at:
+    snapshot = partial(image, command, gles=args.gles, device=args.device)
+    samples = []
+
+    def sample(frame, seconds):
         sleep(max(0, placed_at + seconds - monotonic()))
-        snapshot(prefix.with_name(f"{prefix.name}-settle-{seconds}s.png"))
-    sleep(max(0, placed_at + args.settle_seconds - monotonic()))
-    before_entry = args.server_log.stat().st_size if point is not None else None
-    width, height = snapshot(prefix.with_name(f"{prefix.name}-entry.png"))
+        before = args.server_log.stat().st_size if point is not None else None
+        capture_start = monotonic()
+        size = snapshot(prefix.with_name(frame))
+        samples.append({"file": frame, "start_seconds": round(capture_start - placed_at, 6),
+                        "end_seconds": round(monotonic() - placed_at, 6)})
+        return size, before
+
+    for seconds in args.sample_at:
+        sample(f"{prefix.name}-settle-{seconds}s.png", seconds)
+    (width, height), before_entry = sample(f"{prefix.name}-entry.png", args.settle_seconds)
 
     def screen_point(x, y):
         return round(x * width / 960), round(y * height / 540)
@@ -156,7 +178,12 @@ def capture(args, command, destination, *, point=None, label=None):
     rejected = [event["position"] for event in changes if event["event"] == "game_position_rejected"]
     result = {"class_id": destination, "instance": assignment["instance"], "entry": assignment["position"],
               "saved_positions": saved, "rejected_positions": rejected, "walk_probes": walk_probes,
-              "gles": args.gles}
+              "device": args.device,
+              "gles": args.gles,
+              "entry_timeline": {
+                  "relative_to": "map_test_point_observed" if point is not None else "game_scene_acknowledged_observed",
+                  "frames": samples,
+              }}
     if point is not None:
         reported = [event["position"] for event in changes_since(start, before_entry)
                     if event["event"] == "game_position_saved"]
@@ -206,8 +233,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("classes", type=int, nargs="+", help="scene classes in the order to visit")
     parser.add_argument("--server-log", required=True, type=Path)
-    parser.add_argument("--request", required=True, type=Path)
-    parser.add_argument("--account", required=True)
+    parser.add_argument("--request", type=Path)
+    parser.add_argument("--account")
+    parser.add_argument("--observe-entry", action="store_true", help="wait for a player-driven scene entry")
     parser.add_argument("--role", required=True, type=int)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--points", type=Path, help="JSON array of XYZ points in the current scene")
@@ -216,13 +244,21 @@ def main():
     parser.add_argument("--sample-at", type=int, nargs="+", default=[],
                         help="extra screenshot times after scene confirmation or point placement")
     parser.add_argument("--walk-ms", type=int, default=4900)
-    parser.add_argument("--walk-count", type=int, choices=(0, 1, 2, 3), default=3)
+    parser.add_argument("--walk-count", type=int, choices=(0, 1, 2, 3))
     parser.add_argument("--look-around", action="store_true", help="capture additional 3D camera angles")
     parser.add_argument("--expect-exit-to", type=int, help="test the Leave/Confirm UI route to this scene")
     parser.add_argument("--expect-exit-position", type=float, nargs=3, metavar=("X", "Y", "Z"),
                         help="expected coordinates of the Leave/Confirm destination")
     add_device_arguments(parser)
     args = parser.parse_args()
+    if args.walk_count is None:
+        args.walk_count = 0 if args.observe_entry else 3
+    if args.observe_entry:
+        if (len(args.classes) != 1 or args.request is not None or args.account is not None
+                or args.points is not None or args.walk_count or args.look_around or args.expect_exit_to is not None):
+            parser.error("--observe-entry requires one scene and no transfer, movement, or camera controls")
+    elif args.request is None or args.account is None:
+        parser.error("--request and --account are required for transfers and point placement")
     timeline = [0, *args.sample_at, args.settle_seconds]
     if args.settle_seconds < 0 or (args.sample_at and any(a >= b for a, b in zip(timeline, timeline[1:]))):
         parser.error("Sample times must be increasing and between 0 and --settle-seconds")
@@ -233,11 +269,12 @@ def main():
     if args.points is not None and (len(args.classes) != 1 or args.expect_exit_to is not None):
         parser.error("--points requires one already loaded scene and no exit route")
     command = adb_command(args)
+    args.device = read_device(command)
     args.gles = read_gles(command)
     args.out.mkdir(parents=True, exist_ok=True)
     if args.points is None:
         for destination in args.classes:
-            capture(args, command, destination)
+            capture(args, command, destination, observe_entry=args.observe_entry)
     else:
         capture_points(args, command, parser)
 

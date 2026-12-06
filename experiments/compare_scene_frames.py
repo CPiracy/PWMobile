@@ -3,7 +3,7 @@
 
 import argparse
 import json
-from math import sqrt
+from math import isclose, isfinite, sqrt
 from pathlib import Path
 
 from PIL import Image, ImageOps, ImageStat
@@ -112,16 +112,65 @@ def compare(reference, captures, profile):
     return results
 
 
+def compare_entry_timeline(reference, directory, capture, profile):
+    if capture['class_id'] != profile['scene_class']:
+        raise ValueError('Capture does not match the profile scene class')
+    if not all(isclose(actual, expected, rel_tol=0, abs_tol=0.05)
+               for actual, expected in zip(capture['entry'], profile['entry_xyz'], strict=True)):
+        raise ValueError('Capture does not match the profile entry position')
+
+    timeline = capture['entry_timeline']
+    previous_end = 0
+    files, frames = set(), []
+    for frame in timeline['frames']:
+        filename = frame['file']
+        start, end = frame['start_seconds'], frame['end_seconds']
+        if filename in files or not (previous_end <= start <= end and isfinite(end)):
+            raise ValueError('Capture frames must be distinct and have ordered time windows')
+        frames.append(load_frame(directory / filename))
+        files.add(filename)
+        previous_end = end
+    if not frames:
+        raise ValueError('Capture timeline has no frames')
+
+    regions = compare(reference, frames, profile)
+    structures = regions[:len(profile['regions'])]
+    observations = [
+        {**frame, 'matched': all(region['scores'][index] >= region['min_score'] for region in structures)}
+        for index, frame in enumerate(timeline['frames'])
+    ]
+    unmatched = next((index for index in reversed(range(len(observations)))
+                      if not observations[index]['matched']), -1)
+    first_match = unmatched + 1
+    visible = None
+    if first_match + 1 < len(observations):
+        visible = {
+            'last_nonmatch_start_seconds': observations[unmatched]['start_seconds'] if unmatched >= 0 else None,
+            'first_match_end_seconds': observations[first_match]['end_seconds'],
+            'confirmation_end_seconds': observations[first_match + 1]['end_seconds'],
+        }
+    return {'relative_to': timeline['relative_to'], 'gles': capture.get('gles'), 'frames': observations,
+            'regions': regions, 'visible_geometry': visible}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--reference', type=Path, required=True)
-    parser.add_argument('--frames', type=Path, nargs='+', required=True, help='observations ordered by capture time')
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--frames', type=Path, nargs='+', help='observations ordered by capture time')
+    source.add_argument('--capture', type=Path, help='timed scene JSON from capture_global_map_views.py')
     args = parser.parse_args()
     try:
         profile = json.loads(args.profile.read_text(encoding='utf-8'))
-        results = compare(load_frame(args.reference), [load_frame(path) for path in args.frames], profile)
-    except (OSError, ValueError, KeyError) as error:
+        reference = load_frame(args.reference)
+        if args.capture is not None:
+            capture = json.loads(args.capture.read_text(encoding='utf-8'))
+            report = compare_entry_timeline(reference, args.capture.parent, capture, profile)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return int(report['visible_geometry'] is None)
+        results = compare(reference, [load_frame(path) for path in args.frames], profile)
+    except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, f'{error}\n')
     print(json.dumps(results, ensure_ascii=False, indent=2))
     return int(any(result['status'] != 'matched' for result in results))

@@ -167,6 +167,23 @@ python3 -B experiments/compare_scene_frames.py \
   "$lab/map-frames/457-entry.png"
 ```
 
+### Появление грунта после штатного входа в Etherblade
+
+Используйте копию локальных данных с ролью у Guide на XYZ `120.224266 / 299.480011 / 71.807785`, стандартную камеру 2.5D, разрешение 960×540 и рендерер с успешным контролем ASTC. Дождитесь сообщения `Waiting for role …`, затем выберите эту роль в Global APK и оставьте камеру и персонажа на месте. [Контроль формата и исходная серия](../research/terrain-rendering.md#грунт-при-задержанной-отправке-npc)
+
+```sh
+python3 -B experiments/capture_global_map_views.py 11 \
+  --observe-entry --serial emulator-5554 --role 3 \
+  --server-log "$lab/world.log" --out "$lab/etherblade-frames" \
+  --sample-at 5 10 15 20 25 30 40 --settle-seconds 50
+python3 -B experiments/compare_scene_frames.py \
+  --profile experiments/scene_visual_profiles/etherblade-11-loading.json \
+  --reference research/screenshots/bugs/etherblade-terrain-122/mesa-ground-before-npc.png \
+  --capture "$lab/etherblade-frames/11.json"
+```
+
+JSON серии хранит начало и конец каждого вызова съёмки относительно обнаружения серверного ACK. Интервал включает чтение PNG по ADB и сохранение файлов. Сверка проверяет класс сцены, назначенный XYZ с допуском 5 см, каменную дорожку и стену дома. Для подтверждения нужны как минимум два последовательных совпадения всех участков в конце серии. Отчёт показывает начало последней съёмки с несовпадением, конец первой съёмки с совпадением и конец подтверждающей съёмки. Код 1 означает, что серия не подтвердила появление выбранных участков. Время чтения ресурсов и активации блоков в Unity остаётся отдельной проверкой.
+
 ## Инструменты
 
 | Инструмент | Для чего использовать | Статус |

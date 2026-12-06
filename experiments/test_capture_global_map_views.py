@@ -41,6 +41,7 @@ class ScreenshotEvidenceTest(unittest.TestCase):
                         "--settle-seconds", "0", "--walk-count", "0"]
                 dumpsys = f"SurfaceFlinger\n  GLES: {info}\n".encode() if info else b"SurfaceFlinger\n"
                 replies = {
+                    ("get-serialno",): b"emulator-5554\n",
                     ("shell", "dumpsys", "SurfaceFlinger"): dumpsys,
                     ("exec-out", "screencap", "-p"): frame,
                 }
@@ -65,8 +66,60 @@ class ScreenshotEvidenceTest(unittest.TestCase):
                     self.assertGreater(annotated.height, height)
                     self.assertEqual(annotated.crop((0, 0, width, height)).tobytes(), original.tobytes())
                     self.assertEqual(annotated.info["GLES"], info or "unknown")
-                    self.assertEqual(annotated.info["Description"], label)
+                    self.assertEqual(annotated.info["Device"], "emulator-5554")
+                    self.assertEqual(annotated.info["Description"], f"{label}  |  emulator-5554")
                     self.assertGreater(len(annotated.crop((0, height, width, annotated.height)).getcolors()), 1)
+
+
+class EntryTimelineTest(unittest.TestCase):
+    def test_observes_new_entry_and_records_actual_screenshot_windows(self):
+        with TemporaryDirectory() as output:
+            output = Path(output)
+            log = output / "world.log"
+            ack = {"event": "game_scene_acknowledged", "role_id": 2, "scene": 11}
+            assignment = {"event": "game_scene_assigned", "role_id": 2, "scene": 11,
+                          "instance": 1, "position": [120.22427, 299.48001, 71.80779]}
+            log.write_text(json.dumps(ack) + "\n", encoding="utf-8")
+            clock = 100.0
+            durations = iter((0.125, 1.25, 0.125))
+
+            def wait(seconds):
+                nonlocal clock
+                events = {100.0: [ack],
+                          100.5: [assignment, {**ack, "role_id": 1}],
+                          101.0: [ack]}.get(clock, [])
+                with log.open("a", encoding="utf-8") as writer:
+                    for event in events:
+                        writer.write(json.dumps(event) + "\n")
+                clock += seconds
+
+            def take_frame(*unused, **options):
+                nonlocal clock
+                clock += next(durations)
+                return 960, 540
+
+            argv = ["capture_global_map_views.py", "11", "--observe-entry",
+                    "--server-log", str(log), "--out", str(output), "--role", "2",
+                    "--serial", "emulator-5554", "--sample-at", "2", "4", "--settle-seconds", "5"]
+            with patch.object(sys, "argv", argv), \
+                    patch("capture_global_map_views.monotonic", side_effect=lambda: clock), \
+                    patch("capture_global_map_views.sleep", side_effect=wait), \
+                    patch("capture_global_map_views.read_device", return_value="emulator-5554"), \
+                    patch("capture_global_map_views.read_gles", return_value=None), \
+                    patch("capture_global_map_views.image", side_effect=take_frame), \
+                    patch("capture_global_map_views.adb") as adb:
+                main()
+            adb.assert_not_called()
+            result = json.loads((output / "11.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["entry"], assignment["position"])
+            self.assertEqual(result["entry_timeline"], {
+                "relative_to": "game_scene_acknowledged_observed",
+                "frames": [
+                    {"file": "11-settle-2s.png", "start_seconds": 2, "end_seconds": 2.125},
+                    {"file": "11-settle-4s.png", "start_seconds": 4, "end_seconds": 5.25},
+                    {"file": "11-entry.png", "start_seconds": 5.25, "end_seconds": 5.375},
+                ],
+            })
 
 class CopySceneExitTest(unittest.TestCase):
     position = [206.4199981689453, 323.4630126953125, 201.0]
@@ -126,7 +179,7 @@ class WalkEvidenceTest(unittest.TestCase):
                     event("game_position_saved", settled)])
             args = SimpleNamespace(out=output, server_log=log, role=2, sample_at=[],
                                    settle_seconds=0, walk_count=2, walk_ms=1,
-                                   look_around=False, expect_exit_to=None, gles=None)
+                                   look_around=False, expect_exit_to=None, gles=None, device="emulator-5554")
 
             def send_swipe(*unused):
                 append(next(passes))
@@ -156,7 +209,7 @@ class WalkEvidenceTest(unittest.TestCase):
             requested = [0.75, 2.75, 0.25]
             resolved = [0.75, 2.5, 0.25]
             args = SimpleNamespace(out=output, server_log=log, role=2, sample_at=[],
-                                   settle_seconds=0, walk_count=0, look_around=False, expect_exit_to=None, gles=None)
+                                   settle_seconds=0, walk_count=0, look_around=False, expect_exit_to=None, gles=None, device="emulator-5554")
             received = [0.75, 2.500001, 0.25]
             events = (
                 {"event": "map_test_point", "role_id": 2, "scene": 11, "instance": 3, "position": resolved},
@@ -169,7 +222,7 @@ class WalkEvidenceTest(unittest.TestCase):
                     patch("capture_global_map_views.sleep"):
                 capture(args, [], 11, point=requested, label="11-point-001")
             place.assert_called_once_with(args, 11, requested)
-            snapshot.assert_called_once_with([], output / "11-point-001-entry.png", gles=None)
+            snapshot.assert_called_once_with([], output / "11-point-001-entry.png", gles=None, device="emulator-5554")
             evidence = json.loads((output / "11-point-001.json").read_text(encoding="utf-8"))
             self.assertEqual(evidence["entry"], resolved)
             self.assertEqual(evidence["instance"], 3)

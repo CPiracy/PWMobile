@@ -4,7 +4,7 @@ import unittest
 
 from PIL import ImageChops
 
-from compare_scene_frames import compare, load_frame
+from compare_scene_frames import compare, compare_entry_timeline, load_frame
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +13,42 @@ PROFILE = ROOT / 'experiments/scene_visual_profiles/design-preview-457.json'
 
 
 class SceneFramesTest(unittest.TestCase):
+
+    def test_etherblade_requires_two_consecutive_matches_after_water(self):
+        frames = ROOT / 'research/screenshots/bugs/etherblade-terrain-122'
+        evidence = json.loads((frames / 'mesa-delayed-npc.json').read_text(encoding='utf-8'))
+        profile = json.loads((PROFILE.parent / 'etherblade-11-loading.json').read_text(encoding='utf-8'))
+        reference = load_frame(frames / 'mesa-ground-before-npc.png')
+        capture = {
+            'class_id': evidence['scene']['class_id'],
+            'entry': evidence['scene']['position'],
+            'entry_timeline': {
+                'relative_to': 'game_scene_acknowledged_observed',
+                'frames': [
+                    {'file': frame['file'], 'end_seconds': frame['capture_end_after_ack_seconds'],
+                     'start_seconds': round(frame['capture_start_after_enter_seconds']
+                                            - evidence['ack_after_enter_seconds'], 6)}
+                    for frame in evidence['frames'][1:]
+                ],
+            },
+        }
+        result = compare_entry_timeline(reference, frames, capture, profile)
+        self.assertEqual([frame['matched'] for frame in result['frames']], [False, True, True])
+        self.assertEqual(result['visible_geometry'], {
+            'last_nonmatch_start_seconds': 15.777861,
+            'first_match_end_seconds': 21.743606,
+            'confirmation_end_seconds': 79.355485,
+        })
+
+        capture['entry_timeline']['frames'].pop()
+        result = compare_entry_timeline(reference, frames, capture, profile)
+        self.assertEqual([frame['matched'] for frame in result['frames']], [False, True])
+        self.assertIsNone(result['visible_geometry'])
+
+        capture['entry'] = [120.22427, 290.0, 71.80779]
+        with self.assertRaisesRegex(ValueError, 'position'):
+            compare_entry_timeline(reference, frames, capture, profile)
+
     def test_design_preview_flags_missing_pavilion_and_railings(self):
         profile = json.loads(PROFILE.read_text(encoding='utf-8'))
         reference = load_frame(FRAMES / 'recheck/457-entry.png')

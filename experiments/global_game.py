@@ -19,9 +19,10 @@ from global_activeness import (
 )
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_combat import (
-    COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE, SKILL_FINISH,
-    SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT,
-    apply_hit, attack_arguments, basic_skill_message, load_target_health, parse_combat, skill_result_message,
+    ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE,
+    SKILL_BAR_SCHEMA, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP,
+    USE_SKILL, USE_SKILL_RESULT, apply_hit, attack_arguments, known_skill_message, load_target_health,
+    parse_combat, skill_bar_arguments, skill_bar_snapshot, skill_result_message,
 )
 from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
@@ -798,6 +799,9 @@ class GameHandler(BaseRequestHandler):
         if message == USE_SKILL and self.server.attacks and self.scene_acknowledged:
             self.use_skill(transform(body, self.nonce), sequence)
             return
+        if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
+            self.assign_skill_bar(transform(body, self.nonce))
+            return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
             self.board_airbus(transform(body, self.nonce))
             return
@@ -832,9 +836,8 @@ class GameHandler(BaseRequestHandler):
                             stalls = open_markets(database)
                         for stall in stalls:
                             self.publish_market_stall(stall)
-                    if role is not None and (attack := self.server.basic_attack_for(role)) is not None:
-                        self.reply(SYNC_SKILLS, basic_skill_message(attack.skill_id))
-                        self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
+                    if role is not None:
+                        self.sync_combat_skills(role)
                     if self.server.bag is not None:
                         self.sync_bag()
                     if self.server.craft is not None and role is not None:
@@ -911,6 +914,51 @@ class GameHandler(BaseRequestHandler):
                 self.reply(CREATE_NPC, npc_message(npc))
             elif (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0:
                 self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp))
+
+    def sync_combat_skills(self, role):
+        attack = self.server.basic_attack_for(role)
+        profile = self.server.skill_bars.get(role["profession"])
+        if profile is None:
+            if attack is not None:
+                self.reply(SYNC_SKILLS, known_skill_message(attack.skill_id, 0))
+                self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
+            return
+        basic_skill = attack.skill_id if attack is not None else -1
+        known_skills = ((basic_skill, 1),) if basic_skill > 0 else ()
+        known_skills += tuple(profile.known_skills.items())
+        with closing(self.server.world.connect()) as database:
+            bar = skill_bar_snapshot(database, self.role_id, profile, basic_skill)
+        self.reply(SYNC_SKILLS, b"".join(known_skill_message(skill, index, level)
+                                        for index, (skill, level) in enumerate(known_skills)))
+        self.reply(SYNC_SKILL_BAR, bar)
+
+    def assign_skill_bar(self, payload):
+        arguments = skill_bar_arguments(payload)
+        if arguments is None:
+            return
+        role = self.server.role(self.account.id, self.role_id)
+        if role is None:
+            return
+        slot, skill_id = arguments
+        profile = self.server.skill_bars.get(role["profession"])
+        if profile is None or not profile.allows(slot, skill_id):
+            return
+        attack = self.server.basic_attack_for(role)
+        basic_skill = attack.skill_id if attack is not None else -1
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            conflicts = database.execute("""
+                SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ? AND (slot = ? OR skill_id = ?)
+            """, (self.role_id, slot, skill_id)).fetchall()
+            if any(profile.allows(*assignment) for assignment in conflicts):
+                return
+            if conflicts:
+                database.executemany("DELETE FROM global_skill_bar WHERE character_id = ? AND slot = ?",
+                                     ((self.role_id, old_slot) for old_slot, _ in conflicts))
+            database.execute("INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
+                             (self.role_id, slot, skill_id))
+            bar = skill_bar_snapshot(database, self.role_id, profile, basic_skill)
+        self.reply(SYNC_SKILL_BAR, bar)
 
     def use_skill(self, payload, sequence):
         if sequence is None or (self.attack_sequence is not None
@@ -1916,7 +1964,7 @@ class GlobalGameServer(ThreadingTCPServer):
             market_scene = self.scenes.get(self.market.scene_class)
             if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
                 raise ValueError("Market entrance NPC is missing from the game scene")
-        self.attacks, self.combat_targets = parse_combat(combat, self.scenes, self.missions)
+        self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
         if self.activeness is not None and not any(
             npc.data_id == self.activeness.defeat.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
             for profile in profiles for npc in profile.npcs
@@ -1987,6 +2035,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
+            if self.skill_bars:
+                database.execute(SKILL_BAR_SCHEMA)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)

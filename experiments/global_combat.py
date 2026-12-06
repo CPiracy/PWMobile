@@ -7,6 +7,7 @@ from global_wire import integer, real, scalar_fields
 
 
 USE_SKILL = 12890
+ASSIGN_SKILL_BAR = 10579
 SYNC_SKILLS = 11754
 SYNC_SKILL_BAR = 12914
 USE_SKILL_RESULT = 10639
@@ -17,6 +18,10 @@ DELETE_OBJECT = 10528
 TARGET_DAMAGE_FROM_PLAYER = 7
 NORMAL_FINISH = 2
 ATTACK_FIELDS = {1: 0, 2: 0} | dict.fromkeys(range(3, 13), 5)
+NORMAL_SKILL_BAR_SLOTS = range(1, 14)
+SKILL_BAR_SIZE = 28
+NORMAL_SKILL_ID_RADIX = 100
+EXTENDED_SKILL_ID_START = 1_000_000_000
 
 COMBAT_TARGET_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_combat_targets (
@@ -33,6 +38,16 @@ COMBAT_COOLDOWN_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_combat_cooldowns (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
         ready_at INTEGER NOT NULL
+    )
+"""
+
+SKILL_BAR_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_skill_bar (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 13),
+        skill_id INTEGER NOT NULL CHECK (skill_id BETWEEN 1 AND 2147483647),
+        PRIMARY KEY (character_id, slot),
+        UNIQUE (character_id, skill_id)
     )
 """
 
@@ -53,11 +68,21 @@ class CombatTarget:
     requires_mission: int | None = None
 
 
+@dataclass(frozen=True)
+class SkillBar:
+    known_skills: dict[int, int]
+    editable_slots: frozenset[int]
+
+    def allows(self, slot, skill_id):
+        return slot in self.editable_slots and skill_id in self.known_skills
+
+
 def parse_combat(profile, scenes, missions):
     if profile is None:
-        return {}, {}
-    if (not isinstance(profile, dict) or profile.keys() != {"attacks", "targets"}
-            or not all(isinstance(entries, list) and entries for entries in profile.values())):
+        return {}, {}, {}
+    required = {"attacks", "targets"}
+    if (not isinstance(profile, dict) or profile.keys() - {"skill_bar"} != required
+            or not all(isinstance(profile[key], list) and profile[key] for key in required)):
         raise ValueError("A combat profile requires attack and target lists")
     attacks = {}
     for entry in profile["attacks"]:
@@ -96,7 +121,53 @@ def parse_combat(profile, scenes, missions):
         if key in targets:
             raise ValueError("Duplicate combat target")
         targets[key] = CombatTarget(entry["hp"], mission_id)
-    return attacks, targets
+    return attacks, targets, parse_skill_bars(profile.get("skill_bar", []), attacks)
+
+
+def parse_skill_bars(entries, attacks):
+    if not isinstance(entries, list):
+        raise ValueError("Skill bar profiles must be a list")
+    bars = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.keys() != {"profession", "known_skills", "editable_slots"}:
+            raise ValueError("A skill bar profile requires a profession, known_skills and editable_slots")
+        profession, skills, slots = (entry[key] for key in ("profession", "known_skills", "editable_slots"))
+        if (type(profession) is not int or profession not in attacks or profession in bars
+                or not isinstance(skills, list) or not skills or not all(map(positive_item_integer, skills))
+                or len(set(skills)) != len(skills) or not isinstance(slots, list) or not slots
+                or not all(type(slot) is int and slot in NORMAL_SKILL_BAR_SLOTS for slot in slots)
+                or len(set(slots)) != len(slots)):
+            raise ValueError("Invalid normal skill bar profile")
+        attack = attacks[profession]
+        if {attack.skill_id, *attack.followup_skill_ids}.intersection(skills):
+            raise ValueError("Normal skill bar profiles require distinct non-basic skills")
+        levels = {skill: skill % NORMAL_SKILL_ID_RADIX for skill in skills}
+        if any(not NORMAL_SKILL_ID_RADIX <= skill < EXTENDED_SKILL_ID_START or not level
+               for skill, level in levels.items()):
+            raise ValueError("Known skills must use the normal SkillExId encoding")
+        bars[profession] = SkillBar(levels, frozenset(slots))
+    return bars
+
+
+def skill_bar_arguments(payload):
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == len(values) and 1 in values and 2 in values and values.get(3, 0) == 0:
+        return values[1], values[2]
+
+
+def skill_bar_snapshot(database, role_id, profile, basic_skill):
+    slots = [-1] * SKILL_BAR_SIZE
+    slots[0] = basic_skill
+    for slot, skill_id in database.execute(
+        "SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ?", (role_id,),
+    ):
+        if profile.allows(slot, skill_id):
+            slots[slot] = skill_id
+    return b"".join(integer(1, skill_id) for skill_id in slots)
 
 
 def attack_arguments(payload):
@@ -111,9 +182,9 @@ def attack_arguments(payload):
     return None
 
 
-def basic_skill_message(skill_id):
-    return (integer(1, skill_id) + integer(2, 0) + integer(7, 1) + integer(8, 0)
-            + integer(11, 1) + integer(12, 1) + integer(13, 1))
+def known_skill_message(skill_id, index, level=1):
+    return (integer(1, skill_id) + integer(2, index) + integer(7, level) + integer(8, 0)
+            + integer(11, level) + integer(12, 1) + integer(13, 1))
 
 
 def skill_result_message(skill_id, role_id, target_id, direction, position):

@@ -4180,6 +4180,147 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12432)[9], 0)
                     self.flush_commands(client)
 
+    def test_normal_skill_bar_only_fills_a_permitted_empty_position_and_restores_it(self):
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
+        basic, tiger_maw, drakewhirl = 42001, 41101, 40402
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": basic, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": 1100, "hp": 10}],
+            "skill_bar": [{"profession": 4, "known_skills": [tiger_maw, drakewhirl], "editable_slots": [1, 2]}],
+        }
+        empty = 2**64 - 1
+        serve = partial(self.serve, scene, combat=combat)
+
+        def verify_bar(client, first_slot):
+            self.assertEqual(self.take(client, 12914, repeated=True),
+                             [(1, basic), (1, first_slot)] + [(1, empty)] * 26)
+
+        def select(client, role):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, class_id=scene.class_id)
+
+        def acknowledge(client, first_slot):
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            fields = self.take(client, 11754, repeated=True)
+            self.assertEqual([value for field, value in fields if field == 1], [basic, tiger_maw, drakewhirl])
+            self.assertEqual([value for field, value in fields if field == 2], [0, 1, 2])
+            for level_field in (7, 11):
+                self.assertEqual([value for field, value in fields if field == level_field], [1, 1, 2])
+            verify_bar(client, first_slot)
+
+        def assign(client, slot, skill):
+            client.send(10579, integer(1, slot) + integer(2, skill))
+
+        with self.serve(scene, combat={key: combat[key] for key in ("attacks", "targets")}) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LabSkillBar", profession=4)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.assertEqual(self.take(client, 11754)[1], basic)
+                self.assertEqual(self.take(client, 12914), {1: basic})
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                select(client, role)
+                assign(client, 1, tiger_maw)
+                self.flush_commands(client)
+                acknowledge(client, empty)
+                for slot, skill in ((1, 99999), (3, tiger_maw), (0, tiger_maw), (28, tiger_maw)):
+                    with self.subTest(slot=slot, skill=skill):
+                        assign(client, slot, skill)
+                        self.flush_commands(client)
+                assign(client, 1, tiger_maw)
+                verify_bar(client, tiger_maw)
+                for slot, skill in ((1, drakewhirl), (2, tiger_maw)):
+                    with self.subTest(slot=slot, skill=skill):
+                        assign(client, slot, skill)
+                        self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                select(client, role)
+                acknowledge(client, tiger_maw)
+
+    def test_skill_bar_reuses_only_hidden_conflicts_after_a_profile_restart(self):
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
+        basic, tiger_maw, higher_tiger_maw, drakewhirl = 42001, 41101, 41102, 40402
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": basic, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": 1100, "hp": 10}],
+        }
+        before = {"profession": 4, "known_skills": [tiger_maw, drakewhirl], "editable_slots": [1, 2]}
+        after = {"profession": 4, "known_skills": [higher_tiger_maw, drakewhirl], "editable_slots": [1, 3]}
+        role = None
+
+        def verify_bar(client, assigned):
+            slots = {0: basic} | assigned
+            self.assertEqual(self.take(client, 12914, repeated=True),
+                             [(1, slots.get(slot, 2**64 - 1)) for slot in range(28)])
+
+        @contextmanager
+        def enter(profile, assigned):
+            nonlocal role
+            configured = combat if profile is None else combat | {"skill_bar": [profile]}
+            with self.serve(scene, combat=configured) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    if role is None:
+                        role = self.create(client, "LabProfileChange", profession=4)
+                    else:
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                    self.read_scene(client, role, class_id=scene.class_id)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 10870)
+                    self.take(client, 11754)
+                    if profile is None:
+                        self.assertEqual(self.take(client, 12914), {1: basic})
+                    else:
+                        verify_bar(client, assigned)
+                    yield web, client
+
+        def assign(client, slot, skill, expected=None):
+            client.send(10579, integer(1, slot) + integer(2, skill))
+            client.send(1)
+            if expected is not None:
+                verify_bar(client, expected)
+            self.assertEqual(self.take(client, 2), {})
+
+        def stored(web):
+            with closing(web.connect()) as database:
+                rows = database.execute("SELECT slot,skill_id FROM global_skill_bar WHERE character_id=?", (role,))
+                return dict(rows)
+
+        old = {1: tiger_maw, 2: drakewhirl}
+        with enter(before, {}) as (web, client):
+            assign(client, 1, tiger_maw, {1: tiger_maw})
+            assign(client, 2, drakewhirl, old)
+
+        with enter(None, None) as (web, client):
+            assign(client, 1, higher_tiger_maw)
+            self.assertEqual(stored(web), old)
+
+        new = {1: higher_tiger_maw, 3: drakewhirl}
+        with enter(after, {}) as (web, client):
+            assign(client, 3, drakewhirl, {3: drakewhirl})
+            assign(client, 1, drakewhirl)
+            self.assertEqual(stored(web), {1: tiger_maw, 3: drakewhirl})
+            assign(client, 1, higher_tiger_maw, new)
+
+        with enter(after, new) as (web, _):
+            self.assertEqual(stored(web), new)
+
     def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):
         activeness = {
             "day_start_hour_utc": 16, "minimum_level": 15,

@@ -612,6 +612,8 @@ Flamefan 40901 обнулил HP пяти малых целей первым п�
 
 LabMint уровня 2 вручную применила заработанный Amber. Предмет исчез из Bag, а в SQLite после перезапуска сохранились облик 91, цвет Amber (индекс 0, ID 22, ColorCollect 50), AutoMountFlag 14 и значение Charisma 14. Другой живой прогон на LabActivity уровня 15 показал Charisma 14. Экран Stats → Other у LabMint после входа показал 0. Причина расхождения между двумя ролями остаётся открытой. [Ручной Use](screenshots/quest-runtime/labmint-native-chain/amber-use.png) · [Сумка после Use](screenshots/quest-runtime/labmint-native-chain/amber-consumed.png) · [Charisma LabMint](screenshots/quest-runtime/labmint-native-chain/amber-charisma-labmint.png) · [Кадры LabActivity](inventory.md#gale-amber-20136-в-исходном-global)
 
+В отдельной копии состояния LabMint с активной 713 финальная версия повторила вход, ранний Leave и второй вход через трекер в одном соединении. Первый и второй входы дали класс 185 и стадию 1. Leave отправил два обновления стадии 3 и вернул в класс 11 с целью 0/1. Порядок закрытия окружения (10167 между стадиями 3 и назначением класса 11) покрыт TCP-тестом. [После Leave](screenshots/quest-runtime/labmint-native-chain/practice-leave-fixed.png) · [Второй вход](screenshots/quest-runtime/labmint-native-chain/practice-retry-without-relogin.png) · [Протокол живого повтора](screenshots/quest-runtime/labmint-native-chain/practice-retry.jsonl)
+
 ## Lost Sword на LabChain
 
 5 декабря 2026 года в Global AppGallery 17990, EN/JD, ASTC 3715 на Mesa

@@ -1,0 +1,15 @@
+{"time": "2026-12-06T12:33:21+00:00", "event": "game_role_selected", "role_id": 3}
+{"time": "2026-12-06T12:33:21+00:00", "event": "quest_copy_reply", "message_id": 10954, "fields": {"scene": 11, "instance": 1, "xyz": [121.63999938964844, 299.4800109863281, 72.13999938964844]}}
+{"time": "2026-12-06T12:34:24+00:00", "event": "quest_copy_request", "message_id": 11385, "fields": {"1": 713}}
+{"time": "2026-12-06T12:34:24+00:00", "event": "game_scene_transition", "source": 11, "destination": 185}
+{"time": "2026-12-06T12:34:24+00:00", "event": "quest_copy_reply", "message_id": 11827, "fields": {"1": 713, "2": 0, "3": 1}}
+{"time": "2026-12-06T12:34:24+00:00", "event": "quest_copy_reply", "message_id": 10954, "fields": {"scene": 185, "instance": 1, "xyz": [112.5999984741211, 299.30999755859375, 67.37999725341797]}}
+{"time": "2026-12-06T12:34:50+00:00", "event": "quest_copy_request", "message_id": 10449, "fields": {}}
+{"time": "2026-12-06T12:34:50+00:00", "event": "game_scene_transition", "source": 185, "destination": 11}
+{"time": "2026-12-06T12:34:50+00:00", "event": "quest_copy_reply", "message_id": 11827, "fields": {"1": 713, "2": 0, "3": 3}}
+{"time": "2026-12-06T12:34:50+00:00", "event": "quest_copy_reply", "message_id": 11827, "fields": {"1": 713, "2": 0, "3": 3}}
+{"time": "2026-12-06T12:34:50+00:00", "event": "quest_copy_reply", "message_id": 10954, "fields": {"scene": 11, "instance": 1, "xyz": [121.63999938964844, 299.4800109863281, 72.13999938964844]}}
+{"time": "2026-12-06T12:35:19+00:00", "event": "quest_copy_request", "message_id": 11385, "fields": {"1": 713}}
+{"time": "2026-12-06T12:35:19+00:00", "event": "game_scene_transition", "source": 11, "destination": 185}
+{"time": "2026-12-06T12:35:19+00:00", "event": "quest_copy_reply", "message_id": 11827, "fields": {"1": 713, "2": 0, "3": 1}}
+{"time": "2026-12-06T12:35:19+00:00", "event": "quest_copy_reply", "message_id": 10954, "fields": {"scene": 185, "instance": 1, "xyz": [112.5999984741211, 299.30999755859375, 67.37999725341797]}}

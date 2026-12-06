@@ -151,6 +151,18 @@ python3 -B experiments/probe_mesh_surfaces.py /path/to/fb_hongmengjing_single.da
   --xz 63.31 76.96 --xz 61.8 75.4 --xz 64.8 78.5
 ```
 
+### Повтор покупки у Forger в Global APK
+
+Используйте копию локальной базы с ролью Blade Soul в Tellus City, балансом 100 серебра в таблице кошелька и без River Journey в сумке. Запустите оригинальный профиль Forger на изолированном Android, запишите смещение журнала перед входом, откройте нужную роль и выберите Forger, чтобы появилась кнопка Speak. Координаты кнопки задаются для кадра 960×540. Инструмент проверяет запись нового слота, цену и событие покупки. Файлы каждого прогона сохраняются в новом каталоге.
+
+```sh
+offset=$(stat -c %s "$lab/world.log")
+# После записи смещения войдите в тестовую роль и выберите Forger.
+python3 -B experiments/verify_forge_store.py --serial emulator-5554 \
+  --state "$lab/world.sqlite3" --server-log "$lab/world.log" --role 1 \
+  --entry-offset "$offset" --speak 626 320 --out "$lab/forge-store"
+```
+
 ### Повторяемая проверка построек
 
 Снимайте один ракурс в несколько моментов после подтверждения входа. Для профиля Design Preview используйте стандартную камеру 2.5D, Mesa llvmpipe и 960×540. Инструмент сравнения использует Pillow. [Условия и результаты](../research/map-structure-checks.md).

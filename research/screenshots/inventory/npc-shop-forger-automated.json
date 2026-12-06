@@ -1,0 +1,32 @@
+{
+  "device": "emulator-5596",
+  "gles": "Google (Mesa), Android Emulator OpenGL ES Translator (llvmpipe (LLVM 19.1.7, 256 bits)), OpenGL ES 3.1 (4.6 (Core Profile) Mesa 26.1.6-1~bpo13+1)",
+  "role": 1,
+  "before": [
+    100,
+    {}
+  ],
+  "after": [
+    50,
+    {
+      "0": [
+        96568,
+        3,
+        1,
+        1
+      ]
+    }
+  ],
+  "trades": [
+    {
+      "time": "2026-12-06T00:34:52+00:00",
+      "event": "game_shop_trade",
+      "role_id": 1,
+      "shop_id": 8,
+      "operation": "buy",
+      "slots": [
+        0
+      ]
+    }
+  ]
+}

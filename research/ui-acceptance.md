@@ -241,6 +241,12 @@ TCP-регрессия теперь отдельно проверяет появ
 Открыты другие продавцы и профессии Forger, поштучная продажа, выкуп,
 ограниченные витрины и сверка с целевой сборкой на оригинальном сервере.
 
+#### Автоматический повтор покупки у Forger
+
+На Mesa роль LabForger вошла в Tellus City с девятым уровнем, выставленным в копии базы, и 100 серебра. Скрипт нажал Speak, Buy Weapon и Buy в Global 17990. Входящий 12131 содержал [8, 0, 1]. Сервер зафиксировал одну покупку, а SQLite сохранила одну привязанную River Journey в слоте 0 и 50 серебра. Остаток виден в Store. Затем карточку того же предмета открыли во вкладке Bag. [Store после покупки](screenshots/inventory/npc-shop-forger-automated-purchase.png) · [Карточка в сумке](screenshots/inventory/npc-shop-forger-automated-bag.png) · [Лог покупки и снимки состояния](screenshots/inventory/npc-shop-forger-automated.json)
+
+Первый запуск на Windows SwiftShader остановился на системном сообщении Android «Process system isn't responding» до игрового входа. На Mesa отдельный отказ при выборе роли вызвал устаревший тестовый перехватчик, который не принимал параметр sequence текущего обработчика. После исправления перехватчика та же копия профиля прошла локальный вход и покупку. [Системное окно Windows](screenshots/inventory/npc-shop-forger-windows-anr.png)
+
 ### Витрины и выкуп в Global 17990
 
 В Global AppGallery 17990 для JD таблица `StaticSystemshop` содержит четыре

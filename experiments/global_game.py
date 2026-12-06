@@ -29,6 +29,10 @@ from global_craft import (
     MAKE, MAKE_COUNT, MAKE_LIMIT_FIELD, VIGOR_FIELD, advance_craft_rank, cook, craft_ranks, craft_request,
     craft_state, gather_once, initialize_craft, parse_craft, save_craft_state, source_available,
 )
+from global_depot import (
+    DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
+    depot_item_guid, load_depot, move_depot,
+)
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
     equipment_guid, load_equipment, move_equipment, weapon_visual_id,
@@ -471,6 +475,7 @@ class GameHandler(BaseRequestHandler):
         self.world_chat_author = None
         self.mission_list_sent = False
         self.bag_slots = set()
+        self.depot_slots = set()
         self.buyback_slots = set()
         self.equipment_slots = set()
         self.mail_expirations = {}
@@ -549,6 +554,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
             self.trade_at_shop(message, transform(body, self.nonce))
+            return
+        if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
+            self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)
             return
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
             self.trade_at_market(message, transform(body, self.nonce))
@@ -1106,6 +1114,7 @@ class GameHandler(BaseRequestHandler):
 
     def sync_bag(self):
         buyback = None
+        depot = None
         with closing(self.server.world.connect()) as database:
             database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
@@ -1114,10 +1123,18 @@ class GameHandler(BaseRequestHandler):
             drops = load_ground_drops(database, self.role_id, self.scene)
             if self.server.shop is not None and self.server.shop.buyback:
                 buyback = load_buyback(database, self.role_id)
+            if self.server.depot is not None:
+                depot = load_depot(database, self.role_id)
         capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
         self.reply(RESIZE_BAG, resize_message(capacity))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
         self.publish_bag_slots(slots)
+        if depot is not None:
+            capacity = max(self.server.depot.slots, max(depot, default=-1) + 1)
+            self.reply(RESIZE_BAG, resize_message(capacity, pack_type=DEPOT_PACK))
+            depot.update(dict.fromkeys(self.depot_slots - depot.keys()))
+            for slot, stack in sorted(depot.items()):
+                self.publish_depot_slot(slot, stack)
         if buyback is not None:
             buyback.update(dict.fromkeys(self.buyback_slots - buyback.keys()))
             self.publish_buyback_slots(buyback)
@@ -1142,6 +1159,31 @@ class GameHandler(BaseRequestHandler):
             self.equipment_slots.discard(slot)
         else:
             self.equipment_slots.add(slot)
+
+    def publish_depot_slot(self, slot, stack):
+        self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=DEPOT_PACK))
+        if stack is None:
+            self.depot_slots.discard(slot)
+        else:
+            self.depot_slots.add(slot)
+
+    def transfer_depot_item(self, payload, *, deposit):
+        guid = depot_item_guid(payload)
+        if guid is None or not self.server.depot.nearby(self.scene.npcs, self.position):
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            result = move_depot(database, self.role_id, self.server.bag, self.server.depot, guid, deposit=deposit)
+        if result is None:
+            return
+        source, destination, stack = result
+        if deposit:
+            self.publish_bag_slots({source: None})
+            self.publish_depot_slot(destination, stack)
+        else:
+            self.publish_depot_slot(source, None)
+            self.publish_bag_slots({destination: stack})
+        record("game_depot_transfer", role_id=self.role_id, deposit=deposit, guid=guid, item_id=stack.item_id)
 
     def publish_buyback_slots(self, slots):
         for slot, stack in sorted(slots.items()):
@@ -1498,7 +1540,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
-                 recharge_catalog=False):
+                 recharge_catalog=False, depot=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1514,6 +1556,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.missions = parse_missions(quest)
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.bag = parse_bag(bag)
+        self.depot = depot
         self.craft = parse_craft(craft, self.bag)
         self.craft_lock = Lock()
         bag_items = self.bag.items if self.bag is not None else {}
@@ -1556,6 +1599,10 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Scene exit destination is missing from the game profiles")
         if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
+        if self.depot is not None and (self.bag is None or not any(
+            npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs
+        )):
+            raise ValueError("The personal Depot requires a backpack and a scene NPC with a Depot dialogue")
         if self.market is not None:
             market_scene = self.scenes.get(self.market.scene_class)
             if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
@@ -1638,6 +1685,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(EQUIPMENT_SCHEMA)
             if self.wallet_defaults:
                 initialize_wallet(database, self.wallet_defaults)
+            if self.depot is not None:
+                database.execute(DEPOT_SCHEMA)
             if self.shop is not None and self.shop.buyback:
                 database.execute(BUYBACK_SCHEMA)
             if self.exchange is not None:

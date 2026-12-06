@@ -1483,6 +1483,80 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def test_bank_clerk_moves_a_whole_stack_and_restores_the_depot_after_restart(self):
+        from global_depot import DepotProfile
+
+        bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
+        near = (186.93, 300.01, 182.04)
+        far = (181.0, 300.01, 182.04)
+        archosaur = Scene(6, near, npcs=(bank,))
+        alternate_bank = SceneNpc(2005683, 5683, (20, 0, 0), 10, 1)
+        alternate = Scene(11, (19, 0, 0), npcs=(alternate_bank,))
+        merchant = SceneNpc(2007002, 7002, (20, 0, 0), 10, 1)
+        other = Scene(38, (19, 0, 0), npcs=(merchant,))
+        bag = {"slots": 1, "items": {"6000": {"max_stack": 5, "bound": True}}}
+        factory = partial(GlobalGameServer, depot=DepotProfile(1, frozenset({6000}), {3419: 2, 5683: 2}))
+        empty = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+
+        def acknowledge(client, npc):
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], npc.server_id)
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 0})
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 3})
+
+        def slot(client, pack, item):
+            self.assertEqual(self.take(client, 10408), {
+                1: pack, 2: 0, 3: b"".join(integer(tag, value) for tag, value in item.items()), 4: 0,
+            })
+
+        with self.serve(archosaur, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "DepotOwner")
+                self.read_scene(client, role, class_id=6)
+                acknowledge(client, bank)
+                self.assertTrue(game.grant_item("local", role, 6000, 4))
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((item[1], item[3], item[4]), (6000, 1, 4))
+                guid = integer(1, item[2])
+                client.send(13032, position(far))
+                client.send(10404, guid)
+                self.flush_commands(client)
+                client.send(13032, position(near))
+                client.send(10404, guid + integer(2, 1))
+                self.flush_commands(client)
+                client.send(10404, guid)
+                slot(client, 0, empty)
+                slot(client, 3, item)
+                client.send(10404, guid)
+                self.flush_commands(client)
+
+        with self.serve(archosaur, bag=bag, extra_scenes=(alternate, other), game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, class_id=6)
+                acknowledge(client, bank)
+                slot(client, 3, item)
+                self.assertTrue(game.transfer_role("local", role, other.class_id))
+                self.read_scene(client, role, class_id=other.class_id, include_config=False)
+                acknowledge(client, merchant)
+                slot(client, 3, item)
+                client.send(12535, guid)
+                self.flush_commands(client)
+                self.assertTrue(game.transfer_role("local", role, alternate.class_id))
+                self.read_scene(client, role, class_id=alternate.class_id, include_config=False)
+                acknowledge(client, alternate_bank)
+                slot(client, 3, item)
+                client.send(12535, guid)
+                slot(client, 3, empty)
+                slot(client, 0, item)
+                client.send(12535, guid)
+                self.flush_commands(client)
+
     def pickup_bag_from_tables(self):
         from global_item_data import backpack_from_tables
 

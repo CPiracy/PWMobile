@@ -544,6 +544,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
+    parser.add_argument("--game-depot-slots", type=int, help="enable a personal Depot at NPCs with a Depot dialogue")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
     parser.add_argument("--game-exchange", type=Path, help="JSON file with the Hero's Order exchange")
@@ -562,6 +563,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--tls-cert and --tls-key are required together")
     if args.game_bag_data is not None and args.game_bag is None:
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
+    if args.game_depot_slots is not None and args.game_bag_data is None:
+        parser.error("--game-depot-slots requires --game-bag-data for item eligibility")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
@@ -665,10 +668,17 @@ def main(argv=None, *, game_factory=None):
                     market = json.loads(args.game_market.read_text(encoding="utf-8"))
                     if not isinstance(market, dict):
                         raise ValueError("--game-market requires a JSON object")
+                scene = load_scene(args.game_scene)
+                extra_scenes = [load_scene(path) for path in args.game_extra_scene]
+                depot = None
+                if args.game_depot_slots is not None:
+                    from global_depot import depot_from_tables
+
+                    npc_data_ids = {npc.data_id for profile in (scene, *extra_scenes) for npc in profile.npcs}
+                    depot = depot_from_tables(args.game_bag_data, bag, args.game_depot_slots, npc_data_ids=npc_data_ids)
                 game = (game_factory or GlobalGameServer)(
-                    server, args.game_port, load_scene(args.game_scene), world_id=args.game_world_id,
-                    send_mask=load_send_mask(args.game_send_mask_file),
-                    extra_scenes=[load_scene(path) for path in args.game_extra_scene],
+                    server, args.game_port, scene, world_id=args.game_world_id,
+                    send_mask=load_send_mask(args.game_send_mask_file), extra_scenes=extra_scenes,
                     progression=progression, quest=quest, starting_stats=starting_stats,
                     world_chat_cooldown=args.game_world_chat_cooldown, bag=bag,
                     **({"shop": shop} if shop is not None else {}),
@@ -682,6 +692,7 @@ def main(argv=None, *, game_factory=None):
                     **({"craft": craft} if craft is not None else {}),
                     **({"activeness": activeness} if activeness is not None else {}),
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
+                    **({"depot": depot} if depot is not None else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

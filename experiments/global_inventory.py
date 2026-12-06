@@ -194,8 +194,8 @@ def merge_stacks(database, role_id, profile, guid):
     return {bound_slot: Stack(bound.item_id, bound.guid, True, quantity), unbound_slot: None}
 
 
-def resize_message(slots):
-    return integer(1, 0) + integer(2, slots) + integer(3, BACKPACK)
+def resize_message(slots, *, pack_type=BACKPACK):
+    return integer(1, 0) + integer(2, slots) + integer(3, pack_type)
 
 
 def item_message(slot, stack, *, pack_type=BACKPACK):

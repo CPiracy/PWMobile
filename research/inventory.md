@@ -329,6 +329,8 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 подготовленной копии базы. Автоматическое размещение при награде, сортировка
 двух отсеков и перенос между Knapsack и Depot впереди.
 [Обычная Bag](screenshots/inventory/labpotion-bag-reentry.png) ·
+Следующий прогон подтвердил штатный подбор второго Crimson Stone с увеличением старого стака и тем же GUID. [Подбор](inventory-ground-items.md#подбор-в-knapsack)
+
 [Knapsack](screenshots/inventory/labpotion-knapsack-crimson.png) ·
 [Подсказка](screenshots/inventory/labpotion-knapsack-crimson-tip.png)
 

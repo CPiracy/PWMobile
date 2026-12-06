@@ -2333,7 +2333,8 @@ class GameHandler(BaseRequestHandler):
             if self.server.auction is not None:
                 config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
             if self.server.has_duels:
-                config += integer(global_duels.OPEN_DUEL_LEVEL_FIELD, global_duels.OPEN_DUEL_LEVEL)
+                config += (integer(global_duels.OPEN_DUEL_FIELD, 1)
+                           + integer(global_duels.OPEN_DUEL_LEVEL_FIELD, global_duels.OPEN_DUEL_LEVEL))
             if (craft := self.server.craft) is not None:
                 config += b"".join(integer(field, limit) for field, limit in (
                     (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),

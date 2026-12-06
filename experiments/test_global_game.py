@@ -7875,7 +7875,7 @@ class GlobalGameTest(unittest.TestCase):
                 for client, name in zip(peers, ("Challenger", "Recipient", "Observer")):
                     self.take(client, 10003)
                     role = self.create(client, name)
-                    self.read_scene(client, role, config={587: 0, 1495: 15})
+                    self.read_scene(client, role, config={587: 0, 1492: 1, 1495: 15})
                     roles.append(role)
                 first, second, third = roles
 

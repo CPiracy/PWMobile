@@ -129,9 +129,30 @@ SwiftShader (`emulator-5582`). Кадры подтверждают интерф�
 
 Экран с одним овощем из пяти показывает нехватку материала. Нажатие Craft
 не изменило состояние SQLite. Сохранение после перезапуска, отказы и лимиты
-проверены в автоматическом тесте TCP. Для всей группы остаются живой Potion,
-начисление вклада в обычном цикле, правила суточного сброса, восстановление
-точки и возможные побочные результаты.
+проверены в автоматическом тесте TCP. Для всей группы остаются получение
+вклада через штатную игровую награду, правила суточного сброса,
+восстановление точки, побочные результаты и Elixirs.
+
+#### Обычное изготовление Healing Pill в APK
+
+В отдельной копии Celestial Vale (93) роль LabPotion уровня 17 стартовала
+с 2000 серебра, 20 AP, Alchemy 0 и двумя выданными стендом предметами
+Contribution. Одна Healing Pill в сумке открыла `Source → Alchemy`.
+Штатный сбор `GatherScenePos[4]` дал 10 Hoelen за 10 AP. Кнопка Craft
+была недоступна на ранге 0.
+[Допуск к рецепту](../research/screenshots/craft/labpotion-alchemy-rank-zero.png)
+
+`Use` из Bag расходовал одну единицу Contribution (707) и поднял баланс
+с 0 до 1. `Learn` списал 1000 серебра и этот же вклад, а `10724` установил
+Alchemy 1. Кнопка Craft стала доступна.
+[Предмет](../research/screenshots/craft/labpotion-contribution-tooltip.png) ·
+[Баланс до обучения](../research/screenshots/craft/labpotion-contribution-balance.png) ·
+[Новый ранг](../research/screenshots/craft/labpotion-alchemy-learned.png)
+
+Один `12125` расходовал пять Hoelen и пять AP по `LifeSkillMaking[6000]`.
+В сумке и SQLite стало шесть Healing Pill вместо одной и осталось пять
+Hoelen. Счётчик Make увеличился с 0 до 1, AP изменились с 10 до 5.
+[Сумка](../research/screenshots/craft/labpotion-healing-pill-bag.png)
 
 Соберите профиль из APK и оригинальных таблиц CDN. В Global 17990 подходят `Gather_JD.txt` и `LifeSkillMaking_JD.txt` из `UpdateResPackage/ResData/GER/Table`. Положение, требования и расход берутся из APK, количества продукта берутся из CDN. Начальные значения роли задаёт стенд.
 

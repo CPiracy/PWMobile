@@ -546,6 +546,33 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12524), {1: 51})
                     self.flush_commands(client)
 
+    def test_recharge_catalog_opens_only_on_the_explicit_lab_profile(self):
+        for enabled in (False, True):
+            factory = partial(GlobalGameServer, recharge_catalog=True) if enabled else GlobalGameServer
+            name = "CatalogOpen" if enabled else "CatalogClosed"
+            with self.subTest(enabled=enabled), self.serve(game_factory=factory) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                    client.send(10792)
+                    self.flush_commands(client)
+                    client.send(10276, integer(1, 1))
+                    if enabled:
+                        self.assertEqual(self.take(client, 12229), {36: 1})
+                    self.flush_commands(client)
+
+                    client.send(10792, integer(1, 1))
+                    self.flush_commands(client)
+                    client.send(10792)
+                    client.send(1)
+                    self.assertEqual(self.take(client, 10289), {1: int(enabled)})
+                    self.assertEqual(self.take(client, 2), {})
+
+                    client.send(12151, integer(1, 1) + integer(2, 1) + integer(3, 1))
+                    self.flush_commands(client)
+
     def test_mall_settles_original_goods_at_the_current_price_and_persists(self):
         mall = {
             "starting_yuanbao": 700,

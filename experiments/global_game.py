@@ -109,6 +109,9 @@ MAX_WORLD_CHAT_BYTES = 512
 ASK_SELF_ROLE_VIEW = 12356
 SELF_ROLE_VIEW = 10333
 SYNC_ATTRIBUTES = 12432
+RECHARGE_CATALOG_REQUEST = 10792
+RECHARGE_CATALOG_VISIBILITY = 10289
+SYNC_RECHARGE_DATA = 12229
 MANUAL_LEVEL_UP = 10381
 BROADCAST_ATTRIBUTES = 10716
 BROADCAST_WEAPON_VISUAL = 9
@@ -567,6 +570,10 @@ class GameHandler(BaseRequestHandler):
             elif message == ACTIVENESS_CLAIM:
                 self.claim_activeness(payload)
             return
+        if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
+            if not transform(body, self.nonce):
+                self.reply(RECHARGE_CATALOG_VISIBILITY, integer(1, int(self.server.recharge_catalog)))
+            return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
             self.update_mailbox(transform(body, self.nonce))
             return
@@ -620,6 +627,8 @@ class GameHandler(BaseRequestHandler):
                     now = time()
                     self.sync_exchange_count(now)
                     self.sync_activeness(now)
+                    if self.server.recharge_catalog:
+                        self.reply(SYNC_RECHARGE_DATA, integer(36, 1))
                     if self.server.mail is not None:
                         self.sync_mail()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
@@ -1452,7 +1461,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-                 mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None):
+                 mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
+                 recharge_catalog=False):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1478,6 +1488,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.exchange = parse_exchange(exchange, self.bag)
         self.token_shop = parse_token_shop(token_shop, self.bag)
         self.activeness = parse_activeness(activeness, self.bag)
+        self.recharge_catalog = recharge_catalog
         self.market = parse_market_lab(market, self.bag)
         self.mail = parse_mail([] if self.market is not None and mail is None else mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}

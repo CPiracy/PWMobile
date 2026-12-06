@@ -550,6 +550,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-token-shop", type=Path, help="JSON file with a saved Global Token Exchange event")
     parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and cooking recipe")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
+    parser.add_argument("--game-recharge-catalog", action="store_true", help="show the built-in recharge catalogue")
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
     parser.add_argument("--game-world-chat-cooldown", type=int,
@@ -565,7 +566,7 @@ def main(argv=None, *, game_factory=None):
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
             or args.game_mail or args.game_market or args.game_mall or args.game_exchange or args.game_token_shop
-            or args.game_craft or args.game_activeness
+            or args.game_craft or args.game_activeness or args.game_recharge_catalog
             or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -680,6 +681,7 @@ def main(argv=None, *, game_factory=None):
                     **({"token_shop": token_shop} if token_shop is not None else {}),
                     **({"craft": craft} if craft is not None else {}),
                     **({"activeness": activeness} if activeness is not None else {}),
+                    **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

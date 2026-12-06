@@ -6,7 +6,7 @@ from pathlib import Path
 import socket
 import struct
 from tempfile import TemporaryDirectory
-from threading import Barrier, Event, Thread
+from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, time
 import unittest
 from unittest.mock import Mock, call, patch
@@ -4861,6 +4861,239 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual([field for field, _ in fields[2:]], [3] * 3)
         for (_, target), target_state, amount in zip(fields[2:], (state, 0, 0), (count, 0, 0)):
             self.assertEqual(list(scalar_fields(target)), [(1, target_state), (2, amount)] + [(2, 0)] * 4)
+
+    def test_personal_chat_echoes_server_identities_only_to_the_two_ready_roles(self):
+        third_key = "third-account-key-for-personal-chat"
+        accounts = ACCOUNTS | {"third": third_key}
+        destination = Scene(12, (218, 353, 265))
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(extra_scenes=(destination,), accounts=accounts, game_factory=factory) as (web, game):
+            tickets = [self.ticket(web, key)[1] for key in (TEST_KEY, OTHER_KEY, third_key)]
+            with (self.connect(game, tickets[0]) as a, self.connect(game, tickets[1]) as b,
+                  self.connect(game, tickets[2]) as c):
+                roles = []
+                for client, name, profession in ((a, "WhisperA", 4), (b, "WhisperB", 1), (c, "ObserverC", 1)):
+                    self.take(client, 10003)
+                    roles.append(self.create(client, name, profession=profession))
+                    self.read_scene(client, roles[-1])
+                role_a, role_b, role_c = roles
+
+                a.send(10276, integer(1, 1))
+                a.send(10371, text(1, "Not ready") + integer(2, role_b))
+                b.send(10371, text(1, "Sender not ready") + integer(2, role_a))
+                self.flush_commands(a)
+                self.flush_commands(b)
+                for client in (b, c):
+                    client.send(10276, integer(1, 1))
+                for client, role in zip((a, b, c), roles):
+                    self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {role})
+
+                a.send(10371, text(1, "Привет") + integer(2, role_b) + integer(5, 41))
+                expected = {1: role_a, 2: b"WhisperA", 4: 4, 5: 0, 11: role_b, 12: b"WhisperB",
+                            21: "Привет".encode()}
+                for client in (a, b):
+                    self.assertEqual(self.take(client, 10557), expected)
+                self.flush_commands(c)
+
+                self.assertTrue(game.transfer_role("second", role_b, destination.class_id))
+                for client in (a, c):
+                    self.assertEqual(self.take(client, 10528), {1: role_b})
+                self.assertEqual({self.take(b, 10528)[1] for _ in range(2)}, {role_a, role_c})
+                self.read_scene(b, role_b, class_id=12, include_config=False)
+                b.send(10276, integer(1, 1))
+                self.flush_commands(b)
+                b.send(10371, text(1, "Reply") + integer(2, role_a))
+                expected = {1: role_b, 2: b"WhisperB", 4: 1, 5: 0, 11: role_a, 12: b"WhisperA", 21: b"Reply"}
+                for client in (b, a):
+                    self.assertEqual(self.take(client, 10557), expected)
+                self.flush_commands(c)
+
+                for payload in (text(1, "Я" * 257) + integer(2, role_b),
+                                text(1, "\n") + integer(2, role_b),
+                                text(1, "Forged") + integer(2, role_b) + integer(11, role_c),
+                                text(1, "Self") + integer(2, role_a)):
+                    a.send(10371, payload)
+                for client in (a, b, c):
+                    self.flush_commands(client)
+
+                account_b = web.account_for_session("second")
+                with account_b.lock:
+                    deadline = account_b.deadline
+                    account_b.deadline = 0
+                    try:
+                        a.send(10371, text(1, "Expired session") + integer(2, role_b))
+                        self.flush_commands(a)
+                    finally:
+                        account_b.deadline = deadline
+                self.flush_commands(b)
+                self.flush_commands(c)
+
+    def test_personal_chat_discards_queued_stale_target_and_does_not_echo_failed_write(self):
+        factory = partial(GlobalGameServer, scene_players=True)
+        blocked, resume, rejected, fail_write = Event(), Event(), Event(), Event()
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                self.take(a, 10003)
+                self.take(b, 10003)
+                role_a = self.create(a, "WhisperA")
+                role_b = self.create(b, "WhisperB")
+                self.read_scene(a, role_a)
+                self.read_scene(b, role_b)
+                for client in (a, b):
+                    client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(a, 12507)[4], role_b)
+                self.assertEqual(self.take(b, 12507)[4], role_a)
+                receiver = game.active_handler(web.account_for_session("second"), role_b)
+
+                def stall_and_reject(connection, message, body):
+                    if connection is receiver.request and message == 2 and not blocked.is_set():
+                        blocked.set()
+                        if not resume.wait(5):
+                            raise AssertionError("Blocked writer was never released")
+                    if connection is receiver.request and message == 10557 and fail_write.is_set():
+                        rejected.set()
+                        raise OSError("test failed personal chat write")
+                    send_frame(connection, message, body)
+
+                with patch("global_game.send_frame", side_effect=stall_and_reject):
+                    try:
+                        b.send(1)
+                        self.assertTrue(blocked.wait(2))
+                        a.send(10371, text(1, "Queued before selection") + integer(2, role_b))
+                        with receiver.scene_update_condition:
+                            self.assertTrue(receiver.scene_update_condition.wait_for(
+                                lambda: any(frame[0] == 10557 for frame in receiver.scene_replies), timeout=1,
+                            ))
+                        self.flush_commands(a)
+                        b.send(10004, text(1, "WhisperAlt") + integer(2, 0) + integer(3, 1)
+                               + integer(4, 17) + integer(5, 23) + integer(6, 31) + integer(7, 42) + integer(7, 131))
+                        self.assertEqual(self.take(a, 10528), {1: role_b})
+                        resume.set()
+                        self.take(b, 2)
+                        alternate = self.take(b, 10005)[5]
+                        self.assertEqual(self.take(b, 10528), {1: role_a})
+                        self.read_scene(b, alternate)
+                        b.send(10276, integer(1, 1))
+                        self.assertEqual(self.take(a, 12507)[4], alternate)
+                        self.assertEqual(self.take(b, 12507)[4], role_a)
+                        self.flush_commands(a)
+
+                        a.send(10371, text(1, "Retired role") + integer(2, role_b))
+                        self.flush_commands(a)
+                        self.flush_commands(b)
+
+                        fail_write.set()
+                        a.send(10371, text(1, "Write failure") + integer(2, alternate))
+                        self.assertTrue(rejected.wait(2))
+                        self.assertIsNone(b.receive())
+                        self.assertEqual(self.take(a, 10528), {1: alternate})
+                        self.flush_commands(a)
+                    finally:
+                        resume.set()
+
+    def test_personal_chat_rechecks_the_role_at_selection_ack_and_after_dequeue(self):
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                self.take(a, 10003)
+                self.take(b, 10003)
+                role_a = self.create(a, "WhisperA")
+                role_b = self.create(b, "WhisperB")
+                self.read_scene(a, role_a)
+                self.read_scene(b, role_b)
+                alternate = self.create(b, "WhisperAlt")
+                self.read_scene(b, alternate)
+                b.send(11271, integer(1, role_b))
+                self.assertEqual(self.take(b, 12354), {1: 0, 2: role_b})
+                self.read_scene(b, role_b)
+                for client in (a, b):
+                    client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(a, 12507)[4], role_b)
+                self.assertEqual(self.take(b, 12507)[4], role_a)
+                receiver = game.active_handler(web.account_for_session("second"), role_b)
+
+                entered, attempted, resume_enter = Event(), Event(), Event()
+                enter_scene = GameHandler.enter_scene
+                send_personal_chat = GameHandler.send_personal_chat
+
+                def pause_enter(handler, role, **kwargs):
+                    if handler is receiver and role["id"] == alternate:
+                        entered.set()
+                        if not resume_enter.wait(5):
+                            raise AssertionError("Paused scene entry was never released")
+                    return enter_scene(handler, role, **kwargs)
+
+                def observe_request(handler, body):
+                    send_personal_chat(handler, body)
+                    attempted.set()
+
+                with (patch.object(GameHandler, "enter_scene", pause_enter),
+                      patch.object(GameHandler, "send_personal_chat", observe_request)):
+                    try:
+                        b.send(11271, integer(1, alternate))
+                        self.assertEqual(self.take(b, 12354), {1: 0, 2: alternate})
+                        self.assertTrue(entered.wait(2))
+                        a.send(10371, text(1, "After selection success") + integer(2, role_b))
+                        self.assertTrue(attempted.wait(2))
+                        receiver.reply(2, b"")
+                        self.take(b, 2)
+                    finally:
+                        resume_enter.set()
+                self.assertEqual(self.take(a, 10528), {1: role_b})
+                self.assertEqual(self.take(b, 10528), {1: role_a})
+                self.read_scene(b, alternate)
+                b.send(10276, integer(1, 1))
+                self.assertEqual(self.take(a, 12507)[4], alternate)
+                self.assertEqual(self.take(b, 12507)[4], role_a)
+
+                dequeued, resume_write = Event(), Event()
+                owns_scene_player = GameHandler.owns_scene_player
+
+                def pause_validation(handler, player):
+                    if handler is receiver and current_thread() is receiver.scene_update_thread and not dequeued.is_set():
+                        dequeued.set()
+                        if not resume_write.wait(5):
+                            raise AssertionError("Paused personal chat writer was never released")
+                    return owns_scene_player(handler, player)
+
+                with patch.object(GameHandler, "owns_scene_player", pause_validation):
+                    try:
+                        a.send(10371, text(1, "Already dequeued") + integer(2, alternate))
+                        self.assertTrue(dequeued.wait(2))
+                        with receiver.scene_update_condition:
+                            self.assertFalse(any(frame[0] == 10557 for frame in receiver.scene_replies))
+                        b.send(11271, integer(1, role_b))
+                        self.assertEqual(self.take(a, 10528), {1: alternate})
+                        resume_write.set()
+                        self.assertEqual(self.take(b, 12354), {1: 0, 2: role_b})
+                        self.assertEqual(self.take(b, 10528), {1: role_a})
+                        self.read_scene(b, role_b)
+                        self.flush_commands(a)
+                        self.flush_commands(b)
+                    finally:
+                        resume_write.set()
+
+    def test_personal_chat_stays_disabled_without_the_opt_in_writer(self):
+        with self.serve() as (web, game):
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                self.take(a, 10003)
+                self.take(b, 10003)
+                role_a = self.create(a, "QuietA")
+                role_b = self.create(b, "QuietB")
+                self.read_scene(a, role_a)
+                self.read_scene(b, role_b)
+                for client in (a, b):
+                    client.send(10276, integer(1, 1))
+                    self.flush_commands(client)
+                a.send(10371, text(1, "Disabled") + integer(2, role_b))
+                self.flush_commands(a)
+                self.flush_commands(b)
 
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}

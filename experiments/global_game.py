@@ -75,6 +75,7 @@ from global_missions import (
     TURNED_IN, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot, mission_stage,
     parse_missions,
 )
+from global_personal_chat import RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request
 from global_shop import (
     BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, GLORY_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL,
     SILVER_COIN,
@@ -560,7 +561,7 @@ class GameHandler(BaseRequestHandler):
                 return
             self.write_reply(message, body)
 
-    def write_reply(self, message, body):
+    def write_reply(self, message, body, *, expected_player=None, echo=None):
         if self.scene_update_thread is None:
             self.write_wire_frame(message, body)
             return
@@ -572,7 +573,7 @@ class GameHandler(BaseRequestHandler):
                     or self.scene_reply_bytes + size > MAX_PENDING_SCENE_REPLY_BYTES):
                 self.stop_scene_updates()
                 return
-            self.scene_replies.append((message, body, size))
+            self.scene_replies.append((message, body, size, expected_player, echo))
             self.scene_reply_bytes += size
             self.scene_update_condition.notify()
 
@@ -654,9 +655,10 @@ class GameHandler(BaseRequestHandler):
                     refresh, tick = self.scene_refresh_pending, self.scene_tick_pending
                     self.scene_refresh_pending = self.scene_tick_pending = False
                     frame = None
+                    expected_player = echo = None
                     if not (refresh or tick):
                         if self.scene_replies:
-                            message, body, size = self.scene_replies.popleft()
+                            message, body, size, expected_player, echo = self.scene_replies.popleft()
                             self.scene_reply_bytes -= size
                             frame = message, body
                         else:
@@ -672,7 +674,14 @@ class GameHandler(BaseRequestHandler):
                     if (self.account.game_socket is not self.request
                             or not self.server.session_valid(self.account, self.token)):
                         return
+                    if expected_player is not None and not self.owns_scene_player(expected_player):
+                        continue
+                    if echo is not None and not echo[0].owns_scene_player(echo[1]):
+                        continue
                     self.write_wire_frame(*frame)
+                    if echo is not None:
+                        sender, sender_player = echo
+                        sender.write_reply(*frame, expected_player=sender_player)
         except (OSError, sqlite3.Error):
             pass
         finally:
@@ -748,6 +757,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message == SEND_WORLD_CHAT and self.server.world_chat_cooldown is not None:
             return self.prepare_world_chat(transform(body, self.nonce))
+        if message == SEND_PERSONAL_CHAT and self.server.scene_players:
+            self.send_personal_chat(transform(body, self.nonce))
+            return
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(transform(body, self.nonce))
             return
@@ -1593,6 +1605,30 @@ class GameHandler(BaseRequestHandler):
         self.account.world_chat_deadline = now + cooldown
         return message
 
+    def owns_scene_player(self, player):
+        return (player is not None and self.scene_acknowledged and self.scene_player is player
+                and self.account.game_socket is self.request and self.server.session_valid(self.account, self.token))
+
+    def send_personal_chat(self, payload):
+        sender = self.scene_player
+        request = personal_chat_request(payload)
+        if request is None or not self.owns_scene_player(sender):
+            return
+        recipient, content, _ = request
+        if not content.isprintable() or not content.strip() or len(content.encode("utf-8")) > MAX_WORLD_CHAT_BYTES:
+            return
+
+        with self.server.connections_lock:
+            for peer in self.server.connections:
+                player = peer.scene_player
+                if (peer is not self and player is not None and player.role["id"] == recipient
+                        and peer.owns_scene_player(player)):
+                    break
+            else:
+                return
+        body = personal_chat_delivery(sender.role, player.role, content)
+        peer.write_reply(RECEIVE_PERSONAL_CHAT, body, expected_player=player, echo=(self, sender))
+
     def send_chat_player_info(self, payload):
         if not self.scene_acknowledged:
             return
@@ -1638,7 +1674,9 @@ class GameHandler(BaseRequestHandler):
         adjusted_fields = fields | {
             tag: value for tag, value in zip((4, 5, 6), visual_ids(role)) if tag in fields
         }
-        self.reply(CREATE_ROLE_RESULT, creation_result(role, adjusted_fields, appearance))
+        result = creation_result(role, adjusted_fields, appearance)
+        self.set_scene_player(None)
+        self.reply(CREATE_ROLE_RESULT, result)
         record("game_role_created", role_id=role["id"], profession=role["profession"])
         self.enter_scene(role)
 
@@ -1653,6 +1691,7 @@ class GameHandler(BaseRequestHandler):
         if self.server.shop is not None and self.server.shop.buyback:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
+        self.set_scene_player(None)
         self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
         record("game_role_selected", role_id=role_id)
         self.enter_scene(role)

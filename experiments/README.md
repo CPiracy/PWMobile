@@ -146,7 +146,7 @@ python3 experiments/build_global_mount_skin_profile.py \
   --base-id 91 > "$lab/mount-skins.json"
 ```
 
-Для прогона добавьте `--game-mount-skins "$lab/mount-skins.json"` к `--game-bag-data "$global_tables"` и включите в каталог `--game-bag` предмет 20138 Gale: Yellow или 20140 Gale: Plain. Выдайте один предмет новой роли стенда через `GlobalGameServer.grant_item`, примените его в сумке и проверьте владение в Skins → Mount после повторного входа. Применение сохраняет запись коллекции и цвет. Действия экипировки и езды требуют отдельного прогона. [Поля Global и ограничение для Amber](../research/inventory.md#постоянные-облики-маунтов)
+Для прогона добавьте `--game-mount-skins "$lab/mount-skins.json"` к `--game-bag-data "$global_tables"` и включите в каталог `--game-bag` один из предметов 20136 Gale: Amber, 20138 Gale: Yellow или 20140 Gale: Plain. Выдайте предмет новой роли через `GlobalGameServer.grant_item`, закройте предложение Quick Use и примените предмет в Bag. Проверьте облик в Skins → Mount после повторного входа. Для Amber также сверяйте выбор автоматического маунта, CurMountID и Charisma. При использовании старого JSON, содержащего только списки цветов, сформируйте профиль заново с приведённой выше командой для Amber. [Поля Global и результаты сверки Amber](../research/inventory.md#gale-amber-20136-в-исходном-global)
 
 Для проверки почты подайте через `--game-mail` JSON-массив системных писем на уже созданные роли. Вложения выдаются из каталога сумки, серебро зачисляется в общий кошелёк. [Формат профиля и сценарий](../research/mail.md#системное-письмо-на-стенде)
 

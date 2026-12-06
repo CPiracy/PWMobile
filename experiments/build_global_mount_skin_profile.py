@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export Global JD wardrobe colors for selected, class-independent mount appearances."""
+"""Export Global JD wardrobe metadata for selected, class-independent mount appearances."""
 
 import argparse
 from itertools import chain
@@ -8,13 +8,14 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from global_item_data import read_selected_rows
-from global_mount_skins import parse_mount_skin_colors
+from global_mount_skins import parse_mount_skin_profile
 from probe_resources import BUNDLE_PATH, UnityPy, decoded_table
 
 
 def build_profile(archive, schema, tables, base_ids):
     bases, _ = decoded_table(archive, schema, "FashionBase")
     textures, _ = decoded_table(archive, schema, "FashionColorTexture")
+    color_info, _ = decoded_table(archive, schema, "FashionColorInfo")
     data_ids = {}
     for base_id in base_ids:
         base = bases.get(base_id)
@@ -24,13 +25,23 @@ def build_profile(archive, schema, tables, base_ids):
         if len(values) != 1 or min(values) < 1:
             raise ValueError(f"FashionBase {base_id} needs a separate class or sex rule")
         data_ids[base_id] = values.pop()
-    parts = read_selected_rows(tables, "FashionData", ("FashionPart",), {str(data_id) for data_id in data_ids.values()})
+    parts = read_selected_rows(tables, "FashionData", ("FashionPart", "IndexID", "CharmValue"),
+                               {str(data_id) for data_id in data_ids.values()})
     result = {}
     for base_id, data_id in data_ids.items():
-        if parts.get(str(data_id), {}).get("FashionPart") != "7" or data_id not in textures:
+        part = parts.get(str(data_id), {})
+        if part.get("FashionPart") != "7" or data_id not in textures:
             raise ValueError(f"FashionData {data_id} is missing a mount part or texture row")
-        result[str(base_id)] = list(textures[data_id]["m_ColorId"])
-    parse_mount_skin_colors(result)
+        colors = list(textures[data_id]["m_ColorId"])
+        if any(color != -1 and color not in color_info for color in colors):
+            raise ValueError(f"FashionData {data_id} is missing a color row")
+        result[str(base_id)] = {
+            "colors": colors,
+            "mount_id": int(part["IndexID"]),
+            "charm_value": int(part["CharmValue"]),
+            "color_charm_values": [0 if color == -1 else color_info[color]["m_CharmValue"] for color in colors],
+        }
+    parse_mount_skin_profile(result)
     return result
 
 

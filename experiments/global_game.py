@@ -80,7 +80,8 @@ from global_missions import (
     parse_missions, requested_mission_id,
 )
 from global_mount_skins import (
-    FASHION_ADD, FASHION_SYNC, MOUNT_SKIN_SCHEMA, collect_mount_skin, fashion_sync, load_mount_skins,
+    FASHION_ADD, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA, SYNC_CHARM,
+    charm_sync, collect_mount_skin, create_mount_skin_schema, fashion_sync, load_mount_skins, mount_collected,
 )
 from global_personal_chat import (
     RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request, tell_chat_delivery,
@@ -864,6 +865,12 @@ class GameHandler(BaseRequestHandler):
                             with closing(self.server.world.connect()) as database:
                                 skins = load_mount_skins(database, self.role_id)
                             self.reply(FASHION_SYNC, fashion_sync(skins))
+                            auto_mount = next((skin.auto_mount_id for skin in skins if skin.auto_mount_id), 0)
+                            if auto_mount or any(item.mount_skin and item.mount_skin.auto_mount_id
+                                                 for item in self.server.bag.items.values()):
+                                self.reply(MOUNT_COLLECTED_FLAG, mount_collected(auto_mount))
+                            if auto_mount:
+                                self.reply(SYNC_CHARM, charm_sync(sum(skin.charm_value for skin in skins)))
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
                     if self.server.wallet_defaults:
@@ -1628,11 +1635,19 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
             self.publish_wallet(balances)
             return
-        if item.mount_skin is not None:
-            record("game_mount_skin_collected", role_id=self.role_id, fashion_id=item.mount_skin.fashion_id,
-                   color_index=item.mount_skin.color_index)
-            self.publish_bag_slots(slots)
-            self.reply(FASHION_ADD, blob(1, item.mount_skin.packet()))
+        if (skin := item.mount_skin) is not None:
+            record("game_mount_skin_collected", role_id=self.role_id, fashion_id=skin.fashion_id,
+                   color_index=skin.color_index, auto_mount_id=skin.auto_mount_id)
+            if skin.auto_mount_id:
+                self.reply(MOUNT_DATA, integer(1, self.role_id) + integer(2, skin.auto_mount_id)
+                           + integer(3, skin.fashion_id) + integer(4, -1))
+                self.reply(MOUNT_COLLECTED_FLAG, mount_collected(skin.auto_mount_id))
+                self.reply(FASHION_ADD, blob(1, skin.packet()))
+                self.reply(SYNC_CHARM, charm_sync(role["mount_charm_value"]))
+                self.publish_bag_slots(slots)
+            else:
+                self.publish_bag_slots(slots)
+                self.reply(FASHION_ADD, blob(1, skin.packet()))
             return
         resource = item.restore_resource
         record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
@@ -2171,7 +2186,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(GROUND_DROP_SCHEMA)
                 database.execute(EQUIPMENT_SCHEMA)
                 if self.bag.mount_skins_enabled:
-                    database.execute(MOUNT_SKIN_SCHEMA)
+                    create_mount_skin_schema(database)
             if self.kitbag_items is not None:
                 oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
                                              (MAX_BACKPACK_SLOTS_WITH_KITBAG,)).fetchone()
@@ -2598,9 +2613,12 @@ class GlobalGameServer(ThreadingTCPServer):
             if prepared is None:
                 return None
             slot, stack, item = prepared
-            if item.mount_skin is not None:
-                if not collect_mount_skin(database, role_id, item.mount_skin):
+            if (skin := item.mount_skin) is not None:
+                if not collect_mount_skin(database, role_id, skin):
                     return None
+                if skin.auto_mount_id:
+                    role = dict(role, mount_charm_value=sum(owned.charm_value
+                                                           for owned in load_mount_skins(database, role_id)))
                 return role, consume_item_stack(database, role_id, slot, stack, count), item, {}
             if item.wallet_credit is not None:
                 currency, amount = item.wallet_credit

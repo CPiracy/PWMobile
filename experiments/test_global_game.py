@@ -3350,23 +3350,24 @@ class GlobalGameTest(unittest.TestCase):
                                  .fetchone()[0], 1)
                 self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 9)
 
-    def mount_skin_items_from_tables(self, *, selection=None, enabled=True):
+    def mount_skin_items_from_tables(self, *, selection=None, enabled=True, mount_profile=None,
+                                    auto_item=20136, fashion_id=91):
         from global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
                   "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tIsCanBatchUse\n")
         usable = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tUseParamC\tUseParamD\t"
                   "UseParamE\tUseParamF\tCoolDownId\n")
-        items = {20136: (1, 0, -1, 1), 20137: (999, 1, 10080, 0),
+        items = {auto_item: (1, 0, -1, 1), 20135: (999, 0, 10080, 1), 20137: (999, 1, 10080, 0),
                  20138: (1, 1, -1, 0), 20140: (1, 2, -1, 0)}
         for item, (stack, color_index, duration, flag) in items.items():
             common += f"{item}\t{stack}\t1\t1\t999\t-1\t0\t-1\t-1\t8\t1\t1\t0\n"
-            usable += f"{item}\t221\t0\t1\t91\t{color_index}\t{duration}\t{flag}\t0\t0\t-1\n"
+            usable += f"{item}\t221\t0\t1\t{fashion_id}\t{color_index}\t{duration}\t{flag}\t0\t0\t-1\n"
         (self.directory / "CommonItem_JD.txt").write_text(common, encoding="utf-8-sig")
         (self.directory / "UsableItem_JD.txt").write_text(usable, encoding="utf-8-sig")
         bag = {"slots": 4, "items": {str(item): {"bound": True} for item in (selection or items)}}
-        return backpack_from_tables(self.directory, bag,
-                                    mount_skins={"91": [22, 7, 1, -1, -1]} if enabled else None)
+        profiles = {str(fashion_id): [22, 7, 1, -1, -1] if mount_profile is None else mount_profile}
+        return backpack_from_tables(self.directory, bag, mount_skins=profiles if enabled else None)
 
     def test_scene_entry_opens_fashion_only_for_mount_skin_profiles(self):
         scene = Scene(11, SPAWN)
@@ -3439,6 +3440,9 @@ class GlobalGameTest(unittest.TestCase):
                         kept.append(duplicate)
                         client.send(10894, integer(1, 0) + integer(2, duplicate[2]) + integer(3, 1))
                         self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        database.execute("ALTER TABLE global_mount_skins DROP COLUMN auto_mount_id")
+                        database.execute("ALTER TABLE global_mount_skins DROP COLUMN charm_value")
 
                 with self.serve(bag=self.mount_skin_items_from_tables(selection=(20136, 20137))) as (web, game):
                     _, ticket = self.ticket(web, TEST_KEY)
@@ -3471,8 +3475,70 @@ class GlobalGameTest(unittest.TestCase):
                             self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stack)
                         self.flush_commands(client)
 
+    def test_automatic_mount_appearance_uses_resource_metadata_and_survives_restart(self):
+        for item, fashion, mount, base_charm, color, color_charm in (
+                (20136, 91, 14, 10, 22, 4), (20731, 119, 17, 26, 13, 3)):
+            with self.subTest(item=item):
+                self.database = self.directory / f"game-{item}.sqlite3"
+                profile = {"colors": [color, 7, 1, -1, -1], "mount_id": mount, "charm_value": base_charm,
+                           "color_charm_values": [color_charm, 8, 4, 0, 0]}
+                bag = self.mount_skin_items_from_tables(mount_profile=profile, auto_item=item, fashion_id=fashion)
+                self.assertIsNone(bag.items[20135].mount_skin)
+                no_mount = 2**64 - 1
+                charm = {1: base_charm + color_charm, 2: 0}
+                skin_prefix = [(1, fashion), (2, no_mount), (3, 1)]
+                skin_suffix = [(4, 100000000 + color)]
+
+                with self.serve(bag=bag) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "AutoMountOwner", profession=4)
+                        self.read_scene(client, role, config={587: 0, 801: 1})
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        self.assertNotIn(1, self.take(client, 10431))
+                        self.assertEqual(self.take(client, 12336), {1: 0, 2: no_mount})
+                        self.assertTrue(game.grant_item("local", role, item, 1))
+                        stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                        request = integer(1, 0) + integer(2, stack[2]) + integer(3, 1)
+                        client.send(10894, request)
+                        self.assertEqual(self.take(client, 12299), {1: role, 2: mount, 3: fashion, 4: no_mount})
+                        self.assertEqual(self.take(client, 12336), {1: mount, 2: no_mount})
+                        add = self.take(client, 13062)
+                        self.assertEqual(list(scalar_fields(add[1])), skin_prefix + [(3, 0)] * 49 + skin_suffix)
+                        self.assertEqual(self.take(client, 12366), charm)
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], no_mount)
+                        client.send(10894, request)
+                        self.flush_commands(client)
+
+                        self.assertTrue(game.grant_item("local", role, item, 1))
+                        duplicate = dict(scalar_fields(self.take(client, 10408)[3]))
+                        client.send(10894, integer(1, 0) + integer(2, duplicate[2]) + integer(3, 1))
+                        self.flush_commands(client)
+
+                legacy = self.mount_skin_items_from_tables(selection=(20137,), auto_item=item, fashion_id=fashion)
+                with self.serve(bag=legacy) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                        self.read_scene(client, role, config={587: 0, 801: 1})
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), duplicate)
+                        sync = self.take(client, 10431)
+                        self.assertEqual(list(scalar_fields(sync[1])), skin_prefix + [(3, 0)] * 49 + skin_suffix)
+                        self.assertEqual((sync[2], sync[3]), (no_mount, 0))
+                        self.assertEqual(self.take(client, 12336), {1: mount, 2: no_mount})
+                        self.assertEqual(self.take(client, 12366), charm)
+                        self.flush_commands(client)
+
     def test_mount_skin_use_rolls_back_ownership_when_backpack_write_fails(self):
-        bag = self.mount_skin_items_from_tables()
+        bag = self.mount_skin_items_from_tables(mount_profile={
+            "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
+        })
         with self.serve(bag=bag) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -3482,7 +3548,8 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 10431)
-                self.assertTrue(game.grant_item("local", role, 20138, 1))
+                self.assertEqual(self.take(client, 12336), {1: 0, 2: 2**64 - 1})
+                self.assertTrue(game.grant_item("local", role, 20136, 1))
                 guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
                 with closing(web.connect()) as database, database:
                     database.execute(f"""

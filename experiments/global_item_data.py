@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from global_equipment import WEAPON_SLOT
 from global_inventory import EquipmentRule, parse_bag, positive_item_integer
-from global_mount_skins import MountSkin, parse_mount_skin_colors
+from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
 
 
 AP_POTION_SCRIPT = "283"
@@ -46,7 +46,7 @@ def require_rows(table, rows, wanted):
 
 def backpack_from_tables(directory, selection, *, mount_skins=None):
     """Expand selected IDs and grant binding into a standard backpack profile."""
-    colors_by_id = {} if mount_skins is None else parse_mount_skin_colors(mount_skins)
+    skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
     if not isinstance(selection, dict) or selection.keys() != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]
@@ -84,9 +84,10 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                       if use["ScriptId"] == CURRENCY_ITEM_SCRIPT and use["CoolDownId"] == "-1"
                       and use["UseParamA"] in ITEM_WALLET_CURRENCIES}
     mount_items = {
-        key: use for key, use in usable.items() if colors_by_id
+        key: use for key, use in usable.items() if skin_definitions
         and (use["ScriptId"], use["CoolDownId"]) == (FASHION_ITEM_SCRIPT, "-1")
-        and tuple(use.get(f"UseParam{field}") for field in "CDEF") == ("-1", "0", "0", "0")
+        and tuple(use.get(f"UseParam{field}") for field in "CEF") == ("-1", "0", "0")
+        and use.get("UseParamD") in ("0", "1")
         and (common[key].get("ClassID"), common[key].get("SubClassID"), common[key].get("IsCanBatchUse"))
         == ("8", "1", "0")
     }
@@ -124,13 +125,19 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         elif key in mount_items:
             use = mount_items[key]
             fashion_id, color_index = int(use["UseParamA"]), int(use["UseParamB"])
-            colors = colors_by_id.get(fashion_id, ())
-            if 0 <= color_index < len(colors) and colors[color_index] >= 0:
+            definition = skin_definitions.get(fashion_id)
+            auto_mount = use["UseParamD"] == "1"
+            if (definition is not None and 0 <= color_index < len(definition.colors)
+                    and definition.colors[color_index] >= 0 and (not auto_mount or definition.mount_id)):
                 minimum, maximum = int(row["MinLevelRequire"]), int(row["MaxLevelRequire"])
                 if not positive_item_integer(maximum) or not 0 <= minimum <= maximum:
                     raise ValueError("Invalid mount skin level limits")
+                color_charm = definition.color_charm_values[color_index] if definition.color_charm_values else 0
+                color_count = FASHION_COLOR_SLOTS if auto_mount else len(definition.colors)
                 table_effects[int(key)] = {
-                    "mount_skin": MountSkin(fashion_id, color_index, colors[color_index], len(colors)),
+                    "mount_skin": MountSkin(fashion_id, color_index, definition.colors[color_index],
+                                            color_count, definition.mount_id if auto_mount else 0,
+                                            definition.charm_value + color_charm),
                     "min_level": minimum, "max_level": maximum,
                 }
         result[key] = item
@@ -163,4 +170,4 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                 raise ValueError(f"Invalid visual ID for EquipAttr item {key}")
             item_id = int(key)
             equipment[item_id] = replace(equipment[item_id], visual_id=visual_id)
-    return replace(profile, items=bound_items, equipment=equipment, mount_skins_enabled=bool(colors_by_id))
+    return replace(profile, items=bound_items, equipment=equipment, mount_skins_enabled=bool(skin_definitions))

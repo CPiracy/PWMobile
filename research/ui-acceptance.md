@@ -215,8 +215,8 @@ Source → Sys-Store` снова показал приглашение верн�
 запрос Global указывает GUID целого стека. Правила Mobile подтверждаются
 его каталогом и живым прогоном.
 [Покупка в 176source c0992a2](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/serviceprovider.cpp#L489-L596) ·
-[Выдача и списание](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L5731-L5768) ·
-[Проверки и результат продажи](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L29288-L29354)
+[Выдача и списание](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L5425-L5461) ·
+[Проверки и результат продажи](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L27678-L27739)
 
 В приёмке остаются другие продавцы, поштучная продажа, выкуп,
 другие типы витрин, отказ при полной сумке в APK и сверка с целевым Global.
@@ -413,6 +413,8 @@ TCP-регрессия теперь отдельно проверяет появ
 ограниченные витрины и сверка с целевой сборкой на оригинальном сервере.
 
 #### Автоматический повтор покупки у Forger
+
+Store проверяет номер торгового кадра в пределах игрового соединения до изменения SQLite. Регрессия покрывает повтор покупки, прежнюю продажу после возврата GUID выкупом и новую сделку с новым номером. Повторный вход APK после потери ответа и история выкупа после девятой продажи остаются отдельными проверками. [Автотесты Store](../experiments/test_global_game.py)
 
 На Mesa роль LabForger вошла в Tellus City с девятым уровнем, выставленным в копии базы, и 100 серебра. Скрипт нажал Speak, Buy Weapon и Buy в Global 17990. Входящий 12131 содержал [8, 0, 1]. Сервер зафиксировал одну покупку, а SQLite сохранила одну привязанную River Journey в слоте 0 и 50 серебра. Остаток виден в Store. Затем карточку того же предмета открыли во вкладке Bag. [Store после покупки](screenshots/inventory/npc-shop-forger-automated-purchase.png) · [Карточка в сумке](screenshots/inventory/npc-shop-forger-automated-bag.png) · [Лог покупки и снимки состояния](screenshots/inventory/npc-shop-forger-automated.json)
 

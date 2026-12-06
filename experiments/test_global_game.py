@@ -1305,10 +1305,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 36, 11: 1})
                 self.flush_commands(client)
 
-    def test_forger_catalog_delivers_blade_soul_weapon_and_charges_silver(self):
+    def test_forger_catalog_charges_once_per_purchase_frame(self):
         forger = SceneNpc(2006627, 22505, (247.87, 308.01, 122.97), 1, 0)
         scene = Scene(592, (245.87, 308.19, 122.97), npcs=(forger,))
-        bag = {"slots": 1, "items": {"96568": {"max_stack": 1, "bound": True}}}
+        bag = {"slots": 2, "items": {"96568": {"max_stack": 1, "bound": True}}}
         shop = {
             "shop_id": 8, "scene_class": 592, "npc_data_id": 22505, "radius": 5,
             "starting_balances": {"0": 100},
@@ -1327,21 +1327,34 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 100})
 
-                client.send(12131, integer(1, 8) + integer(2, 0) + integer(3, 1))
+                order = integer(1, 8) + integer(2, 0) + integer(3, 1)
+                purchase_sequence = client.sequence
+                client.send(12131, order)
                 slot = self.take(client, 10408)
                 self.assertEqual((slot[1], slot[2]), (0, 0))
                 item = dict(scalar_fields(slot[3]))
                 self.assertEqual((item[1], item[3], item[4]), (96568, 1, 1))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 50})
 
+                next_sequence = client.sequence
+                client.sequence = purchase_sequence
+                client.send(12131, order)
+                client.sequence = next_sequence
+                self.flush_commands(client)
+
+                client.send(12131, order)
+                slot = self.take(client, 10408)
+                self.assertEqual((slot[1], slot[2]), (0, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+
             with closing(web.connect()) as database:
                 items = database.execute(
                     "SELECT item_id, bound, quantity FROM global_bag WHERE character_id = ?", (role,),
                 ).fetchall()
-                self.assertEqual([tuple(item) for item in items], [(96568, 1, 1)])
+                self.assertEqual([tuple(item) for item in items], [(96568, 1, 1)] * 2)
                 self.assertEqual(database.execute(
                     "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,),
-                ).fetchone()[0], 50)
+                ).fetchone()[0], 0)
 
     def test_shop_catalogs_and_buyback_settle_once_and_expire_on_logout(self):
         pill = {"item_id": 6000, "buy_currency": 0, "buy_price": 400, "sell_currency": 0, "sell_price": 1}
@@ -1391,12 +1404,26 @@ class GlobalGameTest(unittest.TestCase):
                 repurchase = integer(1, 4) + integer(2, pill_stack[2])
                 client.send(11596, sell + integer(3, 1))
                 self.flush_commands(client)
+                sale_sequence = client.sequence
                 client.send(11596, sell)
                 self.assertEqual(slot(client), (0, 0, {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
                 self.assertEqual(slot(client), (2, 0, pill_stack))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 10202})
                 client.send(11596, sell)
                 self.flush_commands(client)
+                client.send(12393, repurchase)
+                self.assertEqual(slot(client), (0, 0, pill_stack))
+                self.assertEqual(slot(client), (2, 0, {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 10200})
+                next_sequence = client.sequence
+                client.sequence = sale_sequence
+                client.send(11596, sell)
+                client.sequence = next_sequence
+                self.flush_commands(client)
+                client.send(11596, sell)
+                self.assertEqual(slot(client)[0], 0)
+                self.assertEqual(slot(client), (2, 0, pill_stack))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 10202})
                 purchase(client, 4, 0, 1)
                 pack, index, firework_stack = slot(client)
                 self.assertEqual((pack, index, firework_stack[1], firework_stack[4]), (0, 0, 25105, 1))

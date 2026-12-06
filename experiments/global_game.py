@@ -482,7 +482,7 @@ class GameHandler(BaseRequestHandler):
         self.mail_expirations = {}
         self.attack_sequence = None
         self.airbus_boarded = False
-        self.store_purchase_sequence = None
+        self.store_trade_sequence = None
         self.craft_sequence = None
         self.exchange_day = None
         self.activeness_day = None
@@ -554,17 +554,15 @@ class GameHandler(BaseRequestHandler):
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(transform(body, self.nonce))
             return
-        if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
-            self.trade_at_shop(message, transform(body, self.nonce))
-            return
         if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
             self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)
             return
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
             self.trade_at_market(message, transform(body, self.nonce))
             return
-        if message in (MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.scene_acknowledged:
-            self.buy_at_store(message, transform(body, self.nonce), sequence)
+        if (message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK, MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS)
+                and self.scene_acknowledged):
+            self.trade_at_store(message, transform(body, self.nonce), sequence)
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, transform(body, self.nonce), sequence)
@@ -731,7 +729,7 @@ class GameHandler(BaseRequestHandler):
 
     def trade_at_shop(self, message, payload):
         shop = self.server.shop
-        if not self.scene_acknowledged or not shop.nearby(self.scene, self.position):
+        if not shop.nearby(self.scene, self.position):
             return
         arguments = shop_arguments(message, payload)
         if arguments is None:
@@ -757,18 +755,21 @@ class GameHandler(BaseRequestHandler):
                 self.publish_buyback_slots(result.buyback_slots)
             self.publish_wallet({result.currency: result.balance})
 
-    def buy_at_store(self, message, payload, sequence):
-        if (sequence is None or (self.store_purchase_sequence is not None
-                                 and not 0 < (sequence - self.store_purchase_sequence) % (2**32) < 2**31)):
+    def trade_at_store(self, message, payload, sequence):
+        if (sequence is None or (self.store_trade_sequence is not None
+                                 and not 0 < (sequence - self.store_trade_sequence) % (2**32) < 2**31)):
             return
-        if message == MALL_BUY and self.server.mall is not None:
-            self.store_purchase_sequence = sequence
+        if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
+            self.store_trade_sequence = sequence
+            self.trade_at_shop(message, payload)
+        elif message == MALL_BUY and self.server.mall is not None:
+            self.store_trade_sequence = sequence
             self.buy_at_mall(payload)
         elif message == EXCHANGE_BUY and self.server.exchange is not None:
-            self.store_purchase_sequence = sequence
+            self.store_trade_sequence = sequence
             self.buy_at_exchange(payload)
         elif message in (TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.server.token_shop is not None:
-            self.store_purchase_sequence = sequence
+            self.store_trade_sequence = sequence
             self.buy_at_token_shop(message, payload)
 
     def sync_life_skills(self, role):

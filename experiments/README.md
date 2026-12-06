@@ -58,6 +58,15 @@ python3 experiments/build_global_quest_reward_profile.py \
 
 ### Сбор овощей и изготовление Grass Dew
 
+Соберите профиль из APK и оригинальных таблиц CDN. В Global 17990 подходят `Gather_JD.txt` и `LifeSkillMaking_JD.txt` из `UpdateResPackage/ResData/GER/Table`. Положение, требования и расход берутся из APK, количества продукта берутся из CDN. Начальные значения роли задаёт стенд.
+
+```sh
+python3 -B experiments/build_global_craft_profile.py \
+  --apk "$apk" --schema "$dump" --craft-tables "$craft_tables" \
+  --position-id 7 --point-index 0 --recipe-id 6200 \
+  --starting-vigor 20 --min-role-level 17 --gather-level 1 --cooking-level 1 > "$lab/craft.json"
+```
+
 Передайте `--game-craft craft.json` вместе с `--game-bag` и сценой `93` Celestial Vale в `--game-scene` или `--game-extra-scene`. Каталог сумки включает обычный предмет `7100` и привязанный `6200`, оба с размером стака `9999` по `CommonItem_JD`. Для лабораторной роли нужны характеристики, здоровье и уровень от 17. Ранги навыков и начальный Vigor задаются профилем роли, а списания сохраняются в SQLite.
 
 ```json

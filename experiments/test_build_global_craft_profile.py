@@ -1,0 +1,48 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from build_global_craft_profile import craft_profile
+
+
+class GlobalCraftProfileTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.tables = Path(self.temp)
+        (self.tables / "Gather_JD.txt").write_text("Id\tNormalProNum\n301\t10\n", encoding="utf-8")
+        (self.tables / "LifeSkillMaking_JD.txt").write_text("Id\tProductNum\n6200\t50\n", encoding="utf-8")
+        self.positions = {7: {
+            "m_SceneId": 93, "m_GatherId": 301, "m_IsFly": [1, -1],
+            "m_Posx": [118.0, -1.0], "m_Posy": [273.0, -1.0], "m_Posz": [303.0, -1.0],
+        }}
+        self.sources = {301: {
+            "m_LifeSkillType": 2, "m_Produce": 7100, "m_Radius": 3.0, "m_CostActiveValue": 10,
+            "m_NeedSkillLevel": 1,
+        }}
+        self.recipes = {6200: {
+            "m_BelongTypeID": 11, "m_MaterialID": 7100, "m_MaterialNum": 5, "m_CostActiveValue": 5,
+            "m_NeedSkillLevel": 1,
+        }}
+        self.role = {"starting_vigor": 20, "min_role_level": 17, "gather_level": 1, "cooking_level": 1}
+
+    def profile(self, index):
+        return craft_profile(self.tables, self.positions, self.sources, self.recipes,
+                             position_id=7, index=index, recipe_id=6200, role=self.role)
+
+    def test_reads_celestial_vale_position_and_original_amounts_from_two_sources(self):
+        profile = self.profile(0)
+        self.assertEqual(profile, self.role | {
+            "source": {"scene_class": 93, "pos_id": 7, "index": 0, "position": [118.0, 273.0, 303.0],
+                       "radius": 3.0, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100, "material_quantity": 5,
+                       "vigor": 5, "skill_level": 1},
+        })
+
+    def test_rejects_an_inactive_point(self):
+        with self.assertRaisesRegex(ValueError, "active point"):
+            self.profile(1)
+
+    def test_rejects_a_recipe_that_uses_different_material(self):
+        self.recipes[6200]["m_MaterialID"] = 7200
+        with self.assertRaisesRegex(ValueError, "gathered material"):
+            self.profile(0)

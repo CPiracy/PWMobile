@@ -620,6 +620,8 @@ LabMint уровня 2 вручную применила заработанны�
 
 Локальный прототип принимает стартовое задание для профессий из явного профиля в транзакции создания роли. В TCP-регрессии проверены принятие и стадия до назначения сцены, отказ при повторном ручном принятии, отсутствие задания у другой профессии и восстановление после перезапуска. Набор предварительных снимков `11306` оригинала в этом сценарии остаётся отдельной сверкой протокола.
 
+В лабораторном Global 17990 с пустого локального аккаунта в APK создана LabTellus. Сразу появилась Repel Naughty Brat (110). Штатный трекер привёл роль к цели, движение завершило её. Повторный выбор трекера подвёл к клиентскому Ale. После диалога сервер однократно сохранил сдачу, 28 опыта и 50 серебра, а APK показал Sound of a Flute. [Новая роль](screenshots/quest-runtime/labtellus-v01/fresh-role.png) · [Зачёт цели](screenshots/quest-runtime/labtellus-v01/first-target.png) · [Награда](screenshots/quest-runtime/labtellus-v01/first-reward.png) · [Следующее задание](screenshots/quest-runtime/labtellus-v01/next-quest.png) · [События и SQLite](screenshots/quest-runtime/labtellus-v01/starter.jsonl)
+
 ## Lost Sword на LabChain
 
 5 декабря 2026 года в Global AppGallery 17990, EN/JD, ASTC 3715 на Mesa

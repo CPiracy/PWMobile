@@ -1,0 +1,916 @@
+{
+  "device": "emulator-5596",
+  "renderer": "Mesa llvmpipe",
+  "apk": "Global AppGallery 1.799.0 (17990)",
+  "resources": "ASTC 3715 EN",
+  "scene": 1333,
+  "npc": {
+    "name": "Vanya",
+    "data_id": 3788,
+    "server_id": 2006774,
+    "position": [
+      153,
+      398.23,
+      45
+    ]
+  },
+  "test_profile": {
+    "roles_level": 9,
+    "market_window": "all day",
+    "seller_points": 60,
+    "slots": 2,
+    "listing_tax_pct": 10,
+    "deal_tax_pct": 10
+  },
+  "seller_frames": [
+    "vanya-option.png",
+    "personal-stall.png",
+    "stall-listing-price.png",
+    "stall-listed.png"
+  ],
+  "seller_open_wire": [
+    {
+      "time": "2026-12-06T01:36:57+00:00",
+      "event": "game_login_accepted",
+      "roles": 1
+    },
+    {
+      "time": "2026-12-06T01:37:06+00:00",
+      "event": "game_role_selected",
+      "role_id": 1
+    },
+    {
+      "time": "2026-12-06T01:37:06+00:00",
+      "event": "game_position_restored",
+      "role_id": 1,
+      "previous": [
+        151.5,
+        398.23,
+        45.0
+      ],
+      "position": [
+        151.5,
+        398.23,
+        45
+      ]
+    },
+    {
+      "time": "2026-12-06T01:37:06+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 1,
+      "scene": 1333,
+      "instance": 1,
+      "position": [
+        151.5,
+        398.23,
+        45
+      ]
+    },
+    {
+      "time": "2026-12-06T01:37:21+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 1333
+    },
+    {
+      "time": "2026-12-06T01:37:21+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 1,
+      "message_id": 12432,
+      "silver": 200000
+    },
+    {
+      "time": "2026-12-06T01:37:21+00:00",
+      "event": "market_lab_snapshot",
+      "role_id": 1,
+      "message_id": 12599,
+      "summary": {
+        "1": 0,
+        "4": 2,
+        "5": 60,
+        "6": 60,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "24": 1333
+      },
+      "lots": 0
+    },
+    {
+      "time": "2026-12-06T01:38:21+00:00",
+      "event": "game_position_saved",
+      "role_id": 1,
+      "scene": 1333,
+      "position": [
+        151.6999969482422,
+        398.2300109863281,
+        45.0
+      ]
+    },
+    {
+      "time": "2026-12-06T01:38:22+00:00",
+      "event": "game_position_saved",
+      "role_id": 1,
+      "scene": 1333,
+      "position": [
+        152.6999969482422,
+        398.2300109863281,
+        45.0
+      ]
+    },
+    {
+      "time": "2026-12-06T01:40:13+00:00",
+      "event": "market_lab_request",
+      "role_id": 1,
+      "message_id": 10974,
+      "arguments": [
+        "RiverLa"
+      ]
+    },
+    {
+      "time": "2026-12-06T01:40:13+00:00",
+      "event": "market_lab_snapshot",
+      "role_id": 1,
+      "message_id": 12599,
+      "summary": {
+        "1": 1,
+        "4": 2,
+        "5": 60,
+        "6": 60,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "23": 1,
+        "24": 1333
+      },
+      "lots": 0
+    }
+  ],
+  "seller_list_wire": [
+    {
+      "time": "2026-12-06T01:42:47+00:00",
+      "event": "game_login_accepted",
+      "roles": 1
+    },
+    {
+      "time": "2026-12-06T01:42:56+00:00",
+      "event": "game_role_selected",
+      "role_id": 1
+    },
+    {
+      "time": "2026-12-06T01:42:56+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 1,
+      "scene": 1333,
+      "instance": 1,
+      "position": [
+        152.6999969482422,
+        398.2300109863281,
+        45.0
+      ]
+    },
+    {
+      "time": "2026-12-06T01:43:06+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 1333
+    },
+    {
+      "time": "2026-12-06T01:43:06+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 1,
+      "message_id": 12432,
+      "silver": 200000
+    },
+    {
+      "time": "2026-12-06T01:43:06+00:00",
+      "event": "market_lab_snapshot",
+      "role_id": 1,
+      "message_id": 12599,
+      "summary": {
+        "1": 1,
+        "4": 2,
+        "5": 0,
+        "6": 60,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "23": 1,
+        "24": 1333
+      },
+      "lots": 0
+    },
+    {
+      "time": "2026-12-06T01:45:54+00:00",
+      "event": "market_lab_request",
+      "role_id": 1,
+      "message_id": 10223,
+      "arguments": [
+        4,
+        100,
+        2
+      ]
+    },
+    {
+      "time": "2026-12-06T01:45:54+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 1,
+      "message_id": 12432,
+      "silver": 80000
+    },
+    {
+      "time": "2026-12-06T01:45:54+00:00",
+      "event": "market_lab_snapshot",
+      "role_id": 1,
+      "message_id": 12599,
+      "summary": {
+        "1": 1,
+        "4": 2,
+        "5": 0,
+        "6": 60,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "23": 1,
+        "24": 1333
+      },
+      "lots": 1
+    }
+  ],
+  "after_open": {
+    "markets": [
+      [
+        1,
+        1,
+        "RiverLa",
+        60,
+        60,
+        0
+      ]
+    ],
+    "lots": [],
+    "wallet": [
+      [
+        1,
+        0,
+        200000
+      ],
+      [
+        1,
+        2,
+        300
+      ]
+    ],
+    "bag": [
+      [
+        1,
+        3,
+        96568,
+        1,
+        1
+      ],
+      [
+        1,
+        4,
+        2301,
+        2,
+        0
+      ]
+    ],
+    "mail": [],
+    "deals": []
+  },
+  "after_list": {
+    "markets": [
+      [
+        1,
+        1,
+        "RiverLa",
+        60,
+        60,
+        0
+      ]
+    ],
+    "lots": [
+      [
+        1,
+        1,
+        4,
+        2301,
+        2,
+        100,
+        2,
+        20,
+        1
+      ]
+    ],
+    "wallet": [
+      [
+        1,
+        0,
+        80000
+      ],
+      [
+        1,
+        2,
+        300
+      ]
+    ],
+    "bag": [
+      [
+        1,
+        3,
+        96568,
+        1,
+        1
+      ]
+    ],
+    "mail": [],
+    "deals": []
+  },
+  "buyer_wire": [
+    {
+      "time": "2026-12-06T01:52:27+00:00",
+      "event": "game_role_selected",
+      "role_id": 2
+    },
+    {
+      "time": "2026-12-06T01:52:27+00:00",
+      "event": "game_position_restored",
+      "role_id": 2,
+      "previous": [
+        150.5,
+        398.23,
+        45.0
+      ],
+      "position": [
+        151.5,
+        398.23,
+        45
+      ]
+    },
+    {
+      "time": "2026-12-06T01:52:27+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 2,
+      "scene": 1333,
+      "instance": 1,
+      "position": [
+        151.5,
+        398.23,
+        45
+      ]
+    },
+    {
+      "time": "2026-12-06T01:52:40+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 1333
+    },
+    {
+      "time": "2026-12-06T01:52:40+00:00",
+      "event": "market_lab_stall_object",
+      "role_id": 2,
+      "message_id": 10870,
+      "npc": 1073741825,
+      "data_id": 3789,
+      "owner": 1
+    },
+    {
+      "time": "2026-12-06T01:52:40+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 2,
+      "message_id": 12432,
+      "silver": 200000,
+      "ingots": 300,
+      "bound_ingots": 0
+    },
+    {
+      "time": "2026-12-06T01:52:40+00:00",
+      "event": "market_lab_snapshot",
+      "role_id": 2,
+      "message_id": 12599,
+      "summary": {
+        "1": 0,
+        "4": 2,
+        "5": 0,
+        "6": 0,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "24": 1333
+      },
+      "lots": 0
+    },
+    {
+      "time": "2026-12-06T01:52:40+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 2,
+      "message_id": 12432
+    },
+    {
+      "time": "2026-12-06T01:53:47+00:00",
+      "event": "market_lab_request",
+      "role_id": 2,
+      "message_id": 11454,
+      "arguments": [
+        1073741825,
+        3789
+      ]
+    },
+    {
+      "time": "2026-12-06T01:53:47+00:00",
+      "event": "market_lab_public",
+      "role_id": 2,
+      "message_id": 10486,
+      "summary": {
+        "3": 1,
+        "4": 10,
+        "5": 2,
+        "6": 0,
+        "7": 60,
+        "11": 1,
+        "12": 1333
+      },
+      "lots": 1
+    },
+    {
+      "time": "2026-12-06T01:56:43+00:00",
+      "event": "market_lab_request",
+      "role_id": 2,
+      "message_id": 11762,
+      "arguments": [
+        1,
+        4294967297,
+        2
+      ]
+    },
+    {
+      "time": "2026-12-06T01:56:43+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 2,
+      "message_id": 12432,
+      "ingots": 100
+    },
+    {
+      "time": "2026-12-06T01:56:43+00:00",
+      "event": "market_lab_mail",
+      "role_id": 2,
+      "message_id": 10041,
+      "guid": 281474976710659,
+      "item_id": 2301,
+      "quantity": 2,
+      "bound_ingots": null,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T01:56:43+00:00",
+      "event": "market_lab_public",
+      "role_id": 2,
+      "message_id": 10486,
+      "summary": {
+        "3": 1,
+        "4": 10,
+        "5": 2,
+        "6": 20,
+        "7": 60,
+        "11": 1,
+        "12": 1333
+      },
+      "lots": 0
+    },
+    {
+      "time": "2026-12-06T01:57:11+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 2,
+      "operation": 2,
+      "guids": [
+        281474976710659
+      ]
+    },
+    {
+      "time": "2026-12-06T01:57:11+00:00",
+      "event": "market_lab_mail",
+      "role_id": 2,
+      "message_id": 10041,
+      "guid": 281474976710659,
+      "item_id": 2301,
+      "quantity": 2,
+      "bound_ingots": null,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T01:57:11+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 2,
+      "operation": 2,
+      "guids": [
+        281474976710659
+      ]
+    },
+    {
+      "time": "2026-12-06T01:57:11+00:00",
+      "event": "market_lab_mail",
+      "role_id": 2,
+      "message_id": 10041,
+      "guid": 281474976710659,
+      "item_id": 2301,
+      "quantity": 2,
+      "bound_ingots": null,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T01:57:11+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 2,
+      "operation": 2,
+      "guids": [
+        281474976710659
+      ]
+    },
+    {
+      "time": "2026-12-06T01:57:11+00:00",
+      "event": "market_lab_mail",
+      "role_id": 2,
+      "message_id": 10041,
+      "guid": 281474976710659,
+      "item_id": 2301,
+      "quantity": 2,
+      "bound_ingots": null,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T01:57:33+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 2,
+      "operation": 1,
+      "guids": [
+        281474976710659
+      ]
+    },
+    {
+      "time": "2026-12-06T01:57:33+00:00",
+      "event": "market_lab_mail",
+      "role_id": 2,
+      "message_id": 10041,
+      "guid": 281474976710659,
+      "item_id": 2301,
+      "quantity": 2,
+      "bound_ingots": null,
+      "claimed": 1
+    }
+  ],
+  "seller_payout_wire": [
+    {
+      "time": "2026-12-06T02:01:19+00:00",
+      "event": "game_role_selected",
+      "role_id": 1
+    },
+    {
+      "time": "2026-12-06T02:01:19+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 1,
+      "scene": 1333,
+      "instance": 1,
+      "position": [
+        152.6999969482422,
+        398.2300109863281,
+        45.0
+      ]
+    },
+    {
+      "time": "2026-12-06T02:01:37+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 1333
+    },
+    {
+      "time": "2026-12-06T02:01:37+00:00",
+      "event": "market_lab_stall_object",
+      "role_id": 1,
+      "message_id": 10870,
+      "npc": 1073741825,
+      "data_id": 3789,
+      "owner": 1
+    },
+    {
+      "time": "2026-12-06T02:01:37+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 1,
+      "message_id": 12432,
+      "silver": 80000,
+      "ingots": 300,
+      "bound_ingots": 0
+    },
+    {
+      "time": "2026-12-06T02:01:37+00:00",
+      "event": "market_lab_mail",
+      "role_id": 1,
+      "message_id": 10041,
+      "guid": 281474976710660,
+      "item_id": null,
+      "quantity": null,
+      "bound_ingots": 180,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T02:01:37+00:00",
+      "event": "market_lab_snapshot",
+      "role_id": 1,
+      "message_id": 12599,
+      "summary": {
+        "1": 1,
+        "4": 2,
+        "5": 20,
+        "6": 60,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "23": 1,
+        "24": 1333
+      },
+      "lots": 0
+    },
+    {
+      "time": "2026-12-06T02:01:37+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 1,
+      "message_id": 12432
+    },
+    {
+      "time": "2026-12-06T02:02:28+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        281474976710660
+      ]
+    },
+    {
+      "time": "2026-12-06T02:02:28+00:00",
+      "event": "market_lab_mail",
+      "role_id": 1,
+      "message_id": 10041,
+      "guid": 281474976710660,
+      "item_id": null,
+      "quantity": null,
+      "bound_ingots": 180,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T02:02:28+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        281474976710660
+      ]
+    },
+    {
+      "time": "2026-12-06T02:02:28+00:00",
+      "event": "market_lab_mail",
+      "role_id": 1,
+      "message_id": 10041,
+      "guid": 281474976710660,
+      "item_id": null,
+      "quantity": null,
+      "bound_ingots": 180,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T02:02:28+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        281474976710660
+      ]
+    },
+    {
+      "time": "2026-12-06T02:02:28+00:00",
+      "event": "market_lab_mail",
+      "role_id": 1,
+      "message_id": 10041,
+      "guid": 281474976710660,
+      "item_id": null,
+      "quantity": null,
+      "bound_ingots": 180,
+      "claimed": 0
+    },
+    {
+      "time": "2026-12-06T02:02:47+00:00",
+      "event": "market_lab_mail_request",
+      "role_id": 1,
+      "operation": 1,
+      "guids": [
+        281474976710660
+      ]
+    },
+    {
+      "time": "2026-12-06T02:02:47+00:00",
+      "event": "market_lab_wallet",
+      "role_id": 1,
+      "message_id": 12432,
+      "bound_ingots": 180
+    },
+    {
+      "time": "2026-12-06T02:02:47+00:00",
+      "event": "market_lab_mail",
+      "role_id": 1,
+      "message_id": 10041,
+      "guid": 281474976710660,
+      "item_id": null,
+      "quantity": null,
+      "bound_ingots": 180,
+      "claimed": 1
+    }
+  ],
+  "final_state": {
+    "markets": [
+      [
+        1,
+        1,
+        "RiverLa",
+        40,
+        60,
+        0
+      ]
+    ],
+    "lots": [
+      [
+        1,
+        1,
+        4,
+        2301,
+        2,
+        100,
+        2,
+        20,
+        0
+      ]
+    ],
+    "wallet": [
+      [
+        1,
+        0,
+        80000
+      ],
+      [
+        1,
+        2,
+        300
+      ],
+      [
+        1,
+        4,
+        180
+      ],
+      [
+        2,
+        2,
+        100
+      ]
+    ],
+    "bag": [
+      [
+        1,
+        3,
+        96568,
+        1,
+        1
+      ],
+      [
+        2,
+        5,
+        2301,
+        2,
+        0
+      ]
+    ],
+    "mail": [
+      [
+        281474976710659,
+        2,
+        2301,
+        2,
+        1,
+        0
+      ],
+      [
+        281474976710660,
+        1,
+        null,
+        0,
+        1,
+        180
+      ]
+    ],
+    "deals": [
+      [
+        1,
+        1,
+        2,
+        200,
+        180,
+        1796522289
+      ]
+    ]
+  },
+  "after_purchase_claim_before_approval": {
+    "markets": [
+      [
+        1,
+        1,
+        "RiverLa",
+        40,
+        60,
+        0
+      ]
+    ],
+    "lots": [
+      [
+        1,
+        1,
+        4,
+        2301,
+        2,
+        100,
+        2,
+        20,
+        0
+      ]
+    ],
+    "wallet": [
+      [
+        1,
+        0,
+        80000
+      ],
+      [
+        1,
+        2,
+        300
+      ],
+      [
+        2,
+        2,
+        100
+      ]
+    ],
+    "bag": [
+      [
+        1,
+        3,
+        96568,
+        1,
+        1
+      ],
+      [
+        2,
+        5,
+        2301,
+        2,
+        0
+      ]
+    ],
+    "mail": [
+      [
+        281474976710659,
+        2,
+        2301,
+        2,
+        1,
+        0
+      ]
+    ],
+    "deals": [
+      [
+        1,
+        1,
+        2,
+        200,
+        180,
+        null
+      ]
+    ]
+  },
+  "approval": {
+    "mode": "explicit local lab review",
+    "deal_id": 1,
+    "approved_at": 1796522289,
+    "guid": 281474976710660,
+    "recipient": 1,
+    "bound_ingots": 180
+  },
+  "seller_payout_claimed": true,
+  "buyer_frames": [
+    "visit-stall.png",
+    "buyer-confirmation.png",
+    "buyer-purchased.png",
+    "buyer-claimed.png"
+  ],
+  "seller_payout_frames": [
+    "seller-payout-unclaimed.png",
+    "seller-payout-claimed.png"
+  ]
+}

@@ -15,7 +15,17 @@
 
 ## Проверка в живом APK
 
-На Mesa llvmpipe `emulator-5596` Global открыл Vanya в Riverside, выбрал Open Stall и отправил 10974. В Manage отобразились имя лавки и продавец. В прогоне использованы тестовая квота, роль 9-го уровня и лабораторный допуск, чтобы проверить саму операцию. [Vanya](screenshots/riverside/vanya.png) · [Штатный диалог](screenshots/riverside/vanya-option.png) · [Открытая лавка](screenshots/riverside/personal-stall.png)
+Global AppGallery 17990 / ASTC 3715 на Mesa llvmpipe `emulator-5596`. Два тестовых аккаунта последовательно вошли в одну SQLite с сохранённой лавкой. Для допуска и баланса использованы начальные значения стенда.
+
+| Действие | Результат | Кадр |
+| --- | --- | --- |
+| Продавец открывает лавку у Vanya | Штатный Open Stall отправил 10974, Manage показал имя и продавца | [Vanya](screenshots/riverside/vanya.png) · [Меню](screenshots/riverside/vanya-option.png) · [Manage](screenshots/riverside/personal-stall.png) |
+| Продавец выставляет две Wraith Blood по 100 | APK показал сбор 120 000 серебра, отправил 10223 и получил обновление лота, баланс 200 000 → 80 000 | [Цена и сбор](screenshots/riverside/stall-listing-price.png) · [Лот выставлен](screenshots/riverside/stall-listed.png) |
+| Покупатель выбирает Visit Stall и подтверждает две единицы | APK отправил 11454 и 11762; витрина стала пустой, баланс Gold Ingots 300 → 100, предмет поступил письмом | [Visit Stall](screenshots/riverside/visit-stall.png) · [Подтверждение](screenshots/riverside/buyer-confirmation.png) · [После покупки](screenshots/riverside/buyer-purchased.png) |
+| Покупатель открывает письмо и нажимает Claim | APK показывает две Wraith Blood как полученные, SQLite подтверждает один стак в сумке | [Получение](screenshots/riverside/buyer-claimed.png) |
+| Продавец повторно входит после явного одобрения | До одобрения письма не было. Лабораторное одобрение создало одно письмо; Claim увеличил Gold Ingots (B) с 0 до 180. Обычные слитки остались 300, серебро 80 000. | [До Claim](screenshots/riverside/seller-payout-unclaimed.png) · [После Claim](screenshots/riverside/seller-payout-claimed.png) |
+
+[Пакеты и снимок SQLite по шагам](screenshots/riverside/live-trade.json)
 
 ## Как повторить на стенде
 
@@ -43,4 +53,4 @@ uv run --with UnityPy python experiments/prepare_global_market.py Global.apk il2
 
 В TCP-сценарии продавец выставил две единицы по 100, заплатил 120 000 серебра и уменьшил квоту с 60 до 40 после продажи. Покупатель заплатил 200 Gold Ingots и получил две единицы в одном письме. Одобрение создало для отключённого продавца письмо на 180 Gold Ingots (B). После перезапуска письмо получено один раз. Отдельно проверены гонка покупателей, отказ при сбое доставки, сохранение квоты после закрытия и ответ устаревшей витрине. [TCP-проверка](../experiments/test_global_game.py) · [Транзакционные тесты](../experiments/test_global_market.py)
 
-Точный момент автоматического одобрения, условия отказа и пересмотра, длительность блокировки перепродажи, выдача места лавки и серверные правила частичных операций остаются открытыми. Для текущего прогона покупается и выставляется целый стак, а место выбирается из профиля лабораторной сцены. Для проверки автоматического одобрения нужны исходные условия одной сделки, запись ожидающего состояния и её переход в одобренное или отклонённое, включая итоговое письмо. [Рынок #18](https://github.com/CPiracy/PWMobile/issues/18) · [Почта #20](https://github.com/CPiracy/PWMobile/issues/20)
+Точный момент автоматического одобрения, условия отказа и пересмотра, длительность блокировки перепродажи, выдача места лавки и серверные правила частичных операций остаются открытыми. Для текущего прогона покупается и выставляется целый стак, а место выбирается из профиля лабораторной сцены. Для проверки автоматического одобрения нужны исходные условия одной сделки, запись ожидающего состояния и её переход в одобренное или отклонённое, включая итоговое письмо. [Рынок #18](https://github.com/CPiracy/PWMobile/issues/18) · [Почта #20](https://github.com/CPiracy/PWMobile/issues/20) · [Правило одобрения #140](https://github.com/CPiracy/PWMobile/issues/140)

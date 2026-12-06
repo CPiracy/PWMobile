@@ -7538,6 +7538,111 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
                 self.flush_commands(client)
 
+    def test_tellus_client_action_requires_predecessor_profession_scene_and_confirmation(self):
+        profile = Path(__file__).with_name("mission_profiles") / "global-17990-tellus-5605.json"
+        quest = json.loads(profile.read_text(encoding="utf-8"))
+        start = (143.0, 301.09, 146.88)
+        objective = tuple(quest["action"]["position"])
+        scene = Scene(592, start)
+        other_scene = Scene(11, objective)
+        npc = {"data_id": 22502, "position": list(start), "radius": 2}
+        predecessor = {"scene_class": 592, "mission_id": 5604, "npc": npc,
+                       "action": {"complete_on_accept": True}}
+        ordinary = {"scene_class": 592, "mission_id": 5999, "npc": npc, "prerequisite_id": 5604,
+                    "action": {"position": [165, 301.09, 146.88], "radius": 2}}
+        options = dict(quest=[predecessor, quest, ordinary], extra_scenes=(other_scene,),
+                       starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        mission = integer(1, 5605)
+        previous = integer(1, 5604)
+        completion = mission + integer(2, 0) + integer(3, 2)
+
+        def acknowledge(client, *, include_missions=True):
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            self.take(client, 12432)
+            if include_missions:
+                self.take(client, 11306)
+
+        def transfer(client, game, role, destination):
+            self.assertTrue(game.transfer_role("local", role, destination))
+            self.read_scene(client, role, class_id=destination, include_config=False)
+            acknowledge(client, include_missions=False)
+
+        def create(client, name, profession):
+            self.take(client, 10003)
+            role = self.create(client, name, profession=profession)
+            self.read_scene(client, role, class_id=scene.class_id)
+            acknowledge(client)
+            return role
+
+        def turn_in_predecessor(client):
+            client.send(11257, previous)
+            self.assert_mission_entry(self.take(client, 10482)[1], 5604, 1)
+            self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 1})
+            self.assertEqual(self.take(client, 11827), {1: 5604, 2: 0, 3: 2})
+            client.send(11257, mission)
+            self.assertEqual(self.take(client, 10482), {2: 0})
+            client.send(12895, previous)
+            self.assertEqual(self.take(client, 12550), {1: 5604, 2: 1})
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                create(client, "AuraWrongProfession", 4)
+                turn_in_predecessor(client)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                role = create(client, "AuraOfArtifact", 9)
+                turn_in_predecessor(client)
+                transfer(client, game, role, other_scene.class_id)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                transfer(client, game, role, scene.class_id)
+
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], 5605, 1)
+                self.assertEqual(self.take(client, 11827), {1: 5605, 2: 0, 3: 1})
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(12040, completion)
+                self.flush_commands(client)
+
+                transfer(client, game, role, other_scene.class_id)
+                client.send(12040, completion)
+                self.flush_commands(client)
+                transfer(client, game, role, scene.class_id)
+                client.send(11257, integer(1, 5999))
+                self.assert_mission_entry(self.take(client, 10482)[1], 5999, 1)
+                client.send(13032, position(objective))
+                client.send(12040, integer(1, 5999) + integer(2, 0) + integer(3, 2))
+                client.send(12857, mission)
+                self.flush_commands(client)
+                client.send(12040, completion)
+                self.assertEqual(self.take(client, 11827), {1: 5605, 2: 0, 3: 2})
+                client.send(12040, completion)
+                self.flush_commands(client)
+
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5605, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 93)
+                self.assertEqual(self.take(client, 11468), {1: 93})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 134})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5605, 2: 0})
+                self.flush_commands(client)
+
+            with closing(web.connect()) as database:
+                self.assertEqual(dict(database.execute(
+                    "SELECT mission_id, stage FROM global_missions WHERE character_id = ?", (role,)
+                )), {5604: 3, 5605: 3, 5999: 1})
+                self.assertEqual(database.execute(
+                    "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,)
+                ).fetchone()[0], 134)
+            self.assertEqual(game.role("local", role)["experience"], 93)
+
     def assert_mission_entry(self, payload, mission_id, state, *, count=0):
         fields = list(scalar_fields(payload))
         self.assertEqual(fields[:2], [(1, mission_id), (2, 1)])

@@ -1907,13 +1907,17 @@ class GameHandler(BaseRequestHandler):
         result = None
         if quest is not None and self.scene_acknowledged:
             npc = quest.turn_in_npc if commit else quest.npc
-            if npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position):
+            near_npc = npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position)
+            client_accept = not commit and quest.client_accept is not None and self.scene.class_id == quest.scene_class
+            if near_npc or client_accept:
                 if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
                 result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
                 if result is not None:
+                    source = ({"logic_id": quest.client_accept.logic_id} if client_accept
+                              else {"npc_data_id": npc.data_id})
                     record("game_mission_turned_in" if commit else "game_mission_accepted",
-                           role_id=self.role_id, mission_id=mission_id, npc_data_id=npc.data_id)
+                           role_id=self.role_id, mission_id=mission_id, **source)
         if not commit:
             if result is not None and quest.copy_scene is not None and quest.copy_scene.events:
                 self.publish_mission_acceptance(quest, entering_copy=True)
@@ -1959,7 +1963,8 @@ class GameHandler(BaseRequestHandler):
         scene_class = quest.copy_scene.scene_class if entering_copy else self.scene.class_id
         entry = blob(1, quest.entry(ACCEPTED, scene_class=scene_class)) if quest is not None else b""
         self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, quest is not None))
-        if quest is not None and (include_state or entering_copy or quest.complete_on_accept or quest.countdown_seconds):
+        if quest is not None and (include_state or entering_copy or quest.complete_on_accept
+                                  or quest.countdown_seconds or quest.client_accept is not None):
             state = integer(1, quest.mission_id) + integer(2, 0)
             self.reply(MISSION_STATE, state + integer(3, ACCEPTED))
         if entering_copy:
@@ -3160,6 +3165,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None:
                 return None
             if not commit:
+                if (quest.client_accept is not None and (role["scene_class"] != quest.scene_class
+                                                        or not quest.client_accept.admits(role))):
+                    return None
                 copy = quest.copy_scene
                 if copy is not None and not copy.admits(database, role):
                     return None

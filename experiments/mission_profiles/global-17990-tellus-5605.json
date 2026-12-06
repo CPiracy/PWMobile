@@ -1,0 +1,23 @@
+{
+  "scene_class": 592,
+  "mission_id": 5605,
+  "prerequisite_id": 5604,
+  "npc": null,
+  "client_accept": {
+    "logic_id": 56050,
+    "min_level": 1,
+    "profession": 9
+  },
+  "turn_in_npc": {
+    "data_id": 22503,
+    "position": [145.55, 301.09, 146.88],
+    "radius": 2
+  },
+  "action": {
+    "position": [145.55, 301.09, 146.88],
+    "radius": 2,
+    "requires_interaction": true
+  },
+  "experience": 93,
+  "silver": 134
+}

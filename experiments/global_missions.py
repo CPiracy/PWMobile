@@ -161,6 +161,16 @@ class MissionCopyScene:
 
 
 @dataclass(frozen=True)
+class MissionClientAccept:
+    logic_id: int
+    min_level: int
+    profession: int
+
+    def admits(self, role):
+        return role["level"] >= self.min_level and role["profession"] == self.profession
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
@@ -179,6 +189,7 @@ class MissionProfile:
     start_professions: tuple[int, ...] = ()
     countdown_seconds: int | None = None
     title_id: int | None = None
+    client_accept: MissionClientAccept | None = None
 
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
@@ -293,9 +304,10 @@ def parse_missions(profile):
     for mission in missions.values():
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
-            if target is None or target.prerequisite_id != mission.mission_id or target.copy_scene is not None:
+            if (target is None or target.prerequisite_id != mission.mission_id
+                    or target.copy_scene is not None or target.client_accept is not None):
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
-        if mission.npc is None and not mission.start_professions:
+        if mission.npc is None and not mission.start_professions and mission.client_accept is None:
             previous = missions.get(mission.prerequisite_id)
             if previous is None or previous.auto_accept_next != mission.mission_id:
                 raise ValueError("A mission without an acceptance NPC requires an automatic predecessor")
@@ -340,7 +352,7 @@ def parse_copy_mount(config):
 
 def parse_mission(profile, previous_mission_id):
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
-                "start_professions", "title_id"}
+                "start_professions", "title_id", "client_accept"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -423,6 +435,14 @@ def parse_mission(profile, previous_mission_id):
         requires_interaction = action.get("requires_interaction", False)
         if type(requires_interaction) is not bool:
             raise ValueError("Mission requires_interaction must be a boolean")
+    client_accept = None
+    if "client_accept" in profile:
+        values = profile["client_accept"]
+        if (npc is not None or prerequisite_id is None or not requires_interaction
+                or not isinstance(values, dict) or values.keys() != {"logic_id", "min_level", "profession"}
+                or not all(map(positive_item_integer, values.values()))):
+            raise ValueError("A client acceptance requires a prerequisite and an explicit interaction action")
+        client_accept = MissionClientAccept(**values)
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
@@ -441,4 +461,4 @@ def parse_mission(profile, previous_mission_id):
                           requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene,
                           complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
                           start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
-                          title_id=title_id)
+                          title_id=title_id, client_accept=client_accept)

@@ -65,6 +65,7 @@ class BagItem:
     max_level: int = MAX_ITEM_INTEGER
     pickup_bound: bool | None = None
     can_batch_use: bool = False
+    wallet_credit: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -268,22 +269,40 @@ def load_cooldowns(database, role_id, now_ms):
     """, (now_ms, role_id, now_ms)).fetchall()
 
 
-def consume_restorative(database, role, profile, guid, count, now_ms):
-    """Consume an item with a resource effect inside the caller's write transaction."""
-    role_id = role["id"]
+def item_for_use(database, role, profile, guid, count):
+    """Return the eligible backpack stack and effect for an item use."""
     entry = database.execute("""
         SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-    """, (role_id, guid)).fetchone()
+    """, (role["id"], guid)).fetchone()
     if entry is None:
         return None
     slot, item_id, bound, quantity = entry
     item = profile.items.get(item_id)
-    if item is None or item.restore_resource is None or not item.min_level <= role["level"] <= item.max_level:
+    if item is None or not item.min_level <= role["level"] <= item.max_level or not 0 < count <= quantity:
         return None
+    if item.restore_resource is None and item.wallet_credit is None:
+        return None
+    if count != 1 and item.restore_resource != "vigor" and not item.can_batch_use:
+        return None
+    return slot, Stack(item_id, guid, bool(bound), quantity), item
+
+
+def consume_item_stack(database, role_id, slot, stack, count):
+    """Remove a validated amount from a backpack stack in the caller's write transaction."""
+    remaining = stack.quantity - count
+    if not remaining:
+        database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, stack.guid))
+        return {slot: None}
+    database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
+                     (remaining, role_id, stack.guid))
+    return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining)}
+
+
+def consume_restorative(database, role, slot, stack, item, count, now_ms):
+    """Consume an item with a resource effect inside the caller's write transaction."""
+    role_id = role["id"]
     resource = item.restore_resource
-    if count > quantity or resource not in role.keys():
-        return None
-    if count != 1 and resource != "vigor" and not item.can_batch_use:
+    if resource not in role.keys():
         return None
     current, maximum = role[resource], role[f"max_{resource}"]
     value = current + item.restore_amount * count
@@ -298,13 +317,7 @@ def consume_restorative(database, role, profile, guid, count, now_ms):
         """, (role_id, item.cooldown_id, now_ms + item.cooldown_ms, now_ms))
         if not cooldown.rowcount:
             return None
-    stack = None
-    if quantity == count:
-        database.execute("DELETE FROM global_bag WHERE guid = ?", (guid,))
-    else:
-        stack = Stack(item_id, guid, bool(bound), quantity - count)
-        database.execute("UPDATE global_bag SET quantity = ? WHERE guid = ?", (stack.quantity, guid))
-    return {slot: stack}, item, min(value, maximum)
+    return consume_item_stack(database, role_id, slot, stack, count), min(value, maximum)
 
 
 def reserve_bag_guids(database, count=0):

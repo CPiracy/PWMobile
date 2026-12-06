@@ -114,6 +114,24 @@ MP 1000/1000, одну Healing Pill, две Mana Pill и прежние срок
 | Повторный Use при полной MP после истечения её таймера | [До нажатия](screenshots/inventory/labchain-table-mana-full-before.png) · [Две таблетки после нажатия](screenshots/inventory/labchain-table-mana-full-after.png) |
 | Повторный вход после перезапуска | [HUD 1200 HP и 1000 MP](screenshots/inventory/labchain-table-mana-reentry-hud.png) · [Сохранённые стаки](screenshots/inventory/labchain-table-mana-reentry-bag.png) |
 
+### Денежные предметы из таблиц Global
+
+Профиль `--game-bag-data` читает обычные расходуемые строки `UsableItem` с `ScriptId=233`. `UseParamA` выбирает валюту, а `UseParamB` задаёт номинал одного предмета. Сопоставление проверено на строках с явными названиями валют в `CommonItem` и полях `GC_SYN_ATTR` 12432.
+
+| `UseParamA` | Валюта | Поле `12432` | Пример предмета |
+|---:|---|---:|---|
+| 0 | Silver Coin | 10 | 802, 10 000 Silver Coins |
+| 1 | Gold Coin | 11 | 511, 1 000 Gold Coins |
+| 2 | Gold Ingot | 12 | 545, 1 Gold Ingot |
+| 3 | Silver Ingot | 13 | 512, 98 Silver Ingots |
+| 4 | Bound Gold Ingot | 51 | 549, 20 Gold Ingots (B) |
+
+Обычная команда `10894` передаёт GUID и количество. Сервер сверяет допуск предмета и количество в стаке. Списание из Bag и зачисление в общий с торговлей кошелёк фиксируются одной SQLite-транзакцией. `10408` обновляет ячейку, `12432` публикует новый баланс. Для привязанной награды Activeness 802 исходные данные задают допуск с первого уровня, применение нескольких предметов и 10 000 серебра за единицу. [Награда Activeness](ui-acceptance.md#первая-награда-activeness)
+
+В классическом PW 1.7.6 `ItemToMoney` проверяет слот, количество, допуск к продаже, цену и ёмкость кошелька. При отказе предмет остаётся в сумке. При успехе сервер уменьшает стак и отправляет клиенту дельту серебра или золота. В Global действие Use получает номинал из `UsableItem` и отправляет итоговый баланс отдельным сообщением. [Конвертация в классике](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L29288-L29354)
+
+TCP-тесты проверяют пять валют, восстановление после входа, повтор запроса с исчерпанным GUID, отказ для неподдерживаемого `UseParamA`, переполнение баланса и откат при ошибке записи. [Тесты](../experiments/test_global_game.py) · [Награды #21](https://github.com/CPiracy/PWMobile/issues/21) · [Кошелёк #19](https://github.com/CPiracy/PWMobile/issues/19)
+
 ## Сообщения сумки
 
 | Сообщение | Поля |

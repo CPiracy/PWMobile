@@ -48,7 +48,8 @@ from global_inventory import (
     BAG_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
-    add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_arguments,
+    add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
+    item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, reserve_bag_guids,
     resize_message, sort_bag,
 )
@@ -1566,10 +1567,15 @@ class GameHandler(BaseRequestHandler):
         if (arguments := item_use_arguments(payload)) is None:
             return
         guid, count = arguments
-        result = self.server.use_restorative(self.account.id, self.role_id, guid, count)
+        result = self.server.use_inventory_item(self.account.id, self.role_id, guid, count)
         if result is None:
             return
-        role, slots, item = result
+        role, slots, item, balances = result
+        if balances:
+            record("game_wallet_item_used", role_id=self.role_id, guid=guid, count=count, balances=balances)
+            self.publish_bag_slots(slots)
+            self.publish_wallet(balances)
+            return
         resource = item.restore_resource
         record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
         self.publish_bag_slots(slots)
@@ -1964,6 +1970,9 @@ class GlobalGameServer(ThreadingTCPServer):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None:
             self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
+        for item in bag_items.values():
+            if item.wallet_credit is not None:
+                self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
@@ -2455,12 +2464,26 @@ class GlobalGameServer(ThreadingTCPServer):
         record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
         return True
 
-    def use_restorative(self, account_id, role_id, guid, count=1):
-        """Commit a consumable's resource change, stack and cooldown together."""
+    def use_inventory_item(self, account_id, role_id, guid, count=1):
+        """Commit a consumable's effect, stack and any cooldown together."""
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
-            if role is None or role["hp"] is None or role["hp"] <= 0:
+            if role is None or (role["hp"] is not None and role["hp"] <= 0):
+                return None
+            prepared = item_for_use(database, role, self.bag, guid, count)
+            if prepared is None:
+                return None
+            slot, stack, item = prepared
+            if item.wallet_credit is not None:
+                currency, amount = item.wallet_credit
+                balance = wallet_balance(database, role_id, currency, self.wallet_defaults[currency]) + amount * count
+                if balance > MAX_BALANCE:
+                    return None
+                slots = consume_item_stack(database, role_id, slot, stack, count)
+                save_wallet_balance(database, role_id, currency, balance)
+                return role, slots, item, {currency: balance}
+            if role["hp"] is None:
                 return None
             if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"])) is not None:
                 vigor, gathered, made = craft_state(database, role_id, self.craft.starting_vigor)
@@ -2468,10 +2491,10 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.craft is not None and self.craft.rank_up is not None:
                 _, contribution = craft_ranks(database, role_id, self.craft)
                 role = dict(role, contribution=contribution, max_contribution=MAX_ITEM_INTEGER)
-            change = consume_restorative(database, role, self.bag, guid, count, time_ns() // 1_000_000)
+            change = consume_restorative(database, role, slot, stack, item, count, time_ns() // 1_000_000)
             if change is None:
                 return None
-            slots, item, value = change
+            slots, value = change
             resource = item.restore_resource
             if resource == "vigor":
                 save_craft_state(database, role_id, (value, gathered, made))
@@ -2479,7 +2502,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 save_craft_contribution(database, role_id, value)
             else:
                 database.execute(f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id))
-            return dict(role, **{resource: value}), slots, item
+            return dict(role, **{resource: value}), slots, item, {}
 
     def create_role(self, account_id, name, fields, appearance):
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:

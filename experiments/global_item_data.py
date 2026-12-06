@@ -9,6 +9,8 @@ from global_inventory import EquipmentRule, parse_bag, positive_item_integer
 
 AP_POTION_SCRIPT = "283"
 CONTRIBUTION_SCRIPT = "232"
+CURRENCY_ITEM_SCRIPT = "233"
+ITEM_WALLET_CURRENCIES = {"0", "1", "2", "3", "4"}
 
 
 def read_selected_rows(directory, table, fields, wanted, *, optional=(), optional_blank=()):
@@ -74,11 +76,15 @@ def backpack_from_tables(directory, selection):
                   if use["ScriptId"] == AP_POTION_SCRIPT and use["CoolDownId"] == "-1"}
     contribution = {key: use for key, use in usable.items()
                     if use["ScriptId"] == CONTRIBUTION_SCRIPT and use["CoolDownId"] == "-1"}
+    currency_items = {key: use for key, use in usable.items()
+                      if use["ScriptId"] == CURRENCY_ITEM_SCRIPT and use["CoolDownId"] == "-1"
+                      and use["UseParamA"] in ITEM_WALLET_CURRENCIES}
     cooldown_ids = {row["CoolDownId"] for row in restorative.values()}
     cooldowns = read_selected_rows(directory, "CoolDownTimeInfo", ("CDTime",), cooldown_ids)
     require_rows("CoolDownTimeInfo", cooldowns, cooldown_ids)
 
     result = {}
+    currency_effects = {}
     for key, entry in items.items():
         row = common[key]
         item = {"max_stack": int(row["MaxStackSize"]), "bound": entry["bound"]}
@@ -95,11 +101,21 @@ def backpack_from_tables(directory, selection):
             item.update(grant_contribution=int(contribution[key]["UseParamA"]),
                         can_batch_use=row.get("IsCanBatchUse") == "1",
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+        elif key in currency_items:
+            use = currency_items[key]
+            amount = int(use["UseParamB"])
+            minimum, maximum = int(row["MinLevelRequire"]), int(row["MaxLevelRequire"])
+            if not positive_item_integer(amount) or not positive_item_integer(maximum) or not 0 <= minimum <= maximum:
+                raise ValueError("Invalid currency item amount or level limits")
+            currency_effects[int(key)] = {"wallet_credit": (int(use["UseParamA"]), amount),
+                                          "min_level": minimum, "max_level": maximum,
+                                          "can_batch_use": row.get("IsCanBatchUse") == "1"}
         result[key] = item
     profile = parse_bag({"slots": selection["slots"], "items": result})
     pickup_binding = {"0": False, "1": True}
     bound_items = {
-        item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")))
+        item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")),
+                         **currency_effects.get(item_id, {}))
         for item_id, item in profile.items.items()
     }
     equipment = {}

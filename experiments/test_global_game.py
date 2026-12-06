@@ -2918,6 +2918,119 @@ class GlobalGameTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CoolDownTimeInfo.*401"):
             backpack_from_tables(self.directory, selection)
 
+    def currency_items_from_tables(self):
+        from global_item_data import backpack_from_tables
+
+        items = ((802, 0, 10000), (511, 1, 1000), (545, 2, 1), (512, 3, 98), (549, 4, 20), (720, 30001, 100))
+        common = (
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+            "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+            + "".join(f"{item}\t999\t1\t1\t999\t-1\t0\t-1\t-1\t1\n" for item, _, _ in items)
+        )
+        uses = (
+            "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+            + "".join(f"{item}\t233\t0\t1\t{currency}\t{amount}\t-1\n" for item, currency, amount in items)
+        )
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        return backpack_from_tables(self.directory, {"slots": 8, "items": {str(item): {"bound": True}
+                                                                          for item, _, _ in items}})
+
+    def test_currency_items_use_their_source_wallet_fields_and_survive_reconnect(self):
+        bag = self.currency_items_from_tables()
+        amounts = {511: (11, 1000), 545: (12, 1), 512: (13, 98), 549: (51, 20)}
+
+        def use(guid, count):
+            return integer(1, 0) + integer(2, guid) + integer(3, count)
+
+        def read_stack(client):
+            return dict(scalar_fields(self.take(client, 10408)[3]))
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CurrencyOwner")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0, 11: 0, 12: 0, 13: 0, 51: 0})
+                self.assertTrue(game.grant_item("local", role, 802, 3))
+                silver_guid = read_stack(client)[2]
+                client.send(10894, use(silver_guid, 2) + integer(5, 1))
+                client.send(10894, use(silver_guid, 2) + integer(4, 1))
+                client.send(10894, use(silver_guid, 4))
+                self.flush_commands(client)
+                client.send(10894, use(silver_guid, 2))
+                self.assertEqual(read_stack(client), {1: 802, 2: silver_guid, 3: 1, 4: 1})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 20000})
+                for item, (field, amount) in amounts.items():
+                    with self.subTest(item=item):
+                        self.assertTrue(game.grant_item("local", role, item, 1))
+                        request = use(read_stack(client)[2], 1)
+                        client.send(10894, request)
+                        self.assertEqual(read_stack(client)[4], 0)
+                        self.assertEqual(self.take(client, 12432), {1: role, field: amount})
+                        client.send(10894, request)
+                        self.flush_commands(client)
+                self.assertTrue(game.grant_item("local", role, 720, 1))
+                unsupported = read_stack(client)
+                client.send(10894, use(unsupported[2], 1))
+                self.flush_commands(client)
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(read_stack(client), {1: 802, 2: silver_guid, 3: 1, 4: 1})
+                self.assertEqual(read_stack(client), unsupported)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 20000, 11: 1000, 12: 1, 13: 98, 51: 20})
+                request = use(silver_guid, 1)
+                client.send(10894, request)
+                self.assertEqual(read_stack(client)[4], 0)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 30000})
+                client.send(10894, request)
+                self.flush_commands(client)
+
+    def test_currency_item_overflow_and_wallet_write_error_preserve_the_stack(self):
+        bag = self.currency_items_from_tables()
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "WalletRollback")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                self.assertTrue(game.grant_item("local", role, 802, 1))
+                guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                request = integer(1, 0) + integer(2, guid) + integer(3, 1)
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_wallet VALUES (?, 0, ?)", (role, 2**63 - 10000))
+                client.send(10894, request)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid=?", (guid,))
+                                     .fetchone()[0], 1)
+                    self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 2**63 - 10000)
+                    database.execute("UPDATE global_wallet SET balance=9")
+                    database.execute("""
+                        CREATE TRIGGER reject_voucher BEFORE UPDATE ON global_wallet
+                        BEGIN SELECT RAISE(FAIL, 'test currency write failure'); END
+                    """)
+                client.send(10894, request)
+                self.assertIsNone(client.receive())
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid=?", (guid,))
+                                 .fetchone()[0], 1)
+                self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 9)
+
     def test_ap_potions_use_source_effects_and_persist_without_exceeding_the_level_cap(self):
         from global_item_data import backpack_from_tables
 

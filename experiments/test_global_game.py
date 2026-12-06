@@ -181,6 +181,44 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
 
+    def test_homestead_map_exposes_an_empty_channel_after_scene_ack_and_relogin(self):
+        factory = partial(GlobalGameServer, homestead_map=True)
+        for reconnect in (False, True):
+            with self.serve(game_factory=factory) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11795)
+                    self.flush_commands(client)
+                    if reconnect:
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    else:
+                        role = self.create(client, "HomesteadExplorer")
+                    self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 79})
+                    self.assertEqual(self.take(client, 12640), {1: 0})
+                    self.read_scene(client, role, include_config=False)
+                    client.send(11795)
+                    self.flush_commands(client)
+
+                    client.send(10276, integer(1, 1))
+                    client.send(11795)
+                    self.assertEqual(self.take(client, 12766, repeated=True), [(1, 0)] * 12)
+                    for region in (0, 11):
+                        client.send(11162, integer(1, region))
+                        self.assertEqual(self.take(client, 11847), {
+                            1: region, 2: 0, 3: b"", 4: 0, 5: 0, 6: b"",
+                        })
+                        client.send(10051, integer(2, 0) + integer(1, region))
+                        self.assertEqual(self.take(client, 11251), {1: region, 2: 0, 6: 2**64 - 1})
+
+                    for message, invalid in ((11795, b"\x08"), (11162, b"\x08"), (11162, integer(1, 12)),
+                                             (11162, integer(1, 2) * 2),
+                                             (10051, integer(1, 0)),
+                                             (10051, integer(1, 0) + integer(2, 1))):
+                        client.send(message, invalid)
+                    self.flush_commands(client)
+
     def test_scene_players_appear_after_both_acknowledge_and_leave_on_transfer_or_disconnect(self):
         profiles = {"1:0": 2, "4:0": 8}
         scene = Scene(11, SPAWN, instance=1, player_data_ids=profiles)

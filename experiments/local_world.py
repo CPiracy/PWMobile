@@ -555,6 +555,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
     parser.add_argument("--game-recharge-catalog", action="store_true", help="show the built-in recharge catalogue")
     parser.add_argument("--game-airbus", type=Path, help="JSON list of AirBus boarding points and their unlock missions")
+    parser.add_argument("--game-homestead-map", action="store_true", help="enable the empty Homestead Tribe map")
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
     parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
@@ -583,7 +584,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_mail or args.game_market or args.game_auction or args.game_mall or args.game_exchange
             or args.game_token_shop
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
-            or args.game_scene_players or args.game_world_chat_cooldown is not None
+            or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
@@ -734,6 +735,7 @@ def main(argv=None, *, game_factory=None):
                     **({"depot": depot} if depot is not None else {}),
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
+                    **({"homestead_map": True} if args.game_homestead_map else {}),
                     **({"scene_players": True} if args.game_scene_players else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:

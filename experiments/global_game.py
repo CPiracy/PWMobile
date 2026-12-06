@@ -47,6 +47,9 @@ from global_ground_items import (
     DROP_ITEM_INFO, GROUND_DROP_SCHEMA, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, load_ground_drops,
     pickup_object_id, place_ground_drop,
 )
+from global_homestead import (
+    FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, empty_map_reply,
+)
 from global_inventory import (
     BAG_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
@@ -940,6 +943,10 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (MOUNT_MOUNT, MOUNT_UNMOUNT) and self.scene_acknowledged and self.copy_mount is None:
             self.handle_mount_request(transform(body, self.nonce), riding=message == MOUNT_MOUNT)
+            return
+        if message in MAP_REQUESTS and self.server.homestead_map and self.scene_acknowledged:
+            if (response := empty_map_reply(message, transform(body, self.nonce))) is not None:
+                self.reply(*response)
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
@@ -2294,7 +2301,11 @@ class GameHandler(BaseRequestHandler):
                 config += b"".join(integer(field, limit) for field, limit in (
                     (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),
                 ) if limit is not None)
+            if self.server.homestead_map:
+                config += integer(OPEN_HOME_FIELD, 1) + integer(OPEN_HOME_LEVEL_FIELD, OPEN_HOME_LEVEL)
             self.reply(GAME_CONFIG, config)
+            if self.server.homestead_map:
+                self.reply(FREE_SETTLEMENT, integer(1, 0))
             if titles or self.server.has_title_rewards:
                 self.reply(SYNC_TITLE_INFO, title_info(titles))
             self.mission_list_sent = False
@@ -2393,7 +2404,8 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
+                 starting_stats=None, world_chat_cooldown=None, homestead_map=False, bag=None, shop=None,
+                 level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  item_combine=None, auction=None, auction_tables=None):
@@ -2473,6 +2485,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if item.wallet_credit is not None:
                 self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
         self.world_chat_cooldown = world_chat_cooldown
+        self.homestead_map = homestead_map
         profiles = (scene, *extra_scenes)
         self.scenes = {profile.class_id: profile for profile in profiles}
         if len(self.scenes) != len(profiles):

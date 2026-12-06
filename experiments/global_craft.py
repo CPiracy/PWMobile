@@ -1,4 +1,4 @@
-"""One ordinary gather and cooking profile for the Global lab client."""
+"""One ordinary gather and recipe profile for the Global lab client."""
 
 from dataclasses import dataclass, field, replace
 
@@ -17,6 +17,7 @@ LIFE_SKILL_LEVEL_UP = 12358
 LIFE_SKILL_LEVEL_UP_RESULT = 10724
 HERB_GATHERING = 2
 COOKING = 11
+PRODUCT_DRUG = 12
 GATHER_COUNT = 3
 MAKE_COUNT = 1
 GATHER_LIMIT_FIELD = 326
@@ -53,6 +54,7 @@ class Recipe:
     material_quantity: int
     vigor: int
     skill_level: int
+    skill_type: int = COOKING
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,7 @@ class CraftProfile:
     gather_limit: int | None = None
     make_limit: int | None = None
     ap_caps: dict[int, int] = field(default_factory=dict)
+    potion_level: int = 0
 
 
 def nonnegative_amount(value):
@@ -101,7 +104,7 @@ def parse_rank_up(config):
             raise ValueError("Invalid LifeSkillLevelUp row ID")
         row_id = int(key)
         skill, level = divmod(row_id, 1000)
-        if str(row_id) != key or skill not in (HERB_GATHERING, COOKING) or level == 0:
+        if str(row_id) != key or skill not in (HERB_GATHERING, COOKING, PRODUCT_DRUG) or level == 0:
             raise ValueError("Invalid LifeSkillLevelUp row ID")
         try:
             cost = RankCost(**row)
@@ -132,15 +135,18 @@ def parse_craft(config, bag):
         source = GatherSource(**profile.source)
         recipe = Recipe(**profile.recipe)
     except TypeError as error:
-        raise ValueError("Invalid gather and cooking profile") from error
+        raise ValueError("Invalid gathering and recipe profile") from error
     if not all(map(positive_item_integer, (
         profile.min_role_level,
         source.scene_class, source.pos_id, source.item_id, source.quantity, source.vigor, source.skill_level,
         recipe.item_id, recipe.quantity, recipe.material_id, recipe.material_quantity, recipe.vigor, recipe.skill_level,
     ))) or not nonnegative_amount(profile.starting_vigor) or not all(
-        type(level) is int and 0 <= level < 1000 for level in (profile.gather_level, profile.cooking_level)
+        type(level) is int and 0 <= level < 1000
+        for level in (profile.gather_level, profile.cooking_level, profile.potion_level)
     ):
-        raise ValueError("Invalid gather and cooking amounts or requirements")
+        raise ValueError("Invalid gathering and recipe amounts or requirements")
+    if type(recipe.skill_type) is not int or recipe.skill_type not in (COOKING, PRODUCT_DRUG):
+        raise ValueError("The recipe requires Cooking or Potion Alchemy")
     if any(limit is not None and not positive_item_integer(limit)
            for limit in (profile.gather_limit, profile.make_limit)):
         raise ValueError("Craft limits must be positive integers")
@@ -151,7 +157,7 @@ def parse_craft(config, bag):
         raise ValueError("Invalid gather point")
     if (bag is None or source.item_id != recipe.material_id or recipe.item_id == recipe.material_id
             or not {source.item_id, recipe.item_id} <= bag.items.keys() or bag.items[source.item_id].bound):
-        raise ValueError("Gather and cooking require a backpack with ordinary material and a different product")
+        raise ValueError("Crafting requires a backpack with ordinary material and a different product")
     return replace(profile, source=source, recipe=recipe, rank_up=parse_rank_up(profile.rank_up),
                    ap_caps=parse_ap_caps(profile.ap_caps))
 
@@ -186,25 +192,36 @@ def initialize_craft(database):
             role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
             gathering INTEGER NOT NULL CHECK (gathering BETWEEN 0 AND 999),
             cooking INTEGER NOT NULL CHECK (cooking BETWEEN 0 AND 999),
-            contribution INTEGER NOT NULL CHECK (contribution >= 0)
+            contribution INTEGER NOT NULL CHECK (contribution >= 0),
+            product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)
         )
     """)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_craft_ranks)")}
+    if "product_drug" not in columns:
+        database.execute("ALTER TABLE global_craft_ranks ADD COLUMN "
+                         "product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)")
 
 
 def craft_ranks(database, role_id, profile):
+    levels = {HERB_GATHERING: profile.gather_level, COOKING: profile.cooking_level, PRODUCT_DRUG: profile.potion_level}
     if profile.rank_up is None:
-        return profile.gather_level, profile.cooking_level, 0
-    state = database.execute("SELECT gathering,cooking,contribution FROM global_craft_ranks WHERE role_id=?",
-                             (role_id,)).fetchone()
-    return tuple(state) if state is not None else (profile.gather_level, profile.cooking_level,
-                                                   profile.rank_up.starting_contribution)
+        return levels, 0
+    state = database.execute("SELECT gathering,cooking,product_drug,contribution FROM global_craft_ranks "
+                             "WHERE role_id=?", (role_id,)).fetchone()
+    if state is None:
+        return levels, profile.rank_up.starting_contribution
+    gathering, cooking, potion, contribution = state
+    levels.update({HERB_GATHERING: gathering, COOKING: cooking})
+    if potion is not None:
+        levels[PRODUCT_DRUG] = potion
+    return levels, contribution
 
 
 def advance_craft_rank(database, role, profile, skill, starting_silver):
     """Spend the already available share of both balances and persist the next rank."""
     role_id = role["id"]
-    gathering, cooking, contribution = craft_ranks(database, role_id, profile)
-    level = (gathering if skill == HERB_GATHERING else cooking) + 1
+    levels, contribution = craft_ranks(database, role_id, profile)
+    level = levels[skill] + 1
     if level >= 1000:
         return None
     cost = profile.rank_up.rows.get(skill * 1000 + level)
@@ -214,16 +231,13 @@ def advance_craft_rank(database, role, profile, skill, starting_silver):
     if silver < 0:
         return None
     contribution -= cost.contribution
-    if skill == HERB_GATHERING:
-        gathering = level
-    else:
-        cooking = level
+    levels[skill] = level
     save_wallet_balance(database, role_id, SILVER_COIN, silver)
     database.execute("""
-        INSERT INTO global_craft_ranks (role_id,gathering,cooking,contribution) VALUES (?,?,?,?)
+        INSERT INTO global_craft_ranks (role_id,gathering,cooking,contribution,product_drug) VALUES (?,?,?,?,?)
         ON CONFLICT(role_id) DO UPDATE SET gathering=excluded.gathering,cooking=excluded.cooking,
-            contribution=excluded.contribution
-    """, (role_id, gathering, cooking, contribution))
+            contribution=excluded.contribution,product_drug=excluded.product_drug
+    """, (role_id, levels[HERB_GATHERING], levels[COOKING], contribution, levels[PRODUCT_DRUG]))
     return level, contribution, silver
 
 
@@ -255,7 +269,7 @@ def gather_once(database, role_id, bag, source, instance):
     return slots
 
 
-def cook(database, role_id, bag, recipe):
+def make_recipe(database, role_id, bag, recipe):
     """Consume ordinary material and grant the product, with rollback required on refusal."""
     materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
                  if stack.item_id == recipe.material_id and not stack.bound}

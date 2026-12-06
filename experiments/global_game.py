@@ -27,8 +27,8 @@ from global_combat import (
 from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
     HERB_GATHERING, LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, LIFE_SKILL_LEVEL_UP, LIFE_SKILL_LEVEL_UP_RESULT,
-    MAKE, MAKE_COUNT, MAKE_LIMIT_FIELD, VIGOR_FIELD, advance_craft_rank, cook, craft_ranks, craft_request,
-    craft_state, gather_once, initialize_craft, parse_craft, save_craft_state, source_available,
+    MAKE, MAKE_COUNT, MAKE_LIMIT_FIELD, PRODUCT_DRUG, VIGOR_FIELD, advance_craft_rank, craft_ranks, craft_request,
+    craft_state, gather_once, initialize_craft, make_recipe, parse_craft, save_craft_state, source_available,
 )
 from global_depot import (
     DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
@@ -780,14 +780,15 @@ class GameHandler(BaseRequestHandler):
                 vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
                 attributes = {1: self.role_id, VIGOR_FIELD: vigor}
                 if ranks_available:
-                    gather_level, cooking_level, contribution = craft_ranks(database, self.role_id, profile)
+                    levels, contribution = craft_ranks(database, self.role_id, profile)
                     if profile.rank_up is not None:
                         attributes[GUILD_CONTRIBUTION_FIELD] = contribution
                 self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
             if ranks_available:
-                self.reply(LIFE_SKILL_LEVELS, encode_attributes({
-                    2: gather_level, 4: cooking_level, 8: gathered, 9: made,
-                }))
+                fields = {2: levels[HERB_GATHERING], 4: levels[COOKING], 8: gathered, 9: made}
+                if levels[PRODUCT_DRUG] or profile.recipe.skill_type == PRODUCT_DRUG:
+                    fields[3] = levels[PRODUCT_DRUG]
+                self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields))
             if self.scene.class_id == source.scene_class and source_available(database, source, self.scene.instance):
                 self.reply(CREATE_GATHER, source.spawn_packet())
 
@@ -799,7 +800,7 @@ class GameHandler(BaseRequestHandler):
         profile = self.server.craft
         if message == LIFE_SKILL_LEVEL_UP:
             arguments = craft_request(payload, 1)
-            if profile.rank_up is not None and arguments in ((HERB_GATHERING,), (COOKING,)):
+            if profile.rank_up is not None and arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,)):
                 self.raise_life_skill(arguments[0])
             return
         source = profile.source
@@ -828,15 +829,16 @@ class GameHandler(BaseRequestHandler):
                 count, limit = (gathered, profile.gather_limit) if gather else (made, profile.make_limit)
                 if limit is not None and count >= limit:
                     return
-                gather_level, cooking_level, _ = craft_ranks(database, self.role_id, profile)
-                level, requirement = (gather_level, source.skill_level) if gather else (cooking_level, recipe.skill_level)
-                if vigor < cost or level < requirement:
+                levels, _ = craft_ranks(database, self.role_id, profile)
+                skill, requirement = ((HERB_GATHERING, source.skill_level) if gather
+                                      else (recipe.skill_type, recipe.skill_level))
+                if vigor < cost or levels[skill] < requirement:
                     return
                 if gather:
                     slots = gather_once(database, self.role_id, self.server.bag, source, self.scene.instance)
                     gathered += 1
                 else:
-                    slots = cook(database, self.role_id, self.server.bag, recipe)
+                    slots = make_recipe(database, self.role_id, self.server.bag, recipe)
                     made += 1
                 if slots is None:
                     database.rollback()

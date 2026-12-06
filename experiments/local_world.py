@@ -549,7 +549,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
     parser.add_argument("--game-exchange", type=Path, help="JSON file with the Hero's Order exchange")
     parser.add_argument("--game-token-shop", type=Path, help="JSON file with a saved Global Token Exchange event")
-    parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and cooking recipe")
+    parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and crafting recipe")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
     parser.add_argument("--game-recharge-catalog", action="store_true", help="show the built-in recharge catalogue")
     parser.add_argument("--game-airbus", type=Path, help="JSON list of AirBus boarding points and their unlock missions")

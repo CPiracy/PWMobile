@@ -494,6 +494,82 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12343, start)
                     self.flush_commands(client)
 
+    def test_potion_rank_unlocks_healing_pill_and_uses_the_same_make_count(self):
+        scene = Scene(93, (256, 300, 280))
+        bag = {"slots": 3, "items": {"7000": {"max_stack": 9999, "bound": False},
+                                    "6000": {"max_stack": 9999, "bound": True}}}
+        profile = {
+            "starting_vigor": 20, "min_role_level": 17, "gather_level": 1, "cooking_level": 2,
+            "potion_level": 0, "make_limit": 2,
+            "source": {"scene_class": 93, "pos_id": 4, "index": 0, "position": [256, 300, 280],
+                       "radius": 3, "item_id": 7000, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6000, "quantity": 5, "material_id": 7000, "material_quantity": 5,
+                       "vigor": 5, "skill_level": 1, "skill_type": 12},
+            "rank_up": {"starting_contribution": 1, "rows": {
+                "12001": {"player_level": 17, "contribution": 1, "silver": 1000},
+            }},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, craft=profile)
+        gather = integer(1, 4) + integer(2, 0)
+        make = integer(1, 6000) + integer(2, 7000) + integer(3, 1)
+        config = {587: 0, 327: 2}
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PotionMaker")
+                self.read_scene(client, role, class_id=93, config=config)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                    database.execute("INSERT INTO global_wallet VALUES (?,0,1500)", (role,))
+                    database.execute("INSERT INTO global_craft_roles VALUES (?,20,0,1)", (role,))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 1, 50: 20})
+                self.assertEqual(self.take(client, 12331), {2: 1, 3: 0, 4: 2, 8: 0, 9: 1})
+                self.assertEqual(self.take(client, 12143), {1: 4, 2: 0, 3: 1})
+                self.take(client, 12432)
+                self.take(client, 12432)
+                client.send(12377, gather)
+                source = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((source[1], source[3], source[4]), (7000, 0, 10))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 10})
+                self.take(client, 12062)
+                self.take(client, 10161)
+                client.send(12125, make)
+                self.flush_commands(client)
+                client.send(12358, integer(1, 12))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 500})
+                self.assertEqual(self.take(client, 10724), {1: 12, 2: 1, 3: 0})
+                client.send(12125, make)
+                material = self.take(client, 10408)
+                product = self.take(client, 10408)
+                self.assertEqual(dict(scalar_fields(material[3])), source | {4: 5})
+                item = dict(scalar_fields(product[3]))
+                self.assertEqual((item[1], item[3], item[4]), (6000, 1, 5))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 5})
+                self.assertEqual(self.take(client, 12062), {1: 1, 2: 2})
+                client.send(12125, make)
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=17, class_id=93, config=config)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10408), material)
+                self.assertEqual(self.take(client, 10408), product)
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 0, 50: 5})
+                self.assertEqual(self.take(client, 12331), {2: 1, 3: 1, 4: 2, 8: 1, 9: 2})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 500})
+                self.take(client, 12432)
+                self.flush_commands(client)
+
     def test_system_mail_is_private_and_claimed_once_across_restart(self):
         def select(client, role, *, bag_slots=0, silver=0):
             self.take(client, 10003)

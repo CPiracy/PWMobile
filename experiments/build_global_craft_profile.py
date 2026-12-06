@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Build a Global lab gather and cooking profile from APK and CDN resources."""
+"""Build a Global lab gather and recipe profile from APK and CDN resources."""
 
 import argparse
 import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from global_craft import COOKING, HERB_GATHERING
+from global_craft import COOKING, HERB_GATHERING, PRODUCT_DRUG
 from global_inventory import positive_item_integer
 from global_item_data import read_selected_rows, require_rows
 from inspect_dungeon_catalog import read_table
@@ -29,8 +29,9 @@ def craft_profile(tables, positions, gathers, recipes, *, position_id, index, re
     gather_id = point["m_GatherId"]
     gather = gathers[gather_id]
     recipe = recipes[recipe_id]
-    if gather["m_LifeSkillType"] != HERB_GATHERING or recipe["m_BelongTypeID"] != COOKING:
-        raise ValueError("The lab profile supports herbal gathering and cooking")
+    recipe_skill = recipe["m_BelongTypeID"]
+    if gather["m_LifeSkillType"] != HERB_GATHERING or recipe_skill not in (COOKING, PRODUCT_DRUG):
+        raise ValueError("The lab profile supports herbal gathering, cooking and potion recipes")
     item = gather["m_Produce"]
     if item != recipe["m_MaterialID"] or item == recipe_id:
         raise ValueError(f"LifeSkillMaking[{recipe_id}] does not consume the gathered material")
@@ -46,18 +47,20 @@ def craft_profile(tables, positions, gathers, recipes, *, position_id, index, re
         "material_id": item, "material_quantity": recipe["m_MaterialNum"],
         "vigor": recipe["m_CostActiveValue"], "skill_level": recipe["m_NeedSkillLevel"],
     }
+    if recipe_skill != COOKING:
+        craft_recipe["skill_type"] = recipe_skill
     return {**role, "source": craft_source, "recipe": craft_recipe}
 
 
-def rank_profile(rows, starting_contribution):
+def rank_profile(rows, starting_contribution, *, recipe_skill=COOKING):
     costs = {
         str(key): {"player_level": row["m_NeedPlayerLevel"], "contribution": row["m_CostContribute"],
                    "silver": row["m_CostSilver"]}
         for key, row in rows.items()
-        if key // 1000 in (HERB_GATHERING, COOKING) and key % 1000 != 0
+        if key // 1000 in (HERB_GATHERING, recipe_skill) and key % 1000 != 0
     }
     if not costs:
-        raise ValueError("LifeSkillLevelUp has no herbal gathering or cooking rank costs")
+        raise ValueError("LifeSkillLevelUp has no rank costs for the selected skills")
     return {"starting_contribution": starting_contribution, "rows": costs}
 
 
@@ -73,18 +76,21 @@ def main():
     parser.add_argument("--min-role-level", type=int, required=True, help="level where the lab enables crafting")
     parser.add_argument("--gather-level", type=int, required=True, help="laboratory herbal gathering rank")
     parser.add_argument("--cooking-level", type=int, required=True, help="laboratory cooking rank")
+    parser.add_argument("--potion-level", type=int, help="laboratory potion alchemy rank, 0 by default")
     parser.add_argument("--gather-limit", type=int, help="laboratory role's maximum number of successful gathers")
     parser.add_argument("--make-limit", type=int, help="laboratory role's maximum number of successful crafts")
     parser.add_argument("--include-ap-caps", action="store_true", help="include LevelUp Stamina caps for AP potions")
     parser.add_argument("--starting-contribution", type=int, help="enable rank tests with this initial guild contribution")
     args = parser.parse_args()
     role = {field: getattr(args, field) for field in ("starting_vigor", "min_role_level", "gather_level", "cooking_level")}
-    ranks = (args.gather_level, args.cooking_level)
+    ranks = (args.gather_level, args.cooking_level, args.potion_level or 0)
     if (not 0 <= args.starting_vigor < 2**31 or args.min_role_level < 1
             or any(not 0 <= rank < 1000 for rank in ranks)):
         parser.error("Provide valid laboratory Vigor, level and ranks")
     if args.starting_contribution is not None and not 0 <= args.starting_contribution < 2**31:
         parser.error("Provide a valid initial guild contribution")
+    if args.potion_level is not None:
+        role["potion_level"] = args.potion_level
     for field in ("gather_limit", "make_limit"):
         if (limit := getattr(args, field)) is not None:
             if not positive_item_integer(limit):
@@ -104,7 +110,8 @@ def main():
                                index=args.point_index, recipe_id=args.recipe_id, role=role)
         if args.starting_contribution is not None:
             costs, _ = read_table(archive, schema, "LifeSkillLevelUp", "JD")
-            result["rank_up"] = rank_profile(costs, args.starting_contribution)
+            result["rank_up"] = rank_profile(costs, args.starting_contribution,
+                                            recipe_skill=recipes[args.recipe_id]["m_BelongTypeID"])
         if args.include_ap_caps:
             levels, _ = read_table(archive, schema, "LevelUp", "JD")
             result["ap_caps"] = {str(level): row["m_Stamina"] for level, row in levels.items()}

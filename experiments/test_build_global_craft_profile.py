@@ -60,3 +60,18 @@ class GlobalCraftProfileTest(unittest.TestCase):
                 "11002": {"player_level": 17, "contribution": 2, "silver": 1500},
             },
         })
+
+    def test_selects_potion_recipe_type_and_its_rank_costs(self):
+        (self.tables / "Gather_JD.txt").write_text("Id\tNormalProNum\n201\t10\n", encoding="utf-8")
+        (self.tables / "LifeSkillMaking_JD.txt").write_text("Id\tProductNum\n6000\t5\n", encoding="utf-8")
+        point = self.positions[7] | {"m_GatherId": 201, "m_Posx": [256.0, -1.0],
+                                     "m_Posy": [300.0, -1.0], "m_Posz": [280.0, -1.0]}
+        sources = {201: self.sources[301] | {"m_Produce": 7000}}
+        self.recipes[6000] = self.recipes[6200] | {"m_BelongTypeID": 12, "m_MaterialID": 7000}
+        profile = craft_profile(self.tables, {4: point}, sources, self.recipes,
+                                position_id=4, index=0, recipe_id=6000, role=self.role)
+        self.assertEqual(profile["recipe"], {"item_id": 6000, "quantity": 5, "material_id": 7000,
+                                             "material_quantity": 5, "vigor": 5, "skill_level": 1, "skill_type": 12})
+        row = {"m_NeedPlayerLevel": 17, "m_CostContribute": 1, "m_CostSilver": 1000}
+        ranks = rank_profile({2001: row, 11001: row, 12001: row}, 1, recipe_skill=profile["recipe"]["skill_type"])
+        self.assertEqual(set(ranks["rows"]), {"2001", "12001"})

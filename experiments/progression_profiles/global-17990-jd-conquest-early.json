@@ -1,0 +1,21 @@
+{
+  "automatic": {
+    "max_auto_level": 59,
+    "server_level": 79,
+    "levels": {
+      "1": {
+        "exp_required": 41,
+        "stat_increases_by_profession": {
+          "4": {"max_hp": 27, "max_mp": 27},
+          "9": {"max_hp": 42, "max_mp": 27}
+        }
+      },
+      "2": {
+        "exp_required": 105,
+        "stat_increases_by_profession": {
+          "9": {"max_hp": 43, "max_mp": 28}
+        }
+      }
+    }
+  }
+}

@@ -36,6 +36,11 @@ python3 -B experiments/local_world.py \
 
 Для прокачки новых ролей передайте профиль профессий и пола через `--game-starting-stats` и правила уровня через `--game-progression`. [Формат начальных характеристик и порогов](../research/progression.md)
 
+Для раннего автоматического повышения по наблюдениям Conquest 17990 передайте
+`--game-progression experiments/progression_profiles/global-17990-jd-conquest-early.json`.
+Профиль задаёт переход Blademaster 1 → 2 и Blade Soul 1 → 2 → 3.
+Профиль стартовых характеристик задаётся отдельно. [Источники и проверка](../research/progression.md#раннее-автоматическое-повышение-в-локальном-global)
+
 Для заданий передайте `--game-quest` с одним объектом или массивом объектов. В объекте задаются `scene_class`, `mission_id`, область NPC `npc`, область цели `action` и необязательные награды `experience`, `items` и `silver`. Для профиля Global берите `silver` из `MisBonus.Money`. Сдача зачисляет серебро в общий с торговлей кошелёк. По умолчанию каждое следующее задание требует сдачи предыдущего в массиве. В `prerequisite_id` можно указать ID любого задания выше в массиве. Значение `null` открывает самостоятельную ветку. Для сдачи у другого NPC укажите `turn_in_npc` той же формы, а класс сцены каждой точки при необходимости задайте в её `scene_class`. [Профиль и проверка цепочки](../research/quest-runtime.md#цепочка-заданий-105--254)
 
 Для подтверждённого автоматического перехода задайте `auto_accept_next` в сдаваемом задании и укажите его как `prerequisite_id` следующего задания. Если у следующего задания в ресурсах отсутствует NPC принятия, передайте `npc: null` и задайте `turn_in_npc`. Для цели, засчитываемой при принятии, используйте `action: {"complete_on_accept": true}`. [Переход Horse Merchant → Guard’s Worries](../research/quest-runtime.md#переход-от-horse-merchant-916-к-guards-worries-257)

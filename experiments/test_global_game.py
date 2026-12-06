@@ -26,6 +26,13 @@ SERVER_MASK = b"separate-server-packet-mask-for-tests"
 LAB_STARTING_STATS = {
     "1:0": {"max_hp": 49, "max_mp": 61, "strength": 7, "dexterity": 9, "vitality": 8, "magic": 6},
 }
+EARLY_CONQUEST_PROGRESSION = json.loads(
+    (Path(__file__).parent / "progression_profiles/global-17990-jd-conquest-early.json").read_text(encoding="utf-8")
+)
+EARLY_CONQUEST_STARTING_STATS = LAB_STARTING_STATS | {
+    f"{profession}:0": dict(LAB_STARTING_STATS["1:0"], hp=328, max_hp=342, max_mp=328)
+    for profession in (4, 9)
+}
 HEALING_BAG = {"slots": 2, "items": {"6000": {
     "max_stack": 5, "bound": True, "restore_hp": 1000, "cooldown_id": 7, "cooldown_ms": 90000,
 }}}
@@ -4775,6 +4782,78 @@ class GlobalGameTest(unittest.TestCase):
                     strength, dexterity, vitality, magic
                 ) VALUES (?, 2, 31, 49, 60, 61, ?, 7, 9, 8, 6)
             """, (role, experience))
+
+    def test_quest_experience_automatically_levels_a_fresh_blademaster_and_persists(self):
+        scene = Scene(41, (0, 0, 0))
+        quests = [dict(LAB_QUEST, mission_id=mission, experience=experience)
+                  for mission, experience in ((105, 16), (254, 27))]
+        options = dict(quest=quests, progression=EARLY_CONQUEST_PROGRESSION,
+                       starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ConquestBlademaster", profession=4)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 2: 328, 3: 328, 5: 342, 6: 328,
+                                                            8: 59, 9: 0, 79: 79})
+                self.take(client, 11306)
+
+                for mission in (105, 254):
+                    payload = integer(1, mission)
+                    client.send(11257, payload)
+                    self.assertEqual(self.take(client, 10482)[2], 1)
+                    client.send(13032, position((3, 0, 0)))
+                    self.assertEqual(self.take(client, 11827), {1: mission, 2: 0, 3: 2})
+                    client.send(13032, position(scene.spawn))
+                    client.send(12895, payload)
+                    if mission == 105:
+                        self.assertEqual(self.take(client, 12550), {1: 105, 2: 1})
+                        self.assertEqual(self.take(client, 12432)[9], 16)
+                        self.assertEqual(self.take(client, 11468), {1: 16})
+                        client.send(10381, integer(1, 0))
+                        self.flush_commands(client)
+                    else:
+                        self.assertEqual(self.take(client, 12432), {1: role, 2: 369, 3: 355, 5: 369, 6: 355,
+                                                                    8: 59, 9: 2, 79: 79})
+                        self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                        self.assertEqual(self.take(client, 11468), {1: 27})
+                        self.assertEqual(self.take(client, 12550), {1: 254, 2: 1})
+                        client.send(12895, payload)
+                        self.assertEqual(self.take(client, 12550), {1: 254, 2: 0})
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003)[9], 2)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, class_id=scene.class_id)
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual(tuple(view[field] for field in (3, 6, 7, 8, 9, 12, 35, 37, 112)),
+                                 (2, 369, 369, 355, 355, 2, 79, 79, 59))
+
+    def test_server_experience_advances_only_supported_professions_and_thresholds(self):
+        options = dict(progression=EARLY_CONQUEST_PROGRESSION, starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        with self.serve(**options) as (_, game):
+            blade_soul = game.create_role("local", "ConquestBladeSoul", {2: 0, 3: 9}, [])["id"]
+            unprofiled = game.create_role("local", "Unprofiled", {2: 0, 3: 1}, [])["id"]
+            for role, awards in (
+                (blade_soul, ((28, 1, 28, 328, 342, 328), (64, 2, 51, 384, 384, 355),
+                              (7, 2, 58, 384, 384, 355), (7, 2, 65, 384, 384, 355),
+                              (43, 3, 3, 427, 427, 383), (200, 3, 203, 427, 427, 383))),
+                (unprofiled, ((43, 1, 43, 49, 49, 61),)),
+            ):
+                for amount, level, experience, hp, maximum, mana in awards:
+                    with self.subTest(role=role, level=level, experience=experience):
+                        self.assertTrue(game.grant_experience("local", role, amount))
+                        row = game.role("local", role)
+                        self.assertEqual((row["level"], row["experience"], row["hp"], row["max_hp"]),
+                                         (level, experience, hp, maximum))
+                        self.assertEqual((row["mp"], row["max_mp"]), (mana, mana))
+            self.assertIsNone(game.advance_level("local", blade_soul))
 
     def test_manual_level_up_spends_experience_and_updates_role(self):
         rules = {"2": {"exp_required": 25, "stat_increases": {"max_hp": 11, "max_mp": 4, "strength": 2}}}

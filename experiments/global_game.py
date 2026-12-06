@@ -218,11 +218,11 @@ def parse_starting_stats(config):
         profile = tuple(map(int, parts))
         if list(map(str, profile)) != parts or any(value > MAX_STAT for value in profile):
             raise ValueError("Invalid profession and sex in starting stats")
-        if (not isinstance(stats, dict) or stats.keys() != set(PROGRESSION_STATS)
+        if (not isinstance(stats, dict) or stats.keys() - {"hp"} != set(PROGRESSION_STATS)
                 or any(type(value) is not int or not 0 <= value <= MAX_STAT for value in stats.values())
-                or stats["max_hp"] == 0):
+                or not 0 < stats.get("hp", stats["max_hp"]) <= stats["max_hp"]):
             raise ValueError("Invalid starting stats for profile " + key)
-        profiles[profile] = stats.copy()
+        profiles[profile] = {"hp": stats["max_hp"]} | stats
     return profiles
 
 
@@ -248,6 +248,40 @@ def parse_progression(config):
             raise ValueError("Invalid progression stat increases")
         rules[int(level)] = needed, increases.copy()
     return rules
+
+
+@dataclass(frozen=True)
+class AutomaticProgression:
+    max_auto_level: int
+    server_level: int
+    rules: dict
+
+    @classmethod
+    def parse(cls, config):
+        if not isinstance(config, dict) or config.keys() != {"max_auto_level", "server_level", "levels"}:
+            raise ValueError("Automatic progression requires two level limits and level rules")
+        auto, server, levels = config["max_auto_level"], config["server_level"], config["levels"]
+        if (type(auto) is not int or type(server) is not int or not 1 < auto <= server <= MAX_STAT
+                or not isinstance(levels, dict) or not levels):
+            raise ValueError("Invalid automatic progression limits or levels")
+        by_profession = {}
+        for level, row in levels.items():
+            if not isinstance(row, dict) or row.keys() != {"exp_required", "stat_increases_by_profession"}:
+                raise ValueError("An automatic level requires exp_required and stat_increases_by_profession")
+            increases = row["stat_increases_by_profession"]
+            if not isinstance(increases, dict) or not increases:
+                raise ValueError("An automatic level requires at least one profession")
+            for profession, stats in increases.items():
+                if (not isinstance(profession, str) or not profession.isascii() or not profession.isdecimal()
+                        or len(profession) > 10 or str(int(profession)) != profession or int(profession) > MAX_STAT):
+                    raise ValueError("Invalid profession in automatic progression")
+                by_profession.setdefault(int(profession), {})[level] = {
+                    "exp_required": row["exp_required"], "stat_increases": stats,
+                }
+        rules = {profession: parse_progression(rows) for profession, rows in by_profession.items()}
+        if any(max(rows) >= auto for rows in rules.values()):
+            raise ValueError("An automatic transition must start below max_auto_level")
+        return cls(auto, server, rules)
 
 
 def valid_position(position):
@@ -917,8 +951,7 @@ class GameHandler(BaseRequestHandler):
               and self.role_id is not None and self.scene_acknowledged):
             role = self.server.advance_level(self.account.id, self.role_id)
             if role is not None:
-                record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
-                self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(20, role["level"]))
+                self.publish_level(role)
                 self.sync_attributes(role)
                 if self.server.level_gate is not None:
                     self.send_role_view(role)
@@ -1570,12 +1603,14 @@ class GameHandler(BaseRequestHandler):
         if (gate := self.server.level_gate) is not None:
             with closing(self.server.world.connect()) as database:
                 level_fields = gate.view_fields(database, role["id"])
+        elif (limits := self.server.level_limits) is not None:
+            level_fields = {35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level}
         self.reply(SELF_ROLE_VIEW, role_view_message(self.server.role_with_mount_charm(role), level_fields))
 
     def sync_attributes(self, role):
         if role is not None and (attributes := live_attributes(role)) is not None:
-            if (gate := self.server.level_gate) is not None:
-                attributes.update({8: gate.max_auto_level, 79: gate.server_level})
+            if (limits := self.server.level_limits) is not None:
+                attributes.update({8: limits.max_auto_level, 79: limits.server_level})
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
     def sort_backpack(self):
@@ -1699,23 +1734,26 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             self.reply(MISSION_COMMIT_RESULT, response)
             return
-        role, slots, balances, follow_up = result
+        role, slots, balances, follow_up, advanced = result
+        if advanced:
+            self.publish_experience(role, quest.experience, advanced=True)
+        experience_only = quest.experience and not advanced
         if quest.auto_accept_next is None:
             self.reply(MISSION_COMMIT_RESULT, response)
-            if quest.experience:
+            if experience_only:
                 self.publish_experience(role, quest.experience)
             self.publish_bag_slots(slots)
             if balances:
                 self.publish_wallet(balances)
             return
-        if quest.experience:
+        if experience_only:
             self.reply(GET_EXPERIENCE, integer(1, quest.experience))
         self.publish_bag_slots(slots)
         if follow_up is not None:
             record("game_mission_accepted", role_id=self.role_id, mission_id=follow_up.mission_id,
                    predecessor_mission_id=mission_id)
             self.publish_mission_acceptance(follow_up)
-        attributes = {9: role["experience"]} if quest.experience else {}
+        attributes = {9: role["experience"]} if experience_only else {}
         attributes.update({WALLET_FIELDS[currency]: balance for currency, balance in balances.items()})
         if attributes:
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
@@ -1762,8 +1800,14 @@ class GameHandler(BaseRequestHandler):
             if profile is not None and profile.unlock_mission == mission_id:
                 self.sync_combat_skills(role)
 
-    def publish_experience(self, role, amount):
+    def publish_level(self, role):
+        record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
+        self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(20, role["level"]))
+
+    def publish_experience(self, role, amount, *, advanced=False):
         self.sync_attributes(role)
+        if advanced:
+            self.publish_level(role)
         self.reply(GET_EXPERIENCE, integer(1, amount))
 
     def prepare_world_chat(self, payload):
@@ -2060,12 +2104,26 @@ def update_role_position(database, account_id, role_id, position, scene, ground_
     """, (*position, ground_profile, scene.class_id, role_id, role_id, account_id)).rowcount
 
 
-def credit_experience(database, role, amount):
-    experience = role["experience"] + amount
-    if experience > MAX_EXPERIENCE:
-        raise ValueError("Experience would exceed the storage limit")
-    database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?", (experience, role["id"]))
-    return dict(role, experience=experience)
+def grow_role(role, rule, *, restore=False):
+    needed, increases = rule
+    if role["experience"] < needed:
+        return None
+    grown = {name: role[name] + increases.get(name, 0) for name in PROGRESSION_STATS}
+    if any(value > MAX_STAT for value in grown.values()):
+        return None
+    updated = dict(role, level=role["level"] + 1, experience=role["experience"] - needed, **grown)
+    if restore and role["hp"] > 0:
+        updated.update(hp=updated["max_hp"], mp=updated["max_mp"])
+    return updated
+
+
+def save_role_progression(database, role):
+    database.execute("""
+        UPDATE global_role_stats SET level = :level, experience = :experience, hp = :hp, mp = :mp,
+            max_hp = :max_hp, max_mp = :max_mp, strength = :strength, dexterity = :dexterity,
+            vitality = :vitality, magic = :magic
+        WHERE character_id = :id
+    """, role)
 
 
 class GlobalGameServer(ThreadingTCPServer):
@@ -2089,10 +2147,15 @@ class GlobalGameServer(ThreadingTCPServer):
         self.scene = scene
         self.scene_players = scene_players
         self.scene_connections_closed = False
+        self.automatic_progression = None
+        if isinstance(progression, dict) and "automatic" in progression:
+            self.automatic_progression = AutomaticProgression.parse(progression["automatic"])
+            progression = {key: rule for key, rule in progression.items() if key != "automatic"} or None
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
         self.missions = parse_missions(quest)
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
+        self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
         self.item_combine = parse_item_combine(item_combine, self.bag)
         self.kitbag_items = kitbag_items
@@ -2353,7 +2416,7 @@ class GlobalGameServer(ThreadingTCPServer):
             INSERT INTO global_role_stats (
                 character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
             )
-            SELECT character_id, 1, :max_hp, :max_hp, :max_mp, :max_mp, 0, :strength, :dexterity, :vitality, :magic
+            SELECT character_id, 1, :hp, :max_hp, :max_mp, :max_mp, 0, :strength, :dexterity, :vitality, :magic
             FROM global_roles
             WHERE profession = :profession AND sex = :sex AND (:role_id IS NULL OR character_id = :role_id)
             ON CONFLICT (character_id) DO NOTHING
@@ -2661,6 +2724,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 balances[SILVER_COIN] = balance + quest.silver
             if not quest.advance(database, role_id, COMPLETED, TURNED_IN):
                 return None
+            previous_level = role["level"]
             slots = {}
             for item_id, quantity in quest.items:
                 updated = add_items(database, role_id, self.bag, item_id, quantity)
@@ -2669,7 +2733,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 slots.update(updated)
             if quest.experience:
-                role = credit_experience(database, role, quest.experience)
+                role = self.credit_experience(database, role, quest.experience)
             if balances:
                 save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
             follow_up = self.missions.get(quest.auto_accept_next)
@@ -2678,7 +2742,30 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 follow_up = None
-            return role, slots, balances, follow_up
+            return role, slots, balances, follow_up, role["level"] != previous_level
+
+    def automatic_level_rule(self, role):
+        automatic = self.automatic_progression
+        if automatic is None or role["level"] >= self.level_limits.max_auto_level:
+            return None
+        return automatic.rules.get(role["profession"], {}).get(role["level"])
+
+    def credit_experience(self, database, role, amount):
+        experience = role["experience"] + amount
+        if experience > MAX_EXPERIENCE:
+            raise ValueError("Experience would exceed the storage limit")
+        updated = dict(role, experience=experience)
+        while (rule := self.automatic_level_rule(updated)) is not None:
+            advanced = grow_role(updated, rule, restore=True)
+            if advanced is None:
+                break
+            updated = advanced
+        if updated["level"] != role["level"]:
+            save_role_progression(database, updated)
+        else:
+            database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
+                             (experience, role["id"]))
+        return updated
 
     def advance_level(self, account_id, role_id):
         if not self.progression:
@@ -2693,26 +2780,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 or not gate.is_mission_complete(database, role_id)
             ):
                 return None
-            needed, increases = self.progression[role["level"]]
-            if role["experience"] < needed:
+            if self.automatic_level_rule(role) is not None:
                 return None
-            grown = {name: role[name] + increases.get(name, 0) for name in PROGRESSION_STATS}
-            if any(value > MAX_STAT for value in grown.values()):
-                return None
-            updated = dict(role, level=role["level"] + 1, experience=role["experience"] - needed, **grown)
-            database.execute("""
-                UPDATE global_role_stats SET level = :level, experience = :experience,
-                    max_hp = :max_hp, max_mp = :max_mp, strength = :strength, dexterity = :dexterity,
-                    vitality = :vitality, magic = :magic
-                WHERE character_id = :id
-            """, updated)
+            updated = grow_role(role, self.progression[role["level"]])
+            if updated is not None:
+                save_role_progression(database, updated)
             return updated
 
     def grant_experience(self, account_id, role_id, amount):
         """Credit an explicit server-side award and publish committed experience to the owner."""
         if type(amount) is not int or not 1 <= amount <= MAX_EXPERIENCE:
             raise ValueError("Invalid experience amount")
-        if not self.progression:
+        if not (self.progression or self.automatic_progression):
             return False
         account = self.world.account_for_session(account_id)
         with (account.lock if account is not None else nullcontext()):
@@ -2721,12 +2800,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
                 if role is None or role["experience"] is None:
                     return False
-                updated = credit_experience(database, role, amount)
+                updated = self.credit_experience(database, role, amount)
             if account is not None:
                 handler = self.active_handler(account, role_id)
                 if handler is not None:
                     try:
-                        handler.publish_experience(updated, amount)
+                        handler.publish_experience(updated, amount, advanced=updated["level"] != role["level"])
                     except OSError:
                         pass
         return True

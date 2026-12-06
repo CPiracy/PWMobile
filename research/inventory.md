@@ -132,6 +132,8 @@ MP 1000/1000, одну Healing Pill, две Mana Pill и прежние срок
 
 TCP-тесты проверяют пять валют, восстановление после входа, повтор запроса с исчерпанным GUID, отказ для неподдерживаемого `UseParamA`, переполнение баланса и откат при ошибке записи. [Тесты](../experiments/test_global_game.py) · [Награды #21](https://github.com/CPiracy/PWMobile/issues/21) · [Кошелёк #19](https://github.com/CPiracy/PWMobile/issues/19)
 
+6 декабря 2026 года LabActivity открыл уже полученную награду 802 в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. До применения в Bag был один привязанный предмет с GUID 4 и сохранённый баланс 150. Штатная кнопка **Use** отправила расход одной единицы. В открытой сумке баланс стал 10 150, слот очистился. SQLite после остановки процесса подтвердила 10 150 и пустую Bag. Повторный вход и повторы команды покрыты игровым TCP-тестом. [До применения](screenshots/activeness/wallet-before-use.png) · [После применения](screenshots/activeness/wallet-after-use.png) · [Приёмка #164](https://github.com/CPiracy/PWMobile/issues/164)
+
 ## Сообщения сумки
 
 | Сообщение | Поля |

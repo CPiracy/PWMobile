@@ -545,6 +545,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
+    parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     args = parser.parse_args(argv)
@@ -557,7 +558,7 @@ def main(argv=None, *, game_factory=None):
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
-            or args.game_world_chat_cooldown is not None
+            or args.game_mail or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
@@ -620,6 +621,11 @@ def main(argv=None, *, game_factory=None):
                     shop = json.loads(args.game_shop.read_text(encoding="utf-8"))
                     if shop is None:
                         raise ValueError("--game-shop requires a JSON object")
+                mail = None
+                if args.game_mail is not None:
+                    mail = json.loads(args.game_mail.read_text(encoding="utf-8"))
+                    if not isinstance(mail, list):
+                        raise ValueError("--game-mail requires a JSON list")
                 game = (game_factory or GlobalGameServer)(
                     server, args.game_port, load_scene(args.game_scene), world_id=args.game_world_id,
                     send_mask=load_send_mask(args.game_send_mask_file),
@@ -629,6 +635,7 @@ def main(argv=None, *, game_factory=None):
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),
                     **({"combat": combat} if combat is not None else {}),
+                    **({"mail": mail} if mail is not None else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

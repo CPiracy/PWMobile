@@ -1,0 +1,121 @@
+{
+  "device": "emulator-5596",
+  "renderer": "Mesa llvmpipe",
+  "apk": "Global AppGallery 1.799.0 (17990)",
+  "resources": "ASTC 3715 EN",
+  "role": 1,
+  "level": 9,
+  "silver_before": 50,
+  "silver_after_reentry": 87,
+  "bag_after_reentry": [
+    {
+      "item_id": 96568,
+      "quantity": 1,
+      "bound": true
+    },
+    {
+      "item_id": 6000,
+      "quantity": 1,
+      "bound": true
+    }
+  ],
+  "mail_after_reentry": [
+    {
+      "guid": 910001,
+      "claimed": true,
+      "deleted": true
+    },
+    {
+      "guid": 910002,
+      "claimed": false,
+      "deleted": false
+    }
+  ],
+  "scene_entries": [
+    {
+      "time": "2026-12-06T01:03:11+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-06T01:08:57+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    }
+  ],
+  "wire_requests": [
+    {
+      "time": "2026-12-06T01:04:07+00:00",
+      "event": "mail_lab_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        910001
+      ]
+    },
+    {
+      "time": "2026-12-06T01:04:07+00:00",
+      "event": "mail_lab_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        910001
+      ]
+    },
+    {
+      "time": "2026-12-06T01:04:07+00:00",
+      "event": "mail_lab_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        910001
+      ]
+    },
+    {
+      "time": "2026-12-06T01:04:58+00:00",
+      "event": "mail_lab_request",
+      "role_id": 1,
+      "operation": 1,
+      "guids": [
+        910001
+      ]
+    },
+    {
+      "time": "2026-12-06T01:05:20+00:00",
+      "event": "mail_lab_request",
+      "role_id": 1,
+      "operation": 0,
+      "guids": [
+        910001
+      ]
+    },
+    {
+      "time": "2026-12-06T01:05:21+00:00",
+      "event": "mail_lab_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        910002
+      ]
+    },
+    {
+      "time": "2026-12-06T01:05:21+00:00",
+      "event": "mail_lab_request",
+      "role_id": 1,
+      "operation": 2,
+      "guids": [
+        910002
+      ]
+    }
+  ],
+  "frames": [
+    "system-inbox.png",
+    "system-delete-before-claim.png",
+    "system-claimed.png",
+    "system-deleted.png",
+    "system-item-in-bag.png",
+    "system-reentry.png"
+  ]
+}

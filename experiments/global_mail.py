@@ -1,0 +1,213 @@
+"""Global mailbox messages and transactional system attachment delivery."""
+
+from dataclasses import dataclass, replace
+
+from global_inventory import Stack, add_items, positive_item_integer
+from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+from global_wire import MAX_FRAME, blob, integer, scalar_fields
+
+
+MAIL_OPERATION = 10210
+MAIL_UPDATE = 10041
+MAIL_DELETE = 12524
+DELETE = 0
+CLAIM = 1
+READ = 2
+STORE = 3
+MAIL_RETENTION_THRESHOLD = 50
+DAY = 86400
+MAIL_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_mail (
+        guid INTEGER PRIMARY KEY,
+        role_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        writer TEXT NOT NULL,
+        content TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        item_id INTEGER,
+        quantity INTEGER NOT NULL DEFAULT 0,
+        silver INTEGER NOT NULL DEFAULT 0,
+        read_at INTEGER NOT NULL DEFAULT 0,
+        claimed INTEGER NOT NULL DEFAULT 0,
+        expires_at INTEGER,
+        bound INTEGER NOT NULL DEFAULT 0,
+        deleted INTEGER NOT NULL DEFAULT 0
+    )
+"""
+MAIL_COLUMNS = """
+    SELECT guid, role_id, writer, content, sent_at, item_id, quantity, silver, read_at, claimed, expires_at, bound
+    FROM global_mail
+    WHERE role_id = ? AND deleted = 0 AND sent_at <= ? AND (expires_at IS NULL OR expires_at > ?)
+"""
+
+
+@dataclass(frozen=True)
+class Mail:
+    guid: int
+    role_id: int
+    writer: str
+    content: str
+    sent_at: int
+    item_id: int | None = None
+    quantity: int = 0
+    silver: int = 0
+    read_at: int = 0
+    claimed: bool = False
+    expires_at: int | None = None
+    bound: bool = False
+
+    @property
+    def has_attachment(self):
+        return self.item_id is not None or self.silver > 0
+
+    def packet(self):
+        """Encode a complete GC_MAIL_UPDATE; a partial update resets client attachments."""
+        payload = (
+            integer(1, self.guid)
+            + integer(2, 0)
+            + blob(4, self.writer.encode())
+            + integer(5, self.sent_at)
+            + integer(6, self.role_id)
+            + integer(7, self.read_at)
+            + blob(8, self.content.encode())
+            + integer(19, self.claimed)
+            + integer(20, 0)
+        )
+        if self.silver:
+            payload += integer(9, self.silver)
+        if self.item_id is not None:
+            stack = Stack(self.item_id, self.guid, self.bound, self.quantity)
+            payload += blob(16, stack.packet() + integer(5, self.sent_at))
+        return payload
+
+
+@dataclass(frozen=True)
+class MailClaim:
+    mail: Mail
+    slots: dict[int, Stack]
+    silver: int | None
+
+
+def parse_mail(config, bag, now):
+    if config is None:
+        return None
+    if not isinstance(config, list):
+        raise ValueError("A mailbox profile requires a list of system deliveries")
+    required = {"guid", "role_id", "writer", "content", "sent_at"}
+    allowed = required | {"item_id", "quantity", "silver"}
+    deliveries = {}
+    for entry in config:
+        if not isinstance(entry, dict) or not required <= entry.keys() <= allowed:
+            raise ValueError("A system delivery needs guid, role_id, writer, content and sent_at")
+        mail = Mail(**entry)
+        if not (type(mail.guid) is int and 0 < mail.guid <= MAX_BALANCE and positive_item_integer(mail.role_id)
+                and type(mail.sent_at) is int and 0 < mail.sent_at <= now
+                and type(mail.silver) is int and 0 <= mail.silver <= MAX_BALANCE):
+            raise ValueError("Invalid system delivery identifiers, time or silver")
+        if (not isinstance(mail.writer, str) or not mail.writer.strip() or not isinstance(mail.content, str)
+                or len(mail.writer.encode()) + len(mail.content.encode()) >= MAX_FRAME - 128):
+            raise ValueError("Mail writer and content must fit one game frame")
+        if mail.item_id is None:
+            if "quantity" in entry:
+                raise ValueError("A mail quantity requires an item")
+        elif (bag is None or not positive_item_integer(mail.item_id) or mail.item_id not in bag.items
+              or not positive_item_integer(mail.quantity)):
+            raise ValueError("Invalid mail attachment or item missing from backpack catalogue")
+        if mail.item_id is not None:
+            mail = replace(mail, bound=bag.items[mail.item_id].bound)
+        if mail.guid in deliveries:
+            raise ValueError("Duplicate mail GUID in system deliveries")
+        deliveries[mail.guid] = mail
+    return tuple(sorted(deliveries.values(), key=lambda mail: (mail.sent_at, mail.guid)))
+
+
+def mail_arguments(payload):
+    operation = None
+    guids = []
+    try:
+        for field, value in scalar_fields(payload, wire_types={1: 0, 2: 0}):
+            if field == 1:
+                if operation is not None or value not in (DELETE, CLAIM, READ, STORE):
+                    return None
+                operation = value
+            elif 0 < value <= MAX_BALANCE:
+                guids.append(value)
+            else:
+                return None
+    except (IndexError, ValueError):
+        return None
+    return (operation, tuple(dict.fromkeys(guids))) if operation is not None and guids else None
+
+
+def deliver(database, mail):
+    """Insert a system delivery once; keep deletion state across repeated imports."""
+    delivery = (mail.role_id, mail.writer, mail.content, mail.sent_at, mail.item_id, mail.quantity, mail.silver)
+    previous = database.execute("""
+        SELECT role_id, writer, content, sent_at, item_id, quantity, silver FROM global_mail WHERE guid = ?
+    """, (mail.guid,)).fetchone()
+    if previous is not None:
+        if tuple(previous) != delivery:
+            raise ValueError(f"Mail GUID {mail.guid} already belongs to a different delivery")
+        return False
+
+    count = database.execute("""
+        SELECT COUNT(*) FROM global_mail
+        WHERE role_id = ? AND deleted = 0 AND sent_at <= ?
+          AND (expires_at IS NULL OR expires_at > ?)
+    """, (mail.role_id, mail.sent_at, mail.sent_at)).fetchone()[0]
+    expires_at = None
+    if count >= MAIL_RETENTION_THRESHOLD:
+        expires_at = mail.sent_at + (10 if mail.has_attachment else 4) * DAY
+    database.execute("""
+        INSERT INTO global_mail (guid, role_id, writer, content, sent_at, item_id, quantity, silver, expires_at, bound)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (mail.guid, *delivery, expires_at, mail.bound))
+    return True
+
+
+def inbox(database, role_id, now):
+    return [Mail(*row) for row in database.execute(MAIL_COLUMNS + " ORDER BY sent_at DESC, guid DESC",
+                                                   (role_id, now, now))]
+
+
+def find_mail(database, role_id, guid, now):
+    row = database.execute(MAIL_COLUMNS + " AND guid = ?", (role_id, now, now, guid)).fetchone()
+    return Mail(*row) if row is not None else None
+
+
+def read(database, role_id, guid, now):
+    mail = find_mail(database, role_id, guid, now)
+    if mail is None or mail.read_at:
+        return mail
+    database.execute("UPDATE global_mail SET read_at = ? WHERE guid = ?", (now, guid))
+    return replace(mail, read_at=now)
+
+
+def delete(database, role_id, guid, now):
+    mail = find_mail(database, role_id, guid, now)
+    if mail is None or (mail.has_attachment and not mail.claimed):
+        return False
+    database.execute("UPDATE global_mail SET deleted = 1 WHERE guid = ?", (guid,))
+    return True
+
+
+def claim(database, role_id, guid, now, bag, initial_silver):
+    """Grant an eligible attachment inside the caller's write transaction."""
+    mail = find_mail(database, role_id, guid, now)
+    if mail is None or mail.claimed or not mail.has_attachment:
+        return None
+    silver = None
+    if mail.silver:
+        silver = wallet_balance(database, role_id, SILVER_COIN, initial_silver) + mail.silver
+        if silver > MAX_BALANCE:
+            return None
+    slots = {}
+    if mail.item_id is not None:
+        if bag is None or mail.item_id not in bag.items:
+            return None
+        slots = add_items(database, role_id, bag, mail.item_id, mail.quantity, bound=bool(mail.bound))
+        if slots is None:
+            return None
+    if silver is not None:
+        save_wallet_balance(database, role_id, SILVER_COIN, silver)
+    database.execute("UPDATE global_mail SET claimed = 1 WHERE guid = ?", (guid,))
+    return MailClaim(replace(mail, claimed=True), slots, silver)

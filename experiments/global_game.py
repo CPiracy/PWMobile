@@ -34,6 +34,11 @@ from global_inventory import (
     load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, resize_message,
     sort_bag,
 )
+from global_mail import (
+    CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, MAIL_DELETE, MAIL_OPERATION, MAIL_SCHEMA,
+    MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
+    mail_arguments, parse_mail, read as read_mail,
+)
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM, MISSION_STATE, MISSION_STATE_REQUEST,
@@ -434,6 +439,7 @@ class GameHandler(BaseRequestHandler):
         self.bag_slots = set()
         self.buyback_slots = set()
         self.equipment_slots = set()
+        self.mail_expirations = {}
         self.attack_sequence = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
@@ -506,6 +512,9 @@ class GameHandler(BaseRequestHandler):
         if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
             self.trade_at_shop(message, transform(body, self.nonce))
             return
+        if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
+            self.update_mailbox(transform(body, self.nonce))
+            return
         if message == USE_SKILL and self.server.attacks and self.scene_acknowledged:
             self.use_skill(transform(body, self.nonce), sequence)
             return
@@ -546,6 +555,8 @@ class GameHandler(BaseRequestHandler):
                                 for currency, initial in sorted(self.server.wallet_defaults.items())
                             }
                         self.publish_wallet(balances)
+                    if self.server.mail is not None:
+                        self.sync_mail()
             self.sync_attributes(role)
             if (self.server.missions and role is not None
                     and self.scene_acknowledged and not self.mission_list_sent):
@@ -656,6 +667,53 @@ class GameHandler(BaseRequestHandler):
     def publish_wallet(self, balances):
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
+
+    def sync_mail(self):
+        now = int(time())
+        self.expire_mail(now)
+        with closing(self.server.world.connect()) as database:
+            inbox = mail_inbox(database, self.role_id, now)
+        for mail in inbox:
+            self.reply(MAIL_UPDATE, mail.packet())
+            if mail.expires_at is not None:
+                self.mail_expirations[mail.guid] = mail.expires_at
+
+    def expire_mail(self, now):
+        for guid, expires_at in tuple(self.mail_expirations.items()):
+            if now >= expires_at:
+                self.reply(MAIL_DELETE, integer(1, guid))
+                del self.mail_expirations[guid]
+
+    def update_mailbox(self, payload):
+        args = mail_arguments(payload)
+        if args is None or self.role_id is None:
+            return
+        operation, guids = args
+        if operation not in (READ_MAIL, CLAIM_MAIL, DELETE_MAIL):
+            return
+        now = int(time())
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if operation == READ_MAIL:
+                updates = [read_mail(database, self.role_id, guid, now) for guid in guids]
+            elif operation == CLAIM_MAIL:
+                initial = self.server.wallet_defaults[SILVER_COIN]
+                updates = [claim_mail(database, self.role_id, guid, now, self.server.bag, initial) for guid in guids]
+            else:
+                updates = [guid for guid in guids if delete_mail(database, self.role_id, guid, now)]
+        for update in updates:
+            if update is None:
+                continue
+            if operation == READ_MAIL:
+                self.reply(MAIL_UPDATE, update.packet())
+            elif operation == CLAIM_MAIL:
+                self.publish_bag_slots(update.slots)
+                if update.silver is not None:
+                    self.publish_wallet({SILVER_COIN: update.silver})
+                self.reply(MAIL_UPDATE, update.mail.packet())
+            else:
+                self.reply(MAIL_DELETE, integer(1, update))
+                self.mail_expirations.pop(update, None)
 
     def sync_bag(self):
         buyback = None
@@ -952,6 +1010,7 @@ class GameHandler(BaseRequestHandler):
             self.scene_acknowledged = False
             if role["id"] != self.role_id:
                 self.world_chat_author = None
+                self.mail_expirations.clear()
         saved_class = role["scene_class"]
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
         position = tuple(role[axis] for axis in "xyz")
@@ -1040,7 +1099,7 @@ class GlobalGameServer(ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
-                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None):
+                 starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None, mail=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1060,8 +1119,9 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
         self.shop = parse_shop(shop, self.bag)
+        self.mail = parse_mail(mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
-        if any(quest.silver for quest in self.missions.values()):
+        if self.mail is not None or any(quest.silver for quest in self.missions.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.world_chat_cooldown = world_chat_cooldown
         profiles = (scene, *extra_scenes)
@@ -1147,6 +1207,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_wallet(database, self.wallet_defaults)
             if self.shop is not None and self.shop.buyback:
                 database.execute(BUYBACK_SCHEMA)
+            if self.mail is not None:
+                database.execute(MAIL_SCHEMA)
+                database.execute("CREATE INDEX IF NOT EXISTS global_mail_by_role ON global_mail (role_id)")
+                if any(database.execute(
+                    "SELECT 1 FROM global_roles WHERE character_id = ?", (mail.role_id,)
+                ).fetchone() is None for mail in self.mail):
+                    raise ValueError("Mail recipient is missing from the game database")
+                for mail in self.mail:
+                    deliver_mail(database, mail)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
@@ -1185,7 +1254,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (handler.role_id is not None and account.game_socket is handler.request
                         and self.session_valid(account, handler.token)):
                     try:
-                        handler.reply(HEARTBEAT, integer(1, int(time())))
+                        wall_time = int(time())
+                        if handler.scene_acknowledged:
+                            handler.expire_mail(wall_time)
+                        handler.reply(HEARTBEAT, integer(1, wall_time))
                     except OSError:
                         pass
 

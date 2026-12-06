@@ -7,7 +7,7 @@ import socket
 import struct
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
-from time import monotonic
+from time import monotonic, time
 import unittest
 from unittest.mock import Mock, call, patch
 import zlib
@@ -87,14 +87,15 @@ class GlobalGameTest(unittest.TestCase):
     @contextmanager
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
-              game_factory=GlobalGameServer):
+              mail=None, game_factory=GlobalGameServer):
         with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
                               starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown,
                               bag=bag, **({"shop": shop} if shop is not None else {}),
                               **({"level_gate": level_gate} if level_gate is not None else {}),
-                              **({"combat": combat} if combat is not None else {})) as game:
+                              **({"combat": combat} if combat is not None else {}),
+                              **({"mail": mail} if mail is not None else {})) as game:
                 web.game = game
                 workers = [Thread(target=server.serve_forever) for server in (web, game)]
                 for worker in workers:
@@ -159,6 +160,123 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(player[12], weapon_visual)
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
+
+    def test_system_mail_is_private_and_claimed_once_across_restart(self):
+        def select(client, role, *, bag_slots=0, silver=0):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            for _ in range(bag_slots):
+                self.take(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: silver})
+
+        bag = {**HEALING_BAG, "slots": 1}
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as recipient:
+                self.take(recipient, 10003)
+                role = self.create(recipient, "LetterRecipient")
+                self.read_scene(recipient, role)
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as other:
+                self.take(other, 10003)
+                other_role = self.create(other, "OtherRole")
+                self.read_scene(other, other_role)
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    INSERT INTO global_bag (character_id, slot, item_id, bound, quantity) VALUES (?, 0, 6000, 1, 5)
+                """, (role,))
+
+        guid = 910001
+        delivery = {
+            "guid": guid, "role_id": role, "writer": "Supply", "content": "Your package.",
+            "sent_at": int(time()) - 1, "item_id": 6000, "quantity": 2, "silver": 17,
+        }
+
+        def request_mail(client, operation):
+            client.send(10210, integer(1, operation) + integer(2, guid))
+
+        with self.serve(bag=bag, mail=[delivery]) as (web, game):
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as other:
+                select(other, other_role)
+                for operation in (2, 1, 0):
+                    request_mail(other, operation)
+                    self.flush_commands(other)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as recipient:
+                select(recipient, role, bag_slots=1)
+                letter = self.take(recipient, 10041)
+                self.assertEqual((letter[1], letter[6], letter[7], letter[9], letter[19]), (guid, role, 0, 17, 0))
+                self.assertEqual(dict(scalar_fields(letter[16]))[4], 2)
+                request_mail(recipient, 2)
+                read_letter = self.take(recipient, 10041)
+                self.assertGreaterEqual(read_letter[7], delivery["sent_at"])
+                self.assertEqual(read_letter, dict(letter) | {7: read_letter[7]})
+                for operation in (0, 1):
+                    request_mail(recipient, operation)
+                    self.flush_commands(recipient)
+            with closing(web.connect()) as database, database:
+                pending = database.execute("SELECT claimed, deleted FROM global_mail WHERE guid = ?", (guid,))
+                self.assertEqual(tuple(pending.fetchone()), (0, 0))
+                database.execute("DELETE FROM global_bag WHERE character_id = ?", (role,))
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as recipient:
+                select(recipient, role)
+                self.assertEqual(self.take(recipient, 10041), read_letter)
+                request_mail(recipient, 1)
+                stack = dict(scalar_fields(self.take(recipient, 10408)[3]))
+                self.assertEqual((stack[1], stack[3], stack[4]), (6000, 1, 2))
+                self.assertEqual(self.take(recipient, 12432), {1: role, 10: 17})
+                self.assertEqual(self.take(recipient, 10041), read_letter | {19: 1})
+                request_mail(recipient, 1)
+                self.flush_commands(recipient)
+
+        for deleted in (False, True):
+            with self.serve(bag=bag, mail=[delivery]) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as recipient:
+                    select(recipient, role, bag_slots=1, silver=17)
+                    if not deleted:
+                        self.assertEqual(self.take(recipient, 10041), read_letter | {19: 1})
+                        request_mail(recipient, 1)
+                        self.flush_commands(recipient)
+                        request_mail(recipient, 0)
+                        self.assertEqual(self.take(recipient, 12524), {1: guid})
+                    self.flush_commands(recipient)
+
+    def test_expired_system_mail_is_removed_in_an_active_session(self):
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ExpiryReader")
+                self.read_scene(client, role)
+
+        expires_at = 1_800_000_000
+        sent_at = expires_at - 4 * 86400
+        mail = [
+            {"guid": guid, "role_id": role, "writer": "Supply", "content": "Notice", "sent_at": sent_at}
+            for guid in range(1, 52)
+        ]
+        with patch("global_game.time", return_value=expires_at - 1) as clock:
+            with self.serve(mail=mail) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                    self.assertEqual([self.take(client, 10041)[1] for _ in mail], list(range(51, 0, -1)))
+                    clock.return_value = expires_at
+                    game.next_heartbeat = 0
+                    self.assertEqual(self.take(client, 12524), {1: 51})
+                    self.flush_commands(client)
 
     def test_local_shop_settles_goods_and_balance_only_for_authorized_trades(self):
         shop = {

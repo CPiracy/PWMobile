@@ -216,7 +216,7 @@ def skill_bar_arguments(payload):
         return values[1], values[2]
 
 
-def skill_bar_snapshot(database, role_id, profile, basic_skill):
+def skill_bar_slots(database, role_id, profile, basic_skill):
     slots = [-1] * SKILL_BAR_SIZE
     slots[0] = basic_skill
     for slot, skill_id in profile.default_slots.items():
@@ -228,7 +228,7 @@ def skill_bar_snapshot(database, role_id, profile, basic_skill):
             if skill_id in slots:
                 slots[slots.index(skill_id)] = -1
             slots[slot] = skill_id
-    return b"".join(integer(1, skill_id) for skill_id in slots)
+    return slots
 
 
 def attack_arguments(payload):

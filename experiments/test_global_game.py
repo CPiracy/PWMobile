@@ -5152,7 +5152,7 @@ class GlobalGameTest(unittest.TestCase):
                          "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
             "targets": [{"scene_class": 41, "server_id": obj_id, "hp": hp}
                         for obj_id, hp in ((8001, 10), (8002, 300), (8003, 300))],
-            "skill_bar": [{"profession": 1, "known_skills": [skill], "editable_slots": [1, 2],
+            "skill_bar": [{"profession": 1, "known_skills": [skill, 73101], "editable_slots": [1, 2],
                            "default_slots": {"2": skill}, "unlock_mission": quest["mission_id"],
                            "attack_skills": {str(skill): {"damage": 155, "radius": 2.5, "cooldown_ms": 1000,
                                                         "area_radius": 1, "hits": 2}}}],
@@ -5184,6 +5184,11 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 11827), {1: mission, 2: 0, 3: stage})
                 self.assertIn((1, skill), self.take(client, 11754, repeated=True))
                 self.assertEqual(self.take(client, 12914, repeated=True)[2], (1, skill))
+                client.send(10579, integer(1, 2) + integer(2, 73101))
+                client.send(10579, integer(1, 1) + integer(2, skill))
+                self.flush_commands(client)
+                client.send(10579, integer(1, 1) + integer(2, 73101))
+                self.assertEqual(self.take(client, 12914, repeated=True)[1:3], [(1, 73101), (1, skill)])
 
                 client.send(12890, attack)
                 self.assertEqual(self.take(client, 10639)[1], skill)
@@ -5772,9 +5777,10 @@ class GlobalGameTest(unittest.TestCase):
                 sync(client, (7002, 6297, 10))
                 snapshot = self.take(client, 11306, repeated=True)
                 self.assert_mission_entry(snapshot[0][1], 713, 1)
-                attack(client, 7002, 0)
-                self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 2})
-                self.assertEqual(self.read_scene(client, role, include_config=False), entrance)
+                with patch.object(game, "save_position", side_effect=AssertionError("Victory position was already saved")):
+                    attack(client, 7002, 0)
+                    self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 2})
+                    self.assertEqual(self.read_scene(client, role, include_config=False), entrance)
 
         with serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

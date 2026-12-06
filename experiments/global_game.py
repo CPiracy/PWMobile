@@ -22,7 +22,7 @@ from global_combat import (
     ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE,
     SKILL_BAR_SCHEMA, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP,
     USE_SKILL, USE_SKILL_RESULT, apply_attack, attack_arguments, known_skill_message, load_target_health,
-    parse_combat, skill_bar_arguments, skill_bar_snapshot, skill_result_message,
+    parse_combat, skill_bar_arguments, skill_bar_slots, skill_result_message,
 )
 from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
@@ -956,7 +956,7 @@ class GameHandler(BaseRequestHandler):
         if profile is not None:
             with closing(self.server.world.connect()) as database:
                 if profile.unlocked(database, self.role_id):
-                    bar = skill_bar_snapshot(database, self.role_id, profile, basic_skill)
+                    bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
                 else:
                     profile = None
         if profile is None:
@@ -968,7 +968,7 @@ class GameHandler(BaseRequestHandler):
         known_skills += tuple(profile.known_skills.items())
         self.reply(SYNC_SKILLS, b"".join(known_skill_message(skill, index, level)
                                         for index, (skill, level) in enumerate(known_skills)))
-        self.reply(SYNC_SKILL_BAR, bar)
+        self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 
     def assign_skill_bar(self, payload):
         arguments = skill_bar_arguments(payload)
@@ -987,18 +987,19 @@ class GameHandler(BaseRequestHandler):
             database.execute("BEGIN IMMEDIATE")
             if not profile.unlocked(database, self.role_id):
                 return
+            bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
+            if bar[slot] != -1 or skill_id in bar:
+                return
             conflicts = database.execute("""
                 SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ? AND (slot = ? OR skill_id = ?)
             """, (self.role_id, slot, skill_id)).fetchall()
-            if any(profile.allows(*assignment) for assignment in conflicts):
-                return
             if conflicts:
                 database.executemany("DELETE FROM global_skill_bar WHERE character_id = ? AND slot = ?",
                                      ((self.role_id, old_slot) for old_slot, _ in conflicts))
             database.execute("INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
                              (self.role_id, slot, skill_id))
-            bar = skill_bar_snapshot(database, self.role_id, profile, basic_skill)
-        self.reply(SYNC_SKILL_BAR, bar)
+            bar[slot] = skill_id
+        self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 
     def use_skill(self, payload, sequence):
         if sequence is None or (self.attack_sequence is not None
@@ -1915,16 +1916,18 @@ class GameHandler(BaseRequestHandler):
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
         position = tuple(role[axis] for axis in "xyz")
         wrong_scene = saved_class is not None and saved_class != scene.class_id
-        if destination is not None or wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"]):
+        already_at_destination = saved_class == scene.class_id and position == tuple(scene.spawn)
+        if (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
+                or (destination is not None and not already_at_destination)):
             self.server.save_position(self.account.id, role["id"], scene.spawn,
                                       scene=scene, ground_profile=scene.ground_profile)
-            if destination is not None:
-                record("game_scene_transition", role_id=role["id"], source=self.scene.class_id,
-                       destination=scene.class_id, position=scene.spawn)
-            else:
+            if destination is None:
                 record("game_position_restored", role_id=role["id"], previous=position, position=scene.spawn)
             position = scene.spawn
             role = dict(role) | dict(zip("xyz", position))
+        if destination is not None:
+            record("game_scene_transition", role_id=role["id"], source=self.scene.class_id,
+                   destination=scene.class_id, position=scene.spawn)
         if clear_environment:
             self.reply(EXIT_COPY_ENVIRONMENT, b"")
         if copy_mission_id is not None:

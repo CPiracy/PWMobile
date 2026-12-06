@@ -52,7 +52,7 @@ def load_equipment(database, role_id):
 
 
 def move_equipment(database, profile, role, guid, *, equip):
-    """Transfer a whole item by GUID inside the caller's write transaction."""
+    """Transfer a whole item and any replaced weapon inside the caller's write transaction."""
     source, destination = "global_bag", "global_equipment"
     if not equip:
         source, destination = destination, source
@@ -63,15 +63,15 @@ def move_equipment(database, profile, role, guid, *, equip):
     if row is None:
         return None
     source_slot, item_id, bound, quantity = row
+    replaced = None
     if equip:
         rule = profile.equipment.get(item_id)
         if (rule is None or quantity != 1 or not rule.min_level <= role["level"] <= rule.max_level
                 or rule.profession not in (-1, role["profession"])):
             return None
         destination_slot = rule.slot
-        if database.execute("""
-            SELECT 1 FROM global_equipment WHERE character_id = ? AND slot = ?
-        """, (role_id, destination_slot)).fetchone() is not None:
+        replaced = load_equipment(database, role_id).get(destination_slot)
+        if replaced is not None and destination_slot != WEAPON_SLOT:
             return None
     else:
         occupied = load_bag(database, role_id)
@@ -80,8 +80,14 @@ def move_equipment(database, profile, role, guid, *, equip):
             return None
 
     database.execute(f"DELETE FROM {source} WHERE character_id = ? AND guid = ?", (role_id, guid))
+    if replaced is not None:
+        database.execute("DELETE FROM global_equipment WHERE guid = ?", (replaced.guid,))
+        database.execute("""
+            INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (replaced.guid, role_id, source_slot, replaced.item_id, replaced.bound, replaced.quantity))
     database.execute(f"""
         INSERT INTO {destination} (guid, character_id, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?, ?)
     """, (guid, role_id, destination_slot, item_id, bound, quantity))
-    return source_slot, destination_slot, Stack(item_id, guid, bool(bound), quantity)
+    return source_slot, destination_slot, Stack(item_id, guid, bool(bound), quantity), replaced

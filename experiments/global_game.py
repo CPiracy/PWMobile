@@ -1724,20 +1724,26 @@ class GameHandler(BaseRequestHandler):
                 return
             change = move_equipment(database, self.server.bag, role, guid, equip=equip)
         if change is not None:
-            source, destination, stack = change
+            source, destination, stack, replaced = change
             equip_slot = destination if equip else source
             record("game_equipment_changed", role_id=self.role_id, guid=guid,
                    operation="equip" if equip else "unequip", slot=equip_slot)
-            if equip:
-                self.publish_bag_slots({source: None})
-                self.publish_equipment_slot(destination, stack)
-            else:
+            if not equip:
                 self.publish_equipment_slot(source, None)
                 self.publish_bag_slots({destination: stack})
-            if equip_slot == WEAPON_SLOT and (visual := weapon_visual_id(self.server.bag, stack.item_id)) is not None:
-                self.reply(BROADCAST_ATTRIBUTES, encode_attributes({
-                    1: self.role_id, BROADCAST_WEAPON_VISUAL: visual if equip else NO_WEAPON_VISUAL,
-                }))
+            elif replaced is None:
+                self.publish_bag_slots({source: None})
+                self.publish_equipment_slot(destination, stack)
+            if equip_slot == WEAPON_SLOT:
+                visual = weapon_visual_id(self.server.bag, stack.item_id)
+                if visual is not None or replaced is not None:
+                    active_visual = visual if equip and visual is not None else NO_WEAPON_VISUAL
+                    self.reply(BROADCAST_ATTRIBUTES, encode_attributes({
+                        1: self.role_id, BROADCAST_WEAPON_VISUAL: active_visual,
+                    }))
+            if replaced is not None:
+                self.publish_equipment_slot(destination, stack)
+                self.publish_bag_slots({source: replaced})
 
     def send_role_view(self, role):
         level_fields = None

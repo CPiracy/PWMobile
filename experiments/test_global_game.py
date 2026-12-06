@@ -4342,10 +4342,13 @@ class GlobalGameTest(unittest.TestCase):
                 pack, index, added = slot(client)
                 self.assertEqual((pack, index, added[1], added[3]), (0, 0, 71003, 0))
                 self.assertNotEqual(added[2], weapon[2])
-                client.send(11816, integer(1, added[2]))
-                self.flush_commands(client)
                 client.send(10657, request)
                 self.flush_commands(client)
+                for replacement, previous in ((added, weapon), (weapon, added)):
+                    client.send(11816, integer(1, replacement[2]))
+                    self.assertEqual(self.take(client, 10716), {1: role, 9: 2**64 - 2})
+                    self.assertEqual(slot(client), (1, 0, replacement))
+                    self.assertEqual(slot(client), (0, 0, previous))
                 with closing(web.connect()) as database, database:
                     database.execute("DELETE FROM global_bag WHERE guid = ?", (wrong_profession[2],))
                     worn = database.execute("SELECT guid FROM global_equipment WHERE character_id = ?", (role,))
@@ -4370,6 +4373,95 @@ class GlobalGameTest(unittest.TestCase):
                 )
                 self.assertEqual(list(map(tuple, stacks)),
                                  [(added[2], added[3], 1), (weapon[2], weapon[3], 1)])
+
+    def test_occupied_weapon_slot_swaps_atomically_and_survives_a_lost_reply(self):
+        from global_item_data import backpack_from_tables
+
+        (self.directory / "CommonItem_JD.txt").write_text(
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
+            "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tUniqueEquip\n"
+            "111000\t1\t0\t1\t999\t-1\t0\t9\t-1\t1\t1\t1\t0\n"
+            "96568\t1\t0\t1\t999\t-1\t0\t9\t-1\t1\t1\t1\t0\n",
+            encoding="utf-8",
+        )
+        (self.directory / "UsableItem_JD.txt").write_text(
+            "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n", encoding="utf-8"
+        )
+        (self.directory / "EquipAttr_JD.txt").write_text("Id\tVisualId\n111000\t201\n96568\t203\n", encoding="utf-8")
+        bag = backpack_from_tables(self.directory, {"slots": 1, "items": {
+            "111000": {"bound": True}, "96568": {"bound": True},
+        }})
+
+        def slot(client):
+            fields = self.take(client, 10408)
+            return (fields[1], fields[2]), dict(scalar_fields(fields[3]))
+
+        def select(client, visual):
+            self.assertEqual(self.take(client, 10003)[13], visual)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, weapon_visual=visual)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "RiverJourneySwap", profession=9)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertTrue(game.grant_item("local", role, 111000, 1))
+                _, bronze_sword = slot(client)
+                client.send(11816, integer(1, bronze_sword[2]))
+                self.assertEqual(slot(client)[0], (0, 0))
+                self.assertEqual(slot(client), ((1, 0), bronze_sword))
+                self.assertEqual(self.take(client, 10716), {1: role, 9: 201})
+                self.assertTrue(game.grant_item("local", role, 96568, 1))
+                _, river_journey = slot(client)
+                equip = integer(1, river_journey[2]) + integer(2, 0)
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER reject_swap BEFORE INSERT ON global_equipment WHEN NEW.item_id = 96568
+                        BEGIN SELECT RAISE(FAIL, 'test replaced equipment write failure'); END
+                    """)
+                client.send(11816, equip)
+                self.assertIsNone(client.receive())
+
+            with closing(web.connect()) as database, database:
+                self.assertEqual(tuple(database.execute("SELECT slot, guid FROM global_bag").fetchone()),
+                                 (0, river_journey[2]))
+                self.assertEqual(tuple(database.execute("SELECT slot, guid FROM global_equipment").fetchone()),
+                                 (0, bronze_sword[2]))
+                database.execute("DROP TRIGGER reject_swap")
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                select(client, 201)
+                self.assertEqual(slot(client), ((0, 0), river_journey))
+                self.assertEqual(slot(client), ((1, 0), bronze_sword))
+                with patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError):
+                    client.send(11816, equip)
+                    self.assertEqual(self.take(client, 10716), {1: role, 9: 203})
+                    self.assertEqual(slot(client), ((1, 0), river_journey))
+                    self.assertIsNone(client.receive())
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                select(client, 203)
+                self.assertEqual(slot(client), ((0, 0), bronze_sword))
+                self.assertEqual(slot(client), ((1, 0), river_journey))
+                client.send(11816, equip)
+                self.flush_commands(client)
+
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT slot, item_id, guid, bound, quantity FROM global_bag"
+                )], [(0, 111000, bronze_sword[2], 1, 1)])
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT slot, item_id, guid, bound, quantity FROM global_equipment"
+                )], [(0, 96568, river_journey[2], 1, 1)])
 
     def test_equipment_transfer_rolls_back_on_destination_failure(self):
         (self.directory / "EquipAttr_JD.txt").write_text("Id\tVisualId\n71001\t1801\n", encoding="utf-8")

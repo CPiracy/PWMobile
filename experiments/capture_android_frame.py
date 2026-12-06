@@ -9,6 +9,8 @@ import subprocess
 
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 
+from check_lab_space import require_free_space
+
 
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 
@@ -58,6 +60,7 @@ def renderer_label(gles):
 
 
 def image(command, path, *, gles, device=None):
+    require_free_space(path)
     frame = adb(command, "exec-out", "screencap", "-p")
     if not frame.startswith(PNG_HEADER) or frame[12:16] != b"IHDR":
         raise ValueError(f"Invalid Android screenshot for {path.name}")

@@ -29,3 +29,13 @@ class AndroidFrameTest(unittest.TestCase):
                 with Image.open(raw.parent / "review" / raw.name) as review:
                     self.assertEqual(review.info.get("Device"), expected)
                     self.assertIn(expected, review.info["Description"])
+
+    def test_capture_stops_before_adb_or_writes_when_out_of_space(self):
+        with tempfile.TemporaryDirectory() as output:
+            raw = Path(output) / "screen.png"
+            with patch.object(capture_android_frame, "require_free_space", side_effect=OSError("Low disk space")), \
+                    patch.object(capture_android_frame, "adb") as adb:
+                with self.assertRaisesRegex(OSError, "Low disk space"):
+                    capture_android_frame.image(["adb"], raw, gles=None)
+            adb.assert_not_called()
+            self.assertEqual(list(raw.parent.iterdir()), [])

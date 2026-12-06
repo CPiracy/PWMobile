@@ -9,6 +9,7 @@ from pathlib import Path
 from time import monotonic, sleep
 
 from capture_android_frame import adb, adb_command, add_device_arguments, image, read_device, read_gles
+from check_lab_space import require_free_space
 
 
 def events_since(log, start, end=None):
@@ -268,6 +269,7 @@ def main():
         parser.error("The exit destination must differ from the tested copy scenes")
     if args.points is not None and (len(args.classes) != 1 or args.expect_exit_to is not None):
         parser.error("--points requires one already loaded scene and no exit route")
+    require_free_space(args.out)
     command = adb_command(args)
     args.device = read_device(command)
     args.gles = read_gles(command)

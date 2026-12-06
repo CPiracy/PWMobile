@@ -7855,6 +7855,110 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(a)
                 self.flush_commands(b)
 
+    def test_native_duel_invites_require_consent_and_prepare_only_the_two_peers(self):
+        third_key = "third-account-key-for-native-duel"
+        accounts = ACCOUNTS | {"third": third_key}
+        options = {"confirm_seconds": 12, "prepare_seconds": 3}
+        profile = self.directory / "duel-scene.json"
+        profile.write_text(json.dumps({"class_id": 11, "spawn": SPAWN, "duel": options}), encoding="utf-8")
+        scene = load_scene(profile)
+        remote = Scene(11, SPAWN, instance=2, duel=options)
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(scene, starting_stats=LAB_STARTING_STATS, game_factory=factory, accounts=accounts) as (web, game):
+            clock = Mock(return_value=1000)
+            web.clock = clock
+            tickets = [self.ticket(web, key)[1] for key in (TEST_KEY, OTHER_KEY, third_key)]
+            with (self.connect(game, tickets[0]) as challenger, self.connect(game, tickets[1]) as recipient,
+                  self.connect(game, tickets[2]) as observer):
+                peers = (challenger, recipient, observer)
+                roles = []
+                for client, name in zip(peers, ("Challenger", "Recipient", "Observer")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role, config={587: 0, 1495: 15})
+                    roles.append(role)
+                first, second, third = roles
+
+                def set_level(role, level):
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (level, role))
+
+                for client in peers:
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                for client, role in zip(peers, roles):
+                    self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {role})
+
+                def no_duel_update():
+                    for client in peers:
+                        self.flush_commands(client)
+
+                ask = integer(1, second)
+                accept = integer(1, 0)
+                for role in roles:
+                    set_level(role, 15)
+                for role in (first, second):
+                    set_level(role, 14)
+                    challenger.send(10117, ask)
+                    no_duel_update()
+                    set_level(role, 15)
+                for invalid in (b"", integer(1, first), integer(1, 9999), ask + ask):
+                    challenger.send(10117, invalid)
+                    no_duel_update()
+
+                def invite():
+                    challenger.send(10117, ask)
+                    self.assertEqual(self.take(recipient, 11844), {1: first, 2: b"Challenger", 3: 12})
+                    no_duel_update()
+
+                invite()
+                observer.send(10117, ask)
+                observer.send(12117, accept)
+                challenger.send(12117, accept)
+                recipient.send(12117, accept + integer(2, first))
+                no_duel_update()
+                recipient.send(12117, integer(1, 1))
+                no_duel_update()
+
+                invite()
+                clock.return_value += options["confirm_seconds"]
+                recipient.send(12117, accept)
+                no_duel_update()
+
+                invite()
+                recipient.send(12117, accept)
+                for client, opponent in ((challenger, second), (recipient, first)):
+                    self.assertEqual(self.take(client, 10351), {1: 0, 2: opponent, 3: clock.return_value + 3})
+                observer.send(10117, ask)
+                recipient.send(12117, accept)
+                no_duel_update()
+
+                clock.return_value += options["prepare_seconds"]
+                invite()
+                owner = web.account_for_session("local")
+                with owner.lock:
+                    handler = game.active_handler(owner, first)
+                    handler.enter_scene(game.role(owner.id, first), destination=remote)
+                for client in (recipient, observer):
+                    self.assertEqual(self.take(client, 10528), {1: first})
+                self.assertEqual({self.take(challenger, 10528)[1] for _ in range(2)}, {second, third})
+                self.read_scene(challenger, first, 15, include_config=False)
+                challenger.send(10276, integer(1, 1))
+                self.take(challenger, 12432)
+                recipient.send(12117, accept)
+                challenger.send(10117, ask)
+                recipient.send(10117, integer(1, first))
+                no_duel_update()
+                recipient.send(10117, integer(1, third))
+                self.assertEqual(self.take(observer, 11844), {1: second, 2: b"Recipient", 3: 12})
+                observer.send(12117, integer(1, 1))
+                no_duel_update()
+                with closing(web.connect()) as database:
+                    for role in roles:
+                        self.assertEqual(tuple(database.execute("""
+                            SELECT hp, experience FROM global_role_stats WHERE character_id = ?
+                        """, (role,)).fetchone()), (49, 0))
+
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
         accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}
         with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):

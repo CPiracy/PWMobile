@@ -15,6 +15,7 @@ from threading import Condition, Lock, Thread
 from time import monotonic, time, time_ns
 
 import global_auction
+import global_duels
 import global_party
 import local_party
 from global_activeness import (
@@ -340,6 +341,7 @@ class Scene:
     npcs: tuple[SceneNpc, ...] = ()
     environment_id: int | None = None
     mount_min_level: int | None = None
+    duel: global_duels.DuelTiming | dict[str, int] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -361,6 +363,8 @@ class Scene:
             raise ValueError("Invalid ground contact setting")
         if self.mount_min_level is not None and not positive_item_integer(self.mount_min_level):
             raise ValueError("Invalid mount level requirement")
+        if self.duel is not None and not isinstance(self.duel, global_duels.DuelTiming):
+            object.__setattr__(self, "duel", global_duels.DuelTiming.parse(self.duel))
         if self.exit_to is not None and (
             type(self.exit_to) is not int or not 0 < self.exit_to < 2**31 or self.exit_to == self.class_id
         ):
@@ -682,6 +686,8 @@ class GameHandler(BaseRequestHandler):
             return
         with self.server.connections_lock:
             previous = self.scene_player
+            if previous is not None and previous is not player:
+                self.server.duels.discard(previous)
             self.scene_player = player
             if player is None and previous is None:
                 return
@@ -895,6 +901,10 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE) and self.server.scene_players:
             self.server.update_team(self, message, transform(body, self.nonce))
+            return
+        if (message in (global_duels.START_DUEL, global_duels.DUEL_REPLY)
+                and self.scene_acknowledged and self.scene.duel is not None):
+            self.server.update_duel(self, message, transform(body, self.nonce))
             return
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(transform(body, self.nonce))
@@ -2322,6 +2332,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_TOKEN_SHOP, 1)
             if self.server.auction is not None:
                 config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
+            if self.server.has_duels:
+                config += integer(global_duels.OPEN_DUEL_LEVEL_FIELD, global_duels.OPEN_DUEL_LEVEL)
             if (craft := self.server.craft) is not None:
                 config += b"".join(integer(field, limit) for field, limit in (
                     (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),
@@ -2512,6 +2524,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world_chat_cooldown = world_chat_cooldown
         self.homestead_map = homestead_map
         profiles = (scene, *extra_scenes)
+        self.has_duels = any(profile.duel is not None for profile in profiles)
+        if self.has_duels and not scene_players:
+            raise ValueError("Global duels require scene players")
         self.scenes = {profile.class_id: profile for profile in profiles}
         if len(self.scenes) != len(profiles):
             raise ValueError("Duplicate scene class")
@@ -2571,6 +2586,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.send_mask = send_mask
         self.connections = set()
         self.connections_lock = Lock()
+        self.duels = global_duels.Duels()
         self.team_lock = Lock()
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
         self.tickets = {}
@@ -2746,6 +2762,51 @@ class GlobalGameServer(ThreadingTCPServer):
             WHERE profession = :profession AND sex = :sex AND (:role_id IS NULL OR character_id = :role_id)
             ON CONFLICT (character_id) DO NOTHING
         """, dict(stats, profession=profession, sex=sex, role_id=role_id))
+
+    def update_duel(self, handler, message, payload):
+        if (argument := global_duels.duel_argument(message, payload)) is None:
+            return
+        with self.connections_lock:
+            player = handler.scene_player
+            if not handler.owns_scene_player(player):
+                return
+            timing = player.scene.duel
+            role_id = player.role["id"]
+            now = self.world.clock()
+            pending = self.duels.active(player, now)
+            responding = message == global_duels.DUEL_REPLY
+            if responding:
+                if pending is None or pending.preparing or pending.recipient is not player:
+                    return
+                self.duels.discard(player)
+                if argument == global_duels.DECLINE:
+                    return
+                target = pending.challenger
+            else:
+                if pending is not None:
+                    return
+                target = handler.visible_scene_players.get(argument)
+            if (target is None or target.room != player.room or self.duels.active(target, now) is not None
+                    or handler.visible_scene_players.get(target.role["id"]) is not target):
+                return
+            peer = next((candidate for candidate in self.connections if candidate.owns_scene_player(target)), None)
+            if peer is None or peer.visible_scene_players.get(role_id) is not player:
+                return
+            actor_role = self.role(handler.account.id, role_id)
+            target_role = self.role(peer.account.id, target.role["id"])
+            if any(role is None or role["level"] < global_duels.OPEN_DUEL_LEVEL or not role["hp"]
+                   for role in (actor_role, target_role)):
+                return
+            if responding:
+                deadline = math.ceil(now + timing.prepare_seconds)
+                self.duels.reserve(global_duels.DuelPair(target, player, deadline, preparing=True))
+                for endpoint, current, other in ((handler, player, target), (peer, target, player)):
+                    body = global_duels.preparation_packet(other.role["id"], deadline)
+                    endpoint.write_reply(global_duels.DUEL_STATE, body, expected_player=current, visible_player=other)
+            else:
+                self.duels.reserve(global_duels.DuelPair(player, target, now + timing.confirm_seconds))
+                body = global_duels.invitation_packet(actor_role, timing.confirm_seconds)
+                peer.write_reply(global_duels.DUEL_INVITATION, body, expected_player=target, visible_player=player)
 
     def team_peers(self):
         with self.connections_lock:

@@ -94,8 +94,8 @@ from global_mount_skins import (
     mount_appearance, mount_collected, mount_data, riding_mount_id, transient_mount_fashion, update_mount_riding,
 )
 from global_personal_chat import (
-    RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request, tell_chat_delivery,
-    tell_chat_request,
+    RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, chat_actor, personal_chat_delivery, personal_chat_request,
+    tell_chat_delivery, tell_chat_request,
 )
 from global_shop import (
     BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, GLORY_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL,
@@ -149,7 +149,9 @@ RECEIVE_WORLD_CHAT = 12560
 REQUEST_CHAT_PLAYER_INFO = 11926
 CHAT_PLAYER_INFO = 11820
 WORLD_CHAT_CHANNEL = 1
+TEAM_CHAT_CHANNEL = 2
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
+TEAM_CHAT_WIRE_TYPES = WORLD_CHAT_WIRE_TYPES | {7: 0}
 MAX_WORLD_CHAT_BYTES = 512
 ASK_SELF_ROLE_VIEW = 12356
 SELF_ROLE_VIEW = 10333
@@ -223,6 +225,24 @@ class ManualLevelGate:
     def view_fields(self, database, role_id):
         return {35: self.server_level, 37: self.server_level, 112: self.max_auto_level,
                 116: self.unlock_time, 117: self.required_mission or 0, 118: self.is_mission_complete(database, role_id)}
+
+
+def plain_chat_request(payload, channel):
+    wire_types = TEAM_CHAT_WIRE_TYPES if channel == TEAM_CHAT_CHANNEL else WORLD_CHAT_WIRE_TYPES
+    try:
+        fields = list(scalar_fields(payload, wire_types=wire_types))
+        values = dict(fields)
+        content = values.get(1, b"")
+        if len(values) != len(fields) or values.get(2) != channel or not 1 <= len(content) <= MAX_WORLD_CHAT_BYTES:
+            return None
+        decoded = content.decode("utf-8")
+    except (IndexError, ValueError):
+        return None
+    if not decoded.isprintable() or not decoded.strip():
+        return None
+    if any(MAX_STAT < values.get(field, 0) < 2**64 - 2**31 for field in (7, 9)):
+        return None
+    return content, values.get(9)
 
 
 def parse_starting_stats(config):
@@ -893,6 +913,8 @@ class GameHandler(BaseRequestHandler):
             payload = transform(body, self.nonce)
             if self.server.scene_players and (tell := tell_chat_request(payload)) is not None:
                 self.deliver_addressed_chat(*tell, message=RECEIVE_WORLD_CHAT)
+            elif self.server.scene_players and (team_chat := plain_chat_request(payload, TEAM_CHAT_CHANNEL)) is not None:
+                self.server.send_team_chat(self, team_chat[0])
             elif self.server.world_chat_cooldown is not None:
                 return self.prepare_world_chat(payload)
             return
@@ -2087,29 +2109,14 @@ class GameHandler(BaseRequestHandler):
         now = monotonic()
         if not self.scene_acknowledged or (cooldown and now < self.account.world_chat_deadline):
             return None
-        fields = {}
-        try:
-            for field, value in scalar_fields(payload, wire_types=WORLD_CHAT_WIRE_TYPES):
-                if field in fields:
-                    return None
-                fields[field] = value
-            content = fields.get(1, b"")
-            if fields.get(2) != WORLD_CHAT_CHANNEL or not 1 <= len(content) <= MAX_WORLD_CHAT_BYTES:
-                return None
-            decoded = content.decode("utf-8")
-        except (IndexError, ValueError):
+        request = plain_chat_request(payload, WORLD_CHAT_CHANNEL)
+        if request is None:
             return None
-        if not decoded.isprintable() or not decoded.strip():
-            return None
-        style = fields.get(9)
-        if style is not None and MAX_STAT < style < 2**64 - 2**31:
-            return None
+        content, style = request
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
             return None
-        actor = integer(1, role["id"]) + blob(2, role["name"].encode("utf-8"))
-        actor += integer(3, role["profession"]) + integer(4, role["sex"]) + integer(5, role["level"])
-        message = blob(1, content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, actor)
+        message = blob(1, content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, chat_actor(role))
         if style is not None:
             message += integer(9, style)
         self.world_chat_author = (role["id"], role["level"])
@@ -2839,6 +2846,24 @@ class GlobalGameServer(ThreadingTCPServer):
                     return
                 updates = self.team_updates(database, membership["id"], peers)
             self.send_team_updates(peers, updates)
+
+    def send_team_chat(self, handler, content):
+        role_id = handler.role_id
+        with self.team_lock:
+            peers = self.team_peers()
+            if role_id not in peers or peers[role_id][0] is not handler:
+                return
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                membership = local_party.party_for(database, role_id)
+                if membership is None:
+                    return
+                members = global_party.team_members(database, membership["id"])
+            author = next((member for member in members if member["id"] == role_id), None)
+            if author is None:
+                return
+            body = blob(1, content) + integer(2, TEAM_CHAT_CHANNEL) + blob(5, chat_actor(author))
+            self.send_team_updates(peers, ((member["id"], RECEIVE_WORLD_CHAT, body) for member in members))
 
     def update_team(self, handler, message, payload):
         role_id = handler.role_id

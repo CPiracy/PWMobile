@@ -8193,6 +8193,102 @@ class GlobalGameTest(unittest.TestCase):
                     "SELECT party_id, character_id FROM party_members"
                 )], [(winning_team, target_id)])
 
+    def test_team_chat_follows_membership_through_leave_and_reentry(self):
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
+        factory = partial(GlobalGameServer, scene_players=True)
+        no_team = 2**64 - 1
+        party_channel = integer(2, 2)
+
+        def roster(client, members):
+            fields = self.take(client, 11665, repeated=True)
+            self.assertEqual([value for field, value in fields if field == 5], members)
+            return dict(fields)[1]
+
+        def join(leader, member, leader_id, member_id):
+            leader.send(11649, integer(1, member_id) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+            invitation = self.take(member, 11422)
+            self.assertEqual(invitation[1], leader_id)
+            member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            team_id = roster(member, [leader_id, member_id])
+            self.assertEqual(self.take(member, 10936), {1: member_id, 2: team_id})
+            self.assertEqual(roster(leader, [leader_id, member_id]), team_id)
+            return team_id
+
+        def exchange(sender, actor, content, listeners, *, parameter=no_team):
+            sender.send(10879, text(1, content) + party_channel + integer(7, parameter) + integer(9, 41))
+            for listener in listeners:
+                delivered = self.take(listener, 12560)
+                self.assertEqual(set(delivered), {1, 2, 5})
+                self.assertEqual((delivered[1], delivered[2]), (content.encode(), 2))
+                self.assertEqual(dict(scalar_fields(delivered[5])), actor)
+            for client in (*listeners, observer):
+                self.flush_commands(client)
+
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game):
+            _, east_ticket = self.ticket(web, TEST_KEY)
+            _, west_ticket = self.ticket(web, OTHER_KEY)
+            _, observer_ticket = self.ticket(web, accounts["third"])
+            with self.connect(game, west_ticket) as west, self.connect(game, observer_ticket) as observer:
+                with self.connect(game, east_ticket) as east:
+                    participants = (east, west, observer)
+                    roles = []
+                    for index, (client, name, profession) in enumerate(zip(
+                            participants, ("TeamEast", "TeamWest", "TeamObserver"), (4, 9, 1))):
+                        self.take(client, 10003)
+                        role = self.create(client, name, profession=profession)
+                        roles.append(role)
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        for peer, peer_id in zip(participants[:index], roles[:index]):
+                            self.assertEqual(self.take(client, 12507)[4], peer_id)
+                            self.assertEqual(self.take(peer, 12507)[4], role)
+                        self.flush_commands(client)
+                    east_id, west_id, observer_id = roles
+                    east_actor = {1: east_id, 2: b"TeamEast", 3: 4, 4: 0, 5: 1}
+                    west_actor = {1: west_id, 2: b"TeamWest", 3: 9, 4: 0, 5: 1}
+
+                    east.send(10879, text(1, "Before joining") + party_channel)
+                    for client in participants:
+                        self.flush_commands(client)
+                    team_id = join(east, west, east_id, west_id)
+                    exchange(east, east_actor, "Привет группе", (east, west), parameter=observer_id)
+                    exchange(west, west_actor, "Принял", (west, east))
+
+                    observer.send(10879, text(1, "Outsider") + party_channel + integer(7, team_id))
+                    east.send(10879, text(1, "Addressed") + party_channel + integer(5, observer_id))
+                    for client in participants:
+                        self.flush_commands(client)
+
+                    east.send(10775)
+                    self.assertEqual(roster(east, []), no_team)
+                    self.assertEqual(roster(west, [west_id]), team_id)
+                    exchange(west, west_actor, "Solo leader", (west,))
+                    east.send(10879, text(1, "After leaving") + party_channel + integer(7, team_id))
+                    for client in participants:
+                        self.flush_commands(client)
+                    self.assertEqual(join(west, east, west_id, east_id), team_id)
+                    exchange(west, west_actor, "Together again", (west, east))
+                for client in (west, observer):
+                    self.assertEqual(self.take(client, 10528), {1: east_id})
+
+                _, renewed_ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, renewed_ticket) as reconnected:
+                    self.take(reconnected, 10003)
+                    reconnected.send(11271, integer(1, east_id))
+                    self.assertEqual(self.take(reconnected, 12354), {1: 0, 2: east_id})
+                    self.read_scene(reconnected, east_id)
+                    reconnected.send(10276, integer(1, 1))
+                    for client, role in ((reconnected, west_id), (reconnected, observer_id), (observer, east_id)):
+                        self.assertEqual(self.take(client, 12507)[4], role)
+                    self.assertEqual(roster(reconnected, [west_id, east_id]), team_id)
+                    updates = {message: list(scalar_fields(body))
+                               for message, body in (west.receive(), west.receive())}
+                    self.assertEqual(updates.keys(), {11665, 12507})
+                    self.assertEqual(dict(updates[12507])[4], east_id)
+                    self.assertEqual(dict(updates[11665])[1], team_id)
+                    self.assertEqual([value for field, value in updates[11665] if field == 5], [west_id, east_id])
+                    exchange(reconnected, east_actor, "After reconnect", (reconnected, west))
+
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
         world = integer(2, 1)

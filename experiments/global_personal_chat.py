@@ -47,14 +47,16 @@ def tell_chat_request(payload):
     return recipient, content
 
 
-def tell_chat_delivery(sender, recipient, content):
-    """Encode a Tell GC_CHAT payload with both server-owned actor records."""
-    def actor(role):
-        return (integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + integer(3, role["profession"])
-                + integer(4, role["sex"]) + integer(5, role["level"]))
+def chat_actor(role):
+    """Encode a server-owned actor for GC_CHAT."""
+    return (integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + integer(3, role["profession"])
+            + integer(4, role["sex"]) + integer(5, role["level"]))
 
+
+def tell_chat_delivery(sender, recipient, content):
+    """Encode a Tell payload with both server-owned actor records."""
     return (blob(1, content.encode("utf-8")) + integer(2, TELL_CHANNEL)
-            + blob(5, actor(sender)) + blob(6, actor(recipient)))
+            + blob(5, chat_actor(sender)) + blob(6, chat_actor(recipient)))
 
 
 def personal_chat_delivery(sender, recipient, content, *, world_name=None, frame_style=None):

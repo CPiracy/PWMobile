@@ -2297,6 +2297,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             if self.server.token_shop is not None:
                 config += integer(OPEN_TOKEN_SHOP, 1)
+            if self.server.auction is not None:
+                config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
             if (craft := self.server.craft) is not None:
                 config += b"".join(integer(field, limit) for field, limit in (
                     (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),

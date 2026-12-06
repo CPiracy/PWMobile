@@ -1340,7 +1340,7 @@ class GlobalGameTest(unittest.TestCase):
             else:
                 client.send(11271, integer(1, role_id))
                 self.assertEqual(self.take(client, 12354)[1], 0)
-            self.read_scene(client, role_id)
+            self.read_scene(client, role_id, config={587: 0, 485: 1})
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             self.assertEqual(self.take(client, 12432), {1: role_id, 10: silver, 51: 0})

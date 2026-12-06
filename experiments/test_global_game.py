@@ -5139,6 +5139,67 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 2})
                     state(client, 1, 1)
 
+    def test_mission_unlocks_configured_skill_and_spends_one_cooldown_for_its_area_hits(self):
+        scene = Scene(41, (0, 0, 0), npcs=(
+            SceneNpc(8001, 2001, (1, 0, 0), 1, 2),
+            SceneNpc(8002, 2002, (2, 0, 0), 1, 2),
+            SceneNpc(8003, 2003, (-2, 0, 0), 1, 2),
+        ))
+        quest = dict(LAB_QUEST, action={"complete_on_accept": True})
+        skill = 73001
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 77001, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": obj_id, "hp": hp}
+                        for obj_id, hp in ((8001, 10), (8002, 300), (8003, 300))],
+            "skill_bar": [{"profession": 1, "known_skills": [skill], "editable_slots": [1, 2],
+                           "default_slots": {"2": skill}, "unlock_mission": quest["mission_id"],
+                           "attack_skills": {str(skill): {"damage": 155, "radius": 2.5, "cooldown_ms": 1000,
+                                                        "area_radius": 1, "hits": 2}}}],
+        }
+        attack = integer(1, skill) + integer(2, 8001)
+        later_attack = integer(1, skill) + integer(2, 8003)
+        with patch("global_game.time_ns", return_value=1_000_000_000), self.serve(
+            scene, quest=quest, combat=combat, starting_stats=LAB_STARTING_STATS,
+        ) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TrialSkill")
+                self.read_scene(client, role, class_id=41)
+                client.send(10276, integer(1, 1))
+                for _ in scene.npcs:
+                    self.take(client, 10870)
+                self.take(client, 11754)
+                self.assertEqual(self.take(client, 12914, repeated=True), [(1, 77001)])
+                self.take(client, 12432)
+                self.take(client, 11306)
+                client.send(12890, attack)
+                self.flush_commands(client)
+
+                mission = quest["mission_id"]
+                client.send(11257, integer(1, mission))
+                self.assert_mission_entry(self.take(client, 10482)[1], mission, 1)
+                for stage in (1, 2):
+                    self.assertEqual(self.take(client, 11827), {1: mission, 2: 0, 3: stage})
+                self.assertIn((1, skill), self.take(client, 11754, repeated=True))
+                self.assertEqual(self.take(client, 12914, repeated=True)[2], (1, skill))
+
+                client.send(12890, attack)
+                self.assertEqual(self.take(client, 10639)[1], skill)
+                for target, hp, damage in ((8001, 0, 10), (8002, 145, 155), (8002, 0, 145)):
+                    self.assertEqual(self.take(client, 10672), {1: target, 2: hp})
+                    self.assertEqual(self.take(client, 10708), {1: target, 2: 7, 3: damage})
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 2, 3: skill})
+                for target in (8001, 8002):
+                    self.assertEqual(self.take(client, 10716), {1: target, 6: 1})
+                    self.assertEqual(self.take(client, 10528), {1: target})
+                client.send(12890, later_attack)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    saved = dict(database.execute("SELECT server_id, hp FROM global_combat_targets"))
+                self.assertEqual(saved, {8001: 0, 8002: 0})
+
     def test_combat_quest_counts_defeats_and_restores_before_and_after_turn_in(self):
         guide = {"data_id": 5657, "position": [0, 0, 0], "radius": 2}
         scene = Scene(11, (0, 0, 0), npcs=(
@@ -5528,7 +5589,7 @@ class GlobalGameTest(unittest.TestCase):
             dict(common, mission_id=254, action={"position": list(source.spawn), "radius": 1}),
             dict(common, mission_id=321, experience=73, silver=117,
                  action={"loot": {"npc_data_id": 6191, "count": 4, "per_defeat": 1}}),
-            dict(common, mission_id=945, action={"complete_on_accept": True}),
+            dict(common, mission_id=945, silver=100, action={"complete_on_accept": True}),
             dict(common, mission_id=713, action={"copy_scene": {
                 "scene_class": 185, "min_level": 1, "profession": 4, "excluded_missions": [],
             }}),
@@ -5604,6 +5665,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 10482), {2: 0})
                 client.send(12895, integer(1, 945))
                 self.assertEqual(self.take(client, 12550), {1: 945, 2: 1})
+                self.assertEqual(self.take(client, 12432)[10], 217)
                 client.send(11257, integer(1, 713))
                 self.assert_mission_entry(self.take(client, 10482)[1], 713, 3)
                 client.send(11385, integer(1, 713))
@@ -5620,7 +5682,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 11754)
                 self.take(client, 12914)
-                self.assertEqual(self.take(client, 12432)[10], 117)
+                self.assertEqual(self.take(client, 12432)[10], 217)
                 self.assertEqual(self.take(client, 12432)[9], 73)
                 fields = self.take(client, 11306, repeated=True)
                 self.assert_mission_entry(fields[0][1], 713, 1)
@@ -5638,7 +5700,7 @@ class GlobalGameTest(unittest.TestCase):
         trial = Scene(185, trial_spawn, ground=ground, require_ground_contact=True, exit_to=11, npcs=(
             SceneNpc(7001, 6292, trial_spawn, 1, 3), SceneNpc(7002, 6297, trial_spawn, 1, 3),
         ))
-        quest = {"mission_id": 713, "scene_class": 11,
+        quest = {"mission_id": 713, "scene_class": 11, "experience": 34, "silver": 54,
                  "npc": {"data_id": 5657, "position": list(entrance), "radius": 2},
                  "action": {"copy_scene": {"scene_class": 185, "min_level": 1, "profession": 4,
                                            "excluded_missions": [], "defeat_targets": [7002]}}}
@@ -5674,7 +5736,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual((npc[1], npc[2], npc[12]), target)
             self.take(client, 11754)
             self.take(client, 12914)
-            self.take(client, 12432)
+            self.assertEqual(self.take(client, 12432)[10], 0)
+            self.assertEqual(self.take(client, 12432)[9], 0)
 
         with patch("global_game.time_ns", side_effect=lambda: clock[0]), serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -5727,6 +5790,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
                 client.send(12895, request)
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 34)
+                self.assertEqual(self.take(client, 11468), {1: 34})
+                self.assertEqual(self.take(client, 12432)[10], 54)
                 client.send(12895, request)
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 0})
 

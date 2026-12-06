@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from graphlib import TopologicalSorter
 
 from global_inventory import positive_item_integer
+from global_missions import COMPLETED, mission_stage
 from global_wire import integer, real, scalar_fields
 
 
@@ -54,13 +55,20 @@ SKILL_BAR_SCHEMA = """
 
 
 @dataclass(frozen=True)
+class AttackEffect:
+    damage: int
+    radius: float
+    cooldown_ms: int
+    area_radius: float = 0
+    hits: int = 1
+
+
+@dataclass(frozen=True)
 class BasicAttack:
     skill_id: int
     followup_skill_ids: tuple[int, ...]
     min_level: int
-    damage: int
-    radius: float
-    cooldown_ms: int
+    effect: AttackEffect
 
 
 @dataclass(frozen=True)
@@ -77,9 +85,27 @@ class CombatTarget:
 class SkillBar:
     known_skills: dict[int, int]
     editable_slots: frozenset[int]
+    default_slots: dict[int, int]
+    unlock_mission: int | None
+    attack_skills: dict[int, AttackEffect]
 
     def allows(self, slot, skill_id):
         return slot in self.editable_slots and skill_id in self.known_skills
+
+    def unlocked(self, database, role_id):
+        return (self.unlock_mission is None
+                or (mission_stage(database, role_id, self.unlock_mission) or 0) >= COMPLETED)
+
+
+def parse_attack_effect(row):
+    required = {"damage", "radius", "cooldown_ms"}
+    if (not isinstance(row, dict) or row.keys() - {"area_radius", "hits"} != required
+            or not all(positive_item_integer(row[key]) for key in ("damage", "cooldown_ms"))
+            or type(row["radius"]) not in (int, float) or not 0 < row["radius"] <= 1e7
+            or type(row.get("area_radius", 0)) not in (int, float) or not 0 <= row.get("area_radius", 0) <= 1e7
+            or not positive_item_integer(row.get("hits", 1))):
+        raise ValueError("Invalid combat skill effect")
+    return AttackEffect(**row)
 
 
 def parse_combat(profile, scenes, missions):
@@ -106,8 +132,8 @@ def parse_combat(profile, scenes, missions):
         profession = entry["profession"]
         if profession in attacks:
             raise ValueError("Duplicate basic attack profession")
-        attacks[profession] = BasicAttack(entry["skill_id"], tuple(followups), entry["min_level"],
-                                          entry["damage"], entry["radius"], entry["cooldown_ms"])
+        effect = parse_attack_effect({key: entry[key] for key in ("damage", "radius", "cooldown_ms")})
+        attacks[profession] = BasicAttack(entry["skill_id"], tuple(followups), entry["min_level"], effect)
 
     targets = {}
     for entry in profile["targets"]:
@@ -138,15 +164,16 @@ def parse_combat(profile, scenes, missions):
             raise ValueError("Combat target prerequisites must reference targets in its scene and mission")
         phases[(scene_class, server_id)] = predecessors
     TopologicalSorter(phases).prepare()
-    return attacks, targets, parse_skill_bars(profile.get("skill_bar", []), attacks)
+    return attacks, targets, parse_skill_bars(profile.get("skill_bar", []), attacks, missions)
 
 
-def parse_skill_bars(entries, attacks):
+def parse_skill_bars(entries, attacks, missions):
     if not isinstance(entries, list):
         raise ValueError("Skill bar profiles must be a list")
     bars = {}
     for entry in entries:
-        if not isinstance(entry, dict) or entry.keys() != {"profession", "known_skills", "editable_slots"}:
+        if (not isinstance(entry, dict) or entry.keys() - {"default_slots", "unlock_mission", "attack_skills"}
+                != {"profession", "known_skills", "editable_slots"}):
             raise ValueError("A skill bar profile requires a profession, known_skills and editable_slots")
         profession, skills, slots = (entry[key] for key in ("profession", "known_skills", "editable_slots"))
         if (type(profession) is not int or profession not in attacks or profession in bars
@@ -162,7 +189,20 @@ def parse_skill_bars(entries, attacks):
         if any(not NORMAL_SKILL_ID_RADIX <= skill < EXTENDED_SKILL_ID_START or not level
                for skill, level in levels.items()):
             raise ValueError("Known skills must use the normal SkillExId encoding")
-        bars[profession] = SkillBar(levels, frozenset(slots))
+        defaults = entry.get("default_slots", {})
+        valid_slots = {str(slot) for slot in range(1, SKILL_BAR_SIZE)}
+        if (not isinstance(defaults, dict) or not defaults.keys() <= valid_slots
+                or any(not positive_item_integer(skill) or skill not in levels for skill in defaults.values())
+                or len(defaults.values()) != len(set(defaults.values()))):
+            raise ValueError("Invalid default skill bar slots")
+        unlock = entry.get("unlock_mission")
+        if unlock is not None and (not positive_item_integer(unlock) or unlock not in missions):
+            raise ValueError("Skill bar unlock requires a configured mission")
+        skills = entry.get("attack_skills", {})
+        if not isinstance(skills, dict) or not skills.keys() <= {str(skill) for skill in levels}:
+            raise ValueError("Attack effects require known combat skills")
+        bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
+                                    unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()})
     return bars
 
 
@@ -179,10 +219,14 @@ def skill_bar_arguments(payload):
 def skill_bar_snapshot(database, role_id, profile, basic_skill):
     slots = [-1] * SKILL_BAR_SIZE
     slots[0] = basic_skill
+    for slot, skill_id in profile.default_slots.items():
+        slots[slot] = skill_id
     for slot, skill_id in database.execute(
         "SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ?", (role_id,),
     ):
         if profile.allows(slot, skill_id):
+            if skill_id in slots:
+                slots[slots.index(skill_id)] = -1
             slots[slot] = skill_id
     return b"".join(integer(1, skill_id) for skill_id in slots)
 
@@ -217,20 +261,30 @@ def load_target_health(database, role_id, scene):
     """, (role_id, scene.class_id, scene.instance)).fetchall())
 
 
-def apply_hit(database, role_id, scene, target_id, hp, attack, now):
-    """Spend the role's attack cooldown and persist one hit in the caller's transaction."""
+def apply_attack(database, role_id, scene, targets, effect, now):
+    """Spend one attack cooldown and persist all hits in the caller's transaction."""
     ready = database.execute("""
         INSERT INTO global_combat_cooldowns (character_id, ready_at) VALUES (?, ?)
         ON CONFLICT (character_id) DO UPDATE SET ready_at = excluded.ready_at
         WHERE global_combat_cooldowns.ready_at <= ?
-    """, (role_id, now + attack.cooldown_ms, now)).rowcount
+    """, (role_id, now + effect.cooldown_ms, now)).rowcount
     if not ready:
-        return None
-    damage = min(hp, attack.damage)
-    remaining = hp - damage
-    database.execute("""
+        return ()
+    impacts = []
+    for _ in range(effect.hits):
+        survivors = []
+        for npc, hp in targets:
+            damage = min(hp, effect.damage)
+            remaining = hp - damage
+            impacts.append((npc, remaining, damage))
+            if remaining:
+                survivors.append((npc, remaining))
+        if not survivors:
+            break
+        targets = survivors
+    database.executemany("""
         INSERT INTO global_combat_targets (character_id, scene_class, scene_instance, server_id, hp)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (character_id, scene_class, scene_instance, server_id) DO UPDATE SET hp = excluded.hp
-    """, (role_id, scene.class_id, scene.instance, target_id, remaining))
-    return remaining, damage
+    """, ((role_id, scene.class_id, scene.instance, npc.server_id, hp) for npc, hp, _ in impacts))
+    return impacts

@@ -640,6 +640,36 @@ TCP-регрессия проверяет отказ ранней сдачи, о
 
 В Classic 1.7.6 `CheckWaitTime` тоже сверяет время принятого квеста с серверными часами при сдаче и отдельно проверяет требование NPC. В Mobile 5603 подтверждено автоматическое завершение цели до сдачи. Для календарного сценария ещё нужны дневная или недельная цель и подтверждённая граница оригинального события. [Таймер Classic 1.7.6](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskTempl.inl#L2763-L2779) · [Календарные границы #61](https://github.com/CPiracy/PWMobile/issues/61)
 
+### Сквозной цикл LabTellus
+
+6 декабря 2026 года новая Blade Soul LabTellus прошла штатные действия
+на локальном сервере через Global 17990 / ASTC 3715. Весь прогон использовал
+одну роль, одну SQLite и Windows Android Emulator с GLES SwiftShader.
+
+| Действие | Прирост и итог |
+|---|---|
+| Стартовое 110 | +28 EXP, +50 серебра. |
+| Sound of a Flute 5602 | APK прошёл сцену 605, получил +64 EXP и +103 серебра. Кнопка Promote не требовалась. Уровень вырос до 2 с остатком 51 EXP и максимумами 384 HP, 355 MP. [Сцена 605](screenshots/quest-runtime/labtellus-v01/flute-story.png) · [Уровень 2](screenshots/quest-runtime/labtellus-v01/level-two.png) |
+| Sound of Singing 5603 | Сервер передал отсчёт 5 → 0. Сдача у Aya дала +43 EXP и +69 серебра. |
+| Earthguard Chief 5604 | Сервер запустил маршрут в 606, APK отправил `11637 {1,611}` после поездки. Сдача дала +93 EXP, +134 серебра и Gale: Amber 20136 ×1. Уровень 3, 82 EXP, 427 HP и 383 MP. [Поездка](screenshots/quest-runtime/labtellus-v01/scripted-ride.png) · [Награда в сумке](screenshots/quest-runtime/labtellus-v01/amber-reward.png) |
+| Применение награды | Штатный **Use** убрал предмет из Bag. SQLite сохранила Gale 91, цвет 22, MountID 14 и Charisma 14. Клиент использовал Gale на автопути. [Пустая сумка](screenshots/quest-runtime/labtellus-v01/amber-used.png) · [Посадка в APK](screenshots/quest-runtime/labtellus-v01/mounted-autopath.png) |
+| Forger и Grocer | Диалог **Speak → Buy Weapon** открыл Forge Store. Меч стоит 50 серебра, две отдельные покупки Attack Charm по 10 объединились в один стак. **Sell → Confirm** убрал обе единицы и вернул 2 серебра. [Витрина](screenshots/quest-runtime/labtellus-v01/forger-store.png) · [Покупки](screenshots/quest-runtime/labtellus-v01/purchased-items.png) · [Продажа](screenshots/quest-runtime/labtellus-v01/sold-items.png) |
+| Повторный вход | После перезапуска LabTellus вошла у Forger с тем же мечом, уровнем 3, 82 EXP, 288 серебра и собранным Gale. Все четыре задания остались сданы. Список выкупа очистился при входе, как в сохранённом сценарии исходного Global. [Bag](screenshots/quest-runtime/labtellus-v01/reentered-bag.png) · [SQLite до входа](screenshots/quest-runtime/labtellus-v01/before-login.json) · [SQLite после входа](screenshots/quest-runtime/labtellus-v01/reentry.json) · [Журнал игрового соединения](screenshots/quest-runtime/labtellus-v01/journey.jsonl) |
+
+Автопуть на Gale остановился на XYZ `264.08 / 309.50 / 127.56`. В
+следующей ячейке высота POLE равна 308.22. Непрерывная проверка движения
+отклонила промежуточную высоту 309.105 при допустимом отрыве 0.50.
+LabTellus спешилась, обошла ступень через соседнюю поверхность и вошла
+в радиус Forger пешком. На SwiftShader чёрный грунт оставался виден и в
+точках, которые сервер принимал. [Остановка автопути](screenshots/quest-runtime/labtellus-v01/blocked-autopath.png)
+· [Вход пешком](screenshots/quest-runtime/labtellus-v01/forger-on-foot.png)
+
+TCP-регрессия повторяет создание, четыре награды, оба сюжетных входа,
+применение Amber, покупки, продажу и перезапуск. Тест использует
+компактный навигационный профиль и те же идентификаторы действий.
+Штатный бой и сравнение рендера проверяются в своих сценариях.
+[Итог #47](https://github.com/CPiracy/PWMobile/issues/47)
+
 ## Lost Sword на LabChain
 
 5 декабря 2026 года в Global AppGallery 17990, EN/JD, ASTC 3715 на Mesa

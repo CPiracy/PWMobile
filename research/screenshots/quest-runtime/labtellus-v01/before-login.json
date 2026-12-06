@@ -1,0 +1,66 @@
+{
+  "role": {
+    "id": 1,
+    "name": "LabTellus",
+    "profession": 9,
+    "scene_class": 592,
+    "level": 3,
+    "experience": 82,
+    "hp": 427,
+    "max_hp": 427,
+    "mp": 383,
+    "max_mp": 383,
+    "x": 248.6543426513672,
+    "y": 308.010009765625,
+    "z": 123.20858001708984
+  },
+  "missions": [
+    {
+      "mission_id": 110,
+      "stage": 3
+    },
+    {
+      "mission_id": 5602,
+      "stage": 3
+    },
+    {
+      "mission_id": 5603,
+      "stage": 3
+    },
+    {
+      "mission_id": 5604,
+      "stage": 3
+    }
+  ],
+  "wallet": [
+    {
+      "currency_type": 0,
+      "balance": 288
+    }
+  ],
+  "bag": [
+    {
+      "slot": 0,
+      "guid": 2,
+      "item_id": 96568,
+      "bound": 1,
+      "quantity": 1
+    }
+  ],
+  "repurchase": [
+    {
+      "slot": 7,
+      "item_id": 6600,
+      "quantity": 2
+    }
+  ],
+  "mount_skins": [
+    {
+      "fashion_id": 91,
+      "color_id": 22,
+      "auto_mount_id": 14,
+      "charm_value": 14,
+      "riding": 0
+    }
+  ]
+}

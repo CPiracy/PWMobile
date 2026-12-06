@@ -2403,6 +2403,8 @@ class GlobalGameTest(unittest.TestCase):
             })
 
         with self.serve(archosaur, bag=bag, game_factory=factory) as (web, game):
+            with closing(web.connect()) as database:
+                self.assertIsNone(database.execute("SELECT 1 FROM sqlite_schema WHERE name='global_kitbag'").fetchone())
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -2449,6 +2451,150 @@ class GlobalGameTest(unittest.TestCase):
                 slot(client, 0, item)
                 client.send(12535, guid)
                 self.flush_commands(client)
+
+    def test_depot_deposits_clear_only_the_selected_backpack_or_knapsack_slot(self):
+        from global_depot import depot_from_tables, load_depot
+        from global_inventory import add_items, load_bag, parse_bag
+
+        bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
+        scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
+        bag_counts = {6000: 9999, 6100: 9999, 2000: 9999, 5100: 999, 5000: 999, 5200: 999}
+        bag = parse_bag({"slots": 60, "items": {str(item): {"max_stack": count, "bound": True}
+                                                for item, count in bag_counts.items()}})
+        (self.directory / "CommonItem_JD.txt").write_text(
+            "Id\tIsCanStorage\n" + "".join(f"{item}\t1\n" for item in bag_counts), encoding="utf-8",
+        )
+        (self.directory / "NpcAttr_JD.txt").write_text("Id\tDialogID\tDialogRadius\n3419\t381\t2\n",
+                                                      encoding="utf-8")
+        (self.directory / "NpcDialog_JD.txt").write_text("Id\tOptionText1\n381\tOpen the Depot\n",
+                                                        encoding="utf-8")
+        depot = depot_from_tables(self.directory, bag, slots=2, npc_data_ids={3419})
+        factory = partial(GlobalGameServer, depot=depot, kitbag_items={5100, 5000, 5200})
+
+        def acknowledge(client):
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], bank.server_id)
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 60, 3: 0})
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 40, 3: 9})
+
+        def read_stack(client, pack, slot, stack):
+            update = self.take(client, 10408)
+            self.assertEqual((update[1], update[2], update[4]), (pack, slot, 0))
+            item = ({1: 2**64 - 1, 2: 0, 3: 0, 4: 0} if stack is None else
+                    {1: stack.item_id, 2: stack.guid, 3: int(stack.bound), 4: stack.quantity})
+            self.assertEqual(dict(scalar_fields(update[3])), item)
+
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "KnapsackDepotOwner")
+                self.read_scene(client, role, class_id=6, config={587: 0, 1946: 1})
+                with closing(web.connect()) as database, database:
+                    for item, count in ((6000, 4), (6100, 2), (2000, 5)):
+                        self.assertTrue(add_items(database, role, bag, item, count))
+                    for item, count in ((5100, 1), (5000, 3), (5200, 2)):
+                        self.assertTrue(add_items(database, role, bag, item, count, kitbag=True))
+                    ordinary = load_bag(database, role)
+                    materials = load_bag(database, role, kitbag=True)
+                acknowledge(client)
+                for slot, stack in ordinary.items():
+                    read_stack(client, 0, slot, stack)
+                for slot, stack in materials.items():
+                    read_stack(client, 0, 60 + slot, stack)
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 3})
+
+                mana, crimson = ordinary.pop(1), materials.pop(1)
+                client.send(13032, position((181.0, 300.01, 182.04)))
+                client.send(10404, integer(1, crimson.guid))
+                self.flush_commands(client)
+                client.send(13032, position(scene.spawn))
+                for tail_slot, depot_slot, item in ((1, 0, mana), (61, 1, crimson)):
+                    client.send(10404, integer(1, item.guid))
+                    client.send(1)
+                    read_stack(client, 0, tail_slot, None)
+                    read_stack(client, 3, depot_slot, item)
+                    self.take(client, 2)
+
+                client.send(10404, integer(1, crimson.guid))
+                client.send(10404, integer(1, materials[0].guid))
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(load_bag(database, role), ordinary)
+                self.assertEqual(load_bag(database, role, kitbag=True), materials)
+                self.assertEqual(load_depot(database, role), {0: mana, 1: crimson})
+
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=6, config={587: 0, 1946: 1})
+                acknowledge(client)
+                for slot, stack in ordinary.items():
+                    read_stack(client, 0, slot, stack)
+                for slot, stack in materials.items():
+                    read_stack(client, 0, 60 + slot, stack)
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 3})
+                read_stack(client, 3, 0, mana)
+                read_stack(client, 3, 1, crimson)
+                self.flush_commands(client)
+
+    def test_conflicting_knapsack_and_depot_guid_leaves_both_packs_and_connection_unchanged(self):
+        from global_depot import DepotProfile, load_depot
+        from global_inventory import add_items, load_bag, parse_bag
+
+        bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
+        scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
+        bag = parse_bag({"slots": 60, "items": {"5000": {"max_stack": 999, "bound": True}}})
+        depot = DepotProfile(2, frozenset({5000}), {3419: 2})
+
+        def acknowledge(client, *, knapsack):
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], bank.server_id)
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 60, 3: 0})
+            if knapsack:
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 40, 3: 9})
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 3})
+
+        def assert_saved_packs(web):
+            with closing(web.connect()) as database:
+                self.assertEqual(load_bag(database, role), {})
+                self.assertEqual(load_bag(database, role, kitbag=True), {0: stone})
+                self.assertEqual(load_depot(database, role), {0: stone})
+
+        factory = partial(GlobalGameServer, depot=depot, kitbag_items={5000})
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ConflictingDepotOwner")
+                self.read_scene(client, role, class_id=6, config={587: 0, 1946: 1})
+                acknowledge(client, knapsack=True)
+                with closing(web.connect()) as database, database:
+                    stone = add_items(database, role, bag, 5000, 3, kitbag=True)[0]
+                    database.execute("""
+                        INSERT INTO global_depot (guid, character_id, slot, item_id, bound, quantity)
+                        VALUES (?, ?, 0, ?, ?, ?)
+                    """, (stone.guid, role, stone.item_id, stone.bound, stone.quantity))
+                for message in (10404, 12535):
+                    client.send(message, integer(1, stone.guid))
+                    self.flush_commands(client)
+                    assert_saved_packs(web)
+
+        with self.serve(scene, bag=bag, game_factory=partial(GlobalGameServer, depot=depot)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=6)
+                acknowledge(client, knapsack=False)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[2], stone.guid)
+                client.send(12535, integer(1, stone.guid))
+                self.flush_commands(client)
+                assert_saved_packs(web)
 
     def pickup_bag_from_tables(self, *, slots=1, crimson_stack=1, crimson_bind=0):
         from global_item_data import backpack_from_tables

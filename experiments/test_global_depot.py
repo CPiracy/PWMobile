@@ -6,7 +6,7 @@ from pathlib import Path
 from global_depot import (
     DEPOT_SCHEMA, DepotProfile, depot_from_tables, depot_item_guid, load_depot, move_depot,
 )
-from global_inventory import BAG_SCHEMA, BagItem, BagProfile, Stack, add_items, load_bag
+from global_inventory import BAG_SCHEMA, KITBAG_SCHEMA, BagItem, BagProfile, Stack, add_items, load_bag
 from global_wire import blob, integer
 
 
@@ -98,6 +98,23 @@ class GlobalDepotTest(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.IntegrityError, "rejected deposit"):
             self.move(stack.guid)
         self.assertEqual(load_bag(self.database, 1), {0: stack})
+        self.assertEqual(load_depot(self.database, 1), {})
+
+    def test_knapsack_deposit_preserves_source_if_destination_write_is_ignored(self):
+        bag = BagProfile(60, {5000: BagItem(999, True)})
+        depot = DepotProfile(1, frozenset({5000}), {})
+        with self.database:
+            self.database.execute(KITBAG_SCHEMA)
+            stack = add_items(self.database, 1, bag, 5000, 3, kitbag=True)[0]
+            self.database.execute("""
+                CREATE TRIGGER ignore_deposit BEFORE INSERT ON global_depot
+                BEGIN SELECT RAISE(IGNORE); END
+            """)
+
+        with self.assertRaises(sqlite3.IntegrityError), self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            move_depot(self.database, 1, bag, depot, stack.guid, deposit=True, source_kitbag=True)
+        self.assertEqual(load_bag(self.database, 1, kitbag=True), {0: stack})
         self.assertEqual(load_depot(self.database, 1), {})
 
     def test_depot_profile_reads_storage_eligibility_and_dialogue_radius_from_jd_tables(self):

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import dist, isfinite
+from sqlite3 import IntegrityError
 
 from global_inventory import Stack
 from global_item_data import read_selected_rows, require_rows
@@ -79,10 +80,11 @@ def load_depot(database, role_id):
             """, (role_id,))}
 
 
-def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit):
+def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, source_kitbag=False):
     """Move a complete stack inside the caller's write transaction."""
     if deposit:
-        source, destination = "global_bag", "global_depot"
+        source = "global_kitbag" if source_kitbag else "global_bag"
+        destination = "global_depot"
         capacity = depot_profile.slots
     else:
         source, destination = "global_depot", "global_bag"
@@ -96,6 +98,14 @@ def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit):
     if item_id not in depot_profile.storable_items:
         return None
 
+    other_packs = [destination]
+    if source == "global_kitbag":
+        other_packs.append("global_bag")
+    elif database.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_kitbag'").fetchone():
+        other_packs.append("global_kitbag")
+    if any(database.execute(f"SELECT 1 FROM {pack} WHERE guid = ?", (guid,)).fetchone() for pack in other_packs):
+        return None
+
     occupied = {slot for slot, in database.execute(f"""
         SELECT slot FROM {destination} WHERE character_id = ?
     """, (role_id,))}
@@ -103,9 +113,13 @@ def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit):
     if destination_slot is None:
         return None
 
-    database.execute(f"DELETE FROM {source} WHERE character_id = ? AND guid = ?", (role_id, guid))
-    database.execute(f"""
+    removed = database.execute(f"DELETE FROM {source} WHERE character_id = ? AND guid = ?", (role_id, guid))
+    if removed.rowcount != 1:
+        raise IntegrityError("Could not remove the Depot transfer source stack")
+    inserted = database.execute(f"""
         INSERT INTO {destination} (guid, character_id, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?, ?)
     """, (guid, role_id, destination_slot, item_id, bound, quantity))
+    if inserted.rowcount != 1:
+        raise IntegrityError("Could not store the Depot transfer destination stack")
     return source_slot, destination_slot, Stack(item_id, guid, bool(bound), quantity)

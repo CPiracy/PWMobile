@@ -3569,6 +3569,8 @@ class GlobalGameTest(unittest.TestCase):
                         self.take(client, 11606)
                         self.assertNotIn(1, self.take(client, 10431))
                         self.assertEqual(self.take(client, 12336), {1: 0, 2: no_mount})
+                        client.send(12356)
+                        self.assertNotIn(160, dict(scalar_fields(self.take(client, 10333)[1])))
                         self.assertTrue(game.grant_item("local", role, item, 1))
                         stack = dict(scalar_fields(self.take(client, 10408)[3]))
                         request = integer(1, 0) + integer(2, stack[2]) + integer(3, 1)
@@ -3579,6 +3581,8 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(list(scalar_fields(add[1])), skin_prefix + [(3, 0)] * 49 + skin_suffix)
                         self.assertEqual(self.take(client, 12366), charm)
                         self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], no_mount)
+                        client.send(12356)
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[160], charm[1])
                         client.send(10894, request)
                         self.flush_commands(client)
 
@@ -3603,6 +3607,10 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual((sync[2], sync[3]), (no_mount, 0))
                         self.assertEqual(self.take(client, 12336), {1: mount, 2: no_mount})
                         self.assertEqual(self.take(client, 12366), charm)
+                        client.send(12356)
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[160], charm[1])
+                        diagnostics = game.client_properties("local", role)["messages"]["10333"]["fields"]["160"]
+                        self.assertEqual((diagnostics["status"], diagnostics["value"]), ("sent", charm[1]))
                         self.flush_commands(client)
 
     def test_mount_skin_use_rolls_back_ownership_when_backpack_write_fails(self):

@@ -158,6 +158,7 @@ ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
     (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"), (104, "luck"),
+    (160, "mount_charm_value"),
 )
 LIVE_ATTRIBUTES = (
     (1, "id"), (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
@@ -1562,7 +1563,7 @@ class GameHandler(BaseRequestHandler):
         if (gate := self.server.level_gate) is not None:
             with closing(self.server.world.connect()) as database:
                 level_fields = gate.view_fields(database, role["id"])
-        self.reply(SELF_ROLE_VIEW, role_view_message(role, level_fields))
+        self.reply(SELF_ROLE_VIEW, role_view_message(self.server.role_with_mount_charm(role), level_fields))
 
     def sync_attributes(self, role):
         if role is not None and (attributes := live_attributes(role)) is not None:
@@ -2517,7 +2518,16 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def client_properties(self, account_id, role_id):
         role = self.role(account_id, role_id)
-        return role_property_report(role) if role is not None else None
+        return role_property_report(self.role_with_mount_charm(role)) if role is not None else None
+
+    def role_with_mount_charm(self, role):
+        value = None
+        if self.bag is not None and self.bag.mount_skins_enabled:
+            with closing(self.world.connect()) as database:
+                skins = load_mount_skins(database, role["id"])
+            if skins:
+                value = sum(skin.charm_value for skin in skins)
+        return dict(role, mount_charm_value=value)
 
     def active_handler(self, account, role_id):
         with self.connections_lock:

@@ -25,9 +25,9 @@ class GlobalCraftProfileTest(unittest.TestCase):
         }}
         self.role = {"starting_vigor": 20, "min_role_level": 17, "gather_level": 1, "cooking_level": 1}
 
-    def profile(self, index):
+    def profile(self, index, **options):
         return craft_profile(self.tables, self.positions, self.sources, self.recipes,
-                             position_id=7, index=index, recipe_id=6200, role=self.role)
+                             position_id=7, index=index, recipe_id=6200, role=self.role, **options)
 
     def test_reads_celestial_vale_position_and_original_amounts_from_two_sources(self):
         profile = self.profile(0)
@@ -41,6 +41,13 @@ class GlobalCraftProfileTest(unittest.TestCase):
     def test_rejects_an_inactive_point(self):
         with self.assertRaisesRegex(ValueError, "active point"):
             self.profile(1)
+
+    def test_selects_rich_amount_from_the_same_gather_row(self):
+        (self.tables / "Gather_JD.txt").write_text("Id\tNormalProNum\tRichProNum\n301\t10\t20\n",
+                                                   encoding="utf-8")
+        ordinary = self.profile(0)
+        rich = self.profile(0, rich=True)
+        self.assertEqual(rich, ordinary | {"source": ordinary["source"] | {"rich": True, "quantity": 20}})
 
     def test_rejects_a_recipe_that_uses_different_material(self):
         self.recipes[6200]["m_MaterialID"] = 7200

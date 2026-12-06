@@ -37,9 +37,10 @@ class GatherSource:
     quantity: int
     vigor: int
     skill_level: int
+    rich: bool = False
 
     def spawn_packet(self):
-        return (integer(1, self.pos_id) + integer(2, 0) * (self.index + 1)
+        return (integer(1, self.pos_id) + integer(2, 0) * self.index + integer(2, self.rich)
                 + integer(3, 0) * self.index + integer(3, 1))
 
     def point_packet(self):
@@ -150,7 +151,7 @@ def parse_craft(config, bag):
     if any(limit is not None and not positive_item_integer(limit)
            for limit in (profile.gather_limit, profile.make_limit)):
         raise ValueError("Craft limits must be positive integers")
-    if (type(source.index) is not int or not 0 <= source.index < 4
+    if (type(source.index) is not int or not 0 <= source.index < 4 or type(source.rich) is not bool
             or not isinstance(source.position, (list, tuple)) or len(source.position) != 3
             or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
             or type(source.radius) not in (float, int) or not 0 < source.radius <= 1e6):

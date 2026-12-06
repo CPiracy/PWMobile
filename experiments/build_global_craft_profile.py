@@ -22,7 +22,7 @@ def quantity(tables, name, entry_id, field):
     return amount
 
 
-def craft_profile(tables, positions, gathers, recipes, *, position_id, index, recipe_id, role):
+def craft_profile(tables, positions, gathers, recipes, *, position_id, index, recipe_id, role, rich=False):
     point = positions[position_id]
     if not 0 <= index < len(point["m_IsFly"]) or point["m_IsFly"][index] not in (0, 1):
         raise ValueError(f"GatherScenePos[{position_id}] has no active point at index {index}")
@@ -39,9 +39,11 @@ def craft_profile(tables, positions, gathers, recipes, *, position_id, index, re
         "scene_class": point["m_SceneId"], "pos_id": position_id, "index": index,
         "position": [point["m_Pos" + axis][index] for axis in "xyz"],
         "radius": gather["m_Radius"], "item_id": item,
-        "quantity": quantity(tables, "Gather", gather_id, "NormalProNum"),
+        "quantity": quantity(tables, "Gather", gather_id, "RichProNum" if rich else "NormalProNum"),
         "vigor": gather["m_CostActiveValue"], "skill_level": gather["m_NeedSkillLevel"],
     }
+    if rich:
+        craft_source["rich"] = True
     craft_recipe = {
         "item_id": recipe_id, "quantity": quantity(tables, "LifeSkillMaking", recipe_id, "ProductNum"),
         "material_id": item, "material_quantity": recipe["m_MaterialNum"],
@@ -71,6 +73,7 @@ def main():
     parser.add_argument("--craft-tables", type=Path, required=True, help="CDN table directory with craft quantities")
     parser.add_argument("--position-id", type=int, required=True, help="GatherScenePos row ID")
     parser.add_argument("--point-index", type=int, required=True, help="zero-based index in the position row")
+    parser.add_argument("--rich-gather-point", action="store_true", help="spawn the selected lab point as rich")
     parser.add_argument("--recipe-id", type=int, required=True, help="LifeSkillMaking row ID")
     parser.add_argument("--starting-vigor", type=int, required=True, help="laboratory role's initial Vigor")
     parser.add_argument("--min-role-level", type=int, required=True, help="level where the lab enables crafting")
@@ -107,7 +110,7 @@ def main():
             read_table(archive, schema, table, "JD")[0] for table in ("GatherScenePos", "Gather", "LifeSkillMaking")
         )
         result = craft_profile(args.craft_tables, positions, gathers, recipes, position_id=args.position_id,
-                               index=args.point_index, recipe_id=args.recipe_id, role=role)
+                               index=args.point_index, recipe_id=args.recipe_id, role=role, rich=args.rich_gather_point)
         if args.starting_contribution is not None:
             costs, _ = read_table(archive, schema, "LifeSkillLevelUp", "JD")
             result["rank_up"] = rank_profile(costs, args.starting_contribution,

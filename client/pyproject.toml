@@ -5,6 +5,7 @@ description = "Build tools for Perfect World Mobile clients"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "adbutils>=2.12.0",
     "typer>=0.29.3",
 ]
 

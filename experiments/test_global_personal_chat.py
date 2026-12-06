@@ -9,6 +9,18 @@ REQUEST = bytes.fromhex(f"0a 0c {TEXT_BYTES} 10 87 80 80 80 10")
 
 
 class GlobalPersonalChatTest(unittest.TestCase):
+    def test_tell_chat_checks_the_channel_and_typed_recipient_fields(self):
+        from global_personal_chat import tell_chat_request
+
+        tell = bytes.fromhex(f"0a 0c {TEXT_BYTES} 10 09 28 87 80 80 80 10 32 04 4c 61 62 42")
+        self.assertEqual(tell_chat_request(tell), (4294967303, TEXT))
+        self.assertEqual(tell_chat_request(tell + bytes.fromhex("38 00 48 04")), (4294967303, TEXT))
+        for invalid in (tell[:-1], tell + b"\x28\x07", tell + b"\x1a\x01v", tell + b"\x30\x07",
+                        tell + b"\x48\x80\x80\x80\x80\x08", tell.replace(b"\x10\x09", b"\x10\x01"),
+                        tell.replace(b"LabB", b"\xffabB")):
+            with self.subTest(payload=invalid):
+                self.assertIsNone(tell_chat_request(invalid))
+
     def test_decodes_utf8_and_the_unsigned_recipient_guid(self):
         fixtures = (
             (REQUEST, (4294967303, TEXT, None)),

@@ -76,7 +76,10 @@ from global_missions import (
     TURNED_IN, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot, mission_stage,
     parse_missions,
 )
-from global_personal_chat import RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request
+from global_personal_chat import (
+    RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request, tell_chat_delivery,
+    tell_chat_request,
+)
 from global_shop import (
     BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, GLORY_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL,
     SILVER_COIN,
@@ -756,8 +759,13 @@ class GameHandler(BaseRequestHandler):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
-        if message == SEND_WORLD_CHAT and self.server.world_chat_cooldown is not None:
-            return self.prepare_world_chat(transform(body, self.nonce))
+        if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None):
+            payload = transform(body, self.nonce)
+            if self.server.scene_players and (tell := tell_chat_request(payload)) is not None:
+                self.deliver_addressed_chat(*tell, message=RECEIVE_WORLD_CHAT)
+            elif self.server.world_chat_cooldown is not None:
+                return self.prepare_world_chat(payload)
+            return
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
             return
@@ -1661,11 +1669,14 @@ class GameHandler(BaseRequestHandler):
                 and self.account.game_socket is self.request and self.server.session_valid(self.account, self.token))
 
     def send_personal_chat(self, payload):
+        if (request := personal_chat_request(payload)) is not None:
+            recipient, content, _ = request
+            self.deliver_addressed_chat(recipient, content, message=RECEIVE_PERSONAL_CHAT)
+
+    def deliver_addressed_chat(self, recipient, content, *, message):
         sender = self.scene_player
-        request = personal_chat_request(payload)
-        if request is None or not self.owns_scene_player(sender):
+        if not self.owns_scene_player(sender):
             return
-        recipient, content, _ = request
         if not content.isprintable() or not content.strip() or len(content.encode("utf-8")) > MAX_WORLD_CHAT_BYTES:
             return
 
@@ -1677,8 +1688,15 @@ class GameHandler(BaseRequestHandler):
                     break
             else:
                 return
-        body = personal_chat_delivery(sender.role, player.role, content)
-        peer.write_reply(RECEIVE_PERSONAL_CHAT, body, expected_player=player, echo=(self, sender))
+        if message == RECEIVE_PERSONAL_CHAT:
+            body = personal_chat_delivery(sender.role, player.role, content)
+        else:
+            author = self.server.role(self.account.id, sender.role["id"])
+            target = self.server.role(peer.account.id, player.role["id"])
+            if author is None or target is None:
+                return
+            body = tell_chat_delivery(author, target, content)
+        peer.write_reply(message, body, expected_player=player, echo=(self, sender))
 
     def send_chat_player_info(self, payload):
         if not self.scene_acknowledged:

@@ -6,6 +6,8 @@ from global_wire import blob, integer, scalar_fields
 SEND_PERSONAL_CHAT = 10371
 RECEIVE_PERSONAL_CHAT = 10557
 PERSONAL_CHAT_REQUEST_FIELDS = {1: 2, 2: 0, 5: 0}
+TELL_CHANNEL = 9
+TELL_REQUEST_FIELDS = {1: 2, 2: 0, 5: 0, 6: 2, 7: 0, 9: 0}
 INT32_LIMIT = 2**31
 UINT64_LIMIT = 2**64
 
@@ -27,6 +29,32 @@ def personal_chat_request(payload):
         if style < -INT32_LIMIT:
             return None
     return recipient, content, style
+
+
+def tell_chat_request(payload):
+    """Return the GUID and text from a plain CG_CHAT request on the Tell channel."""
+    try:
+        fields = list(scalar_fields(payload, wire_types=TELL_REQUEST_FIELDS))
+        values = dict(fields)
+        content = values.get(1, b"").decode("utf-8")
+        name = values.get(6, b"").decode("utf-8")
+    except (IndexError, ValueError):
+        return None
+    recipient = values.get(5)
+    if (len(fields) != len(values) or values.get(2) != TELL_CHANNEL or not recipient or not content or not name
+            or any(INT32_LIMIT <= values.get(tag, 0) < UINT64_LIMIT - INT32_LIMIT for tag in (7, 9))):
+        return None
+    return recipient, content
+
+
+def tell_chat_delivery(sender, recipient, content):
+    """Encode a Tell GC_CHAT payload with both server-owned actor records."""
+    def actor(role):
+        return (integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + integer(3, role["profession"])
+                + integer(4, role["sex"]) + integer(5, role["level"]))
+
+    return (blob(1, content.encode("utf-8")) + integer(2, TELL_CHANNEL)
+            + blob(5, actor(sender)) + blob(6, actor(recipient)))
 
 
 def personal_chat_delivery(sender, recipient, content, *, world_name=None, frame_style=None):

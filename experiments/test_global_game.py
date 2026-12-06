@@ -5259,6 +5259,12 @@ class GlobalGameTest(unittest.TestCase):
                         resume.set()
 
     def test_personal_chat_rechecks_the_role_at_selection_ack_and_after_dequeue(self):
+        self.check_addressed_chat_role_switch(10371, 10557)
+
+    def test_tell_chat_rechecks_the_role_at_selection_ack_and_after_dequeue(self):
+        self.check_addressed_chat_role_switch(10879, 12560)
+
+    def check_addressed_chat_role_switch(self, request_opcode, delivery_opcode):
         factory = partial(GlobalGameServer, scene_players=True)
         with self.serve(game_factory=factory) as (web, game):
             _, ticket_a = self.ticket(web, TEST_KEY)
@@ -5281,9 +5287,14 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(b, 12507)[4], role_a)
                 receiver = game.active_handler(web.account_for_session("second"), role_b)
 
+                def send(content, role):
+                    payload = (text(1, content) + integer(2, role) if request_opcode == 10371 else
+                               text(1, content) + integer(2, 9) + integer(5, role) + text(6, "Recipient"))
+                    a.send(request_opcode, payload)
+
                 entered, attempted, resume_enter = Event(), Event(), Event()
                 enter_scene = GameHandler.enter_scene
-                send_personal_chat = GameHandler.send_personal_chat
+                deliver_addressed_chat = GameHandler.deliver_addressed_chat
 
                 def pause_enter(handler, role, **kwargs):
                     if handler is receiver and role["id"] == alternate:
@@ -5292,17 +5303,17 @@ class GlobalGameTest(unittest.TestCase):
                             raise AssertionError("Paused scene entry was never released")
                     return enter_scene(handler, role, **kwargs)
 
-                def observe_request(handler, body):
-                    send_personal_chat(handler, body)
+                def observe_request(handler, *args, **kwargs):
+                    deliver_addressed_chat(handler, *args, **kwargs)
                     attempted.set()
 
                 with (patch.object(GameHandler, "enter_scene", pause_enter),
-                      patch.object(GameHandler, "send_personal_chat", observe_request)):
+                      patch.object(GameHandler, "deliver_addressed_chat", observe_request)):
                     try:
                         b.send(11271, integer(1, alternate))
                         self.assertEqual(self.take(b, 12354), {1: 0, 2: alternate})
                         self.assertTrue(entered.wait(2))
-                        a.send(10371, text(1, "After selection success") + integer(2, role_b))
+                        send("After selection success", role_b)
                         self.assertTrue(attempted.wait(2))
                         receiver.reply(2, b"")
                         self.take(b, 2)
@@ -5327,10 +5338,10 @@ class GlobalGameTest(unittest.TestCase):
 
                 with patch.object(GameHandler, "owns_scene_player", pause_validation):
                     try:
-                        a.send(10371, text(1, "Already dequeued") + integer(2, alternate))
+                        send("Already dequeued", alternate)
                         self.assertTrue(dequeued.wait(2))
                         with receiver.scene_update_condition:
-                            self.assertFalse(any(frame[0] == 10557 for frame in receiver.scene_replies))
+                            self.assertFalse(any(frame[0] == delivery_opcode for frame in receiver.scene_replies))
                         b.send(11271, integer(1, role_b))
                         self.assertEqual(self.take(a, 10528), {1: alternate})
                         resume_write.set()
@@ -5341,6 +5352,72 @@ class GlobalGameTest(unittest.TestCase):
                         self.flush_commands(b)
                     finally:
                         resume_write.set()
+
+    def test_tell_chat_reaches_only_its_two_ready_actors_and_echoes_after_write(self):
+        third_key = "third-account-key-for-tell-chat-test"
+        accounts = ACCOUNTS | {"third": third_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(accounts=accounts, game_factory=factory, world_chat_cooldown=0) as (web, game):
+            tickets = [self.ticket(web, key)[1] for key in (TEST_KEY, OTHER_KEY, third_key)]
+            with (self.connect(game, tickets[0]) as a, self.connect(game, tickets[1]) as b,
+                  self.connect(game, tickets[2]) as c):
+                roles = []
+                for client, name, profession in ((a, "TellA", 4), (b, "TellB", 1), (c, "TellObserver", 1)):
+                    self.take(client, 10003)
+                    roles.append(self.create(client, name, profession=profession))
+                    self.read_scene(client, roles[-1], config={223: 1, 587: 0, 592: 0, 733: 0})
+                role_a, role_b, role_c = roles
+
+                def tell(content, recipient=role_b):
+                    a.send(10879, text(1, content) + integer(2, 9) + integer(5, recipient) + text(6, "Untrusted"))
+
+                a.send(10276, integer(1, 1))
+                tell("Not ready")
+                tell("No such role", role_c + 100)
+                for client in (a, b, c):
+                    self.flush_commands(client)
+                for client in (b, c):
+                    client.send(10276, integer(1, 1))
+                for client, role in zip((a, b, c), roles):
+                    self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {role})
+
+                receiver = game.active_handler(web.account_for_session("second"), role_b)
+                writing, resume, rejected = Event(), Event(), Event()
+
+                def write(connection, message, body):
+                    if connection is receiver.request and message == 12560:
+                        payload = dict(scalar_fields(xor_with_mask(body, SERVER_MASK)))
+                        if payload[1] == b"Do not echo":
+                            rejected.set()
+                            raise OSError("test failed Tell write")
+                        writing.set()
+                        if not resume.wait(5):
+                            raise AssertionError("Tell writer was never released")
+                    send_frame(connection, message, body)
+
+                with patch("global_game.send_frame", side_effect=write):
+                    try:
+                        tell("Привет")
+                        self.assertTrue(writing.wait(2))
+                        self.flush_commands(a)
+                        self.flush_commands(c)
+                        resume.set()
+                        for client in (b, a):
+                            delivery = self.take(client, 12560)
+                            self.assertEqual(set(delivery), {1, 2, 5, 6})
+                            self.assertEqual((delivery[1], delivery[2]), ("Привет".encode(), 9))
+                            self.assertEqual(dict(scalar_fields(delivery[5])), {1: role_a, 2: b"TellA", 3: 4, 4: 0, 5: 1})
+                            self.assertEqual(dict(scalar_fields(delivery[6])), {1: role_b, 2: b"TellB", 3: 1, 4: 0, 5: 1})
+                        self.flush_commands(c)
+
+                        tell("Do not echo")
+                        self.assertTrue(rejected.wait(2))
+                        self.assertIsNone(b.receive())
+                        for client in (a, c):
+                            self.assertEqual(self.take(client, 10528), {1: role_b})
+                            self.flush_commands(client)
+                    finally:
+                        resume.set()
 
     def test_personal_chat_stays_disabled_without_the_opt_in_writer(self):
         with self.serve() as (web, game):

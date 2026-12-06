@@ -301,6 +301,22 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 
 #### Личный Depot на стенде
 
+В Global 17990 на `emulator-5582` (SwiftShader) проверен личный Depot у Bank
+Clerk (3419, Archosaur City, сцена 6). Тестовая роль прибыла диагностическим
+переносом. `Speak` открыл меню из двух пунктов. `Farewell!` закрыл диалог,
+а в следующем открытии `Open the Depot` показал пустое хранилище ёмкостью
+25 ячеек. [Диалог](screenshots/inventory/labforger-bank-clerk-dialog.png) ·
+[После Farewell](screenshots/inventory/labforger-bank-clerk-farewell.png)
+
+Нажатие на Healing Pill в Bag перенесло весь стак из четырёх предметов в
+Depot. Нажатие на этот стак в Depot вернуло его в Bag. Два события
+`game_depot_transfer` зафиксировали противоположные направления и один
+GUID 5. SQLite подтвердила количество четыре, признак привязки и ровно
+один стак в каждом состоянии. Показ и перенос выполнены в одном подключении.
+Автотест покрывает перезапуск, повтор команды и полный принимающий контейнер.
+[Перенос](screenshots/inventory/labforger-depot-deposited.png) ·
+[Возврат](screenshots/inventory/labforger-depot-withdrawn.png)
+
 Стенд принимает ручные 10404 и 12535 в радиусе `NpcAttr.DialogRadius`
 размещённого NPC с функцией Depot. `NpcAttr.DialogID` ссылается на
 `NpcDialog[381]`, где задана первая кнопка обычного склада. Нативный

@@ -4372,31 +4372,70 @@ class GlobalGameTest(unittest.TestCase):
                                  [(added[2], added[3], 1), (weapon[2], weapon[3], 1)])
 
     def test_equipment_transfer_rolls_back_on_destination_failure(self):
-        with self.serve(bag=self.equipment_catalog()) as (web, game):
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
+        (self.directory / "EquipAttr_JD.txt").write_text("Id\tVisualId\n71001\t1801\n", encoding="utf-8")
+        no_weapon = 2**64 - 2
+        with self.serve(bag=self.equipment_catalog(), starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, old_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, old_ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "EquipRollback")
-                self.read_scene(client, role)
+                self.read_scene(client, role, weapon_visual=no_weapon)
                 self.assertTrue(game.grant_item("local", role, 71001, 1))
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.take(client, 12432)
+                equip = integer(1, item[2])
                 with closing(web.connect()) as database, database:
                     database.execute("""
                         CREATE TRIGGER reject_equipment BEFORE INSERT ON global_equipment
                         BEGIN SELECT RAISE(FAIL, 'test equipment write failure'); END
                     """)
-                client.send(11816, integer(1, item[2]))
+                client.send(11816, equip)
                 self.assertIsNone(client.receive())
 
-            with closing(web.connect()) as database:
+            saved_item = (0, item[1], item[2], item[3], 1)
+            with closing(web.connect()) as database, database:
                 stacks = database.execute(
                     "SELECT slot, item_id, guid, bound, quantity FROM global_bag WHERE character_id = ?", (role,)
                 )
-                self.assertEqual(list(map(tuple, stacks)), [(0, item[1], item[2], item[3], 1)])
+                self.assertEqual(list(map(tuple, stacks)), [saved_item])
                 worn = database.execute("SELECT guid FROM global_equipment WHERE character_id = ?", (role,))
                 self.assertEqual(list(worn), [])
+                database.execute("DROP TRIGGER reject_equipment")
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, old_ticket) as client:
+                self.assertEqual(self.take(client, 10003), {1: 1})
+                self.assertIsNone(client.receive())
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003)[13], no_weapon)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, weapon_visual=no_weapon)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                before = self.take(client, 10408)
+                self.assertEqual((before[1], before[2], dict(scalar_fields(before[3]))), (0, 0, item))
+                attributes = self.take(client, 12432)
+
+                client.send(11816, equip)
+                empty = self.take(client, 10408)
+                self.assertEqual((empty[1], empty[2], dict(scalar_fields(empty[3]))[1]), (0, 0, 2**64 - 1))
+                worn = self.take(client, 10408)
+                self.assertEqual((worn[1], worn[2], dict(scalar_fields(worn[3]))), (1, 0, item))
+                self.assertEqual(self.take(client, 10716), {1: role, 9: 1801})
+                client.send(11816, equip)
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), attributes)
+
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+                worn = database.execute(
+                    "SELECT slot, item_id, guid, bound, quantity FROM global_equipment WHERE character_id = ?", (role,)
+                )
+                self.assertEqual(list(map(tuple, worn)), [saved_item])
 
     def test_bag_consumable_restores_hp_and_persists_cooldown(self):
         stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
@@ -4464,30 +4503,59 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_bag_consumable_rolls_back_if_hp_write_fails(self):
-        with self.serve(bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS) as (web, game):
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
+        stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], max_hp=1500)}
+        with self.serve(bag=HEALING_BAG, starting_stats=stats) as (web, game):
+            _, old_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, old_ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "HealingOwner")
                 self.read_scene(client, role)
                 with closing(web.connect()) as database, database:
-                    database.execute("UPDATE global_role_stats SET hp = 12 WHERE character_id = ?", (role,))
+                    database.execute("UPDATE global_role_stats SET hp = 200 WHERE character_id = ?", (role,))
                     database.execute("""
                         CREATE TRIGGER reject_healing BEFORE UPDATE OF hp ON global_role_stats
                         BEGIN SELECT RAISE(FAIL, 'test healing write failure'); END
                     """)
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
-                self.take(client, 12432)
-                self.assertTrue(game.grant_item("local", role, 6000, 1))
+                self.assertEqual(self.take(client, 12432)[2], 200)
+                self.assertTrue(game.grant_item("local", role, 6000, 3))
                 guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
-                client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                use = integer(1, 0) + integer(2, guid) + integer(3, 1)
+                client.send(10894, use)
                 self.assertIsNone(client.receive())
 
-            self.assertEqual(game.role("local", role)["hp"], 12)
-            with closing(web.connect()) as database:
-                self.assertEqual(tuple(database.execute("SELECT guid, quantity FROM global_bag").fetchone()), (guid, 1))
+            self.assertEqual(game.role("local", role)["hp"], 200)
+            with closing(web.connect()) as database, database:
+                self.assertEqual(tuple(database.execute("SELECT guid, quantity FROM global_bag").fetchone()), (guid, 3))
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag_cooldowns").fetchone()[0], 0)
+                database.execute("DROP TRIGGER reject_healing")
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, old_ticket) as client:
+                self.assertEqual(self.take(client, 10003), {1: 1})
+                self.assertIsNone(client.receive())
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {1: 6000, 2: guid, 3: 1, 4: 3})
+                self.assertEqual(self.take(client, 12432)[2], 200)
+
+                client.send(10894, use)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {1: 6000, 2: guid, 3: 1, 4: 2})
+                self.assertEqual(self.take(client, 12432)[2], 1200)
+                self.assertEqual(self.take(client, 10241), {1: 7, 2: 90000})
+                client.send(10894, use)
+                self.flush_commands(client)
+
+            self.assertEqual(game.role("local", role)["hp"], 1200)
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute("SELECT guid, quantity FROM global_bag").fetchone()), (guid, 2))
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag_cooldowns").fetchone()[0], 1)
 
     def test_bag_consumable_restores_committed_use_when_reply_is_lost(self):
         def lose_update(connection, message, body):

@@ -38,6 +38,16 @@ python3 -B experiments/local_world.py \
 
 Для заданий передайте `--game-quest` с одним объектом или массивом объектов. В объекте задаются `scene_class`, `mission_id`, область NPC `npc`, область цели `action` и необязательные награды `experience`, `items` и `silver`. Для профиля Global берите `silver` из `MisBonus.Money`. Сдача зачисляет серебро в общий с торговлей кошелёк. По умолчанию каждое следующее задание требует сдачи предыдущего в массиве. В `prerequisite_id` можно указать ID любого задания выше в массиве. Значение `null` открывает самостоятельную ветку. Для сдачи у другого NPC укажите `turn_in_npc` той же формы, а класс сцены каждой точки при необходимости задайте в её `scene_class`. [Профиль и проверка цепочки](../research/quest-runtime.md#цепочка-заданий-105--254)
 
+Чтобы взять фиксированную награду из Global JD, подготовьте обычный JSON `--game-quest` с координатами, NPC и целями. Уберите поля `experience`, `silver` и `items` из исходных записей. С подходящими APK и `dump.cs` запустите:
+
+```sh
+python3 experiments/build_global_quest_reward_profile.py \
+  --apk /path/to/Global.apk --schema /path/to/dump.cs \
+  --quest-profile quest-route.json > quest-with-rewards.json
+```
+
+Передайте `quest-with-rewards.json` в `--game-quest`. Генератор связывает `MisBase.BonusID` с `MisBonus` и переносит EXP, серебро и фиксированные пары предметов. Выдача при сдаче следует правилам лаборатории. Генератор отклоняет записи с выбором предмета, классовым предметом или случайной наградой. Для выдачи предметов добавьте их ID в каталог `--game-bag`.
+
 Для авторского боевого сценария добавьте `--game-combat` с массивами `attacks` и `targets`. Сцена и ID экземпляра в `targets` берутся из `--game-scene` или `--game-extra-scene`. Доступ к удару можно ограничить активной миссией через `requires_mission`. Миссия с `action.loot` увеличивает свой счётчик при победе над указанным шаблоном NPC. [Формат и контрольный маршрут](../research/quest-runtime.md#локальный-боевой-сценарий-321)
 
 Для проверки сумки подайте профиль через `--game-bag`. Для чтения стака, допуска и восстановления HP или MP из сохранённых данных добавьте `--game-bag-data /path/to/ResData/EN/Table`. Предмет из каталога выдаётся вызовом `GlobalGameServer.grant_item` из кода стенда. [Формат и прогон сумки](../research/inventory.md)

@@ -78,7 +78,9 @@ from global_missions import (
     TURNED_IN, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot, mission_stage,
     parse_missions, requested_mission_id,
 )
-from global_mount_skins import FASHION_ADD, FASHION_SYNC, MOUNT_SKIN_SCHEMA, collect_mount_skin, load_mount_skins
+from global_mount_skins import (
+    FASHION_ADD, FASHION_SYNC, MOUNT_SKIN_SCHEMA, collect_mount_skin, fashion_sync, load_mount_skins,
+)
 from global_personal_chat import (
     RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, personal_chat_delivery, personal_chat_request, tell_chat_delivery,
     tell_chat_request,
@@ -856,7 +858,7 @@ class GameHandler(BaseRequestHandler):
                         if self.server.bag.mount_skins_enabled:
                             with closing(self.server.world.connect()) as database:
                                 skins = load_mount_skins(database, self.role_id)
-                            self.reply(FASHION_SYNC, b"".join(blob(1, skin.packet()) for skin in skins))
+                            self.reply(FASHION_SYNC, fashion_sync(skins))
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
                     if self.server.wallet_defaults:

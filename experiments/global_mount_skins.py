@@ -2,11 +2,12 @@
 
 from dataclasses import dataclass
 
-from global_wire import integer
+from global_wire import blob, integer
 
 
 FASHION_SYNC = 10431
 FASHION_ADD = 13062
+FASHION_PART_COUNT = 9
 MOUNT_SKIN_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_mount_skins (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -31,6 +32,12 @@ class MountSkin:
         ownership = integer(1, self.fashion_id) + integer(2, -1)
         colors = b"".join(integer(3, index == self.color_index) for index in range(self.color_count))
         return ownership + colors + integer(4, 100000000 + self.color_id)
+
+
+def fashion_sync(owned_skins):
+    """Encode the owned wardrobe and the client's defaults for unequipped parts."""
+    collection = b"".join(blob(1, skin.packet()) for skin in owned_skins)
+    return collection + integer(2, -1) * FASHION_PART_COUNT + integer(3, False) * FASHION_PART_COUNT
 
 
 def parse_mount_skin_colors(raw):

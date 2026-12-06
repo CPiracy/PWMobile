@@ -3311,6 +3311,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
         bag = self.mount_skin_items_from_tables()
+        unequipped = [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9
         for item, index, color in ((20138, 1, 7), (20140, 2, 1)):
             with self.subTest(item=item):
                 self.database = self.directory / f"game-{item}.sqlite3"
@@ -3326,7 +3327,7 @@ class GlobalGameTest(unittest.TestCase):
                         client.send(10276, integer(1, 1))
                         client.send(1)
                         self.take(client, 11606)
-                        self.assertEqual(self.take(client, 10431), {})
+                        self.assertEqual(self.take(client, 10431, repeated=True), unequipped)
                         self.take(client, 2)
 
                         kept = []
@@ -3368,8 +3369,23 @@ class GlobalGameTest(unittest.TestCase):
                             self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stack)
                         client.send(1)
                         sync = self.take(client, 10431, repeated=True)
-                        self.assertEqual([field for field, _ in sync], [1])
+                        self.assertEqual(sync[0][0], 1)
                         self.assertEqual(list(scalar_fields(sync[0][1])), expected_skin)
+                        self.assertEqual(sync[1:], unequipped)
+                        self.take(client, 2)
+
+                with self.serve(bag=self.mount_skin_items_from_tables(enabled=False)) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        for stack in kept:
+                            self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stack)
+                        self.flush_commands(client)
 
     def test_mount_skin_use_rolls_back_ownership_when_backpack_write_fails(self):
         bag = self.mount_skin_items_from_tables()

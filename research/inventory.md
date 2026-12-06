@@ -156,6 +156,8 @@ TCP-тесты проверяют пять валют, восстановлен�
 | `GC_FASHION_ADD` 13062, `0x4343EAC` | 1 вложенный `_FASHION`, 3 необязательный bool `HideRed` |
 | `GC_FASHION_SYNC` 10431, `0x4341B18` | 1 повторяемый `_FASHION`, 2 повторяемый int32 `CurFashionId`, 3 повторяемый bool `ShowFashion` |
 | `_FASHION`, `0x4340268` | 1 int32 `FashionId`, 2 int32 `Deadline` (−1 для постоянного), 3 повторяемый bool `ColorCollect`, 4 int32 `CurColor` |
+
+При включённом профиле обликов `10431` отправляется и для пустой коллекции. `FashionPart.Count=9`. Обработчик клиента копирует поля 2 и 3 по порядку без дополнения списков, а окно Skins читает некоторые позиции по индексу. Стенд передаёт девять `CurFashionId=-1` и девять `ShowFashion=false` как значения отсутствия выбранного облика из нативных методов `0x3B54130` и `0x3B541EC`. Эти значения описывают состояние стенда без экипированных обликов. Фактическое содержимое обоих полей у оригинального сервера в доступных захватах не установлено.
 | `GC_MOUNTCOLLECTED_FLAG` 12336, `0x41788BC` | 1 int32 `AutoMountFlag`, 2 int32 `CurMountID`, 3 повторяемый int32 `MountCollectedFlag`, 4 повторяемый int32 `MountLeftTime` |
 | `GC_MOUNT_DATA` 12299, `0x41796A8` | 1 int32 `ObjServerID`, 2 int32 `MountID`, 3 необязательный int32 `MountFashoinId`, 4 необязательный int32 `MountColorIndex` |
 

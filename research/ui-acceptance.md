@@ -595,6 +595,8 @@ Seedling ×1. SQLite сохранила исходный GUID 3 и привяз�
 | Нехватка средств | Hoelen стоит 2400 при остатке 410. Нажатие Buy показало Currency Exchange с недостачей 1990. Обмен отменён, `12131` для Hoelen не отправлялся. [Окно обмена](screenshots/inventory/original-forger/05-grocer-insufficient-silver.png) |
 | Продажа одной вещи и повторный вход | После покупки одного Lv.1 Defense Charm (6610) за 10 серебра продажа дала 1 и поставила предмет в pack 2, слот 7. После штатного Log out и нового входа все восемь слотов pack 2 пусты, в Bag сохранились оба выкупленных 6600 и баланс 411. [До выхода](screenshots/inventory/original-forger/06-repurchase-before-logout.png) · [После входа](screenshots/inventory/original-forger/07-repurchase-after-relogin.png) |
 
+После этого входа роль купила ещё один River Journey за 50 серебра через `Trade → Store → Forge Store`, без разговора с Forger в новой сессии. Сервер прислал 96568 в Bag, слот 7, и обновил серебро 411 → 361. [Покупка через HUD](screenshots/inventory/original-forger/08-forge-store-via-hud.png).
+
 В `SystemShopWindow.OnLoadShopItem` клиент сравнивает `StaticSystemshop.Level` с уровнем сервера. Отрицательный порог пропускается. Для расходов при нехватке серебра путь `CurrencyLogic.Pay` проверяет средства до отправки `12131`. Локальный запрет по балансу и ответ сервера при полной сумке проверяются отдельно. Ограниченные витрины ведутся в [#141](https://github.com/CPiracy/PWMobile/issues/141).
 
 #### Отказы, повторы и открытые проверки

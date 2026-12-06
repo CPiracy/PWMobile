@@ -5667,6 +5667,52 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
 
+    def test_timed_mission_completes_after_its_saved_deadline(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        quest = dict(LAB_QUEST, mission_id=5603, action={"countdown_seconds": 5})
+        mission = integer(1, 5603)
+        clock = [1000]
+        serve = partial(self.serve, scene, quest=quest, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            web.clock = lambda: clock[0]
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TimedMission")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 11306)
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], 5603, 1)
+                self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 1})
+                self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 5})
+                clock[0] += 2
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
+
+        with serve() as (web, game):
+            web.clock = lambda: clock[0]
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.assert_mission_entry(self.take(client, 11306)[1], 5603, 1)
+                self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 3})
+                clock[0] += 3
+                self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 0})
+                self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 2})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5603, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
+
     def test_role_creation_starts_authored_mission_once_before_scene_assignment(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         starter = dict(LAB_QUEST, mission_id=110, npc=None, turn_in_npc=LAB_QUEST["npc"],

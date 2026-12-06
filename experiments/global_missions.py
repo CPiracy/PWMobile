@@ -37,6 +37,7 @@ MISSION_SCHEMA = """
         stage INTEGER NOT NULL CHECK (stage BETWEEN 1 AND 3),
         loot_count INTEGER NOT NULL DEFAULT 0 CHECK (loot_count BETWEEN 0 AND 2147483647),
         copy_event INTEGER NOT NULL DEFAULT 0 CHECK (copy_event >= 0),
+        timer_deadline REAL,
         PRIMARY KEY (character_id, mission_id)
     )
 """
@@ -162,6 +163,7 @@ class MissionProfile:
     complete_on_accept: bool = False
     auto_accept_next: int | None = None
     start_professions: tuple[int, ...] = ()
+    countdown_seconds: int | None = None
 
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
@@ -173,14 +175,15 @@ class MissionProfile:
     def prerequisite_met(self, database, role_id):
         return self.prerequisite_id is None or mission_is_turned_in(database, role_id, self.prerequisite_id)
 
-    def accept(self, database, role_id):
+    def accept(self, database, role_id, *, now):
         if not self.prerequisite_met(database, role_id):
             return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
+        deadline = now + self.countdown_seconds if self.countdown_seconds is not None else None
         return database.execute("""
-            INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)
+            INSERT INTO global_missions (character_id, mission_id, stage, timer_deadline) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, mission_id) DO NOTHING
-        """, (role_id, self.mission_id, stage)).rowcount == 1
+        """, (role_id, self.mission_id, stage, deadline)).rowcount == 1
 
     def advance(self, database, role_id, previous, stage):
         return database.execute("""
@@ -212,6 +215,22 @@ def initialize_missions(database):
             ALTER TABLE global_missions ADD COLUMN copy_event INTEGER NOT NULL DEFAULT 0
             CHECK (copy_event >= 0)
         """)
+    if "timer_deadline" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
+
+
+def mission_timers(database, role_id, now):
+    completed = database.execute("""
+        UPDATE global_missions SET stage = ?, timer_deadline = NULL
+        WHERE character_id = ? AND stage = ? AND timer_deadline <= ?
+        RETURNING mission_id
+    """, (COMPLETED, role_id, ACCEPTED, now)).fetchall()
+    active = database.execute("""
+        SELECT mission_id, timer_deadline FROM global_missions
+        WHERE character_id = ? AND stage = ? AND timer_deadline IS NOT NULL
+        ORDER BY mission_id
+    """, (role_id, ACCEPTED)).fetchall()
+    return tuple(row[0] for row in completed), active
 
 
 def current_copy_event(database, role_id, mission_id):
@@ -330,6 +349,7 @@ def parse_mission(profile, previous_mission_id):
     requires_interaction = False
     copy_scene = None
     complete_on_accept = False
+    countdown_seconds = None
     if action.keys() == {"loot"}:
         values = action["loot"]
         if (not isinstance(values, dict) or values.keys() != {"npc_data_id", "count", "per_defeat"}
@@ -360,6 +380,10 @@ def parse_mission(profile, previous_mission_id):
                                       events, return_position)
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
+    elif action.keys() == {"countdown_seconds"}:
+        countdown_seconds = action["countdown_seconds"]
+        if not positive_item_integer(countdown_seconds):
+            raise ValueError("A mission countdown requires a positive duration in seconds")
     else:
         if action.keys() - {"requires_interaction"} != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
@@ -381,4 +405,4 @@ def parse_mission(profile, previous_mission_id):
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
                           requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene,
                           complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
-                          start_professions=tuple(start_professions))
+                          start_professions=tuple(start_professions), countdown_seconds=countdown_seconds)

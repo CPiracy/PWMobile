@@ -79,7 +79,7 @@ from global_missions import (
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM, MISSION_SPECIAL_OPERATE,
     MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE,
     current_copy_event, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot,
-    mission_stage, parse_missions,
+    mission_stage, mission_timers, parse_missions,
     requested_mission_id,
 )
 from global_mount_skins import (
@@ -560,6 +560,7 @@ class GameHandler(BaseRequestHandler):
         self.scene_update_thread = None
         self.world_chat_author = None
         self.mission_list_sent = False
+        self.next_mission_deadline = None
         self.bag_slots = set()
         self.bag_capacity = 0
         self.kitbag_slots = set()
@@ -757,6 +758,8 @@ class GameHandler(BaseRequestHandler):
                 return
             wall_time = int(time())
             if self.scene_acknowledged:
+                if self.mission_timer_due(self.server.world.clock()):
+                    self.sync_mission_timers()
                 self.expire_mail(wall_time)
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
@@ -949,6 +952,8 @@ class GameHandler(BaseRequestHandler):
                     self.reply(MISSION_LIST, mission_snapshot(database, self.server.missions, self.role_id,
                                                               scene_class=self.scene.class_id))
                 self.mission_list_sent = True
+            if first_ack and role is not None and self.server.has_mission_timers:
+                self.sync_mission_timers()
             if first_ack and self.server.scene_players and role is not None:
                 visual = self.server.weapon_visual(self.role_id)
                 self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
@@ -1780,13 +1785,32 @@ class GameHandler(BaseRequestHandler):
         scene_class = quest.copy_scene.scene_class if entering_copy else self.scene.class_id
         entry = blob(1, quest.entry(ACCEPTED, scene_class=scene_class)) if quest is not None else b""
         self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, quest is not None))
-        if quest is not None and (include_state or entering_copy or quest.complete_on_accept):
+        if quest is not None and (include_state or entering_copy or quest.complete_on_accept or quest.countdown_seconds):
             state = integer(1, quest.mission_id) + integer(2, 0)
             self.reply(MISSION_STATE, state + integer(3, ACCEPTED))
         if entering_copy:
             self.reply(MISSION_STATE, state + integer(3, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:
             self.publish_completed_mission(quest.mission_id)
+        elif quest is not None and quest.countdown_seconds and self.scene_acknowledged:
+            self.sync_mission_timers()
+
+    def mission_timer_due(self, now):
+        return (self.scene_acknowledged and self.next_mission_deadline is not None
+                and now >= self.next_mission_deadline)
+
+    def sync_mission_timers(self):
+        now = self.server.world.clock()
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            completed, active = mission_timers(database, self.role_id, now)
+        self.next_mission_deadline = min((deadline for _, deadline in active), default=None)
+        for mission_id in completed:
+            self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, 0))
+            self.publish_completed_mission(mission_id)
+        for mission_id, deadline in active:
+            self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0)
+                       + integer(4, math.ceil(deadline - now)))
 
     def enter_mission_copy_scene(self, payload):
         mission_id = requested_mission_id(payload)
@@ -2080,6 +2104,7 @@ class GameHandler(BaseRequestHandler):
         self.scene = scene
         self.position = position
         self.airbus_boarded = False
+        self.next_mission_deadline = None
         for quest in starting_missions:
             record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
             self.publish_mission_acceptance(quest, include_state=True)
@@ -2212,6 +2237,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
         self.missions = parse_missions(quest)
+        self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
@@ -2578,12 +2604,17 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def service_actions(self):
         now = monotonic()
-        if now < self.next_heartbeat:
+        heartbeat_due = now >= self.next_heartbeat
+        if not heartbeat_due and not self.has_mission_timers:
             return
-        self.next_heartbeat = now + HEARTBEAT_SECONDS
+        if heartbeat_due:
+            self.next_heartbeat = now + HEARTBEAT_SECONDS
+        wall_time = self.world.clock() if self.has_mission_timers else None
         with self.connections_lock:
             connections = tuple(self.connections)
         for handler in connections:
+            if not heartbeat_due and not handler.mission_timer_due(wall_time):
+                continue
             if self.scene_players:
                 handler.queue_scene_update(tick=True)
             else:
@@ -2781,7 +2812,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 copy = quest.copy_scene
                 if copy is not None and not copy.admits(database, role):
                     return None
-                if not quest.accept(database, role_id):
+                if not quest.accept(database, role_id, now=self.world.clock()):
                     return None
                 if copy is not None and copy.events:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
@@ -2810,7 +2841,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if balances:
                 save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
             follow_up = self.missions.get(quest.auto_accept_next)
-            if follow_up is not None and not follow_up.accept(database, role_id):
+            if follow_up is not None and not follow_up.accept(database, role_id, now=self.world.clock()):
                 if mission_stage(database, role_id, follow_up.mission_id) is None:
                     database.rollback()
                     return None
@@ -3035,7 +3066,7 @@ class GlobalGameServer(ThreadingTCPServer):
                   self.scene.ground_profile, self.scene.class_id))
             self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
             for quest in self.starting_missions(attributes[1]):
-                quest.accept(database, role_id)
+                quest.accept(database, role_id, now=self.world.clock())
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
     def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):

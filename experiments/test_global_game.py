@@ -2243,6 +2243,90 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def test_item_combine_spends_bound_materials_and_publishes_inventory_once(self):
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 999, "bound": item != 5001}
+                                     for item in (5000, 5001, 6000)}}
+        recipes = {"12": {"material": 5000, "quantity": 3, "product": 5001}}
+        combine = bytes.fromhex("08 0c 10 01 18 00")
+        factory = partial(GlobalGameServer, item_combine=recipes)
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "StoneBuilder")
+                self.read_scene(client, role)
+                self.assertTrue(game.grant_item("local", role, 5000, 6))
+                self.assertTrue(game.grant_item("local", role, 6000, 1))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                initial = self.take(client, 10408)
+                blocker = self.take(client, 10408)
+                original_guid = dict(scalar_fields(initial[3]))[2]
+                with closing(web.connect()) as database:
+                    sequence_before = database.execute("SELECT seq FROM sqlite_sequence WHERE name='global_bag'").fetchone()[0]
+                for body in (b"", combine[:4], combine + b"\x18\x00", combine[:5] + b"\x01", combine):
+                    client.send(12104, body)
+                    self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    still_owned = database.execute("SELECT quantity FROM global_bag WHERE guid=?", (original_guid,)).fetchone()
+                    self.assertEqual(still_owned[0], 6)
+                    self.assertEqual(database.execute("SELECT seq FROM sqlite_sequence WHERE name='global_bag'").fetchone()[0],
+                                     sequence_before)
+                    database.execute("DELETE FROM global_bag WHERE guid=?", (dict(scalar_fields(blocker[3]))[2],))
+                    database.execute("""
+                        CREATE TRIGGER ignore_combined_insert BEFORE INSERT ON global_bag
+                        WHEN NEW.item_id=5001 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(12104, combine)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER ignore_combined_insert")
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid=?",
+                                                      (original_guid,)).fetchone()[0], 6)
+
+                previous = client.sequence
+                client.send(12104, combine)
+                material, product = self.take(client, 10408), self.take(client, 10408)
+                self.assertEqual((material[1], material[2]), (0, 0))
+                self.assertEqual(dict(scalar_fields(material[3])), {1: 5000, 2: original_guid, 3: 1, 4: 3})
+                self.assertEqual((product[1], product[2]), (0, 1))
+                product_guid = dict(scalar_fields(product[3]))[2]
+                self.assertGreater(product_guid, sequence_before)
+                self.assertEqual(dict(scalar_fields(product[3])), {1: 5001, 2: product_guid, 3: 1, 4: 1})
+
+                client.sequence = previous
+                client.send(12104, combine)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER ignore_combined_merge BEFORE UPDATE ON global_bag
+                        WHEN NEW.item_id=5001 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(12104, combine)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER ignore_combined_merge")
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid=?",
+                                                      (original_guid,)).fetchone()[0], 3)
+                client.send(12104, combine)
+                removed, merged = self.take(client, 10408), self.take(client, 10408)
+                self.assertEqual(dict(scalar_fields(removed[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
+                self.assertEqual(dict(scalar_fields(merged[3])), {1: 5001, 2: product_guid, 3: 1, 4: 2})
+                client.send(12104, combine)
+                self.flush_commands(client)
+
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10408), merged)
+                self.flush_commands(client)
+
     def test_prepared_knapsack_slots_use_the_backpack_tail_and_keep_their_guid(self):
         from gzip import open as open_gzip
 

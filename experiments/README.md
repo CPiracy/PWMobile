@@ -125,6 +125,17 @@ python3 experiments/build_global_airbus_profile.py --apk "$apk" --schema "$dump"
 
 Для проверки сумки подайте профиль через `--game-bag`. Для чтения стака, допуска и восстановления HP или MP из сохранённых данных добавьте `--game-bag-data /path/to/ResData/EN/Table`. Предмет из каталога выдаётся вызовом `GlobalGameServer.grant_item` из кода стенда. [Формат и прогон сумки](../research/inventory.md)
 
+### Combine в обычной Bag
+
+Экспортируйте нужную формулу из Global APK с `UnityPy` и совпадающим дампом IL2CPP.
+
+```bash
+python3 experiments/prepare_global_item_combine.py --apk "$global_apk" \
+  --dump "$global_dump" --formula 12 --output "$lab/combine.json"
+```
+
+Добавьте `--game-item-combine "$lab/combine.json"` к `--game-bag` и `--game-bag-data "$global_tables"`. Для рецепта 12 включите 5000 и 5001 в профиль сумки. Задайте у 5000 `"bound": true` и выдайте три экземпляра через `GlobalGameServer.grant_item`. В подсказке предмета нажмите Combine, оставьте `Non-bound only` выключенным и подтвердите одну операцию. [Пакеты и критерии проверки](../research/inventory.md#combine-в-обычной-bag)
+
 ### Постоянные облики маунтов
 
 Экспортируйте массивы цветов из совпадающих Global APK, дампа IL2CPP и текстовых таблиц JD.

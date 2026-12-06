@@ -542,6 +542,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
+    parser.add_argument("--game-item-combine", type=Path, help="JSON profile for bound-material Item Combine")
     parser.add_argument("--game-mount-skins", type=Path, help="Global export of mount skin color arrays by FashionBase ID")
     parser.add_argument("--game-knapsack-catalog", type=Path,
                         help="APK row-identifiers.tsv.gz for displaying prepared personal Knapsack stacks")
@@ -565,6 +566,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--tls-cert and --tls-key are required together")
     if args.game_bag_data is not None and args.game_bag is None:
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
+    if args.game_item_combine is not None and args.game_bag is None:
+        parser.error("--game-item-combine requires --game-bag with the material and product items")
     if args.game_mount_skins is not None and args.game_bag_data is None:
         parser.error("--game-mount-skins requires --game-bag-data for item eligibility")
     if args.game_knapsack_catalog is not None and args.game_bag is None:
@@ -638,6 +641,11 @@ def main(argv=None, *, game_factory=None):
                         if args.game_mount_skins is not None and mount_skins is None:
                             raise ValueError("--game-mount-skins requires a JSON object")
                         bag = backpack_from_tables(args.game_bag_data, bag, mount_skins=mount_skins)
+                item_combine = None
+                if args.game_item_combine is not None:
+                    item_combine = json.loads(args.game_item_combine.read_text(encoding="utf-8-sig"))
+                    if not isinstance(item_combine, dict):
+                        raise ValueError("--game-item-combine requires a JSON object")
                 shop = None
                 if args.game_shop is not None:
                     shop = json.loads(args.game_shop.read_text(encoding="utf-8"))
@@ -701,6 +709,7 @@ def main(argv=None, *, game_factory=None):
                     send_mask=load_send_mask(args.game_send_mask_file), extra_scenes=extra_scenes,
                     progression=progression, quest=quest, starting_stats=starting_stats,
                     world_chat_cooldown=args.game_world_chat_cooldown, bag=bag,
+                    **({"item_combine": item_combine} if item_combine is not None else {}),
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),
                     **({"combat": combat} if combat is not None else {}),

@@ -386,6 +386,8 @@ def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitb
             guid = result.lastrowid
         else:
             guid = stack.guid
-            database.execute(f"UPDATE {table} SET quantity = ? WHERE guid = ?", (count, guid))
+            result = database.execute(f"UPDATE {table} SET quantity = ? WHERE guid = ?", (count, guid))
+        if result.rowcount != 1:
+            raise IntegrityError("Could not apply the validated item grant")
         updated[slot] = Stack(item_id, guid, bound, count)
     return updated

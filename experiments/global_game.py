@@ -53,6 +53,7 @@ from global_inventory import (
     load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, reserve_bag_guids,
     resize_message, sort_bag,
 )
+from global_item_combine import ITEM_COMBINE, combine_bound_items, item_combine_recipe_id, parse_item_combine
 from global_mail import (
     CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, MAIL_DELETE, MAIL_OPERATION,
     MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
@@ -530,6 +531,7 @@ class GameHandler(BaseRequestHandler):
         self.airbus_boarded = False
         self.store_trade_sequence = None
         self.craft_sequence = None
+        self.item_combine_sequence = None
         self.exchange_day = None
         self.activeness_day = None
         self.send_lock = Lock()
@@ -790,6 +792,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, transform(body, self.nonce), sequence)
+            return
+        if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
+            self.combine_bag_items(transform(body, self.nonce), sequence)
             return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
             if not transform(body, self.nonce):
@@ -1565,6 +1570,30 @@ class GameHandler(BaseRequestHandler):
             record("game_bag_merged", role_id=self.role_id, guid=guid, slots=sorted(slots))
             self.publish_bag_slots(slots)
 
+    def combine_bag_items(self, payload, sequence):
+        if (sequence is None or self.item_combine_sequence is not None
+                and not 0 < (sequence - self.item_combine_sequence) % (2**32) < 2**31):
+            return
+        recipe_id = item_combine_recipe_id(payload)
+        if (recipe := self.server.item_combine.get(recipe_id)) is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                changes = combine_bound_items(database, self.role_id, self.server.bag, recipe)
+                if changes is None:
+                    database.rollback()
+                    return
+        except sqlite3.IntegrityError:
+            record("game_bag_combine_write_rejected", role_id=self.role_id, recipe_id=recipe_id)
+            return
+        self.item_combine_sequence = sequence
+        record("game_bag_combined", role_id=self.role_id, recipe_id=recipe_id, product_id=recipe.product)
+        self.publish_bag_slots(changes)
+
     def pickup_item(self, payload):
         if (obj_id := pickup_object_id(payload)) is None:
             return
@@ -1950,7 +1979,8 @@ class GlobalGameServer(ThreadingTCPServer):
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
-                 recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None):
+                 recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
+                 item_combine=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1968,6 +1998,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.missions = parse_missions(quest)
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.bag = parse_bag(bag)
+        self.item_combine = parse_item_combine(item_combine, self.bag)
         self.kitbag_items = kitbag_items
         if kitbag_items is not None and (self.bag is None or not (
             DEFAULT_BACKPACK_SLOTS <= self.bag.slots <= MAX_BACKPACK_SLOTS_WITH_KITBAG

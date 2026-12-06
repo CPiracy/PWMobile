@@ -230,6 +230,8 @@ APK отправил `10148 [3224,1,0,30]`. Сервер выполнил одн
 показало предложение пополнения при нулевом балансе. Второй запрос
 `10148` сервер не получил. Независимый TCP-тест проверяет отказ на
 самом сервере, повтор кадра и сохранение после перезапуска.
+После перезапуска сервера новая игровая сессия той же роли получила один
+Guild Speaker и нулевой YuanBao. В новом журнале покупок нет. [Сумка после входа](screenshots/mall/windows-guild-speaker-reentry.png) · [Пакеты первого состояния](screenshots/mall/recharge-and-mall-reentry.json)
 
 [Подтверждение](screenshots/mall/windows-guild-speaker-confirm.png) · [Нулевой баланс](screenshots/mall/windows-guild-speaker-after.png) · [Отказ клиента](screenshots/mall/windows-guild-speaker-insufficient.png) · [Предмет в сумке](screenshots/mall/windows-guild-speaker-bag.png) · [Пакеты и снимок SQLite](screenshots/mall/guild-speaker-windows-run.json)
 

@@ -1,0 +1,40 @@
+{
+  "apk": "Global AppGallery 17990",
+  "resources": "ASTC 3715",
+  "renderer": "SwiftShader",
+  "device": "emulator-5582",
+  "server_commit": "109b4521fd46a011f82bd703fcc58ad243889e47",
+  "reentry": {
+    "role_id": 1,
+    "scene": 592,
+    "new_purchase_requests": 0,
+    "wallet": {
+      "time": "2026-12-06T03:28:48+00:00",
+      "event": "mall_wire_balance",
+      "message_id": 12432,
+      "role_id": 1,
+      "balance": 0
+    },
+    "bag": {
+      "time": "2026-12-06T03:28:48+00:00",
+      "event": "mall_wire_item",
+      "message_id": 10408,
+      "item_id": 35053,
+      "quantity": 1
+    }
+  },
+  "recharge": {
+    "flag": true,
+    "sku_selected": false,
+    "catalog_visible_gold_ingots": [
+      60,
+      180,
+      300,
+      600,
+      900,
+      1800,
+      3000,
+      6000
+    ]
+  }
+}

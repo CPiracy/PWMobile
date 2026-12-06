@@ -426,6 +426,74 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_airbus_boarding_uses_the_configured_line_scene_and_missions(self):
+        routes = [
+            {"line_id": 4, "scene_class": 592, "position": [176.47, 330.13, 32.21], "radius": 2,
+             "create_mission": 5635, "remove_mission": 720, "unlock_missions": [139, 5637]},
+            {"line_id": 0, "scene_class": 41, "position": [10, 20, 30], "radius": 1,
+             "create_mission": 701, "remove_mission": 702, "unlock_missions": [703]},
+        ]
+        missions = [dict(LAB_QUEST, scene_class=route["scene_class"], mission_id=mission_id, experience=0)
+                    for route in routes for mission_id in (route["create_mission"], route["remove_mission"],
+                                                          route["unlock_missions"][-1])]
+        scenes = [Scene(route["scene_class"], tuple(route["position"])) for route in routes]
+        factory = partial(GlobalGameServer, airbus=routes)
+
+        for route, scene, other in zip(routes, scenes, reversed(scenes), strict=True):
+            line_id = route["line_id"]
+            start = integer(1, line_id) + position((0, 0, 0), 2) + integer(5, 0)
+            with self.subTest(line_id=line_id), self.serve(
+                scene, extra_scenes=(other,), quest=missions, game_factory=factory,
+            ) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, f"Passenger{line_id}")
+                    self.read_scene(client, role, class_id=scene.class_id)
+                    client.send(12343, start)
+                    self.flush_commands(client)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11306)
+
+                    def set_mission(mission_id, stage):
+                        with closing(web.connect()) as database, database:
+                            database.execute("""
+                                INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)
+                                ON CONFLICT (character_id, mission_id) DO UPDATE SET stage = excluded.stage
+                            """, (role, mission_id, stage))
+
+                    set_mission(route["unlock_missions"][-1], 3)
+                    client.send(12343, start)
+                    self.flush_commands(client)
+                    set_mission(route["create_mission"], 1)
+                    set_mission(route["unlock_missions"][-1], 2)
+                    client.send(12343, start)
+                    self.flush_commands(client)
+                    set_mission(route["unlock_missions"][-1], 3)
+                    set_mission(route["remove_mission"], 2)
+                    client.send(12343, start)
+                    self.flush_commands(client)
+                    set_mission(route["remove_mission"], 1)
+
+                    x, y, z = route["position"]
+                    client.send(13032, position((x - route["radius"] - 4, y, z)))
+                    client.send(12343, start)
+                    self.flush_commands(client)
+                    client.send(13032, position(route["position"]))
+                    other_line = next(candidate["line_id"] for candidate in routes if candidate is not route)
+                    for rejected in (start + integer(1, line_id), start[:-2],
+                                     integer(1, other_line) + start[2:], start[:-1] + b"\x01"):
+                        client.send(12343, rejected)
+                        self.flush_commands(client)
+
+                    client.send(12343, start)
+                    update = self.take(client, 11348)
+                    self.assertEqual({tag: update[tag] for tag in (1, 2, 3, 4)},
+                                     {1: role, 2: 1, 3: line_id, 4: 0})
+                    self.assertEqual(b"".join(update[tag] for tag in (5, 6, 7)), struct.pack("<fff", x, y, z))
+                    client.send(12343, start)
+                    self.flush_commands(client)
+
     def test_system_mail_is_private_and_claimed_once_across_restart(self):
         def select(client, role, *, bag_slots=0, silver=0):
             self.take(client, 10003)

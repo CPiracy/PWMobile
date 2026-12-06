@@ -18,6 +18,7 @@ from time import monotonic, time, time_ns
 from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE, parse_activeness,
 )
+from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_combat import (
     COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE, SKILL_FINISH,
     SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT,
@@ -480,6 +481,7 @@ class GameHandler(BaseRequestHandler):
         self.equipment_slots = set()
         self.mail_expirations = {}
         self.attack_sequence = None
+        self.airbus_boarded = False
         self.store_purchase_sequence = None
         self.craft_sequence = None
         self.exchange_day = None
@@ -588,6 +590,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message == USE_SKILL and self.server.attacks and self.scene_acknowledged:
             self.use_skill(transform(body, self.nonce), sequence)
+            return
+        if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
+            self.board_airbus(transform(body, self.nonce))
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
@@ -1442,6 +1447,22 @@ class GameHandler(BaseRequestHandler):
         if role is not None:
             self.enter_scene(role, destination=self.server.scenes[self.scene.exit_to])
 
+    def board_airbus(self, payload):
+        line_id = boarding_line(payload)
+        if self.airbus_boarded or line_id is None:
+            return
+        points = self.server.airbus.get((self.scene.class_id, line_id), ())
+        nearby = [point for point in points if point.area.contains(self.position)]
+        if not nearby:
+            return
+        with closing(self.server.world.connect()) as database:
+            if not any(point.available(database, self.role_id) for point in nearby):
+                return
+        self.airbus_boarded = True
+        self.reply(AIRBUS_DATA, boarding_message(self.role_id, line_id, self.position))
+        record("game_airbus_boarded", role_id=self.role_id, scene=self.scene.class_id, line_id=line_id,
+               position=self.position)
+
     def enter_scene(self, role, *, destination=None):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
@@ -1488,6 +1509,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = role["id"]
         self.scene = scene
         self.position = position
+        self.airbus_boarded = False
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
                position=position)
 
@@ -1547,7 +1569,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
-                 recharge_catalog=False, depot=None):
+                 recharge_catalog=False, depot=None, airbus=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1610,6 +1632,7 @@ class GlobalGameServer(ThreadingTCPServer):
             npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs
         )):
             raise ValueError("The personal Depot requires a backpack and a scene NPC with a Depot dialogue")
+        self.airbus = parse_airbus(airbus, self.scenes, self.missions)
         if self.market is not None:
             market_scene = self.scenes.get(self.market.scene_class)
             if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):

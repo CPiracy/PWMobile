@@ -169,6 +169,80 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
 
+    def test_scene_players_appear_after_both_acknowledge_and_leave_on_transfer_or_disconnect(self):
+        profiles = {"1:0": 2, "4:0": 8}
+        scene = Scene(11, SPAWN, instance=1, player_data_ids=profiles)
+        isolated = Scene(11, SPAWN, instance=2, player_data_ids=profiles)
+        destination = Scene(12, (218, 353, 265), instance=3, player_data_ids=profiles)
+        factory = partial(GlobalGameServer, scene_players=True)
+
+        def spawned(client, role, name, profession, data_id, at):
+            fields = self.take(client, 12507)
+            self.assertEqual((fields[2], fields[3], fields[4], fields[5], fields[43]), (1, 11, role, profession, 9999))
+            values = dict(scalar_fields(fields[1]))
+            self.assertEqual((values[1], values[2], values[7]), (role, data_id, name.encode()))
+            self.assertEqual(b"".join(values[tag] for tag in (3, 4, 5)), struct.pack("<fff", *at))
+
+        with self.serve(scene, extra_scenes=(destination,), game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as first:
+                self.take(first, 10003)
+                first_role = self.create(first, "FirstNearby")
+                self.read_scene(first, first_role)
+                first.send(10276, integer(1, 1))
+                first_position = (207.0, 324.0, 202.0)
+                first.send(13032, position(first_position))
+                self.flush_commands(first)
+
+                _, ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, ticket) as second:
+                    self.take(second, 10003)
+                    second_role = self.create(second, "SecondNearby", profession=4)
+                    self.read_scene(second, second_role)
+                    self.flush_commands(first)
+                    self.flush_commands(second)
+                    second.send(10276, integer(1, 1))
+                    spawned(first, second_role, "SecondNearby", 4, 8, SPAWN)
+                    spawned(second, first_role, "FirstNearby", 1, 2, first_position)
+                    second.send(10276, integer(1, 1))
+                    self.flush_commands(first)
+                    self.flush_commands(second)
+
+                    self.assertTrue(game.transfer_role("second", second_role, destination.class_id))
+                    self.assertEqual(self.take(first, 10528), {1: second_role})
+                    self.assertEqual(self.take(second, 10528), {1: first_role})
+                    self.read_scene(second, second_role, class_id=12, include_config=False)
+                    second.send(10276, integer(1, 1))
+                    self.flush_commands(second)
+                    self.flush_commands(first)
+
+                    account = web.account_for_session("second")
+                    with account.lock:
+                        handler = game.active_handler(account, second_role)
+                        handler.enter_scene(game.role(account.id, second_role), destination=isolated)
+                    self.assertEqual(self.take(second, 10954)[2], isolated.instance)
+                    self.assertEqual(self.take(second, 12507)[2], isolated.instance)
+                    second.send(10276, integer(1, 1))
+                    self.flush_commands(second)
+                    self.flush_commands(first)
+
+                    with account.lock:
+                        handler.enter_scene(game.role(account.id, second_role), destination=scene)
+                    self.read_scene(second, second_role, include_config=False)
+                    second.send(10276, integer(1, 1))
+                    spawned(first, second_role, "SecondNearby", 4, 8, SPAWN)
+                    spawned(second, first_role, "FirstNearby", 1, 2, first_position)
+                self.assertEqual(self.take(first, 10528), {1: second_role})
+                _, ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, ticket) as second:
+                    self.take(second, 10003)
+                    second.send(11271, integer(1, second_role))
+                    self.assertEqual(self.take(second, 12354), {1: 0, 2: second_role})
+                    self.read_scene(second, second_role)
+                    second.send(10276, integer(1, 1))
+                    spawned(first, second_role, "SecondNearby", 4, 8, SPAWN)
+                    spawned(second, first_role, "FirstNearby", 1, 2, first_position)
+
     def test_gather_and_cook_use_vigor_and_backpack_atomically_across_restart(self):
         scene = Scene(93, (118, 273, 303))
         bag = {"slots": 2, "items": {"7100": {"max_stack": 9999, "bound": False},

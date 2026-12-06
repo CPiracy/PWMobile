@@ -534,6 +534,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-scene", type=Path, help="scene profile for the game listener")
     parser.add_argument("--game-extra-scene", type=Path, action="append", default=[],
                         help="additional scene profile for the game listener")
+    parser.add_argument("--game-scene-players", action="store_true", help="make ready roles visible in the same scene instance")
     parser.add_argument("--game-send-mask-file", type=Path, help="receive-mask bytes from the local client")
     parser.add_argument("--game-world-id", type=int, default=9999, help="world ID from the local list")
     parser.add_argument("--game-progression", type=Path, help="JSON file with local experience thresholds and stat increases")
@@ -571,7 +572,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
             or args.game_mail or args.game_market or args.game_mall or args.game_exchange or args.game_token_shop
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
-            or args.game_world_chat_cooldown is not None
+            or args.game_scene_players or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
@@ -700,6 +701,7 @@ def main(argv=None, *, game_factory=None):
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
                     **({"depot": depot} if depot is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
+                    **({"scene_players": True} if args.game_scene_players else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.error(str(error))

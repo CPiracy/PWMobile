@@ -10,7 +10,31 @@
 
 `OnClickOpenInteract` открывает `PopMenuEmotionController`. `OnClickMakeInteract` вызывает `InteractController.OnClickMakeInteract` (`0x3710F04`), читает `Tab_CharInteract` и отправляет `CG_REQUEST_INTERACT` (11342) с `inviteeServerID`, `interactType`, `objType` и `isMissionInteract`. `InteractData.OnClickAccept` и `OnClickCancel` отправляют `CG_REPLY_INTERACT` (12849) с `inviteeServerID` и `isAgree`. Это приглашение выполнить действие персонажей.
 
-Для выбора второго персонажа в сцене нужен его объект. Нативный `GC_CREATE_PLAYER_Handler.ExecutePacket` (`0x58BE498`) создаёт его через `ObjManager.NewCharacterObj` → `CreateOtherPlayer`. Текущий лабораторный `enter_scene` посылает `12507` только владельцу роли. Мировой чат показывает автора через `GC_CHAT` отдельно от объекта в сцене.
+Для выбора второго персонажа в сцене нужен его объект. Нативный `GC_CREATE_PLAYER_Handler.ExecutePacket` (`0x58BE498`) создаёт его через `ObjManager.NewCharacterObj` → `CreateOtherPlayer`. По умолчанию локальный `enter_scene` посылает `12507` владельцу роли. Видимость для другой роли включается ключом `--game-scene-players`. Мировой чат показывает автора через `GC_CHAT` отдельно от объекта в сцене.
+
+### Соседняя роль в локальной сцене
+
+После `CG_ENTER_SCENE_OK` (10276) стенд с `--game-scene-players` знакомит
+роли одного класса и экземпляра сцены. `GC_CREATE_PLAYER` (12507) содержит
+`_CHARBASEATTR` с `serverId` и XYZ объекта, экземпляр и класс сцены,
+GUID роли и `worldId` в поле 43. В ветке чужого `serverId` нативный
+обработчик сверяет `RunningScene` и создаёт `OBJ_PLAYER`. При разрыве связи
+или переходе стенд отправляет `GC_DELETE_OBJ` (10528) с `serverId` в поле 1.
+Получатель `0x58C3884` вызывает `ObjManager.BeforeObjDelete` и `RemoveObj`.
+
+TCP-тест двух аккаунтов сверяет появление после обоих подтверждений сцены,
+позицию роли на момент обнаружения, отсутствие дубликатов, изоляцию класса
+и экземпляра, удаление при переходе и разрыве и появление после повторного
+входа. Движение уже видимой роли между клиентами остаётся отдельной проверкой
+[#11](https://github.com/CPiracy/PWMobile/issues/11).
+
+Для живой проверки #57 войдите двумя аккаунтами в одну обычную сцену и
+выберите другого персонажа. Нажмите его портрет в `TargetWindow` и снимите
+открытое меню. Если есть действие прямой сделки, сохраните его исходный
+пакет и ответ второй роли, затем пакеты изменения предложения и фиксации
+обмена. Этих сообщений пока нет в сохранённых данных Global 17990. Если
+кнопка отсутствует, приложите кадр и параметры роли и сцены к результату
+проверки этой точки входа. [Запуск](../experiments/README.md#видимость-соседней-роли-в-сцене)
 
 ## Торговые и почтовые действия
 
@@ -20,6 +44,7 @@
 | Firm | `FirmSell.DoSellClick` (`0x349B31C`) вызывает `StallData.SystemTradeSell` и посылает `CG_SYSTEMTRADE_SELL` (11363) с GUID предмета и количеством. Пакет адресован системной скупке. [Проверка Firm](ui-acceptance.md#другие-входы-к-витринам) |
 | Рынок и аукцион | `StallData.Sell` (`0x3CCD368`) выставляет товар через `12773` с `sellguid`, `selltype`, `sellprice` и `sellcount`. `StallData.DoBuy` (`0x3CCCEBC`) посылает `10605` с `stallguid`. `AuctionData.AuctionInfo.Buy_Bid` (`0x3B8E47C`) посылает `12500` с `auctionGuid` и `bidPrice`. Строки EN 3715 `155682`–`155683` со словами `trade request` принадлежат интерфейсу аукциона. |
 | Почта | `ReadMailLogic.ExtractAttchment` (`0x30C1AF0`) использует `CG_MAIL_OPERATION` (10210) с типом операции и списком GUID писем. |
+| Подарок другу | `CG_RELATFRIEND_SEND_GIFT` (12014) содержит список аккаунтов получателей. GUID стака, состав встречного предложения и ID двусторонней сделки в сообщении отсутствуют. |
 | Обмен валют | `UICurrencyExchange.OnExchangeBtnCLick` (`0x3B2F728`) использует `12878` с типами двух валют и суммой для кошелька своей роли. |
 | Статус продажи персонажа | `GC_SYNC_ROLE_TRADE_STATUS` (10342) обновляет `LoginData.RoleData.roleTradeStatus` в списке входа (`0x5981044`). `UICommunityEntry.OnClickRoleTradeTx` (`0x3162490`) открывает URL сообщества. В справочнике EN 3715 эти статусы идут под Character Trade (`184176`–`184181`). |
 

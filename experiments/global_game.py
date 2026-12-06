@@ -393,6 +393,21 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL):
     )
 
 
+@dataclass(frozen=True, eq=False)
+class ScenePlayer:
+    scene: Scene
+    role: dict
+    weapon_visual: int
+
+    @property
+    def room(self):
+        return self.scene.class_id, self.scene.instance
+
+    def packet(self, position, world_id):
+        role = self.role | dict(zip("xyz", position))
+        return player_message(self.scene, role, weapon_visual=self.weapon_visual) + integer(43, world_id)
+
+
 def attribute_values(role, fields):
     return {field: role[name] for field, name in fields if role[name] is not None}
 
@@ -473,6 +488,8 @@ class GameHandler(BaseRequestHandler):
         self.account = None
         self.role_id = None
         self.scene_acknowledged = False
+        self.scene_player = None
+        self.visible_scene_players = {}
         self.world_chat_author = None
         self.mission_list_sent = False
         self.bag_slots = set()
@@ -503,20 +520,64 @@ class GameHandler(BaseRequestHandler):
             if self.account is not None:
                 with self.server.connections_lock:
                     self.server.connections.discard(self)
+                self.set_scene_player(None)
                 with self.account.lock:
                     if self.account.game_socket is self.request:
                         self.account.game_socket = None
 
     def reply(self, message, body):
-        if message not in (SESSION, LOGIN_RESULT, HEARTBEAT, HEARTBEAT_RESULT):
-            body = xor_with_mask(body, self.server.send_mask)
         with self.send_lock:
             if message == RECEIVE_WORLD_CHAT and (
                 not self.scene_acknowledged or self.account.game_socket is not self.request
                 or not self.server.session_valid(self.account, self.token)
             ):
                 return
-            send_frame(self.request, message, body)
+            self.write_reply(message, body)
+
+    def write_reply(self, message, body):
+        if message not in (SESSION, LOGIN_RESULT, HEARTBEAT, HEARTBEAT_RESULT):
+            body = xor_with_mask(body, self.server.send_mask)
+        send_frame(self.request, message, body)
+
+    def set_scene_player(self, player):
+        if not self.server.scene_players:
+            return
+        with self.server.connections_lock:
+            previous = self.scene_player
+            self.scene_player = player
+            if player is None and previous is None:
+                return
+            room = (player or previous).room
+            listeners = [peer for peer in self.server.connections
+                         if peer.scene_player is not None and peer.scene_player.room == room]
+        for peer in listeners:
+            try:
+                peer.sync_scene_players()
+            except OSError:
+                if peer is self:
+                    raise
+
+    def sync_scene_players(self):
+        with self.send_lock:
+            if (not self.scene_acknowledged or self.account.game_socket is not self.request
+                    or not self.server.session_valid(self.account, self.token)):
+                return
+            with self.server.connections_lock:
+                if self.scene_player is None:
+                    return
+                room = self.scene_player.room
+                peers = {player.role["id"]: (player, peer.position) for peer in self.server.connections
+                         if peer is not self and (player := peer.scene_player) is not None and player.room == room
+                         and peer.account.game_socket is peer.request
+                         and self.server.session_valid(peer.account, peer.token)}
+            for role_id in sorted(self.visible_scene_players):
+                if role_id not in peers or self.visible_scene_players[role_id] is not peers[role_id][0]:
+                    self.write_reply(DELETE_OBJECT, integer(1, role_id))
+                    del self.visible_scene_players[role_id]
+            for role_id in sorted(peers.keys() - self.visible_scene_players.keys()):
+                player, position = peers[role_id]
+                self.write_reply(CREATE_PLAYER, player.packet(position, self.server.world_id))
+                self.visible_scene_players[role_id] = player
 
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
@@ -604,6 +665,7 @@ class GameHandler(BaseRequestHandler):
         elif message == SELECT_ROLE:
             self.select_role(dict(scalar_fields(payload)).get(1))
         elif message == ENTER_SCENE_OK and self.role_id is not None:
+            first_ack = False
             role = self.server.role(self.account.id, self.role_id)
             if dict(scalar_fields(payload)).get(1) == 1:
                 with self.send_lock:
@@ -651,6 +713,9 @@ class GameHandler(BaseRequestHandler):
                 with closing(self.server.world.connect()) as database:
                     self.reply(MISSION_LIST, mission_snapshot(database, self.server.missions, self.role_id))
                 self.mission_list_sent = True
+            if first_ack and self.server.scene_players and role is not None:
+                visual = self.server.weapon_visual(self.role_id)
+                self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
         elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
@@ -1470,11 +1535,15 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
+            for peer_id in sorted(self.visible_scene_players):
+                self.write_reply(DELETE_OBJECT, integer(1, peer_id))
+            self.visible_scene_players.clear()
             self.exchange_day = None
             self.activeness_day = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None
                 self.mail_expirations.clear()
+        self.set_scene_player(None)
         saved_class = role["scene_class"]
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
         position = tuple(role[axis] for axis in "xyz")
@@ -1572,7 +1641,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
-                 recharge_catalog=False, depot=None, airbus=None):
+                 recharge_catalog=False, depot=None, airbus=None, scene_players=False):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1583,6 +1652,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("World chat cooldown must be between 0 and 2147483647 seconds")
         self.world = world
         self.scene = scene
+        self.scene_players = scene_players
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
         self.missions = parse_missions(quest)

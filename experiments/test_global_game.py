@@ -6847,6 +6847,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertGreater(party_id, 0)
                 self.assertEqual([value for field, value in roster if field == 5], [leader_id, invitee_id])
                 self.assertEqual([value for field, value in roster if field == 6], [b"West", b"North"])
+                self.assertEqual([value for field, value in roster if field == 16], [0, 0])
                 self.assertEqual([value for field, value in roster if field == 20], [0, 0])
                 for field in (21, 22):
                     self.assertEqual([value for tag, value in roster if tag == field], [0] * 6)
@@ -6888,7 +6889,7 @@ class GlobalGameTest(unittest.TestCase):
                 restored = self.take(reconnected, 11665, repeated=True)
                 self.assertEqual(dict(restored)[1], party_id)
                 self.assertEqual([value for field, value in restored if field == 5], [leader_id, invitee_id])
-                self.assertEqual([value for field, value in restored if field == 16], [2, 1])
+                self.assertEqual([value for field, value in restored if field == 16], [2, 0])
 
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}

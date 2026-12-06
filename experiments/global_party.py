@@ -85,7 +85,7 @@ def roster_message(team_id, members, rooms, scenes, default_scene):
                  + integer(9, member["hp"]) + integer(10, member["max_hp"])
                  + integer(11, scene_class) + integer(12, instance)
                  + real(13, member["x"]) + real(14, member["y"]) + real(15, member["z"])
-                 + integer(16, 1 if active_room else 2) + integer(17, member["sex"])
+                 + integer(16, 0 if active_room else 2) + integer(17, member["sex"])
                  + integer(20, 0))
     return body + TEAM_ORIENTATIONS + integer(26, NO_ARMY)
 

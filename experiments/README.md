@@ -40,6 +40,8 @@ python3 -B experiments/local_world.py \
 
 Для подтверждённого автоматического перехода задайте `auto_accept_next` в сдаваемом задании и укажите его как `prerequisite_id` следующего задания. Если у следующего задания в ресурсах отсутствует NPC принятия, передайте `npc: null` и задайте `turn_in_npc`. Для цели, засчитываемой при принятии, используйте `action: {"complete_on_accept": true}`. [Переход Horse Merchant → Guard’s Worries](../research/quest-runtime.md#переход-от-horse-merchant-916-к-guards-worries-257)
 
+Стартовое задание новой роли с автоматическим принятием задаётся списком `start_professions` в профиле. Укажите `npc: null`, `turn_in_npc` и `prerequisite_id: null`. Сервер создаёт задание вместе с ролью и публикует принятие перед назначением стартовой сцены. Повторный вход восстанавливает его из списка заданий. [Начало Blade Soul](../research/quest-runtime.md#автоматическое-начало-blade-soul)
+
 Чтобы взять фиксированную награду из Global JD, подготовьте обычный JSON `--game-quest` с координатами, NPC и целями. Уберите поля `experience`, `silver` и `items` из исходных записей. С подходящими APK и `dump.cs` запустите:
 
 ```sh

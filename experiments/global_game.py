@@ -1714,12 +1714,13 @@ class GameHandler(BaseRequestHandler):
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
         self.reply(MISSION_COMMIT_RESULT, response)
 
-    def publish_mission_acceptance(self, quest):
+    def publish_mission_acceptance(self, quest, *, include_state=False):
         entry = blob(1, quest.entry(ACCEPTED, scene_class=self.scene.class_id)) if quest is not None else b""
         self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, quest is not None))
-        if quest is not None and quest.complete_on_accept:
+        if quest is not None and (include_state or quest.complete_on_accept):
             self.reply(MISSION_STATE, integer(1, quest.mission_id) + integer(2, 0) + integer(3, ACCEPTED))
-            self.publish_completed_mission(quest.mission_id)
+            if quest.complete_on_accept:
+                self.publish_completed_mission(quest.mission_id)
 
     def enter_mission_copy_scene(self, payload):
         mission_id = requested_mission_id(payload)
@@ -1875,7 +1876,7 @@ class GameHandler(BaseRequestHandler):
         self.set_scene_player(None)
         self.reply(CREATE_ROLE_RESULT, result)
         record("game_role_created", role_id=role["id"], profession=role["profession"])
-        self.enter_scene(role)
+        self.enter_scene(role, starting_missions=self.server.starting_missions(role["profession"]))
 
     def select_role(self, role_id):
         if type(role_id) is not int or not 0 < role_id < 2**31:
@@ -1928,7 +1929,7 @@ class GameHandler(BaseRequestHandler):
         record("game_airbus_boarded", role_id=self.role_id, scene=self.scene.class_id, line_id=line_id,
                position=self.position)
 
-    def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=()):
+    def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(), starting_missions=()):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
@@ -1968,6 +1969,13 @@ class GameHandler(BaseRequestHandler):
             self.reply(EXIT_COPY_ENVIRONMENT, b"")
         if copy_mission_id is not None:
             self.reply(MISSION_STATE, integer(1, copy_mission_id) + integer(2, 0) + integer(3, ACCEPTED))
+        self.role_id = role["id"]
+        self.scene = scene
+        self.position = position
+        self.airbus_boarded = False
+        for quest in starting_missions:
+            record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
+            self.publish_mission_acceptance(quest, include_state=True)
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
             if self.server.bag is not None and self.server.bag.mount_skins_enabled:
@@ -1990,10 +1998,6 @@ class GameHandler(BaseRequestHandler):
         self.reply(ENTER_SCENE, scene_message(scene, role))
         visual = self.server.weapon_visual(role["id"])
         self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual))
-        self.role_id = role["id"]
-        self.scene = scene
-        self.position = position
-        self.airbus_boarded = False
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
                position=position)
 
@@ -2744,6 +2748,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id))
             return dict(role, **{resource: value}), slots, item, {}
 
+    def starting_missions(self, profession):
+        return tuple(quest for quest in self.missions.values()
+                     if quest.scene_class == self.scene.class_id and profession in quest.start_professions)
+
     def create_role(self, account_id, name, fields, appearance):
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:
             raise ValueError("Missing role attributes")
@@ -2764,6 +2772,8 @@ class GlobalGameServer(ThreadingTCPServer):
             """, (role_id, *attributes, *self.scene.spawn, struct.pack(f"<{len(appearance)}I", *appearance),
                   self.scene.ground_profile, self.scene.class_id))
             self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
+            for quest in self.starting_missions(attributes[1]):
+                quest.accept(database, role_id)
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
     def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):

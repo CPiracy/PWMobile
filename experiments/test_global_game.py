@@ -5588,6 +5588,46 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
 
+    def test_role_creation_starts_authored_mission_once_before_scene_assignment(self):
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        starter = dict(LAB_QUEST, mission_id=110, npc=None, turn_in_npc=LAB_QUEST["npc"],
+                       start_professions=[9], action={"position": [3, 0, 0], "radius": 1})
+        options = dict(quest=starter, starting_stats={"9:0": LAB_STARTING_STATS["1:0"]})
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "StartingMission", profession=9)
+                self.assert_mission_entry(self.take(client, 10482)[1], 110, 1)
+                self.assertEqual(self.take(client, 11827), {1: 110, 2: 0, 3: 1})
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.assert_mission_entry(self.take(client, 11306)[1], 110, 1)
+                client.send(11257, integer(1, 110))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                other = self.create(client, "NotTheStartingProfession")
+                self.read_scene(client, other, class_id=scene.class_id)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.assert_mission_entry(self.take(client, 11306)[1], 110, 1)
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT character_id, mission_id, stage FROM global_missions"
+                )], [(role, 110, 1)])
+
     def test_mission_turn_in_commits_reward_and_automatic_follow_up_together(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         first = dict(LAB_QUEST, mission_id=916, auto_accept_next=257, experience=28, silver=40,

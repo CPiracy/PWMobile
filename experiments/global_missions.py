@@ -142,6 +142,7 @@ class MissionProfile:
     copy_scene: MissionCopyScene | None = None
     complete_on_accept: bool = False
     auto_accept_next: int | None = None
+    start_professions: tuple[int, ...] = ()
 
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
@@ -226,7 +227,7 @@ def parse_missions(profile):
             target = missions.get(mission.auto_accept_next)
             if target is None or target.prerequisite_id != mission.mission_id or target.copy_scene is not None:
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
-        if mission.npc is None:
+        if mission.npc is None and not mission.start_professions:
             previous = missions.get(mission.prerequisite_id)
             if previous is None or previous.auto_accept_next != mission.mission_id:
                 raise ValueError("A mission without an acceptance NPC requires an automatic predecessor")
@@ -234,7 +235,8 @@ def parse_missions(profile):
 
 
 def parse_mission(profile, previous_mission_id):
-    optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next"}
+    optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
+                "start_professions"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -256,6 +258,11 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("Invalid automatic follow-up ID")
     npc = parse_mission_npc(profile["npc"], scene_class) if profile["npc"] is not None else None
+    start_professions = profile.get("start_professions", [])
+    if (not isinstance(start_professions, list) or not all(map(positive_item_integer, start_professions))
+            or len(start_professions) != len(set(start_professions))
+            or (start_professions and (npc is not None or prerequisite_id is not None))):
+        raise ValueError("An automatic starting mission requires unique professions and no acceptance NPC or prerequisite")
     turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class) if "turn_in_npc" in profile else npc
     if turn_in_npc is None:
         raise ValueError("A mission requires a turn-in NPC")
@@ -274,7 +281,7 @@ def parse_mission(profile, previous_mission_id):
         loot = MissionLoot(**values)
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
-        if (not isinstance(values, dict) or values.keys() - {"defeat_targets"}
+        if (npc is None or not isinstance(values, dict) or values.keys() - {"defeat_targets"}
                 != {"scene_class", "min_level", "profession", "excluded_missions"}):
             raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
         destination, level, profession, excluded = (values[key] for key in
@@ -311,4 +318,5 @@ def parse_mission(profile, previous_mission_id):
     return MissionProfile(scene_class, mission_id, npc, turn_in_npc, area, experience, prerequisite_id,
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
                           requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene,
-                          complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next)
+                          complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
+                          start_professions=tuple(start_professions))

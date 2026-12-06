@@ -5981,6 +5981,23 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 0})
                 self.flush_commands(client)
 
+                client.send(10449)
+                self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 3})
+                self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 3})
+                self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
+                with closing(web.connect()) as database:
+                    stage, = database.execute("""
+                        SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
+                    """, (role, 713)).fetchone()
+                self.assertEqual(stage, 1)
+
+                client.send(11385, request)
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                client.send(11385, request)
+                self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 1})
+                self.assertEqual(self.read_scene(client, role, class_id=185, include_config=False), destination.spawn)
+
         with serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:

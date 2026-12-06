@@ -75,9 +75,9 @@ from global_market_wire import (
 from global_missions import (
     ACCEPTED, COMPLETED, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
     MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM, MISSION_SPECIAL_OPERATE,
-    MISSION_STATE, MISSION_STATE_REQUEST,
-    TURNED_IN, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot, mission_stage,
-    parse_missions, requested_mission_id,
+    MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE,
+    initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot, mission_stage, parse_missions,
+    requested_mission_id,
 )
 from global_mount_skins import (
     FASHION_ADD, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA, SYNC_CHARM,
@@ -1896,8 +1896,20 @@ class GameHandler(BaseRequestHandler):
         if self.scene.exit_to is None:
             return
         role = self.server.role(self.account.id, self.role_id)
-        if role is not None:
-            self.enter_scene(role, destination=self.server.scenes[self.scene.exit_to])
+        if role is None:
+            return
+        destination = self.server.scenes[self.scene.exit_to]
+        copy_missions = [
+            mission.mission_id for mission in self.server.missions.values()
+            if mission.copy_scene is not None and mission.copy_scene.scene_class == self.scene.class_id
+            and mission.npc.scene_class == destination.class_id
+        ]
+        waiting_missions = ()
+        if copy_missions:
+            with closing(self.server.world.connect()) as database:
+                waiting_missions = tuple(mission_id for mission_id in copy_missions
+                                         if mission_stage(database, self.role_id, mission_id) == ACCEPTED)
+        self.enter_scene(role, destination=destination, waiting_missions=waiting_missions)
 
     def board_airbus(self, payload):
         line_id = boarding_line(payload)
@@ -1915,7 +1927,7 @@ class GameHandler(BaseRequestHandler):
         record("game_airbus_boarded", role_id=self.role_id, scene=self.scene.class_id, line_id=line_id,
                position=self.position)
 
-    def enter_scene(self, role, *, destination=None, copy_mission_id=None):
+    def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=()):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
@@ -1949,6 +1961,10 @@ class GameHandler(BaseRequestHandler):
                    destination=scene.class_id, position=scene.spawn)
         if clear_environment:
             self.reply(EXIT_COPY_ENVIRONMENT, b"")
+        for mission_id in waiting_missions:
+            waiting = integer(1, mission_id) + integer(2, 0) + integer(3, WAIT_ENTER_COPY_SCENE)
+            self.reply(MISSION_STATE, waiting)
+            self.reply(MISSION_STATE, waiting)
         if copy_mission_id is not None:
             self.reply(MISSION_STATE, integer(1, copy_mission_id) + integer(2, 0) + integer(3, ACCEPTED))
         if destination is None:

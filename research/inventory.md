@@ -136,6 +136,10 @@ TCP-тесты проверяют пять валют, восстановлен�
 
 ### Постоянные облики маунтов
 
+6 декабря 2026 года LabActivity применил Gale: Yellow в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. Кнопка Use отправила 10894 для GUID 5. Сервер очистил слот и отправил 13062 с FashionBase 91, Deadline −1 и открытым цветом 7. SQLite подтвердила пустую сумку и владение цветом. Вкладка Mount открылась, но список не появился, поэтому видимость Gale в коллекции остаётся открытой. [Кнопка Use](screenshots/inventory/labactivity-gale-use.png) · [Вкладка Mount](screenshots/inventory/labactivity-gale-mount.png) · [Приёмка #167](https://github.com/CPiracy/PWMobile/issues/167)
+
+`VIS_FashionWindow.RebuildShowItemDicAll` (0x382D7D4–0x382D8BC) строит список из локального FashionBase при найденном FashionData и `IsShow=1`. В APK есть 41 отображаемая запись Mount, включая Gale 311 для обоих полов Blademaster. `CreatItemList` (0x3816258–0x3816270) проверяет владение при включённом фильтре Purchased only. Следующий контроль — пустой поиск и выключенный фильтр после полного входа. На этом пути нет отдельного запроса списка. Если каталог доступен, проверить принятие 10431 при повторном входе и отображение Yellow.
+
 У `ScriptId=221` для этих предметов `UseParamA` ссылается на `FashionBase`, а `UseParamB` задаёт индекс текстуры. В совпадающем оригинальном APK все профессии и варианты пола из `FashionBase[91]` ведут к `FashionData[311]` Gale с `FashionPart=7` (Mount) и `IndexID=14`. `FashionColorTexture[311]` задаёт индексы 0, 1 и 2 для цветов 22, 7 и 1. `MountBase[14]` и `CharMount[10]` описывают поездку и модель `Qc_ma_01`. [Подготовка профиля](../experiments/README.md#постоянные-облики-маунтов)
 
 | Предмет | `UseParamA` | `UseParamB` | `UseParamC` | `UseParamD` | Результат в прототипе |

@@ -14,6 +14,7 @@ import struct
 from threading import Condition, Lock, Thread
 from time import monotonic, time, time_ns
 
+import global_auction
 import global_party
 import local_party
 from global_activeness import (
@@ -847,6 +848,10 @@ class GameHandler(BaseRequestHandler):
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
             self.trade_at_market(message, transform(body, self.nonce))
             return
+        if (message in global_auction.REQUEST_FIELDS and self.server.auction is not None
+                and self.scene_acknowledged):
+            self.use_world_auction(message, transform(body, self.nonce))
+            return
         if (message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK, MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS)
                 and self.scene_acknowledged):
             self.trade_at_store(message, transform(body, self.nonce), sequence)
@@ -1447,6 +1452,48 @@ class GameHandler(BaseRequestHandler):
             self.server.broadcast_market_stall(self.scene, result, opened=True)
         elif message == CLOSE_MARKET:
             self.server.broadcast_market_stall(self.scene, closing_market, opened=False)
+
+    def use_world_auction(self, message, payload):
+        request = global_auction.arguments(message, payload)
+        if request is None:
+            return
+        profile = self.server.auction
+        now = int(time())
+        if message in (global_auction.SELL_INFO, global_auction.LOOK):
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN")
+                if message == global_auction.SELL_INFO:
+                    location = global_auction.eligible_stack(database, profile, self.role_id, request[1])
+                    response = (global_auction.SELL_QUOTE, profile.quote(location[1].item_id)) if location else None
+                else:
+                    response = global_auction.LOOK_RESULT, global_auction.look_message(database, request, now)
+            if response is not None:
+                self.reply(*response)
+            return
+        reserved = returned = None
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if message in (global_auction.SELL, global_auction.CANCEL) else "BEGIN")
+            if message == global_auction.SELL:
+                reserved = global_auction.list_stack(database, profile, self.role_id, request[1], request[2],
+                                                      request[3], now)
+                if reserved is None:
+                    return
+            elif message == global_auction.CANCEL:
+                returned = global_auction.cancel_listing(database, self.role_id, request[1], now)
+                if returned is None:
+                    return
+            lots = global_auction.owned_lots(database, self.role_id)
+        if reserved is not None:
+            slots, balance = reserved
+            self.publish_bag_slots(slots)
+            self.publish_wallet({SILVER_COIN: balance})
+            record("game_auction_listed", role_id=self.role_id, source_guid=request[1],
+                   base_price=request[2], buyout_price=request[3])
+        if returned is not None:
+            self.publish_mail(returned)
+            record("game_auction_cancelled", role_id=self.role_id, lot_guid=request[1], mail_guid=returned.guid)
+        self.reply(global_auction.SYNC_QUOTA, integer(1, len(lots)) + integer(2, profile.max_lots))
+        self.reply(global_auction.SELL_LIST, b"".join(blob(1, global_auction.lot_message(lot, now)) for lot in lots))
 
     def sync_deliveries(self, deliveries, now):
         with closing(self.server.world.connect()) as database:
@@ -2243,7 +2290,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
-                 item_combine=None):
+                 item_combine=None, auction=None, auction_tables=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -2288,12 +2335,19 @@ class GlobalGameServer(ThreadingTCPServer):
         self.activeness = parse_activeness(activeness, self.bag)
         self.recharge_catalog = recharge_catalog
         self.market = parse_market_lab(market, self.bag)
-        self.mail = parse_mail([] if self.market is not None and mail is None else mail, self.bag, int(time()))
+        self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
+        if mail is None and (self.market is not None or self.auction is not None):
+            mail = []
+        self.mail = parse_mail(mail, self.bag, int(time()))
         self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
         if self.market is not None:
             for currency, balance in self.market.catalog.starting_balances.items():
                 if self.wallet_defaults.setdefault(currency, balance) != balance:
                     raise ValueError("Shop and market need the same starting wallet balances")
+        if self.auction is not None:
+            silver = self.auction.starting_silver
+            if self.wallet_defaults.setdefault(SILVER_COIN, silver) != silver:
+                raise ValueError("World Auction requires the same starting silver as the shops and market")
         for yuanbao_shop in (self.mall, self.token_shop):
             if yuanbao_shop is not None:
                 initial = yuanbao_shop.starting_yuanbao
@@ -2473,6 +2527,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     deliver_mail(database, mail)
             if self.market is not None:
                 initialize_market(database)
+            if self.auction is not None:
+                database.execute(global_auction.SCHEMA)
             if self.craft is not None:
                 if self.craft.source.scene_class not in self.scenes:
                     raise ValueError("Gather source scene is missing from the game profile")

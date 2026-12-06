@@ -557,6 +557,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-airbus", type=Path, help="JSON list of AirBus boarding points and their unlock missions")
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
+    parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     args = parser.parse_args(argv)
@@ -574,10 +575,13 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-knapsack-catalog requires --game-bag with backpack capacity and item selection")
     if args.game_depot_slots is not None and args.game_bag_data is None:
         parser.error("--game-depot-slots requires --game-bag-data for item eligibility")
+    if args.game_auction is not None and args.game_bag_data is None:
+        parser.error("--game-auction requires --game-bag-data for item eligibility")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
-            or args.game_mail or args.game_market or args.game_mall or args.game_exchange or args.game_token_shop
+            or args.game_mail or args.game_market or args.game_auction or args.game_mall or args.game_exchange
+            or args.game_token_shop
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
             or args.game_scene_players or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
@@ -691,6 +695,11 @@ def main(argv=None, *, game_factory=None):
                     market = json.loads(args.game_market.read_text(encoding="utf-8"))
                     if not isinstance(market, dict):
                         raise ValueError("--game-market requires a JSON object")
+                auction = None
+                if args.game_auction is not None:
+                    auction = json.loads(args.game_auction.read_text(encoding="utf-8-sig"))
+                    if not isinstance(auction, dict):
+                        raise ValueError("--game-auction requires a JSON object")
                 scene = load_scene(args.game_scene)
                 extra_scenes = [load_scene(path) for path in args.game_extra_scene]
                 depot = None
@@ -715,6 +724,7 @@ def main(argv=None, *, game_factory=None):
                     **({"combat": combat} if combat is not None else {}),
                     **({"mail": mail} if mail is not None else {}),
                     **({"market": market} if market is not None else {}),
+                    **({"auction": auction, "auction_tables": args.game_bag_data} if auction is not None else {}),
                     **({"mall": mall} if mall is not None else {}),
                     **({"exchange": exchange} if exchange is not None else {}),
                     **({"token_shop": token_shop} if token_shop is not None else {}),

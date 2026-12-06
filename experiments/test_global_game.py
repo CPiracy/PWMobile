@@ -4,6 +4,7 @@ from functools import partial
 import json
 from pathlib import Path
 import socket
+import sqlite3
 import struct
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread, current_thread
@@ -95,6 +96,7 @@ class GlobalGameTest(unittest.TestCase):
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
               mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
+              auction=None,
               game_factory=GlobalGameServer, accounts=ACCOUNTS):
         with LocalWorldServer(self.database, port=0, accounts=accounts) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
@@ -105,6 +107,7 @@ class GlobalGameTest(unittest.TestCase):
                               **({"combat": combat} if combat is not None else {}),
                               **({"mail": mail} if mail is not None else {}),
                               **({"market": market} if market is not None else {}),
+                              **({"auction": auction} if auction is not None else {}),
                               **({"mall": mall} if mall is not None else {}),
                               **({"exchange": exchange} if exchange is not None else {}),
                               **({"token_shop": token_shop} if token_shop is not None else {}),
@@ -1282,6 +1285,119 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 10041), letter | {19: 1})
                         client.send(10210, request)
                     self.flush_commands(client)
+
+    def test_world_auction_escrows_a_stack_and_returns_it_once_to_the_seller(self):
+        from global_auction import cancel_listing
+
+        bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}
+        auction = {
+            "items": [2245], "starting_silver": 100, "max_lots": 1,
+            "base_min": 10, "base_max": 50, "buyout_min": 20, "buyout_max": 100,
+            "fee_rate": 3, "max_fee": 22, "step_percent": 5, "presentation_seconds": 90,
+        }
+
+        def enter(client, name=None, role_id=None, silver=100):
+            self.take(client, 10003)
+            if name is not None:
+                role_id = self.create(client, name)
+            else:
+                client.send(11271, integer(1, role_id))
+                self.assertEqual(self.take(client, 12354)[1], 0)
+            self.read_scene(client, role_id)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role_id, 10: silver, 51: 0})
+            return role_id
+
+        def own_lots(client, count):
+            self.assertEqual(self.take(client, 12530), {1: count, 2: 1})
+            return [dict(scalar_fields(value)) for tag, value in self.take(client, 12276, repeated=True) if tag == 1]
+
+        def look(client, *, public=4, item=None):
+            request = integer(1, 0) + integer(2, public) + integer(4, 100)
+            if item is not None:
+                request += integer(12, item)
+            client.send(11944, request)
+            fields = self.take(client, 10892, repeated=True)
+            self.assertEqual((dict(fields)[2], dict(fields)[4]), (public, 100))
+            lots = [dict(scalar_fields(value)) for tag, value in fields if tag == 18]
+            self.assertEqual(dict(fields)[19], len(lots))
+            return lots
+
+        with self.serve(bag=bag, auction=auction) as (web, game):
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, seller_ticket) as seller, self.connect(game, buyer_ticket) as buyer:
+                seller_id = enter(seller, name="AuctionSeller")
+                enter(buyer, name="AuctionBrowser")
+                seller.send(12164, integer(1, 0))
+                self.assertEqual(own_lots(seller, 0), [])
+                self.assertTrue(game.grant_item("local", seller_id, 2245, 2))
+                source_guid = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+                buyer.send(11352, integer(1, source_guid))
+                self.flush_commands(buyer)
+                seller.send(11352, integer(1, source_guid))
+                self.assertEqual(self.take(seller, 12799), {
+                    1: 2245, 2: 3, 4: 5, 5: 10, 6: 50, 7: 20, 8: 100, 9: 22,
+                    10: 1200, 11: 2000, 12: 90,
+                })
+                sale = integer(1, source_guid) + integer(2, 10) + integer(3, 30)
+                seller.send(12061, integer(1, source_guid) + integer(2, 9) + integer(3, 30))
+                self.flush_commands(seller)
+                seller.send(12061, sale)
+                self.assertEqual(dict(scalar_fields(self.take(seller, 10408)[3]))[1], 2**64 - 1)
+                self.assertEqual(self.take(seller, 12432), {1: seller_id, 10: 78})
+                lot, = own_lots(seller, 1)
+                lot_guid = lot[1]
+                self.assertNotEqual(lot_guid, source_guid)
+                self.assertEqual((lot[2], lot[3], lot[6], lot[7]), (4, seller_id, 10, 30))
+                self.assertEqual(dict(scalar_fields(lot[4])), {1: 2245, 2: source_guid, 3: 0, 4: 2})
+                self.assertEqual([entry[1] for entry in look(buyer, item=2245)], [lot_guid])
+                self.assertEqual(look(buyer, item=2301), [])
+                self.assertEqual(look(buyer, public=3), [])
+                request = integer(1, lot_guid)
+                buyer.send(10280, request)
+                self.flush_commands(buyer)
+                seller.send(12061, sale)
+                self.flush_commands(seller)
+
+        with self.serve(bag=bag, auction=auction) as (web, game):
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, seller_ticket) as seller, self.connect(game, buyer_ticket) as buyer:
+                enter(seller, role_id=seller_id, silver=78)
+                buyer_id = game.roles("second")[0]["id"]
+                enter(buyer, role_id=buyer_id)
+                self.assertEqual([entry[1] for entry in look(buyer)], [lot_guid])
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER fail_auction_return BEFORE INSERT ON global_mail
+                        BEGIN SELECT RAISE(ABORT, 'auction mail unavailable'); END
+                    """)
+                    with self.assertRaisesRegex(sqlite3.IntegrityError, "auction mail unavailable"), database:
+                        database.execute("BEGIN IMMEDIATE")
+                        cancel_listing(database, seller_id, lot_guid, int(time()))
+                    database.execute("DROP TRIGGER fail_auction_return")
+                self.assertEqual([entry[1] for entry in look(buyer)], [lot_guid])
+                seller.send(10280, request)
+                mail = self.take(seller, 10041)
+                attachment = dict(scalar_fields(mail[16]))
+                self.assertEqual((mail[6], attachment[1], attachment[3], attachment[4]), (seller_id, 2245, 0, 2))
+                self.assertEqual(own_lots(seller, 0), [])
+                self.assertEqual(look(buyer), [])
+                seller.send(10280, request)
+                self.flush_commands(seller)
+                self.flush_commands(buyer)
+                claim = integer(1, 1) + integer(2, mail[1])
+                seller.send(10210, claim)
+                self.assertEqual(dict(scalar_fields(self.take(seller, 10408)[3]))[4], 2)
+                self.assertEqual(self.take(seller, 10041)[19], 1)
+                seller.send(10210, claim)
+                self.flush_commands(seller)
+                with closing(web.connect()) as database:
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT role_id, item_id, quantity, claimed FROM global_mail"
+                    )], [(seller_id, 2245, 2, 1)])
 
     def test_two_accounts_settle_market_purchase_and_claim_offline_payout(self):
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))

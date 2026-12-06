@@ -1,0 +1,214 @@
+"""Ordinary Global auction quotes, listings, and seller cancellations."""
+
+from dataclasses import dataclass
+
+from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
+from global_item_data import read_selected_rows, require_rows
+from global_mail import Mail, deliver
+from global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
+from global_wire import blob, integer, scalar_fields
+
+
+SELL_INFO = 11352
+SELL_QUOTE = 12799
+SELL = 12061
+ASK_SELL_LIST = 12164
+SELL_LIST = 12276
+SYNC_QUOTA = 12530
+LOOK = 11944
+LOOK_RESULT = 10892
+CANCEL = 10280
+BIDDING_VIEW = 3
+PRESENTED_VIEW = 4
+PRESENTED_STATE = 4
+LOOK_PAGE_SIZE = 24
+OWN_LIST_SIZE = 20
+MISSING_INT = 2**64 - 1
+LOT_GUID_BASE = 2**40
+RETURN_MAIL_GUID_BASE = 2**42
+DAILY_SETTLEMENT = (1200, 2000)
+REQUEST_FIELDS = {
+    SELL_INFO: {1: 0, 2: 0},
+    SELL: {1: 0, 2: 0, 3: 0, 4: 0},
+    ASK_SELL_LIST: {1: 0},
+    LOOK: {field: 2 if field == 22 else 0 for field in range(1, 25)},
+    CANCEL: {1: 0},
+}
+SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_auction_lots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_id INTEGER NOT NULL REFERENCES global_roles (character_id),
+        source_guid INTEGER NOT NULL UNIQUE,
+        item_id INTEGER NOT NULL CHECK (item_id > 0),
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        base_price INTEGER NOT NULL CHECK (base_price > 0),
+        buyout_price INTEGER NOT NULL CHECK (buyout_price >= base_price),
+        listed_at INTEGER NOT NULL,
+        presented_until INTEGER NOT NULL CHECK (presented_until > listed_at),
+        cancelled_at INTEGER CHECK (cancelled_at >= listed_at)
+    )
+"""
+
+
+@dataclass(frozen=True)
+class AuctionProfile:
+    items: frozenset[int]
+    starting_silver: int
+    max_lots: int
+    base_min: int
+    base_max: int
+    buyout_min: int
+    buyout_max: int
+    fee_rate: int
+    max_fee: int
+    step_percent: int
+    presentation_seconds: int
+
+    def quote(self, item_id):
+        """Return the World Auction price limits and sale preview."""
+        return (integer(1, item_id) + integer(2, self.fee_rate) + integer(4, self.step_percent)
+                + integer(5, self.base_min) + integer(6, self.base_max)
+                + integer(7, self.buyout_min) + integer(8, self.buyout_max) + integer(9, self.max_fee)
+                + integer(10, DAILY_SETTLEMENT[0]) + integer(11, DAILY_SETTLEMENT[1])
+                + integer(12, self.presentation_seconds))
+
+
+def parse_auction(config, bag, *, tables=None):
+    """Validate laboratory price settings and select eligible backpack items."""
+    if config is None:
+        return None
+    numeric = {"max_lots", "base_min", "base_max", "buyout_min", "buyout_max", "fee_rate", "max_fee",
+               "step_percent", "presentation_seconds"}
+    if not isinstance(config, dict) or config.keys() != numeric | {"items", "starting_silver"}:
+        raise ValueError("Invalid World Auction profile fields")
+    items = config["items"]
+    silver = config["starting_silver"]
+    if (bag is None or not isinstance(items, list) or not items or not all(positive_item_integer(i) for i in items)
+            or len(set(items)) != len(items) or not set(items) <= bag.items.keys()
+            or any(item_id in bag.equipment for item_id in items)):
+        raise ValueError("World Auction requires distinct non-equipment backpack item IDs")
+    fees = {"fee_rate", "max_fee"}
+    if (not all(positive_item_integer(config[key]) for key in numeric - fees)
+            or any(type(config[key]) is not int or not 0 <= config[key] <= MAX_ITEM_INTEGER for key in fees)
+            or type(silver) is not int
+            or not 0 <= silver <= MAX_BALANCE or config["max_lots"] > OWN_LIST_SIZE
+            or config["base_min"] > config["base_max"]
+            or config["buyout_min"] > config["buyout_max"] or config["base_min"] > config["buyout_max"]
+            or config["base_max"] * config["fee_rate"] > MAX_ITEM_INTEGER or config["step_percent"] > 100):
+        raise ValueError("Invalid World Auction price limits, fees, or duration")
+    if tables is not None:
+        selected = {str(item_id) for item_id in items}
+        common = read_selected_rows(tables, "CommonItem", ("AuctionItemID",), selected)
+        require_rows("CommonItem", common, selected)
+        if any(int(row["AuctionItemID"]) < 1 for row in common.values()):
+            raise ValueError("World Auction item has no auction route in CommonItem")
+    return AuctionProfile(**(config | {"items": frozenset(items)}))
+
+
+def arguments(message, payload):
+    """Decode fields used by the stock seller and the two World Auction views."""
+    try:
+        fields = list(scalar_fields(payload, wire_types=REQUEST_FIELDS[message]))
+        values = dict(fields)
+        if message == LOOK:
+            values.get(22, b"").decode("utf-8")
+    except (IndexError, ValueError):
+        return None
+    if len(fields) != len(values):
+        return None
+    if message == LOOK:
+        return values if values.get(2) in (BIDDING_VIEW, PRESENTED_VIEW) else None
+    if message == ASK_SELL_LIST:
+        return values if values.get(1, 0) == 0 else None
+    guid = values.get(1, 0)
+    if not 0 < guid <= MAX_BAG_GUID:
+        return None
+    if message == SELL and (not positive_item_integer(values.get(2)) or not positive_item_integer(values.get(3))
+                            or values.get(4, 0) != 0):
+        return None
+    return values
+
+
+def eligible_stack(database, profile, role_id, guid):
+    row = database.execute("""
+        SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
+    """, (role_id, guid)).fetchone()
+    if row is None or row["item_id"] not in profile.items or row["bound"]:
+        return None
+    return row["slot"], Stack(row["item_id"], guid, False, row["quantity"])
+
+
+def owned_lots(database, role_id):
+    return database.execute("""
+        SELECT * FROM global_auction_lots WHERE owner_id = ? AND cancelled_at IS NULL ORDER BY id
+    """, (role_id,)).fetchall()
+
+
+def list_stack(database, profile, role_id, guid, base, buyout, now):
+    """Reserve the whole stack and charge for the listing in the caller's transaction."""
+    location = eligible_stack(database, profile, role_id, guid)
+    if (location is None or len(owned_lots(database, role_id)) >= profile.max_lots
+            or not profile.base_min <= base <= profile.base_max
+            or not max(base, profile.buyout_min) <= buyout <= profile.buyout_max):
+        return None
+    fee = min(base * profile.fee_rate, profile.max_fee)
+    silver = wallet_balance(database, role_id, SILVER_COIN, profile.starting_silver)
+    if silver < fee:
+        return None
+    slot, stack = location
+    database.execute("""
+        INSERT INTO global_auction_lots
+          (owner_id, source_guid, item_id, quantity, base_price, buyout_price, listed_at, presented_until)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (role_id, guid, stack.item_id, stack.quantity, base, buyout, now, now + profile.presentation_seconds))
+    changed = consume_item_stack(database, role_id, slot, stack, stack.quantity)
+    save_wallet_balance(database, role_id, SILVER_COIN, silver - fee)
+    return changed, silver - fee
+
+
+def cancel_listing(database, role_id, lot_guid, now):
+    """Return one active owned lot by mail before committing its cancellation."""
+    lot = database.execute("""
+        SELECT * FROM global_auction_lots
+        WHERE id = ? AND owner_id = ? AND cancelled_at IS NULL AND listed_at <= ?
+    """, (lot_guid - LOT_GUID_BASE, role_id, now)).fetchone()
+    if lot is None:
+        return None
+    mail = Mail(RETURN_MAIL_GUID_BASE + lot["id"], role_id, "World Auction",
+                "Your cancelled listing has been returned.", now, item_id=lot["item_id"], quantity=lot["quantity"])
+    if not deliver(database, mail):
+        return None
+    database.execute("UPDATE global_auction_lots SET cancelled_at = ? WHERE id = ?", (now, lot["id"]))
+    return mail
+
+
+def lot_message(lot, now):
+    item = Stack(lot["item_id"], lot["source_guid"], False, lot["quantity"])
+    return (integer(1, LOT_GUID_BASE + lot["id"]) + integer(2, PRESENTED_STATE) + integer(3, lot["owner_id"])
+            + blob(4, item.packet()) + integer(5, max(0, lot["presented_until"] - now)) + integer(6, lot["base_price"])
+            + integer(7, lot["buyout_price"]) + integer(13, YUANBAO))
+
+
+def look_message(database, filters, now):
+    """Return the ordinary All view and its exact item filter."""
+    lots = ()
+    total = 0
+    item = filters.get(12, 0)
+    if item == MISSING_INT:
+        item = 0
+    page = filters.get(1, 0)
+    if (filters[2] == PRESENTED_VIEW and filters.get(4, 100) in (0, 100, MISSING_INT)
+            and item <= MAX_ITEM_INTEGER and page <= MAX_ITEM_INTEGER):
+        matching = """
+            FROM global_auction_lots
+            WHERE cancelled_at IS NULL AND presented_until > ? AND (? = 0 OR item_id = ?)
+        """
+        total, = database.execute("SELECT COUNT(*) " + matching, (now, item, item)).fetchone()
+        lots = database.execute("SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?",
+                                (now, item, item, LOOK_PAGE_SIZE, page * LOOK_PAGE_SIZE)).fetchall()
+    body = b"".join(integer(field, value) for field, value in filters.items() if field <= 17)
+    body += b"".join(blob(18, lot_message(lot, now)) for lot in lots)
+    body += integer(19, total) + integer(20, YUANBAO)
+    return body + b"".join(integer(field, filters[request_field])
+                           for field, request_field in ((21, 20), (22, 21), (23, 23), (24, 24))
+                           if request_field in filters)

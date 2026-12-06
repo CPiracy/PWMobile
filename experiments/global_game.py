@@ -1142,7 +1142,7 @@ class GameHandler(BaseRequestHandler):
         result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id)
         if result is None:
             return
-        impacts, direction, position, progress, activeness, unlocked, return_scene = result
+        impacts, direction, position, progress, activeness, unlocked, return_scene, award = result
         self.reply(USE_SKILL_RESULT, skill_result_message(skill_id, self.role_id, target_id, direction, position))
         for npc, hp, damage in impacts:
             record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=npc.server_id, hp=hp,
@@ -1165,6 +1165,9 @@ class GameHandler(BaseRequestHandler):
             self.reply(ACTIVENESS_UPDATE, activeness)
         for npc, hp in unlocked:
             self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=hp))
+        if award is not None:
+            role, amount, advanced = award
+            self.publish_experience(role, amount, advanced=advanced)
         if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             self.enter_scene(role, destination=return_scene)
 
@@ -2918,11 +2921,19 @@ class GlobalGameServer(ThreadingTCPServer):
             impacts = apply_attack(database, role_id, scene, targets, effect, time_ns() // 1_000_000)
             if not impacts:
                 return None
+            defeated = [actor for actor, hp, _ in impacts if not hp]
+            amount = sum(self.combat_targets[scene.class_id, actor.server_id].experience for actor in defeated)
+            award = None
+            if amount:
+                if role["experience"] is None or role["experience"] > MAX_EXPERIENCE - amount:
+                    database.rollback()
+                    return None
+                updated = self.credit_experience(database, role, amount)
+                award = updated, amount, updated["level"] != role["level"]
             progress = []
             activeness = None
             unlocked = []
             return_scene = None
-            defeated = [actor for actor, hp, _ in impacts if not hp]
             for actor in defeated:
                 if (activity := self.activeness) is not None:
                     activeness = activity.award_defeat(database, role, activity.day(time()), actor.data_id) or activeness
@@ -2951,7 +2962,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         progress.append((quest.mission_id, None, COMPLETED))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
-            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene
+            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award
 
     def restore_mount(self, role, scene):
         if self.bag is None or not self.bag.mount_skins_enabled:

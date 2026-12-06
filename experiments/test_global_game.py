@@ -5536,6 +5536,67 @@ class GlobalGameTest(unittest.TestCase):
                     saved = dict(database.execute("SELECT server_id, hp FROM global_combat_targets"))
                 self.assertEqual(saved, {8001: 0, 8002: 0})
 
+    def test_ordinary_combat_target_awards_experience_once_on_defeat(self):
+        target = 2006667
+        scene = Scene(592, (91.0257, 298.32, 94.8783), npcs=(
+            SceneNpc(target, 22964, (83.843, 298.64, 91.46), 1, 2),
+        ))
+        combat = {
+            "attacks": [{"profession": 9, "skill_id": 95101, "followup_skill_ids": [95201, 95301],
+                         "min_level": 1, "damage": 27, "radius": 8, "cooldown_ms": 567}],
+            "targets": [{"scene_class": 592, "server_id": target, "hp": 80, "experience": 7}],
+        }
+        now = [1_000_000_000]
+        with patch("global_game.time_ns", side_effect=lambda: now[0]), self.serve(
+            scene, combat=combat, progression=EARLY_CONQUEST_PROGRESSION,
+            starting_stats=EARLY_CONQUEST_STARTING_STATS,
+        ) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TellusCombat", profession=9)
+                self.read_scene(client, role, class_id=scene.class_id)
+                self.assertTrue(game.grant_experience("local", role, 39))
+                client.send(10276, integer(1, 1))
+                actor = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((actor[1], actor[2], actor[12], actor[15]), (target, 22964, 80, 80))
+                self.assertEqual(self.take(client, 11754)[1], 95101)
+                self.assertEqual(self.take(client, 12914, repeated=True), [(1, 95101)])
+                self.assertEqual(self.take(client, 12432)[9], 39)
+
+                for skill, hp, damage in ((95101, 53, 27), (95201, 26, 27), (95301, 0, 26)):
+                    attack = integer(1, skill) + integer(2, target)
+                    client.send(12890, attack)
+                    self.assertEqual(self.take(client, 10639)[1], skill)
+                    self.assertEqual(self.take(client, 10672), {1: target, 2: hp})
+                    self.assertEqual(self.take(client, 10708), {1: target, 2: 7, 3: damage})
+                    self.assertEqual(self.take(client, 10937), {1: role, 2: 2, 3: skill})
+                    if hp:
+                        self.flush_commands(client)
+                    now[0] += 567_000_000
+
+                self.assertEqual(self.take(client, 10716), {1: target, 6: 1})
+                self.assertEqual(self.take(client, 10528), {1: target})
+                self.assertEqual(self.take(client, 12432)[9], 5)
+                self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                client.send(12890, attack)
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["experience"], 5)
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003)[9], 2)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11754)
+                self.take(client, 12914)
+                self.assertEqual(self.take(client, 12432)[9], 5)
+                client.send(12890, attack)
+                self.flush_commands(client)
+
     def test_combat_quest_counts_defeats_and_restores_before_and_after_turn_in(self):
         guide = {"data_id": 5657, "position": [0, 0, 0], "radius": 2}
         scene = Scene(11, (0, 0, 0), npcs=(

@@ -14,6 +14,8 @@ import struct
 from threading import Condition, Lock, Thread
 from time import monotonic, time, time_ns
 
+import global_party
+import local_party
 from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE, parse_activeness,
 )
@@ -102,6 +104,7 @@ from global_wire import (
 )
 from inspect_poles import PoleGrid
 from local_endpoints import record
+from local_rules import RuleError
 
 
 ENTER_SCENE = 10954
@@ -779,6 +782,9 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
             return
+        if message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE) and self.server.scene_players:
+            self.server.update_team(self, message, transform(body, self.nonce))
+            return
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(transform(body, self.nonce))
             return
@@ -900,6 +906,7 @@ class GameHandler(BaseRequestHandler):
             if first_ack and self.server.scene_players and role is not None:
                 visual = self.server.weapon_visual(self.role_id)
                 self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
+                self.server.refresh_team(self.role_id)
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
         elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
@@ -2179,6 +2186,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.send_mask = send_mask
         self.connections = set()
         self.connections_lock = Lock()
+        self.team_lock = Lock()
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
         self.tickets = {}
         self.tickets_lock = Lock()
@@ -2350,6 +2358,83 @@ class GlobalGameServer(ThreadingTCPServer):
             WHERE profession = :profession AND sex = :sex AND (:role_id IS NULL OR character_id = :role_id)
             ON CONFLICT (character_id) DO NOTHING
         """, dict(stats, profession=profession, sex=sex, role_id=role_id))
+
+    def team_peers(self):
+        with self.connections_lock:
+            return {player.role["id"]: (peer, player) for peer in self.connections
+                    if (player := peer.scene_player) is not None and peer.owns_scene_player(player)}
+
+    def team_updates(self, database, team_id, peers):
+        members = global_party.team_members(database, team_id)
+        if not members or len(members) > global_party.TEAM_SIZE:
+            return []
+        rooms = {role_id: player.room for role_id, (_, player) in peers.items()}
+        body = global_party.roster_message(team_id, members, rooms, self.scenes, self.scene)
+        return [(member["id"], global_party.SYNC_TEAM, body) for member in members]
+
+    @staticmethod
+    def send_team_updates(peers, updates):
+        for role_id, message, body in updates:
+            if role_id in peers:
+                peer, player = peers[role_id]
+                peer.write_reply(message, body, expected_player=player)
+
+    def refresh_team(self, role_id):
+        with self.team_lock:
+            peers = self.team_peers()
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                membership = local_party.party_for(database, role_id)
+                if membership is None:
+                    return
+                updates = self.team_updates(database, membership["id"], peers)
+            self.send_team_updates(peers, updates)
+
+    def update_team(self, handler, message, payload):
+        role_id = handler.role_id
+        with self.team_lock:
+            peers = self.team_peers()
+            if role_id not in peers or peers[role_id][0] is not handler:
+                return
+            try:
+                with closing(self.world.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    updates = self.apply_team_request(database, role_id, message, payload, peers)
+            except RuleError:
+                return
+            self.send_team_updates(peers, updates)
+            if updates:
+                record("game_team_updated", role_id=role_id, request=message,
+                       recipients=sorted({recipient for recipient, _, _ in updates}))
+
+    def apply_team_request(self, database, role_id, message, payload, peers):
+        now = int(self.world.clock())
+        if message == global_party.INVITE:
+            invitee = global_party.invite_target(payload)
+            if invitee not in peers or invitee == role_id:
+                return []
+            sign = global_party.invite(database, role_id, invitee, now)
+            if sign is None:
+                return []
+            _, player = peers[role_id]
+            body = global_party.invite_message(player.role, sign, player.room)
+            return [(invitee, global_party.RECEIVE_INVITE, body)]
+        if message == global_party.RESPOND:
+            response = global_party.invite_response(payload)
+            if response is None:
+                return []
+            team_id = global_party.respond(database, role_id, *response, now)
+            if team_id is None:
+                return []
+            return self.team_updates(database, team_id, peers) + [
+                (role_id, global_party.ACCEPTED, integer(1, role_id) + integer(2, team_id)),
+            ]
+        if not payload and (membership := local_party.party_for(database, role_id)) is not None:
+            team_id = membership["id"]
+            local_party.leave(database, role_id, team_id, membership["membership_id"])
+            return [(role_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
+                    *self.team_updates(database, team_id, peers)]
+        return []
 
     def broadcast_world_chat(self, payload):
         with self.connections_lock:

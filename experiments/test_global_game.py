@@ -6705,6 +6705,112 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(a)
                 self.flush_commands(b)
 
+    def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
+        accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}
+        with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            now = 1000
+            web.clock = lambda: now
+            _, invitee_ticket = self.ticket(web, TEST_KEY)
+            _, leader_ticket = self.ticket(web, OTHER_KEY)
+            _, observer_ticket = self.ticket(web, accounts["observer"])
+            with (self.connect(game, invitee_ticket) as invitee, self.connect(game, leader_ticket) as leader,
+                  self.connect(game, observer_ticket) as observer):
+                participants = (invitee, leader, observer)
+                roles = []
+                for index, (client, name) in enumerate(zip(participants, ("North", "West", "South"))):
+                    self.take(client, 10003)
+                    roles.append(self.create(client, name))
+                    self.read_scene(client, roles[-1])
+                    client.send(10276, integer(1, 1))
+                    for peer, peer_id in zip(participants[:index], roles[:index]):
+                        self.assertEqual(self.take(client, 12507)[4], peer_id)
+                        self.assertEqual(self.take(peer, 12507)[4], roles[-1])
+                    self.flush_commands(client)
+                invitee_id, leader_id, _ = roles
+                invite_request = (integer(1, invitee_id) + integer(2, 2**64 - 1)
+                                  + integer(3, 1) + integer(4, 60))
+
+                def invite():
+                    leader.send(11649, invite_request)
+                    fields = self.take(invitee, 11422)
+                    self.assertEqual((fields[1], fields[2], fields[4], fields[5]), (leader_id, b"West", 11, 1))
+                    self.assertEqual((fields[8], fields[9]), (leader_id, b"West"))
+                    self.flush_commands(leader)
+                    self.flush_commands(observer)
+                    return fields[3]
+
+                def respond(client, sign, *, accept=True):
+                    payload = (integer(1, int(accept)) + integer(2, 0) + integer(3, leader_id)
+                               + text(4, "West") + integer(5, sign) + integer(6, 2**64 - 1) + integer(7, 0))
+                    client.send(12720, payload)
+
+                expired = invite()
+                now += 30
+                respond(invitee, expired)
+                self.flush_commands(invitee)
+                self.flush_commands(leader)
+
+                declined = invite()
+                respond(invitee, declined, accept=False)
+                self.flush_commands(invitee)
+
+                valid = invite()
+                self.assertEqual(len({expired, declined, valid}), 3)
+                respond(observer, valid)
+                respond(invitee, declined)
+                for client in participants:
+                    self.flush_commands(client)
+
+                respond(invitee, valid)
+                roster = self.take(invitee, 11665, repeated=True)
+                self.assertEqual(self.take(leader, 11665, repeated=True), roster)
+                party_id = dict(roster)[1]
+                self.assertGreater(party_id, 0)
+                self.assertEqual([value for field, value in roster if field == 5], [leader_id, invitee_id])
+                self.assertEqual([value for field, value in roster if field == 6], [b"West", b"North"])
+                self.assertEqual([value for field, value in roster if field == 20], [0, 0])
+                for field in (21, 22):
+                    self.assertEqual([value for tag, value in roster if tag == field], [0] * 6)
+                self.assertEqual(self.take(invitee, 10936), {1: invitee_id, 2: party_id})
+                self.flush_commands(observer)
+                respond(invitee, valid)
+                self.flush_commands(invitee)
+
+                invitee.send(10775, integer(1, party_id))
+                self.flush_commands(invitee)
+                self.flush_commands(leader)
+                invitee.send(10775)
+                cleared = self.take(invitee, 11665, repeated=True)
+                self.assertEqual(dict(cleared)[1], 2**64 - 1)
+                for field in (21, 22):
+                    self.assertEqual([value for tag, value in cleared if tag == field], [0] * 6)
+                remaining = self.take(leader, 11665, repeated=True)
+                self.assertEqual([value for field, value in remaining if field == 5], [leader_id])
+                self.flush_commands(observer)
+                with closing(web.connect()) as database:
+                    self.assertEqual([row[0] for row in database.execute(
+                        "SELECT character_id FROM party_members WHERE party_id = ?", (party_id,)
+                    )], [leader_id])
+
+                respond(invitee, invite())
+                self.assertEqual(self.take(leader, 11665, repeated=True), roster)
+                self.assertEqual(self.take(invitee, 11665, repeated=True), roster)
+                self.assertEqual(self.take(invitee, 10936), {1: invitee_id, 2: party_id})
+                self.flush_commands(observer)
+
+        with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            _, invitee_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, invitee_ticket) as reconnected:
+                self.take(reconnected, 10003)
+                reconnected.send(11271, integer(1, invitee_id))
+                self.assertEqual(self.take(reconnected, 12354)[1], 0)
+                self.read_scene(reconnected, invitee_id)
+                reconnected.send(10276, integer(1, 1))
+                restored = self.take(reconnected, 11665, repeated=True)
+                self.assertEqual(dict(restored)[1], party_id)
+                self.assertEqual([value for field, value in restored if field == 5], [leader_id, invitee_id])
+                self.assertEqual([value for field, value in restored if field == 16], [2, 1])
+
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
         world = integer(2, 1)

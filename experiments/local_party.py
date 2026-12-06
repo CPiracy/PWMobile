@@ -76,7 +76,7 @@ def join(database, character_id, party_id):
     """, (character_id, party_id, secrets.token_hex(16)))
 
 
-def invite(database, inviter_id, invitee_id, now):
+def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):
     require(inviter_id != invitee_id, "self_invitation")
     require(database.execute("SELECT 1 FROM characters WHERE id = ?", (invitee_id,)).fetchone() is not None,
             "character_not_found", 404)
@@ -93,7 +93,8 @@ def invite(database, inviter_id, invitee_id, now):
     database.execute("""
         INSERT INTO party_invites (party_id, invitee_id, expires_at) VALUES (?, ?, ?)
         ON CONFLICT (invitee_id, party_id) DO NOTHING
-    """, (party_id, invitee_id, now + INVITE_SECONDS))
+    """, (party_id, invitee_id, now + lifetime))
+    return party_id
 
 
 def respond(database, player_id, invite_id, now, accept):

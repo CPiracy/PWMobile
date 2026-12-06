@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from build_global_craft_profile import craft_profile
+from build_global_craft_profile import craft_profile, rank_profile
 
 
 class GlobalCraftProfileTest(unittest.TestCase):
@@ -46,3 +46,17 @@ class GlobalCraftProfileTest(unittest.TestCase):
         self.recipes[6200]["m_MaterialID"] = 7200
         with self.assertRaisesRegex(ValueError, "gathered material"):
             self.profile(0)
+
+    def test_reads_rank_requirements_for_supported_skills(self):
+        rows = {
+            2001: {"m_NeedPlayerLevel": 17, "m_CostContribute": 1, "m_CostSilver": 1000},
+            11002: {"m_NeedPlayerLevel": 17, "m_CostContribute": 2, "m_CostSilver": 1500},
+            10001: {"m_NeedPlayerLevel": 17, "m_CostContribute": 2, "m_CostSilver": 1500},
+        }
+        self.assertEqual(rank_profile(rows, 3), {
+            "starting_contribution": 3,
+            "rows": {
+                "2001": {"player_level": 17, "contribution": 1, "silver": 1000},
+                "11002": {"player_level": 17, "contribution": 2, "silver": 1500},
+            },
+        })

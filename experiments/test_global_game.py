@@ -269,6 +269,105 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_life_skill_rank_unlocks_cooking_and_persists_both_rank_costs(self):
+        scene = Scene(93, (118, 273, 303))
+        bag = {"slots": 2, "items": {"7100": {"max_stack": 9999, "bound": False},
+                                    "6200": {"max_stack": 9999, "bound": True}}}
+        rank_one = {"player_level": 17, "contribution": 1, "silver": 1000}
+        rank_two = {"player_level": 17, "contribution": 2, "silver": 1500}
+        profile = {
+            "starting_vigor": 20, "min_role_level": 17, "gather_level": 0, "cooking_level": 0,
+            "source": {"scene_class": 93, "pos_id": 7, "index": 0, "position": [118, 273, 303],
+                       "radius": 3, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100,
+                       "material_quantity": 5, "vigor": 5, "skill_level": 1},
+            "rank_up": {"starting_contribution": 3, "rows": {
+                "2001": rank_one, "2002": rank_two, "11001": rank_one, "11002": rank_two,
+            }},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, craft=profile)
+        gather_rank = integer(1, 2)
+        cooking_rank = integer(1, 11)
+        gather = integer(1, 7) + integer(2, 0)
+        make = integer(1, 6200) + integer(2, 7100) + integer(3, 1)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "RankCook")
+                self.read_scene(client, role, class_id=93)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                client.send(12358, gather_rank)
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 3, 50: 20})
+                self.assertEqual(self.take(client, 12331), {2: 0, 4: 0, 8: 0, 9: 0})
+                self.take(client, 12143)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.take(client, 12432)
+                client.send(12377, gather)
+                client.send(12358, gather_rank)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_wallet VALUES (?,0,3500)", (role,))
+                    database.execute("UPDATE global_role_stats SET level=16 WHERE character_id=?", (role,))
+                client.send(12358, gather_rank)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                client.send(12358, gather_rank + cooking_rank)
+                self.flush_commands(client)
+
+                client.send(12358, gather_rank)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 2500})
+                self.assertEqual(self.take(client, 10724), {1: 2, 2: 1, 3: 2})
+                client.sequence -= 1
+                client.send(12358, gather_rank)
+                self.flush_commands(client)
+                client.send(12377, gather)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 10})
+                self.take(client, 12062)
+                self.take(client, 10161)
+                client.send(12125, make)
+                self.flush_commands(client)
+
+                client.send(12358, cooking_rank)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 1500})
+                self.assertEqual(self.take(client, 10724), {1: 11, 2: 1, 3: 1})
+                client.send(12358, cooking_rank)
+                self.flush_commands(client)
+                client.send(12125, make)
+                self.take(client, 10408)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 6200)
+                self.assertEqual(self.take(client, 12432), {1: role, 50: 5})
+                self.take(client, 12062)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_craft_ranks SET contribution=2 WHERE role_id=?", (role,))
+                client.send(12358, cooking_rank)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.assertEqual(self.take(client, 10724), {1: 11, 2: 2, 3: 0})
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=17, class_id=93)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 0, 50: 5})
+                self.assertEqual(self.take(client, 12331), {2: 1, 4: 2, 8: 1, 9: 1})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.take(client, 12432)
+                self.flush_commands(client)
+
     def test_system_mail_is_private_and_claimed_once_across_restart(self):
         def select(client, role, *, bag_slots=0, silver=0):
             self.take(client, 10003)

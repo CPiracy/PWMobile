@@ -24,9 +24,10 @@ from global_combat import (
     apply_hit, attack_arguments, basic_skill_message, load_target_health, parse_combat, skill_result_message,
 )
 from global_craft import (
-    CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, MAKE, MAKE_COUNT,
-    VIGOR_FIELD, cook, craft_request, craft_state, gather_once, initialize_craft, parse_craft, save_craft_state,
-    source_available,
+    COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GUILD_CONTRIBUTION_FIELD, HERB_GATHERING,
+    LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, LIFE_SKILL_LEVEL_UP, LIFE_SKILL_LEVEL_UP_RESULT, MAKE, MAKE_COUNT,
+    VIGOR_FIELD, advance_craft_rank, cook, craft_ranks, craft_request, craft_state, gather_once, initialize_craft,
+    parse_craft, save_craft_state, source_available,
 )
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
@@ -555,7 +556,7 @@ class GameHandler(BaseRequestHandler):
         if message in (MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.scene_acknowledged:
             self.buy_at_store(message, transform(body, self.nonce), sequence)
             return
-        if message in (GATHER, MAKE) and self.server.craft is not None and self.scene_acknowledged:
+        if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, transform(body, self.nonce), sequence)
             return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
@@ -763,9 +764,13 @@ class GameHandler(BaseRequestHandler):
         with self.server.craft_lock, closing(self.server.world.connect()) as database:
             if role["level"] >= profile.min_role_level:
                 vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
-                self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: vigor}))
+                gather_level, cooking_level, contribution = craft_ranks(database, self.role_id, profile)
+                attributes = {1: self.role_id, VIGOR_FIELD: vigor}
+                if profile.rank_up is not None:
+                    attributes[GUILD_CONTRIBUTION_FIELD] = contribution
+                self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
                 self.reply(LIFE_SKILL_LEVELS, encode_attributes({
-                    2: profile.gather_level, 4: profile.cooking_level, 8: gathered, 9: made,
+                    2: gather_level, 4: cooking_level, 8: gathered, 9: made,
                 }))
             if self.scene.class_id == source.scene_class and source_available(database, source, self.scene.instance):
                 self.reply(CREATE_GATHER, source.spawn_packet())
@@ -776,6 +781,11 @@ class GameHandler(BaseRequestHandler):
             return
         self.craft_sequence = sequence
         profile = self.server.craft
+        if message == LIFE_SKILL_LEVEL_UP:
+            arguments = craft_request(payload, 1)
+            if profile.rank_up is not None and arguments in ((HERB_GATHERING,), (COOKING,)):
+                self.raise_life_skill(arguments[0])
+            return
         source = profile.source
         recipe = profile.recipe
         gather = message == GATHER
@@ -784,11 +794,11 @@ class GameHandler(BaseRequestHandler):
             return
         if gather:
             if (arguments != (source.pos_id, source.index) or self.scene.class_id != source.scene_class
-                    or math.dist(self.position, source.position) > source.radius or profile.gather_level < source.skill_level):
+                    or math.dist(self.position, source.position) > source.radius):
                 return
             cost = source.vigor
         else:
-            if arguments != (recipe.item_id, recipe.material_id, 1) or profile.cooking_level < recipe.skill_level:
+            if arguments != (recipe.item_id, recipe.material_id, 1):
                 return
             cost = recipe.vigor
 
@@ -799,7 +809,9 @@ class GameHandler(BaseRequestHandler):
                 if role is None or not role["hp"] or role["level"] < profile.min_role_level:
                     return
                 vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
-                if vigor < cost:
+                gather_level, cooking_level, _ = craft_ranks(database, self.role_id, profile)
+                level, requirement = (gather_level, source.skill_level) if gather else (cooking_level, recipe.skill_level)
+                if vigor < cost or level < requirement:
                     return
                 if gather:
                     slots = gather_once(database, self.role_id, self.server.bag, source, self.scene.instance)
@@ -820,6 +832,23 @@ class GameHandler(BaseRequestHandler):
                        + integer(2, gathered if gather else made))
             if gather:
                 self.server.broadcast_gather_removed(self.scene, source)
+
+    def raise_life_skill(self, skill):
+        profile = self.server.craft
+        with self.server.craft_lock:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or not role["hp"] or role["level"] < profile.min_role_level:
+                    return
+                result = advance_craft_rank(database, role, profile, skill, self.server.wallet_defaults[SILVER_COIN])
+            if result is None:
+                return
+            level, contribution, silver = result
+            record("game_life_skill_raised", role_id=self.role_id, skill=skill, level=level,
+                   guild_contribution=contribution, silver=silver)
+            self.publish_wallet({SILVER_COIN: silver})
+            self.reply(LIFE_SKILL_LEVEL_UP_RESULT, encode_attributes({1: skill, 2: level, 3: contribution}))
 
     def buy_at_mall(self, payload):
         arguments = mall_arguments(payload)
@@ -1506,6 +1535,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:
                 raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
         if self.mail is not None or any(quest.silver for quest in self.missions.values()):
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
+        if self.craft is not None and self.craft.rank_up is not None:
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None:
             self.wallet_defaults.setdefault(BOUND_INGOTS, 0)

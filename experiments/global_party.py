@@ -22,7 +22,7 @@ CLEAR_ROSTER = integer(1, NO_TEAM) + TEAM_ORIENTATIONS + integer(26, NO_ARMY)
 
 
 def invite_target(payload):
-    """Parse the single-role invitation from the ordinary context menu."""
+    """Parse a single-role invitation or a request to create a solo party."""
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
     except (IndexError, ValueError):
@@ -32,6 +32,8 @@ def invite_target(payload):
             or any(values.get(field, 0) > INT32_MAX for field in (3, 4))):
         return None
     target = values.get(1, 0)
+    if target == UINT64_MAX:
+        return NO_TARGET
     return target if 0 < target <= INT32_MAX else None
 
 

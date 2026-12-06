@@ -435,7 +435,7 @@ def scene_message(scene, role):
     )
 
 
-def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None):
+def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None):
     hair, face, body = visual_ids(role)
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
@@ -447,11 +447,14 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
     if scene.move_speed is not None:
         attributes += real(10, scene.move_speed)
     title = integer(8, title_id) if title_id is not None else b""
+    team = integer(35, membership["id"] if membership is not None else global_party.NO_TEAM)
+    if membership is not None:
+        team += integer(36, membership["leader_id"] == role["id"])
     return (
         blob(1, attributes) + integer(2, scene.instance) + integer(3, scene.class_id)
         + integer(4, role["id"]) + integer(5, role["profession"]) + title + integer(10, role["sex"])
         + integer(11, body) + integer(12, weapon_visual) + integer(13, face) + integer(29, hair)
-        + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
+        + team + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
         + integer(46, NO_TRANSFORMATION)
         + b"".join(integer(44, value) for value in appearance_values(role))
     )
@@ -467,9 +470,10 @@ class ScenePlayer:
     def room(self):
         return self.scene.class_id, self.scene.instance
 
-    def packet(self, position, world_id):
+    def packet(self, position, world_id, membership):
         role = self.role | dict(zip("xyz", position))
-        return player_message(self.scene, role, weapon_visual=self.weapon_visual) + integer(43, world_id)
+        return player_message(self.scene, role, weapon_visual=self.weapon_visual,
+                              membership=membership) + integer(43, world_id)
 
 
 def attribute_values(role, fields):
@@ -675,14 +679,20 @@ class GameHandler(BaseRequestHandler):
                         del self.visible_scene_players[role_id]
                         self.scene_moves.pop(role_id, None)
                     self.write_reply(DELETE_OBJECT, integer(1, role_id))
-            for role_id in sorted(peers.keys() - self.visible_scene_players.keys()):
+            newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
+            if not newcomers:
+                return
+            with closing(self.server.world.connect()) as database:
+                memberships = {role_id: local_party.party_for(database, role_id) for role_id in newcomers}
+            for role_id in newcomers:
                 player, peer = peers[role_id]
                 with self.server.connections_lock:
                     if peer.scene_player is not player:
                         continue
                     with self.scene_update_condition:
                         self.visible_scene_players[role_id] = player
-                        self.write_reply(CREATE_PLAYER, player.packet(peer.position, self.server.world_id))
+                        self.write_reply(CREATE_PLAYER, player.packet(peer.position, self.server.world_id,
+                                                                     memberships[role_id]))
 
     def queue_scene_update(self, *, refresh=False, tick=False, move=None):
         with self.scene_update_condition:
@@ -2119,6 +2129,7 @@ class GameHandler(BaseRequestHandler):
             self.publish_mission_acceptance(quest, include_state=True)
         with closing(self.server.world.connect()) as database:
             titles = load_titles(database, role["id"])
+            membership = local_party.party_for(database, role["id"])
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
             if self.server.bag is not None and self.server.bag.mount_skins_enabled:
@@ -2143,7 +2154,8 @@ class GameHandler(BaseRequestHandler):
         self.reply(ENTER_SCENE, scene_message(scene, role))
         visual = self.server.weapon_visual(role["id"])
         title_id = titles[-1][0] if titles else None
-        self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual, title_id=title_id))
+        self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual, title_id=title_id,
+                                                membership=membership))
         if copy_state is not None and scene.class_id in self.server.copy_event_quests:
             self.reply(MISSION_STATE, copy_state)
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
@@ -2584,6 +2596,10 @@ class GlobalGameServer(ThreadingTCPServer):
         now = int(self.world.clock())
         if message == global_party.INVITE:
             invitee = global_party.invite_target(payload)
+            if invitee == global_party.NO_TARGET:
+                membership = local_party.party_for(database, role_id)
+                team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
+                return self.team_updates(database, team_id, peers)
             if invitee not in peers or invitee == role_id:
                 return []
             sign = global_party.invite(database, role_id, invitee, now)

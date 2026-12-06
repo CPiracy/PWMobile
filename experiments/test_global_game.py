@@ -7041,10 +7041,18 @@ class GlobalGameTest(unittest.TestCase):
                     self.read_scene(client, roles[-1])
                     client.send(10276, integer(1, 1))
                     for peer, peer_id in zip(participants[:index], roles[:index]):
-                        self.assertEqual(self.take(client, 12507)[4], peer_id)
-                        self.assertEqual(self.take(peer, 12507)[4], roles[-1])
+                        existing = self.take(client, 12507)
+                        newcomer = self.take(peer, 12507)
+                        self.assertEqual((existing[4], existing[35]), (peer_id, 2**64 - 1))
+                        self.assertEqual((newcomer[4], newcomer[35]), (roles[-1], 2**64 - 1))
                     self.flush_commands(client)
                 invitee_id, leader_id, _ = roles
+                create_request = integer(1, 2**64 - 1) + integer(2, 2**64 - 1) + integer(3, 1) + integer(4, 60)
+                leader.send(11649, create_request)
+                solo = self.take(leader, 11665, repeated=True)
+                self.assertEqual([value for field, value in solo if field == 5], [leader_id])
+                leader.send(11649, create_request)
+                self.assertEqual(self.take(leader, 11665, repeated=True), solo)
                 invite_request = (integer(1, invitee_id) + integer(2, 2**64 - 1)
                                   + integer(3, 1) + integer(4, 60))
 
@@ -7083,6 +7091,7 @@ class GlobalGameTest(unittest.TestCase):
                 roster = self.take(invitee, 11665, repeated=True)
                 self.assertEqual(self.take(leader, 11665, repeated=True), roster)
                 party_id = dict(roster)[1]
+                self.assertEqual(party_id, dict(solo)[1])
                 self.assertGreater(party_id, 0)
                 self.assertEqual([value for field, value in roster if field == 5], [leader_id, invitee_id])
                 self.assertEqual([value for field, value in roster if field == 6], [b"West", b"North"])

@@ -76,6 +76,13 @@ def join(database, character_id, party_id):
     """, (character_id, party_id, secrets.token_hex(16)))
 
 
+def create(database, leader_id):
+    party_id = database.execute("INSERT INTO parties (leader_id) VALUES (?)", (leader_id,)).lastrowid
+    join(database, leader_id, party_id)
+    database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (leader_id,))
+    return party_id
+
+
 def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):
     require(inviter_id != invitee_id, "self_invitation")
     require(database.execute("SELECT 1 FROM characters WHERE id = ?", (invitee_id,)).fetchone() is not None,
@@ -83,9 +90,7 @@ def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):
     require(party_for(database, invitee_id) is None, "already_in_party")
     party = party_for(database, inviter_id)
     if party is None:
-        party_id = database.execute("INSERT INTO parties (leader_id) VALUES (?)", (inviter_id,)).lastrowid
-        join(database, inviter_id, party_id)
-        database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (inviter_id,))
+        party_id = create(database, inviter_id)
     else:
         require(party["leader_id"] == inviter_id, "leader_required")
         party_id = party["id"]

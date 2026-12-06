@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import socket
 import sqlite3
 import ssl
 from threading import Lock, RLock, Thread
@@ -20,6 +19,7 @@ from unicodedata import normalize
 import local_campaign as campaign
 import local_party as party
 import local_shared_instance as shared_instance
+from global_wire import close_game_socket
 
 
 LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT")
@@ -45,10 +45,7 @@ class LocalAccount:
         self.deadline = 0
         self.character_id = None
         if self.game_socket is not None:
-            try:
-                self.game_socket.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            close_game_socket(self.game_socket)
             self.game_socket = None
 
 

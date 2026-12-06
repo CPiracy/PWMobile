@@ -1,6 +1,6 @@
 """Persistent loopback game sessions for the isolated Global 1.799.0 client."""
 
-from collections import Counter
+from collections import Counter, deque
 from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -8,11 +8,10 @@ import json
 import math
 from pathlib import Path
 import secrets
-import socket
 from socketserver import BaseRequestHandler, ThreadingTCPServer
 import sqlite3
 import struct
-from threading import Lock
+from threading import Condition, Lock, Thread
 from time import monotonic, time, time_ns
 
 from global_activeness import (
@@ -86,7 +85,7 @@ from global_token_shop import (
     TOKEN_WALLET_SCHEMA, parse_token_shop, token_shop_arguments,
 )
 from global_wire import (
-    CREATE_ROLE, CREATE_ROLE_RESULT, LOGIN, LOGIN_RESULT, SESSION, blob, creation_result,
+    CREATE_ROLE, CREATE_ROLE_RESULT, HEADER, LOGIN, LOGIN_RESULT, SESSION, blob, close_game_socket, creation_result,
     integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
 )
 from inspect_poles import PoleGrid
@@ -127,6 +126,10 @@ BROADCAST_ATTRIBUTES = 10716
 BROADCAST_WEAPON_VISUAL = 9
 GET_EXPERIENCE = 11468
 MOVE = 13032
+PLAYER_MOVE = 11542
+MAX_PENDING_SCENE_MOVES = 64
+MAX_PENDING_SCENE_REPLIES = 1024
+MAX_PENDING_SCENE_REPLY_BYTES = 2 * 1024 * 1024
 UPDATE_POSITION = 10049
 HEARTBEAT = 1
 HEARTBEAT_RESULT = 2
@@ -493,7 +496,16 @@ class GameHandler(BaseRequestHandler):
         self.role_id = None
         self.scene_acknowledged = False
         self.scene_player = None
+        self.scene_move_serial = 0
         self.visible_scene_players = {}
+        self.scene_update_condition = Condition()
+        self.scene_updates_closed = False
+        self.scene_refresh_pending = False
+        self.scene_tick_pending = False
+        self.scene_replies = deque()
+        self.scene_reply_bytes = 0
+        self.scene_moves = {}
+        self.scene_update_thread = None
         self.world_chat_author = None
         self.mission_list_sent = False
         self.bag_slots = set()
@@ -518,6 +530,11 @@ class GameHandler(BaseRequestHandler):
                 if self.login(read_frame(stream)):
                     self.request.settimeout(None)
                     with self.server.connections_lock:
+                        if self.server.scene_connections_closed:
+                            return
+                        if self.server.scene_players:
+                            self.scene_update_thread = Thread(target=self.send_scene_updates, daemon=True)
+                            self.scene_update_thread.start()
                         self.server.connections.add(self)
                     self.serve_session(stream)
         except (IndexError, ValueError, OSError, struct.error, sqlite3.Error) as error:
@@ -527,6 +544,9 @@ class GameHandler(BaseRequestHandler):
                 with self.server.connections_lock:
                     self.server.connections.discard(self)
                 self.set_scene_player(None)
+                if self.scene_update_thread is not None:
+                    self.stop_scene_updates()
+                    self.scene_update_thread.join()
                 with self.account.lock:
                     if self.account.game_socket is self.request:
                         self.account.game_socket = None
@@ -541,6 +561,22 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(message, body)
 
     def write_reply(self, message, body):
+        if self.scene_update_thread is None:
+            self.write_wire_frame(message, body)
+            return
+        size = HEADER.size + len(body)
+        with self.scene_update_condition:
+            if self.scene_updates_closed:
+                return
+            if (len(self.scene_replies) >= MAX_PENDING_SCENE_REPLIES
+                    or self.scene_reply_bytes + size > MAX_PENDING_SCENE_REPLY_BYTES):
+                self.stop_scene_updates()
+                return
+            self.scene_replies.append((message, body, size))
+            self.scene_reply_bytes += size
+            self.scene_update_condition.notify()
+
+    def write_wire_frame(self, message, body):
         if message not in (SESSION, LOGIN_RESULT, HEARTBEAT, HEARTBEAT_RESULT):
             body = xor_with_mask(body, self.server.send_mask)
         send_frame(self.request, message, body)
@@ -554,14 +590,12 @@ class GameHandler(BaseRequestHandler):
             if player is None and previous is None:
                 return
             room = (player or previous).room
-            listeners = [peer for peer in self.server.connections
-                         if peer.scene_player is not None and peer.scene_player.room == room]
+            listeners = [peer for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == room]
         for peer in listeners:
-            try:
-                peer.sync_scene_players()
-            except OSError:
-                if peer is self:
-                    raise
+            peer.queue_scene_update(refresh=True)
+        if player is not None:
+            self.sync_scene_players()
 
     def sync_scene_players(self):
         with self.send_lock:
@@ -572,18 +606,114 @@ class GameHandler(BaseRequestHandler):
                 if self.scene_player is None:
                     return
                 room = self.scene_player.room
-                peers = {player.role["id"]: (player, peer.position) for peer in self.server.connections
+                peers = {player.role["id"]: (player, peer) for peer in self.server.connections
                          if peer is not self and (player := peer.scene_player) is not None and player.room == room
                          and peer.account.game_socket is peer.request
                          and self.server.session_valid(peer.account, peer.token)}
             for role_id in sorted(self.visible_scene_players):
                 if role_id not in peers or self.visible_scene_players[role_id] is not peers[role_id][0]:
+                    with self.scene_update_condition:
+                        del self.visible_scene_players[role_id]
+                        self.scene_moves.pop(role_id, None)
                     self.write_reply(DELETE_OBJECT, integer(1, role_id))
-                    del self.visible_scene_players[role_id]
             for role_id in sorted(peers.keys() - self.visible_scene_players.keys()):
-                player, position = peers[role_id]
-                self.write_reply(CREATE_PLAYER, player.packet(position, self.server.world_id))
-                self.visible_scene_players[role_id] = player
+                player, peer = peers[role_id]
+                with self.server.connections_lock:
+                    if peer.scene_player is not player:
+                        continue
+                    with self.scene_update_condition:
+                        self.visible_scene_players[role_id] = player
+                        self.write_reply(CREATE_PLAYER, player.packet(peer.position, self.server.world_id))
+
+    def queue_scene_update(self, *, refresh=False, tick=False, move=None):
+        with self.scene_update_condition:
+            if self.scene_updates_closed:
+                return
+            if move is not None:
+                player, _ = move
+                role_id = player.role["id"]
+                if self.visible_scene_players.get(role_id) is not player:
+                    return
+                if role_id not in self.scene_moves and len(self.scene_moves) == MAX_PENDING_SCENE_MOVES:
+                    del self.scene_moves[next(iter(self.scene_moves))]
+                self.scene_moves[role_id] = move
+            self.scene_refresh_pending |= refresh
+            self.scene_tick_pending |= tick
+            self.scene_update_condition.notify()
+
+    def send_scene_updates(self):
+        try:
+            while True:
+                with self.scene_update_condition:
+                    self.scene_update_condition.wait_for(
+                        lambda: self.scene_updates_closed or self.scene_refresh_pending
+                        or self.scene_tick_pending or self.scene_replies or self.scene_moves,
+                    )
+                    if self.scene_updates_closed:
+                        return
+                    refresh, tick = self.scene_refresh_pending, self.scene_tick_pending
+                    self.scene_refresh_pending = self.scene_tick_pending = False
+                    frame = None
+                    if not (refresh or tick):
+                        if self.scene_replies:
+                            message, body, size = self.scene_replies.popleft()
+                            self.scene_reply_bytes -= size
+                            frame = message, body
+                        else:
+                            role_id = next(iter(self.scene_moves))
+                            player, body = self.scene_moves.pop(role_id)
+                            if self.scene_acknowledged and self.visible_scene_players.get(role_id) is player:
+                                frame = PLAYER_MOVE, body
+                if refresh:
+                    self.sync_scene_players()
+                if tick:
+                    self.periodic_update()
+                if frame is not None:
+                    if (self.account.game_socket is not self.request
+                            or not self.server.session_valid(self.account, self.token)):
+                        return
+                    self.write_wire_frame(*frame)
+        except (OSError, sqlite3.Error):
+            pass
+        finally:
+            self.stop_scene_updates()
+
+    def stop_scene_updates(self):
+        with self.scene_update_condition:
+            if self.scene_updates_closed:
+                return
+            self.scene_updates_closed = True
+            self.scene_replies.clear()
+            self.scene_reply_bytes = 0
+            self.scene_moves.clear()
+            self.scene_update_condition.notify()
+        close_game_socket(self.request)
+
+    def periodic_update(self):
+        with self.account.lock:
+            if (self.role_id is None or self.account.game_socket is not self.request
+                    or not self.server.session_valid(self.account, self.token)):
+                return
+            wall_time = int(time())
+            if self.scene_acknowledged:
+                self.expire_mail(wall_time)
+                self.sync_exchange_count(wall_time)
+                self.sync_activeness(wall_time)
+            self.reply(HEARTBEAT, integer(1, wall_time))
+
+    def publish_scene_movement(self):
+        player = self.scene_player
+        if player is None:
+            return
+        role_id = player.role["id"]
+        self.scene_move_serial = (self.scene_move_serial + 1) & 0x7FFFFFFF
+        body = (integer(1, role_id) + integer(2, 1) + integer(3, self.scene_move_serial)
+                + b"".join(real(field, value) for field, value in enumerate(self.position, 4)))
+        with self.server.connections_lock:
+            listeners = [peer for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == player.room]
+        for peer in listeners:
+            peer.queue_scene_update(move=(player, body))
 
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
@@ -1554,9 +1684,12 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
-            for peer_id in sorted(self.visible_scene_players):
+            with self.scene_update_condition:
+                previous_peers = sorted(self.visible_scene_players)
+                self.visible_scene_players.clear()
+                self.scene_moves.clear()
+            for peer_id in previous_peers:
                 self.write_reply(DELETE_OBJECT, integer(1, peer_id))
-            self.visible_scene_players.clear()
             self.exchange_day = None
             self.activeness_day = None
             if role["id"] != self.role_id:
@@ -1626,11 +1759,14 @@ class GameHandler(BaseRequestHandler):
             record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
                    position=position, corrected_to=correction)
             return
+        moved = position != self.position
         completed = self.server.save_position(
             self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
-            mission_progress=self.scene_acknowledged and position != self.position,
+            mission_progress=self.scene_acknowledged and moved,
         )
         self.position = position
+        if moved and fields.get(5, 0) == 0:
+            self.publish_scene_movement()
         for mission_id in completed:
             self.publish_completed_mission(mission_id)
         record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
@@ -1674,6 +1810,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world = world
         self.scene = scene
         self.scene_players = scene_players
+        self.scene_connections_closed = False
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
         self.missions = parse_missions(quest)
@@ -1935,19 +2072,22 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             connections = tuple(self.connections)
         for handler in connections:
-            account = handler.account
-            with account.lock:
-                if (handler.role_id is not None and account.game_socket is handler.request
-                        and self.session_valid(account, handler.token)):
-                    try:
-                        wall_time = int(time())
-                        if handler.scene_acknowledged:
-                            handler.expire_mail(wall_time)
-                            handler.sync_exchange_count(wall_time)
-                            handler.sync_activeness(wall_time)
-                        handler.reply(HEARTBEAT, integer(1, wall_time))
-                    except OSError:
-                        pass
+            if self.scene_players:
+                handler.queue_scene_update(tick=True)
+            else:
+                try:
+                    handler.periodic_update()
+                except OSError:
+                    pass
+
+    def server_close(self):
+        if self.scene_players:
+            with self.connections_lock:
+                self.scene_connections_closed = True
+                connections = tuple(self.connections)
+            for handler in connections:
+                handler.stop_scene_updates()
+        super().server_close()
 
     @staticmethod
     def session_valid(account, token):
@@ -1979,10 +2119,7 @@ class GlobalGameServer(ThreadingTCPServer):
             previous = account.game_socket
             account.game_socket = connection
         if previous is not None:
-            try:
-                previous.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            close_game_socket(previous)
         return account, token
 
     def roles(self, account_id):

@@ -6,13 +6,13 @@ from pathlib import Path
 import socket
 import struct
 from tempfile import TemporaryDirectory
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 from time import monotonic, time
 import unittest
 from unittest.mock import Mock, call, patch
 import zlib
 
-from global_game import GlobalGameServer, Scene, SceneNpc, load_scene
+from global_game import GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer
 from test_local_world import TEST_KEY, request
@@ -88,8 +88,8 @@ class GlobalGameTest(unittest.TestCase):
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
               mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
-              game_factory=GlobalGameServer):
-        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as web:
+              game_factory=GlobalGameServer, accounts=ACCOUNTS):
+        with LocalWorldServer(self.database, port=0, accounts=accounts) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
                               extra_scenes=extra_scenes, progression=progression, quest=quest,
                               starting_stats=starting_stats, world_chat_cooldown=world_chat_cooldown,
@@ -242,6 +242,376 @@ class GlobalGameTest(unittest.TestCase):
                     second.send(10276, integer(1, 1))
                     spawned(first, second_role, "SecondNearby", 4, 8, SPAWN)
                     spawned(second, first_role, "FirstNearby", 1, 2, first_position)
+
+    def test_move_updates_visible_peer_in_the_same_instance_and_restores_position(self):
+        scene = Scene(11, SPAWN, instance=1)
+        isolated = Scene(11, SPAWN, instance=2)
+        isolated_key = "isolated-account-key-for-movement-test"
+        accounts = ACCOUNTS | {"isolated": isolated_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+        points = ((207.0, 324.0, 202.0), (208.0, 324.5, 202.5))
+
+        with self.serve(scene, game_factory=factory, accounts=accounts) as (web, game):
+            _, runner_ticket = self.ticket(web, TEST_KEY)
+            _, peer_ticket = self.ticket(web, OTHER_KEY)
+            _, isolated_ticket = self.ticket(web, isolated_key)
+            with (self.connect(game, runner_ticket) as runner, self.connect(game, peer_ticket) as peer,
+                  self.connect(game, isolated_ticket) as outsider):
+                self.take(outsider, 10003)
+                outsider_role = self.create(outsider, "Remote")
+                self.read_scene(outsider, outsider_role)
+                outsider.send(10276, integer(1, 1))
+                self.flush_commands(outsider)
+                account = web.account_for_session("isolated")
+                with account.lock:
+                    handler = game.active_handler(account, outsider_role)
+                    handler.enter_scene(game.role(account.id, outsider_role), destination=isolated)
+                self.assertEqual(self.take(outsider, 10954)[2], isolated.instance)
+                self.assertEqual(self.take(outsider, 12507)[2], isolated.instance)
+                outsider.send(10276, integer(1, 1))
+                self.flush_commands(outsider)
+
+                self.take(runner, 10003)
+                self.take(peer, 10003)
+                runner_role = self.create(runner, "Runner")
+                peer_role = self.create(peer, "Witness")
+                self.read_scene(runner, runner_role)
+                self.read_scene(peer, peer_role)
+                runner.send(10276, integer(1, 1))
+                self.flush_commands(runner)
+                peer.send(10276, integer(1, 1))
+                self.assertEqual(self.take(runner, 12507)[4], peer_role)
+                self.assertEqual(self.take(peer, 12507)[4], runner_role)
+
+                runner.send(13032, position((float("nan"), 324.0, 202.0)))
+                self.flush_commands(runner)
+                self.flush_commands(peer)
+                for serial, point in enumerate(points, start=1):
+                    runner.send(13032, position(point) + integer(4, int(serial == 1)) + integer(6, 9))
+                    self.flush_commands(runner)
+                    self.assertEqual(self.take(peer, 11542, repeated=True), [
+                        (1, runner_role), (2, 1), (3, serial),
+                        *((tag, struct.pack("<f", axis)) for tag, axis in enumerate(point, start=4)),
+                    ])
+                    self.flush_commands(peer)
+                    self.flush_commands(outsider)
+                for client in (runner, outsider):
+                    client.socket.settimeout(0.2)
+                    with self.assertRaises(TimeoutError):
+                        client.receive()
+
+        with self.serve(scene, game_factory=factory, accounts=accounts) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as runner:
+                self.take(runner, 10003)
+                runner.send(11271, integer(1, runner_role))
+                self.assertEqual(self.take(runner, 12354), {1: 0, 2: runner_role})
+                self.assertEqual(self.read_scene(runner, runner_role), points[-1])
+
+    def test_slow_scene_peer_does_not_delay_other_peers_or_keep_a_stale_move(self):
+        scene = Scene(11, SPAWN)
+        destination = Scene(12, (218, 353, 265))
+        fast_key = "fast-third-account-key-for-movement-test"
+        accounts = ACCOUNTS | {"fast": fast_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+        blocked = Event()
+        resume = Event()
+
+        with self.serve(scene, extra_scenes=(destination,), game_factory=factory, accounts=accounts) as (web, game):
+            _, runner_ticket = self.ticket(web, TEST_KEY)
+            _, slow_ticket = self.ticket(web, OTHER_KEY)
+            _, fast_ticket = self.ticket(web, fast_key)
+            with (self.connect(game, runner_ticket) as runner, self.connect(game, slow_ticket) as slow,
+                  self.connect(game, fast_ticket) as fast):
+                roles = []
+                for client, name in ((runner, "Runner"), (slow, "Slowpeer"), (fast, "Fastpeer")):
+                    self.take(client, 10003)
+                    roles.append(self.create(client, name))
+                    self.read_scene(client, roles[-1])
+                runner_role, slow_role, fast_role = roles
+                for client in (runner, slow, fast):
+                    client.send(10276, integer(1, 1))
+                for client, own_role in zip((runner, slow, fast), roles):
+                    self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {own_role})
+
+                slow_handler = game.active_handler(web.account_for_session("second"), slow_role)
+
+                def stall_motion(connection, message, body):
+                    if connection is slow_handler.request and message == 11542 and not blocked.is_set():
+                        blocked.set()
+                        if not resume.wait(6):
+                            raise AssertionError("Slow peer was never released")
+                    send_frame(connection, message, body)
+
+                def move(x):
+                    point = (x, 324.0, 202.0)
+                    runner.send(13032, position(point))
+                    return point
+
+                def seen(client, role):
+                    fields = self.take(client, 11542)
+                    self.assertEqual(fields[1], role)
+                    return struct.unpack("<fff", b"".join(fields[field] for field in (4, 5, 6)))
+
+                with patch("global_game.send_frame", side_effect=stall_motion):
+                    try:
+                        first = move(207.0)
+                        self.assertTrue(blocked.wait(2))
+                        account = web.account_for_session("local")
+                        self.assertTrue(account.lock.acquire(timeout=1), "slow peer held the mover's account lock")
+                        account.lock.release()
+                        self.flush_commands(runner)
+                        self.assertEqual(seen(fast, runner_role), first)
+
+                        game.next_heartbeat = 0
+                        tick = Thread(target=game.service_actions, daemon=True)
+                        tick.start()
+                        tick.join(1)
+                        self.assertFalse(tick.is_alive(), "slow peer held the shared heartbeat loop")
+                        self.take(fast, 1)
+                        fast.send(2)
+
+                        middle = move(208.0)
+                        self.assertEqual(seen(fast, runner_role), middle)
+                        latest = move(209.0)
+                        self.assertEqual(seen(fast, runner_role), latest)
+                        self.flush_commands(runner)
+                        self.assertEqual(tuple(game.role("local", runner_role)[axis] for axis in "xyz"), latest)
+                        resume.set()
+                        self.assertEqual(seen(slow, runner_role), first)
+                        self.assertEqual(seen(slow, runner_role), latest)
+                        self.flush_commands(slow)
+
+                        blocked.clear()
+                        resume.clear()
+                        in_flight = move(210.0)
+                        self.assertTrue(blocked.wait(2))
+                        self.assertEqual(seen(fast, runner_role), in_flight)
+                        queued = move(211.0)
+                        self.assertEqual(seen(fast, runner_role), queued)
+                        with patch("global_game.MAX_PENDING_SCENE_MOVES", 1):
+                            fast_point = (207.0, 325.0, 203.0)
+                            fast.send(13032, position(fast_point))
+                            self.assertEqual(seen(runner, fast_role), fast_point)
+                            self.flush_commands(fast)
+                            with slow_handler.scene_update_condition:
+                                self.assertEqual(set(slow_handler.scene_moves), {fast_role})
+                            queued = move(212.0)
+                            self.assertEqual(seen(fast, runner_role), queued)
+                            self.flush_commands(runner)
+                            with slow_handler.scene_update_condition:
+                                self.assertEqual(set(slow_handler.scene_moves), {runner_role})
+                        transfer = Thread(target=game.transfer_role, args=("local", runner_role, 12), daemon=True)
+                        transfer.start()
+                        transfer.join(1)
+                        self.assertFalse(transfer.is_alive(), "slow peer held a scene transfer")
+                        self.assertEqual(self.take(fast, 10528), {1: runner_role})
+                        resume.set()
+                        self.assertEqual(seen(slow, runner_role), in_flight)
+                        self.assertEqual(self.take(slow, 10528), {1: runner_role})
+                        self.flush_commands(slow)
+                        slow.socket.settimeout(0.2)
+                        with self.assertRaises(TimeoutError):
+                            slow.receive()
+                    finally:
+                        resume.set()
+
+    def test_scene_update_worker_stops_on_replacement_write_failure_and_server_close(self):
+        factory = partial(GlobalGameServer, scene_players=True)
+        blocked = Event()
+        finished = Event()
+        request_started = Event()
+
+        with self.serve(game_factory=factory) as (web, game):
+            _, runner_ticket = self.ticket(web, TEST_KEY)
+            _, slow_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, runner_ticket) as runner, self.connect(game, slow_ticket) as slow:
+                self.take(runner, 10003)
+                self.take(slow, 10003)
+                runner_role = self.create(runner, "Runner")
+                slow_role = self.create(slow, "Oldpeer")
+                self.read_scene(runner, runner_role)
+                self.read_scene(slow, slow_role)
+                runner.send(10276, integer(1, 1))
+                slow.send(10276, integer(1, 1))
+                self.take(runner, 12507)
+                self.take(slow, 12507)
+                account = web.account_for_session("second")
+                old_handler = game.active_handler(account, slow_role)
+                old_worker = old_handler.scene_update_thread
+                slow.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                old_handler.request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+
+                def fill_receiver(connection, message, body):
+                    if connection is old_handler.request and message == 11542:
+                        blocked.set()
+                        try:
+                            connection.sendall(bytes(8 * 1024 * 1024))
+                        finally:
+                            finished.set()
+                    else:
+                        send_frame(connection, message, body)
+
+                original_dispatch = GameHandler.dispatch
+
+                def observe_request(handler, message, body, **options):
+                    if handler is old_handler and message == 12356:
+                        request_started.set()
+                    return original_dispatch(handler, message, body, **options)
+
+                with (patch("global_game.send_frame", side_effect=fill_receiver),
+                      patch.object(GameHandler, "dispatch", observe_request)):
+                    runner.send(13032, position((207.0, 324.0, 202.0)))
+                    self.assertTrue(blocked.wait(2))
+                    self.assertFalse(finished.is_set())
+                    slow.send(12356)
+                    self.assertTrue(request_started.wait(2))
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        renewal = pool.submit(self.ticket, web, OTHER_KEY)
+                        try:
+                            _, new_ticket = renewal.result(timeout=1)
+                        except TimeoutError:
+                            slow.socket.shutdown(socket.SHUT_RDWR)
+                            self.fail("A role-view reply held the account lock until the slow socket closed")
+                    with self.connect(game, new_ticket) as new_peer:
+                        self.take(new_peer, 10003)
+                        old_worker.join(2)
+                        self.assertFalse(old_worker.is_alive(), f"Revoked socket: {old_handler.request.fileno()}")
+                        self.assertTrue(finished.is_set())
+
+                        new_peer.send(11271, integer(1, slow_role))
+                        self.take(new_peer, 12354)
+                        self.read_scene(new_peer, slow_role)
+                        new_peer.send(10276, integer(1, 1))
+                        self.take(new_peer, 12507)
+                        new_handler = game.active_handler(account, slow_role)
+                        partial_frame = HEADER.pack(50, 11542)
+
+                        def fail_after_header(connection, message, body):
+                            if connection is new_handler.request and message == 11542:
+                                connection.sendall(partial_frame)
+                                raise OSError("Injected failure after writing the header")
+                            send_frame(connection, message, body)
+
+                        with patch("global_game.send_frame", side_effect=fail_after_header):
+                            runner.send(13032, position((208.0, 324.0, 202.0)))
+                            self.assertEqual(new_peer.stream.read(HEADER.size), partial_frame)
+                            self.assertEqual(new_peer.stream.read(1), b"")
+                            new_handler.scene_update_thread.join(2)
+                            self.assertFalse(new_handler.scene_update_thread.is_alive())
+
+                        runner_worker = game.active_handler(web.account_for_session("local"), runner_role).scene_update_thread
+                        game.shutdown()
+                        game.server_close()
+                        runner_worker.join(2)
+                        self.assertFalse(runner_worker.is_alive())
+
+    def test_slow_periodic_frame_preserves_reply_order_and_allows_session_replacement(self):
+        factory = partial(GlobalGameServer, scene_players=True)
+        blocked = Event()
+        resume = Event()
+
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Observer")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                account = web.account_for_session("local")
+                handler = game.active_handler(account, role)
+
+                def stall_heartbeat(connection, message, body):
+                    if connection is handler.request and message == 1:
+                        blocked.set()
+                        if not resume.wait(6):
+                            raise AssertionError("Periodic update was never released")
+                    send_frame(connection, message, body)
+
+                with patch("global_game.send_frame", side_effect=stall_heartbeat):
+                    try:
+                        game.next_heartbeat = 0
+                        self.assertTrue(blocked.wait(2))
+                        self.assertTrue(account.lock.acquire(timeout=1), "periodic write held the account lock")
+                        account.lock.release()
+                        client.send(1)
+                        resume.set()
+                        self.take(client, 1)
+                        self.assertEqual(self.take(client, 2), {})
+
+                        blocked.clear()
+                        resume.clear()
+                        game.next_heartbeat = 0
+                        self.assertTrue(blocked.wait(2))
+                        client.send(1)
+                        with handler.scene_update_condition:
+                            self.assertTrue(handler.scene_update_condition.wait_for(
+                                lambda: handler.scene_replies, timeout=1,
+                            ))
+                        self.assertTrue(account.lock.acquire(timeout=1), "periodic write blocked session renewal")
+                        account.lock.release()
+                        _, new_ticket = self.ticket(web, TEST_KEY)
+                        with self.connect(game, new_ticket) as replacement:
+                            self.take(replacement, 10003)
+                        resume.set()
+                        handler.scene_update_thread.join(2)
+                        self.assertFalse(handler.scene_update_thread.is_alive())
+                    finally:
+                        resume.set()
+
+    def test_scene_reply_fifo_overflow_closes_only_the_slow_receiver(self):
+        factory = partial(GlobalGameServer, scene_players=True)
+        blocked = Event()
+        resume = Event()
+
+        with self.serve(game_factory=factory) as (web, game):
+            _, runner_ticket = self.ticket(web, TEST_KEY)
+            _, slow_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, runner_ticket) as runner, self.connect(game, slow_ticket) as slow:
+                self.take(runner, 10003)
+                self.take(slow, 10003)
+                runner_role = self.create(runner, "Runner")
+                slow_role = self.create(slow, "Overflowpeer")
+                self.read_scene(runner, runner_role)
+                self.read_scene(slow, slow_role)
+                runner.send(10276, integer(1, 1))
+                slow.send(10276, integer(1, 1))
+                self.take(runner, 12507)
+                self.take(slow, 12507)
+                account = web.account_for_session("second")
+                slow_handler = game.active_handler(account, slow_role)
+
+                def stall_motion(connection, message, body):
+                    if connection is slow_handler.request and message == 11542:
+                        blocked.set()
+                        if not resume.wait(6):
+                            raise AssertionError("Slow peer was never released")
+                    send_frame(connection, message, body)
+
+                with patch("global_game.send_frame", side_effect=stall_motion):
+                    try:
+                        runner.send(13032, position((207.0, 324.0, 202.0)))
+                        self.assertTrue(blocked.wait(2))
+                        with patch("global_game.MAX_PENDING_SCENE_REPLIES", 2):
+                            slow.send(12356)
+                            slow.send(1)
+                            with slow_handler.scene_update_condition:
+                                self.assertTrue(slow_handler.scene_update_condition.wait_for(
+                                    lambda: len(slow_handler.scene_replies) == 2, timeout=1,
+                                ))
+                                self.assertEqual([frame[0] for frame in slow_handler.scene_replies], [10333, 2])
+                            slow.send(12356)
+                            self.assertIsNone(slow.receive())
+                        self.assertEqual(self.take(runner, 10528), {1: slow_role})
+                        latest = (208.0, 324.5, 202.5)
+                        runner.send(13032, position(latest))
+                        self.flush_commands(runner)
+                        self.assertEqual(tuple(game.role("local", runner_role)[axis] for axis in "xyz"), latest)
+                    finally:
+                        resume.set()
+                    slow_handler.scene_update_thread.join(2)
+                    self.assertFalse(slow_handler.scene_update_thread.is_alive())
 
     def test_gather_and_cook_use_vigor_and_backpack_atomically_across_restart(self):
         scene = Scene(93, (118, 273, 303))
@@ -960,7 +1330,7 @@ class GlobalGameTest(unittest.TestCase):
             for guid in range(1, 52)
         ]
         with patch("global_game.time", return_value=expires_at - 1) as clock:
-            with self.serve(mail=mail) as (web, game):
+            with self.serve(mail=mail, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
@@ -972,7 +1342,9 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual([self.take(client, 10041)[1] for _ in mail], list(range(51, 0, -1)))
                     clock.return_value = expires_at
                     game.next_heartbeat = 0
-                    self.assertEqual(self.take(client, 12524), {1: 51})
+                    self.assertEqual(client.receive(), (12524, integer(1, 51)))
+                    self.assertEqual(self.take(client, 1), {1: expires_at})
+                    client.send(2)
                     self.flush_commands(client)
 
     def test_recharge_catalog_opens_only_on_the_explicit_lab_profile(self):

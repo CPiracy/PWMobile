@@ -1,5 +1,7 @@
 """Packet framing and scalar fields for the Global 1.799.0 lab client."""
 
+from contextlib import suppress
+import socket
 import struct
 import zlib
 
@@ -90,6 +92,14 @@ def read_frame(stream, *, include_sequence=False):
 
 def send_frame(connection, message, body):
     connection.sendall(HEADER.pack(HEADER.size + len(body), message) + body)
+
+
+def close_game_socket(connection):
+    """Close the TCP handle even while a buffered reader is using the socket."""
+    with suppress(OSError):
+        connection.shutdown(socket.SHUT_RDWR)
+    with suppress(OSError):
+        socket.close(connection.detach())
 
 
 def xor_with_mask(body, mask):

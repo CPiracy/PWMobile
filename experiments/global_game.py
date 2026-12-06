@@ -28,7 +28,8 @@ from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
     HERB_GATHERING, LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, LIFE_SKILL_LEVEL_UP, LIFE_SKILL_LEVEL_UP_RESULT,
     MAKE, MAKE_COUNT, MAKE_LIMIT_FIELD, PRODUCT_DRUG, VIGOR_FIELD, advance_craft_rank, craft_ranks, craft_request,
-    craft_state, gather_once, initialize_craft, make_recipe, parse_craft, save_craft_state, source_available,
+    craft_state, gather_once, initialize_craft, make_recipe, parse_craft, save_craft_contribution, save_craft_state,
+    source_available,
 )
 from global_depot import (
     DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
@@ -44,8 +45,8 @@ from global_ground_items import (
     pickup_object_id, place_ground_drop,
 )
 from global_inventory import (
-    BAG_SCHEMA, COOLDOWN_SCHEMA, MERGE_ITEM, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
-    add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_arguments,
+    BAG_SCHEMA, COOLDOWN_SCHEMA, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM,
+    USE_ITEM, add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, resize_message,
     sort_bag,
 )
@@ -1357,6 +1358,8 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(slots)
         if resource == "vigor":
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: role[resource]}))
+        elif resource == "contribution":
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, GUILD_CONTRIBUTION_FIELD: role[resource]}))
         else:
             self.sync_attributes(role)
             self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
@@ -2170,7 +2173,7 @@ class GlobalGameServer(ThreadingTCPServer):
         return True
 
     def use_restorative(self, account_id, role_id, guid, count=1):
-        """Commit a consumable's resource restoration, stack and cooldown together."""
+        """Commit a consumable's resource change, stack and cooldown together."""
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
@@ -2179,6 +2182,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"])) is not None:
                 vigor, gathered, made = craft_state(database, role_id, self.craft.starting_vigor)
                 role = dict(role, vigor=vigor, max_vigor=cap)
+            if self.craft is not None and self.craft.rank_up is not None:
+                _, contribution = craft_ranks(database, role_id, self.craft)
+                role = dict(role, contribution=contribution, max_contribution=MAX_ITEM_INTEGER)
             change = consume_restorative(database, role, self.bag, guid, count, time_ns() // 1_000_000)
             if change is None:
                 return None
@@ -2186,6 +2192,8 @@ class GlobalGameServer(ThreadingTCPServer):
             resource = item.restore_resource
             if resource == "vigor":
                 save_craft_state(database, role_id, (value, gathered, made))
+            elif resource == "contribution":
+                save_craft_contribution(database, role_id, value)
             else:
                 database.execute(f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id))
             return dict(role, **{resource: value}), slots, item

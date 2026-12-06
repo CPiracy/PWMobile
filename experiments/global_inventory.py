@@ -46,6 +46,7 @@ class BagItem:
     min_level: int = 0
     max_level: int = MAX_ITEM_INTEGER
     pickup_bound: bool | None = None
+    can_batch_use: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,7 @@ def parse_bag(config):
         raise ValueError("Invalid backpack capacity or item catalogue")
     items = {}
     required = {"max_stack", "bound"}
-    restore_fields = {"restore_hp", "restore_mp", "restore_vigor"}
+    effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution"}
     cooldown_fields = {"cooldown_id", "cooldown_ms"}
     levels = {"min_level", "max_level"}
     restorative = (required | cooldown_fields, required | cooldown_fields | levels)
@@ -100,14 +101,20 @@ def parse_bag(config):
             raise ValueError("Invalid backpack item ID")
         if not isinstance(entry, dict):
             raise ValueError("A backpack item requires max_stack and bound")
-        effect = entry.keys() & restore_fields
-        allowed = (required, required | levels) if "restore_vigor" in effect else restorative
+        effect = entry.keys() & effect_fields
+        allowed = restorative
+        if "restore_vigor" in effect:
+            allowed = (required, required | levels)
+        elif "grant_contribution" in effect:
+            allowed = (required | {"can_batch_use"}, required | {"can_batch_use"} | levels)
         if entry.keys() != required and (len(effect) != 1 or entry.keys() - effect not in allowed):
-            raise ValueError("A backpack item requires max_stack and bound, with optional restoration and cooldown")
+            raise ValueError("A backpack item requires max_stack and bound and supports one use effect")
         if not positive_item_integer(entry["max_stack"]) or type(entry["bound"]) is not bool:
             raise ValueError("Invalid backpack item stack limit or binding")
+        if "can_batch_use" in entry and type(entry["can_batch_use"]) is not bool:
+            raise ValueError("Invalid backpack item batch use flag")
         if effect and not all(positive_item_integer(entry[key]) for key in effect | (entry.keys() & cooldown_fields)):
-            raise ValueError("Invalid restoration amount or item cooldown")
+            raise ValueError("Invalid item effect amount or cooldown")
         if "min_level" in entry and (type(entry["min_level"]) is not int
                                      or not positive_item_integer(entry["max_level"])
                                      or not 0 <= entry["min_level"] <= entry["max_level"]):
@@ -115,8 +122,8 @@ def parse_bag(config):
         if effect:
             field, = effect
             properties = {key: value for key, value in entry.items() if key != field}
-            items[item_id] = BagItem(**properties, restore_resource=field.removeprefix("restore_"),
-                                     restore_amount=entry[field])
+            resource = "contribution" if field == "grant_contribution" else field.removeprefix("restore_")
+            items[item_id] = BagItem(**properties, restore_resource=resource, restore_amount=entry[field])
         else:
             items[item_id] = BagItem(**entry)
     return BagProfile(config["slots"], items)
@@ -231,7 +238,7 @@ def load_cooldowns(database, role_id, now_ms):
 
 
 def consume_restorative(database, role, profile, guid, count, now_ms):
-    """Consume a useful restorative effect inside the caller's write transaction."""
+    """Consume an item with a resource effect inside the caller's write transaction."""
     role_id = role["id"]
     entry = database.execute("""
         SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
@@ -243,11 +250,13 @@ def consume_restorative(database, role, profile, guid, count, now_ms):
     if item is None or item.restore_resource is None or not item.min_level <= role["level"] <= item.max_level:
         return None
     resource = item.restore_resource
-    if count > quantity or resource not in role.keys() or (resource != "vigor" and count != 1):
+    if count > quantity or resource not in role.keys():
+        return None
+    if count != 1 and resource != "vigor" and not item.can_batch_use:
         return None
     current, maximum = role[resource], role[f"max_{resource}"]
     value = current + item.restore_amount * count
-    if current >= maximum or (resource == "vigor" and value > maximum):
+    if current >= maximum or (resource in ("vigor", "contribution") and value > maximum):
         return None
     if item.cooldown_id:
         cooldown = database.execute("""

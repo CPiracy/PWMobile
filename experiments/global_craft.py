@@ -200,6 +200,12 @@ def initialize_craft(database):
     if "product_drug" not in columns:
         database.execute("ALTER TABLE global_craft_ranks ADD COLUMN "
                          "product_drug INTEGER CHECK (product_drug BETWEEN 0 AND 999)")
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS global_craft_contribution (
+            role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+            contribution INTEGER NOT NULL CHECK (contribution >= 0)
+        )
+    """)
 
 
 def craft_ranks(database, role_id, profile):
@@ -209,12 +215,33 @@ def craft_ranks(database, role_id, profile):
     state = database.execute("SELECT gathering,cooking,product_drug,contribution FROM global_craft_ranks "
                              "WHERE role_id=?", (role_id,)).fetchone()
     if state is None:
-        return levels, profile.rank_up.starting_contribution
+        balance = database.execute("SELECT contribution FROM global_craft_contribution WHERE role_id=?",
+                                   (role_id,)).fetchone()
+        return levels, balance[0] if balance is not None else profile.rank_up.starting_contribution
     gathering, cooking, potion, contribution = state
     levels.update({HERB_GATHERING: gathering, COOKING: cooking})
     if potion is not None:
         levels[PRODUCT_DRUG] = potion
     return levels, contribution
+
+
+def save_craft_contribution(database, role_id, contribution):
+    updated = database.execute("UPDATE global_craft_ranks SET contribution=? WHERE role_id=?",
+                               (contribution, role_id))
+    if not updated.rowcount:
+        database.execute("""
+            INSERT INTO global_craft_contribution (role_id, contribution) VALUES (?,?)
+            ON CONFLICT(role_id) DO UPDATE SET contribution=excluded.contribution
+        """, (role_id, contribution))
+
+
+def save_craft_ranks(database, role_id, levels, contribution):
+    database.execute("""
+        INSERT INTO global_craft_ranks (role_id,gathering,cooking,contribution,product_drug) VALUES (?,?,?,?,?)
+        ON CONFLICT(role_id) DO UPDATE SET gathering=excluded.gathering,cooking=excluded.cooking,
+            contribution=excluded.contribution,product_drug=excluded.product_drug
+    """, (role_id, levels[HERB_GATHERING], levels[COOKING], contribution, levels[PRODUCT_DRUG]))
+    database.execute("DELETE FROM global_craft_contribution WHERE role_id=?", (role_id,))
 
 
 def advance_craft_rank(database, role, profile, skill, starting_silver):
@@ -233,11 +260,7 @@ def advance_craft_rank(database, role, profile, skill, starting_silver):
     contribution -= cost.contribution
     levels[skill] = level
     save_wallet_balance(database, role_id, SILVER_COIN, silver)
-    database.execute("""
-        INSERT INTO global_craft_ranks (role_id,gathering,cooking,contribution,product_drug) VALUES (?,?,?,?,?)
-        ON CONFLICT(role_id) DO UPDATE SET gathering=excluded.gathering,cooking=excluded.cooking,
-            contribution=excluded.contribution,product_drug=excluded.product_drug
-    """, (role_id, levels[HERB_GATHERING], levels[COOKING], contribution, levels[PRODUCT_DRUG]))
+    save_craft_ranks(database, role_id, levels, contribution)
     return level, contribution, silver
 
 

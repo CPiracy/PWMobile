@@ -8,9 +8,10 @@ from global_inventory import EquipmentRule, parse_bag, positive_item_integer
 
 
 AP_POTION_SCRIPT = "283"
+CONTRIBUTION_SCRIPT = "232"
 
 
-def read_selected_rows(directory, table, fields, wanted, *, optional=()):
+def read_selected_rows(directory, table, fields, wanted, *, optional=(), optional_blank=()):
     if not wanted:
         return {}
 
@@ -22,13 +23,14 @@ def read_selected_rows(directory, table, fields, wanted, *, optional=()):
         if len(set(header)) != len(header) or not {"Id", *fields}.issubset(header):
             raise ValueError(f"{name} has unexpected columns")
         fields += tuple(field for field in optional if field in header)
+        selected_fields = fields + tuple(field for field in optional_blank if field in header)
         for row in rows:
             key = row["Id"]
             if key not in wanted:
                 continue
             if key in selected or None in row or any(not row[field] for field in fields):
                 raise ValueError(f"{name} has an invalid or duplicate row for ID {key}")
-            selected[key] = {field: row[field] for field in fields}
+            selected[key] = {field: row[field] for field in selected_fields}
     return selected
 
 
@@ -54,7 +56,8 @@ def backpack_from_tables(directory, selection):
     common_fields = ("MaxStackSize", "CanUse", "MinLevelRequire", "MaxLevelRequire",
                      "NeedXiuZhenLv", "IsSeasonLimit", "ProfessionRequire", "SexReq")
     optional_fields = ("ClassID", "SubClassID", "BindType", "UniqueEquip")
-    common = read_selected_rows(directory, "CommonItem", common_fields, items, optional=optional_fields)
+    common = read_selected_rows(directory, "CommonItem", common_fields, items, optional=optional_fields,
+                                optional_blank=("IsCanBatchUse",))
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
     uses = read_selected_rows(directory, "UsableItem", use_fields, items)
@@ -69,6 +72,8 @@ def backpack_from_tables(directory, selection):
                    if use["ScriptId"] == "202" and use["UseParamA"] in restore_fields}
     ap_potions = {key: use for key, use in usable.items()
                   if use["ScriptId"] == AP_POTION_SCRIPT and use["CoolDownId"] == "-1"}
+    contribution = {key: use for key, use in usable.items()
+                    if use["ScriptId"] == CONTRIBUTION_SCRIPT and use["CoolDownId"] == "-1"}
     cooldown_ids = {row["CoolDownId"] for row in restorative.values()}
     cooldowns = read_selected_rows(directory, "CoolDownTimeInfo", ("CDTime",), cooldown_ids)
     require_rows("CoolDownTimeInfo", cooldowns, cooldown_ids)
@@ -85,6 +90,10 @@ def backpack_from_tables(directory, selection):
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif key in ap_potions:
             item.update(restore_vigor=int(ap_potions[key]["UseParamA"]),
+                        min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+        elif key in contribution:
+            item.update(grant_contribution=int(contribution[key]["UseParamA"]),
+                        can_batch_use=row.get("IsCanBatchUse") == "1",
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         result[key] = item
     profile = parse_bag({"slots": selection["slots"], "items": result})

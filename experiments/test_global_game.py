@@ -2186,10 +2186,10 @@ class GlobalGameTest(unittest.TestCase):
         tables = {
             "CommonItem": (
                 "Id\tMaxStackSize\tBindType\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
-                "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\n"
-                "70001\t2\t1\t1\t1\t9\t-1\t0\t-1\t-1\n"
-                "70002\t9\t1\t1\t2\t9\t-1\t0\t-1\t-1\n"
-                "70003\t9\t1\t1\t1\t9\t-1\t0\t-1\t-1\n"
+                "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\tIsCanBatchUse\n"
+                "70001\t2\t1\t1\t1\t9\t-1\t0\t-1\t-1\t\n"
+                "70002\t9\t1\t1\t2\t9\t-1\t0\t-1\t-1\t0\n"
+                "70003\t9\t1\t1\t1\t9\t-1\t0\t-1\t-1\t0\n"
             ),
             "UsableItem": (
                 "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
@@ -2315,6 +2315,116 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(database.execute("SELECT vigor FROM global_craft_roles WHERE role_id=?",
                                                           (role,)).fetchone()[0], 250)
                         self.assertEqual(database.execute("SELECT count(*) FROM global_bag_cooldowns").fetchone()[0], 0)
+
+    def test_contribution_consumables_fund_life_skill_ranks(self):
+        from dataclasses import replace
+
+        from global_craft import COOKING, HERB_GATHERING, PRODUCT_DRUG, craft_ranks
+        from global_item_data import backpack_from_tables
+
+        tables = {
+            "CommonItem": (
+                "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+                "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\tIsCanBatchUse\n"
+                "707\t9999\t1\t17\t999\t-1\t0\t-1\t-1\t1\n"
+                "858\t999\t1\t20\t999\t-1\t0\t-1\t-1\t1\n"
+                "6200\t9999\t1\t1\t999\t-1\t0\t-1\t-1\t0\n"
+                "7100\t9999\t0\t17\t999\t-1\t0\t-1\t-1\t0\n"
+            ),
+            "UsableItem": (
+                "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+                "707\t232\t0\t1\t1\t1\t-1\n"
+                "858\t232\t0\t1\t10\t10\t-1\n"
+            ),
+        }
+        for table, rows in tables.items():
+            (self.directory / f"{table}_JD.txt").write_text(rows, encoding="utf-8-sig")
+        selection = {"slots": 4, "items": {str(item): {"bound": item != 7100} for item in (707, 858, 6200, 7100)}}
+        bag = backpack_from_tables(self.directory, selection)
+        scene = Scene(93, (118, 273, 303))
+        profile = {
+            "starting_vigor": 20, "min_role_level": 17, "gather_level": 0, "cooking_level": 0,
+            "source": {"scene_class": 93, "pos_id": 7, "index": 0, "position": [118, 273, 303],
+                       "radius": 3, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100,
+                       "material_quantity": 5, "vigor": 5, "skill_level": 1},
+            "rank_up": {"starting_contribution": 0, "rows": {
+                "2001": {"player_level": 17, "contribution": 1, "silver": 1000},
+            }},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, craft=profile)
+        requests = {}
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Contribution")
+                self.read_scene(client, role, class_id=93)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+                    database.execute("INSERT INTO global_wallet VALUES (?,0,2000)", (role,))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 0, 50: 20})
+                for message in (12331, 12143, 12432, 12432):
+                    self.take(client, message)
+                for item, quantity in ((707, 3), (858, 1)):
+                    self.assertTrue(game.grant_item("local", role, item, quantity))
+                    guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                    requests[item] = integer(1, 0) + integer(2, guid)
+
+                client.send(12358, integer(1, 2))
+                client.send(10894, requests[858] + integer(3, 1))
+                client.send(10894, requests[707] + integer(3, 4))
+                self.flush_commands(client)
+                client.send(10894, requests[707] + integer(3, 2))
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 1)
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 2})
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    updated_profile = replace(game.craft, gather_level=2, cooking_level=3, potion_level=4)
+                    self.assertEqual(craft_ranks(database, role, updated_profile),
+                                     ({HERB_GATHERING: 2, COOKING: 3, PRODUCT_DRUG: 4}, 2))
+                client.send(12358, integer(1, 2))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 1000})
+                self.assertEqual(self.take(client, 10724), {1: 2, 2: 1, 3: 1})
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=20 WHERE character_id=?", (role,))
+                    database.execute("ALTER TABLE global_craft_ranks DROP COLUMN product_drug")
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=20, class_id=93)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for item in (707, 858):
+                    stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual((stack[1], stack[4]), (item, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 1, 50: 20})
+                self.assertEqual(self.take(client, 12331), {2: 1, 4: 0, 8: 0, 9: 0})
+                self.take(client, 12143)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 1000})
+                self.take(client, 12432)
+
+                client.send(10894, requests[858] + integer(3, 1))
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 0)
+                self.assertEqual(self.take(client, 12432), {1: role, 32: 11})
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    saved_rank = database.execute("SELECT gathering,contribution FROM global_craft_ranks WHERE role_id=?",
+                                                  (role,)).fetchone()
+                    saved_items = database.execute("SELECT item_id,quantity FROM global_bag WHERE character_id=?",
+                                                   (role,)).fetchall()
+                    self.assertEqual(tuple(saved_rank), (1, 11))
+                    updated_profile = replace(game.craft, potion_level=4)
+                    self.assertEqual(craft_ranks(database, role, updated_profile),
+                                     ({HERB_GATHERING: 1, COOKING: 0, PRODUCT_DRUG: 4}, 11))
+                    self.assertEqual(list(map(tuple, saved_items)), [(707, 1)])
+                    self.assertEqual(database.execute("SELECT count(*) FROM global_bag_cooldowns").fetchone()[0], 0)
 
     def test_table_backpack_restores_mana_and_keeps_health_cooldown_independent(self):
         from global_item_data import backpack_from_tables

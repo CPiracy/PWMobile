@@ -80,6 +80,14 @@
 | Взлёт и посадка | `CG_FLY_FLY`, `CG_FLY_LANDING`, `CG_FLY_LAND`, `CG_FLY_FASTSPEED`, `GC_FLY_DATA` и `AircraftBase` | Обычными кнопками взлететь, изменить высоту и направление, приземлиться, повторить при ограничении и переподключении. Подтвердить реальную позицию, режим и видимость для другого игрока. [Лабораторный контроль высоты](terrain-rendering.md#окружение-water-zone) |
 | Refining и перенос усиления | `RefineController`, `RefineLose`, `RefineBlessTool`, `RefineTransController`, `CG_EQUIP_REFINE` и `GC_EQUIP_REFINE_RET` | Выбрать действия, которые доступны в этом профиле. Установить соответствие пользовательского названия «закалка» конкретному действию. Сверить результат успешной и неуспешной попытки, расход материалов и сохранение фактических характеристик. |
 
+### Первое Refining у Yasen в исходном Etherblade
+
+Штатный Global 17990 / ASTC 3715 на Conquest показал на Blademaster уровня 7 урок Enhance → Refine для задания Refine Weapons (260). `NpcAttr[5825]` задаёт Yasen, `SceneNpc[1558]` размещает его в Etherblade. Для Guardian P-Axe проверен один переход +0 → +1. Экран указал шанс 100%, цену 0 серебра и один Mirage Stone (2000). Из двух выданных камней остался один, баланс сохранился на 3483.
+
+`CG_EQUIP_REFINE` 10180 в 11:14:07.659 UTC получил `GC_EQUIP_REFINE_RET` 10171 с success=1, level=1. `10408` обновил `_ITEM.refinelevel` оружия 96514 в pack 1, слот 0 и обновил стак Mirage Stone в Bag. В окне Refine вклад усиления в PATK для +1 показан как 37. Формулы общего PATK, отказ, потеря уровня, перенос и автоматический режим остаются отдельными проверками [#80](https://github.com/CPiracy/PWMobile/issues/80).
+
+[До усиления](screenshots/inventory/original-refine/before.png) · [Успех и остаток материала](screenshots/inventory/original-refine/after.png)
+
 ### Посадка у Arne в Tellus City
 
 В Global 17990 EN/JD клиент создаёт Arne (`NpcAttr[9823]`) по `ClientNpc[3106]`

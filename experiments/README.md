@@ -154,6 +154,13 @@ Alchemy 1. Кнопка Craft стала доступна.
 Hoelen. Счётчик Make увеличился с 0 до 1, AP изменились с 10 до 5.
 [Сумка](../research/screenshots/craft/labpotion-healing-pill-bag.png)
 
+После остановки локального процесса и нового входа в APK сохранённая копия
+показала Alchemy 1, 5 AP, 1000 серебра, 6 Healing Pill и 5 Hoelen. Пакеты
+`12331` и `12432` восстановили ранги, счётчики и остаток AP, SQLite
+подтвердила 1/1 для Gather и Make.
+[Кадр Alchemy](../research/screenshots/craft/labpotion-alchemy-reentry.png) ·
+[Сумка при входе](../research/screenshots/inventory/labpotion-bag-reentry.png)
+
 Соберите профиль из APK и оригинальных таблиц CDN. В Global 17990 подходят `Gather_JD.txt` и `LifeSkillMaking_JD.txt` из `UpdateResPackage/ResData/GER/Table`. Положение, требования и расход берутся из APK, количества продукта берутся из CDN. Начальные значения роли задаёт стенд.
 
 ```sh

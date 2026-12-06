@@ -1,21 +1,13 @@
 """Expose the CLI for preparing Perfect World Mobile clients."""
 
-from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from .apk_download import ApkDownloader, ApkDownloadError
-
-
-class Region(StrEnum):
-    """Identify the client distribution channel."""
-
-    GLOBAL = "global"
-    RU = "ru"
-    CN = "cn"
-
+from .download.apk_download_error import ApkDownloadError
+from .download.apk_downloader import ApkDownloader
+from .download.region import Region
 
 RegionOption = Annotated[
     Region,
@@ -23,7 +15,10 @@ RegionOption = Annotated[
 ]
 
 app = typer.Typer(
-    help="Prepare Perfect World Mobile client builds.", no_args_is_help=True
+    help="Prepare Perfect World Mobile client builds.",
+    add_completion=False,
+    no_args_is_help=True,
+    options_metavar="",
 )
 download_app = typer.Typer(
     help="Obtain original client files.", no_args_is_help=True

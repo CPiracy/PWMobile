@@ -8,12 +8,13 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
+from urllib.response import addinfourl
 from zipfile import ZipFile
 
 import adbutils
 from typer.testing import CliRunner
 
-from client.apk_download import ApkDownloader
+from client.download.apk_downloader import ApkDownloader
 from client.main import app
 
 
@@ -51,22 +52,17 @@ def connected_phone(*responses: SimpleNamespace) -> tuple[Mock, Mock]:
     return client, device
 
 
-class HttpResponse(BytesIO):
-    """Provide HTTPS response bytes and the final URL for archive tests."""
+def http_response(url: str, content: bytes) -> addinfourl:
+    """Create an in-memory response for a publisher URL.
 
-    def __init__(self, url: str, content: bytes) -> None:
-        """Create a buffered response for a fixture URL.
+    Args:
+        url: Final response URL.
+        content: Bytes the response should return.
 
-        Args:
-            url: Final response URL.
-            content: Bytes the response should return.
-        """
-        super().__init__(content)
-        self.url = url
-
-    def geturl(self) -> str:
-        """Return the response URL used by the scheme check."""
-        return self.url
+    Returns:
+        A standard urllib response backed by the supplied bytes.
+    """
+    return addinfourl(BytesIO(content), {}, url)
 
 
 class ApkDownloadTest(unittest.TestCase):
@@ -92,7 +88,7 @@ class ApkDownloadTest(unittest.TestCase):
             app, ["download", "apk", str(self.destination), *options]
         )
 
-    @patch("client.apk_download.shutil.which", return_value=None)
+    @patch("shutil.which", return_value=None)
     def test_missing_adb_is_a_short_cli_error(self, _which):
         """Show the missing local prerequisite without opening a device."""
         result = self.run_download()
@@ -100,7 +96,7 @@ class ApkDownloadTest(unittest.TestCase):
         self.assertIn("ADB was not found", result.output)
         self.assertFalse(self.destination.exists())
 
-    @patch("client.apk_download.shutil.which", return_value="adb")
+    @patch("shutil.which", return_value="adb")
     def test_device_selection_failure_leaves_no_output(self, _which):
         """Stop the operation if ADB cannot select a device."""
         for message in (
@@ -108,7 +104,7 @@ class ApkDownloadTest(unittest.TestCase):
             "more than one device/emulator, please specify the serial number",
         ):
             with self.subTest(message=message):
-                with patch("client.apk_download.adbutils.AdbClient") as factory:
+                with patch("adbutils.AdbClient") as factory:
                     factory.return_value.device.side_effect = adbutils.AdbError(
                         message
                     )
@@ -119,7 +115,7 @@ class ApkDownloadTest(unittest.TestCase):
                 self.assertNotEqual(result.exit_code, 0)
                 self.assertFalse(self.destination.exists())
 
-    @patch("client.apk_download.shutil.which", return_value="adb")
+    @patch("shutil.which", return_value="adb")
     def test_missing_app_or_wrong_global_store_fails_before_copy(self, _which):
         """Reject a missing package and a Global APK from another store."""
         for responses, expected in (
@@ -137,7 +133,7 @@ class ApkDownloadTest(unittest.TestCase):
             with self.subTest(expected=expected):
                 client, device = connected_phone(*responses)
                 with patch(
-                    "client.apk_download.adbutils.AdbClient",
+                    "adbutils.AdbClient",
                     return_value=client,
                 ):
                     result = self.run_download()
@@ -146,7 +142,7 @@ class ApkDownloadTest(unittest.TestCase):
                 device.sync.pull_file.assert_not_called()
                 self.assertFalse(self.destination.exists())
 
-    @patch("client.apk_download.shutil.which", return_value="adb")
+    @patch("shutil.which", return_value="adb")
     def test_collects_all_apks_and_obb_files(self, _which):
         """Preserve split APKs and OBB files in the published bundle."""
         client, device = connected_phone(
@@ -161,9 +157,7 @@ class ApkDownloadTest(unittest.TestCase):
                 "main.252.com.pwrd.pwm.obb\npatch.252.com.pwrd.pwm.obb\nother.txt\n"
             ),
         )
-        with patch(
-            "client.apk_download.adbutils.AdbClient", return_value=client
-        ):
+        with patch("adbutils.AdbClient", return_value=client):
             files = ApkDownloader().download("global", self.destination)
         self.assertEqual(
             [file.name for file in files],
@@ -180,7 +174,7 @@ class ApkDownloadTest(unittest.TestCase):
             "/data/app/game/base.apk",
         )
 
-    @patch("client.apk_download.shutil.which", return_value="adb")
+    @patch("shutil.which", return_value="adb")
     def test_device_option_uses_adb_for_cn_and_allows_missing_obb_directory(
         self, _which
     ):
@@ -198,9 +192,7 @@ class ApkDownloadTest(unittest.TestCase):
             "--device",
             "phone",
         ]
-        with patch(
-            "client.apk_download.adbutils.AdbClient", return_value=client
-        ):
+        with patch("adbutils.AdbClient", return_value=client):
             result = CliRunner().invoke(app, options)
         self.assertEqual(result.exit_code, 0, result.output)
         client.device.assert_called_once_with(serial="phone")
@@ -208,7 +200,7 @@ class ApkDownloadTest(unittest.TestCase):
             [file.name for file in self.destination.iterdir()], ["base.apk"]
         )
 
-    @patch("client.apk_download.shutil.which", return_value="adb")
+    @patch("shutil.which", return_value="adb")
     def test_failed_pull_leaves_no_partial_bundle(self, _which):
         """Clean up previously copied files after a transfer failure."""
         client, device = connected_phone(
@@ -241,9 +233,7 @@ class ApkDownloadTest(unittest.TestCase):
             raise error
 
         device.sync.pull_file.side_effect = pull
-        with patch(
-            "client.apk_download.adbutils.AdbClient", return_value=client
-        ):
+        with patch("adbutils.AdbClient", return_value=client):
             result = self.run_download()
         self.assertNotEqual(result.exit_code, 0)
         self.assertEqual(device.sync.pull_file.call_count, 2)
@@ -284,11 +274,11 @@ class ApkDownloadTest(unittest.TestCase):
         for region, page_url, page, apk_url, user_agent in cases:
             with (
                 self.subTest(region=region),
-                patch("client.apk_download.request.urlopen") as fetch,
+                patch("urllib.request.urlopen") as fetch,
             ):
                 fetch.side_effect = [
-                    HttpResponse(page_url, page.encode()),
-                    HttpResponse(apk_url, buffer.getvalue()),
+                    http_response(page_url, page.encode()),
+                    http_response(apk_url, buffer.getvalue()),
                 ]
                 files = ApkDownloader().download(region, self.root / region)
                 page_request, archive_request = [
@@ -305,9 +295,7 @@ class ApkDownloadTest(unittest.TestCase):
         """Fail the command when the publisher returns an HTTP error."""
         page_url = "https://pwm.infiplay.com/"
         error = HTTPError(page_url, 503, "Service Unavailable", {}, None)
-        with patch(
-            "client.apk_download.request.urlopen", side_effect=error
-        ) as fetch:
+        with patch("urllib.request.urlopen", side_effect=error) as fetch:
             result = self.run_download("--region", "ru")
             fetch.assert_called_once()
         self.assertNotEqual(result.exit_code, 0)
@@ -318,10 +306,10 @@ class ApkDownloadTest(unittest.TestCase):
         page_url = "https://pwm.infiplay.com/"
         apk_url = "https://cdn.infiplay.com/pwm/build/pwm.apk"
         page = f'<a href="{apk_url}">APK</a>'.encode()
-        with patch("client.apk_download.request.urlopen") as fetch:
+        with patch("urllib.request.urlopen") as fetch:
             fetch.side_effect = [
-                HttpResponse(page_url, page),
-                HttpResponse(apk_url, b"<script>example</script>"),
+                http_response(page_url, page),
+                http_response(apk_url, b"<script>example</script>"),
             ]
             result = self.run_download("--region", "ru")
             self.assertEqual(fetch.call_count, 2)
@@ -333,7 +321,7 @@ class ApkDownloadTest(unittest.TestCase):
         self.destination.mkdir()
         existing = self.destination / "base.apk"
         existing.write_bytes(b"original")
-        with patch("client.apk_download.request.urlopen") as fetch:
+        with patch("urllib.request.urlopen") as fetch:
             result = self.run_download("--region", "ru")
             fetch.assert_not_called()
         self.assertNotEqual(result.exit_code, 0)
@@ -348,3 +336,12 @@ class ApkDownloadTest(unittest.TestCase):
         self.assertIn("--adb", result.output)
         self.assertNotIn("--version", result.output)
         self.assertEqual(runner.invoke(app, ["versions"]).exit_code, 2)
+
+    def test_root_help_focuses_on_commands(self):
+        """Show available commands and help in the root usage."""
+        result = CliRunner().invoke(app, ["--help"])
+        self.assertEqual(result.exit_code, 0)
+        for label in ("download", "patch", "--help"):
+            self.assertIn(label, result.output)
+        for label in ("[OPTIONS]", "--install-completion", "--show-completion"):
+            self.assertNotIn(label, result.output)

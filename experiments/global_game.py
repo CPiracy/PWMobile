@@ -95,6 +95,10 @@ from global_shop import (
     SILVER_COIN,
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
+from global_titles import (
+    BROADCAST_CURRENT_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, UPDATE_TITLE,
+    award_title, current_title, load_titles, title_info, title_update,
+)
 from global_token_shop import (
     OPEN_TOKEN_SHOP, TOKEN_COUNT_SCHEMA, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS, TOKEN_SHOP_REQUEST, TOKEN_SHOP_STATE,
     TOKEN_WALLET_SCHEMA, parse_token_shop, token_shop_arguments,
@@ -431,7 +435,7 @@ def scene_message(scene, role):
     )
 
 
-def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL):
+def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None):
     hair, face, body = visual_ids(role)
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
@@ -442,9 +446,10 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL):
         attributes += integer(2, data_id)
     if scene.move_speed is not None:
         attributes += real(10, scene.move_speed)
+    title = integer(8, title_id) if title_id is not None else b""
     return (
         blob(1, attributes) + integer(2, scene.instance) + integer(3, scene.class_id)
-        + integer(4, role["id"]) + integer(5, role["profession"]) + integer(10, role["sex"])
+        + integer(4, role["id"]) + integer(5, role["profession"]) + title + integer(10, role["sex"])
         + integer(11, body) + integer(12, weapon_visual) + integer(13, face) + integer(29, hair)
         + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
         + integer(46, NO_TRANSFORMATION)
@@ -1756,7 +1761,11 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             self.reply(MISSION_COMMIT_RESULT, response)
             return
-        role, slots, balances, follow_up, advanced = result
+        role, slots, balances, follow_up, advanced, title_acquired_at = result
+        if title_acquired_at is not None:
+            record("game_title_awarded", role_id=role["id"], mission_id=mission_id, title_id=quest.title_id)
+            self.reply(UPDATE_TITLE, title_update(quest.title_id, title_acquired_at))
+            self.reply(BROADCAST_CURRENT_TITLE, current_title(role["id"], quest.title_id))
         if advanced:
             self.publish_experience(role, quest.experience, advanced=True)
         experience_only = quest.experience and not advanced
@@ -2108,6 +2117,8 @@ class GameHandler(BaseRequestHandler):
         for quest in starting_missions:
             record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
             self.publish_mission_acceptance(quest, include_state=True)
+        with closing(self.server.world.connect()) as database:
+            titles = load_titles(database, role["id"])
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
             if self.server.bag is not None and self.server.bag.mount_skins_enabled:
@@ -2126,10 +2137,13 @@ class GameHandler(BaseRequestHandler):
                     (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),
                 ) if limit is not None)
             self.reply(GAME_CONFIG, config)
+            if titles or self.server.has_title_rewards:
+                self.reply(SYNC_TITLE_INFO, title_info(titles))
             self.mission_list_sent = False
         self.reply(ENTER_SCENE, scene_message(scene, role))
         visual = self.server.weapon_visual(role["id"])
-        self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual))
+        title_id = titles[-1][0] if titles else None
+        self.reply(CREATE_PLAYER, player_message(scene, role, weapon_visual=visual, title_id=title_id))
         if copy_state is not None and scene.class_id in self.server.copy_event_quests:
             self.reply(MISSION_STATE, copy_state)
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
@@ -2238,6 +2252,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.missions = parse_missions(quest)
         self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
+        self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
@@ -2398,6 +2413,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.initialize_missing_stats(database, profession, sex)
             if self.missions:
                 initialize_missions(database)
+            database.execute(TITLE_SCHEMA)
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
@@ -2840,13 +2856,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 role = self.credit_experience(database, role, quest.experience)
             if balances:
                 save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
+            title_acquired_at = None
+            if quest.title_id is not None:
+                now = int(time())
+                if award_title(database, role_id, quest.title_id, now):
+                    title_acquired_at = now
             follow_up = self.missions.get(quest.auto_accept_next)
             if follow_up is not None and not follow_up.accept(database, role_id, now=self.world.clock()):
                 if mission_stage(database, role_id, follow_up.mission_id) is None:
                     database.rollback()
                     return None
                 follow_up = None
-            return role, slots, balances, follow_up, role["level"] != previous_level
+            return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at
 
     def automatic_level_rule(self, role):
         automatic = self.automatic_progression

@@ -64,6 +64,24 @@ class GlobalQuestRewardProfileTests(unittest.TestCase):
         mission = parse_missions(generated)[105]
         self.assertEqual((mission.experience, mission.silver, mission.items), (16, 29, ()))
 
+    def test_title_import_resolves_permanent_system_titles_from_the_bonus(self):
+        profile = [quest(321), quest(945)]
+        missions = {321: {"m_BonusID": 321}, 945: {"m_BonusID": 945}}
+        bonuses = {321: bonus(73, 117) | {"m_TitleID": 114}, 945: bonus(0, 100) | {"m_TitleID": 150}}
+        titles = {114: {"m_Class": 0, "m_OwnerTime": -1}, 150: {"m_Class": 0, "m_OwnerTime": -1}}
+
+        generated = quest_profile_with_rewards(profile, missions, bonuses, system_titles=titles)
+        self.assertEqual([entry["title_id"] for entry in generated], [114, 150])
+        parsed = parse_missions(generated)
+        self.assertEqual([(mission.title_id, mission.experience, mission.silver) for mission in parsed.values()],
+                         [(114, 73, 117), (150, 0, 100)])
+        self.assertNotIn("title_id", quest_profile_with_rewards(profile, missions, bonuses)[0])
+
+        unsupported = ({}, {"m_Class": 1, "m_OwnerTime": -1}, {"m_Class": 0, "m_OwnerTime": 60})
+        for title in unsupported:
+            with self.subTest(title=title), self.assertRaisesRegex(ValueError, r"TitleData\[114\]"):
+                quest_profile_with_rewards(profile, missions, bonuses, system_titles={114: title})
+
     def test_profile_rejects_rewards_that_need_a_choice_or_have_incomplete_pairs(self):
         fixtures = (
             bonus() | {"m_ChoosedID": 101},

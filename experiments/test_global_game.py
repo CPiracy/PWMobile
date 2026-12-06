@@ -6,9 +6,8 @@ from pathlib import Path
 import socket
 import struct
 from tempfile import TemporaryDirectory
-from threading import Barrier, Condition, Event, Lock, Thread, current_thread
+from threading import Barrier, Event, Thread, current_thread
 from time import monotonic, time
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 import zlib
@@ -163,7 +162,7 @@ class GlobalGameTest(unittest.TestCase):
         return fields[5]
 
     def read_scene(self, client, role, level=1, *, class_id=11, include_config=True, config=None,
-                   weapon_visual=None):
+                   weapon_visual=None, title_id=None):
         if include_config:
             self.assertEqual(self.take(client, 12035), {587: 0} if config is None else config)
         scene = self.take(client, 10954)
@@ -174,6 +173,8 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual((player.get(29), player.get(44)), (17, 131))
         if weapon_visual is not None:
             self.assertEqual(player[12], weapon_visual)
+        if title_id is not None:
+            self.assertEqual(player.get(8), title_id)
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
 
@@ -3447,29 +3448,16 @@ class GlobalGameTest(unittest.TestCase):
         return backpack_from_tables(self.directory, bag, mount_skins=profiles if enabled else None)
 
     def test_scene_entry_opens_fashion_only_for_mount_skin_profiles(self):
-        scene = Scene(11, SPAWN)
-        role = {"id": 1, "name": "MountOwner", "scene_class": 11, "ground_profile": None,
-                "hair": 17, "face": 23, "body": 31, "appearance": b"", "profession": 4, "sex": 0, "level": 1,
-                **dict(zip("xyz", SPAWN))}
-        for mode, bag, flags in (
-                ("no backpack", None, [(587, 0)]),
-                ("legacy backpack", self.mount_skin_items_from_tables(enabled=False), [(587, 0)]),
-                ("mount wardrobe", self.mount_skin_items_from_tables(), [(587, 0), (801, 1)])):
-            with self.subTest(mode=mode):
-                handler = object.__new__(GameHandler)
-                handler.server = SimpleNamespace(
-                    bag=bag, scene=scene, scenes={11: scene}, scene_players=False, kitbag_items=None,
-                    world_chat_cooldown=None, level_gate=None, token_shop=None, craft=None,
-                    weapon_visual=Mock(return_value=0),
-                )
-                handler.reply = Mock()
-                handler.role_id, handler.scene_acknowledged = None, False
-                handler.send_lock, handler.scene_update_condition = Lock(), Condition()
-                handler.visible_scene_players, handler.scene_moves, handler.mail_expirations = {}, {}, {}
-                handler.enter_scene(role)
-                messages = [call.args[0] for call in handler.reply.call_args_list]
-                self.assertEqual(messages, [12035, 10954, 12507])
-                self.assertEqual(list(scalar_fields(handler.reply.call_args_list[0].args[1])), flags)
+        for name, bag, flags in (
+                ("NoBackpack", None, {587: 0}),
+                ("LegacyBackpack", self.mount_skin_items_from_tables(enabled=False), {587: 0}),
+                ("MountWardrobe", self.mount_skin_items_from_tables(), {587: 0, 801: 1})):
+            with self.subTest(name=name), self.serve(bag=bag) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name, profession=4)
+                    self.read_scene(client, role, config=flags)
 
     def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
         bag = self.mount_skin_items_from_tables()
@@ -4782,6 +4770,54 @@ class GlobalGameTest(unittest.TestCase):
                     strength, dexterity, vitality, magic
                 ) VALUES (?, 2, 31, 49, 60, 61, ?, 7, 9, 8, 6)
             """, (role, experience))
+
+    def test_quest_titles_are_granted_once_and_restore_the_current_title(self):
+        scene = Scene(41, (0, 0, 0))
+        quests = [dict(LAB_QUEST, mission_id=mission, title_id=title, experience=experience,
+                       action={"complete_on_accept": True})
+                  for mission, title, experience in ((321, 114, 73), (945, 150, 0))]
+        options = dict(quest=quests, starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        created_at = 1796551793
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ConquestTitles", profession=4)
+                self.take(client, 12035)
+                self.assertEqual(self.take(client, 11489), {8: 0})
+                self.read_scene(client, role, class_id=scene.class_id, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 11306)
+                for mission, title in ((321, 114), (945, 150)):
+                    payload = integer(1, mission)
+                    client.send(11257, payload)
+                    self.assertEqual(self.take(client, 10482)[2], 1)
+                    self.assertEqual(self.take(client, 11827)[3], 1)
+                    self.assertEqual(self.take(client, 11827)[3], 2)
+                    with patch("global_game.time", return_value=created_at):
+                        client.send(12895, payload)
+                        self.assertEqual(self.take(client, 12951), {1: 0, 3: title, 4: created_at, 5: 1, 8: 0})
+                    self.assertEqual(self.take(client, 10574), {1: role, 2: title})
+                    self.assertEqual(self.take(client, 12550), {1: mission, 2: 1})
+                    if mission == 321:
+                        self.assertEqual(self.take(client, 12432)[9], 73)
+                        self.assertEqual(self.take(client, 11468), {1: 73})
+                client.send(12895, integer(1, 321))
+                self.assertEqual(self.take(client, 12550), {1: 321, 2: 0})
+                self.flush_commands(client)
+
+        with self.serve(scene) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.take(client, 12035)
+                self.assertEqual(self.take(client, 11489, repeated=True), [
+                    (1, 114), (1, 150), (2, created_at), (2, created_at), (7, 150), (8, 0), (9, 0), (9, 0),
+                ])
+                self.read_scene(client, role, class_id=scene.class_id, include_config=False, title_id=150)
 
     def test_quest_experience_automatically_levels_a_fresh_blademaster_and_persists(self):
         scene = Scene(41, (0, 0, 0))

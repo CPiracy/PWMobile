@@ -39,7 +39,7 @@ def fixed_rewards(bonus_id, bonus):
     return {"experience": bonus["m_Exp"], "silver": bonus["m_Money"], "items": items}
 
 
-def quest_profile_with_rewards(profile, missions, bonuses):
+def quest_profile_with_rewards(profile, missions, bonuses, *, system_titles=None):
     """Fill rewards from MisBase.BonusID while retaining the authored quest route."""
     if profile is None:
         raise ValueError("A quest profile requires a mission object or array")
@@ -48,7 +48,7 @@ def quest_profile_with_rewards(profile, missions, bonuses):
     generated = []
     for entry in entries:
         mission_id = entry["mission_id"]
-        if entry.keys() & {"experience", "silver", "items"}:
+        if entry.keys() & {"experience", "silver", "items", "title_id"}:
             raise ValueError(f"Remove authored rewards from mission {mission_id} before importing")
         mission = missions.get(mission_id)
         if mission is None:
@@ -57,7 +57,12 @@ def quest_profile_with_rewards(profile, missions, bonuses):
         bonus = bonuses.get(bonus_id)
         if bonus is None:
             raise ValueError(f"MisBase[{mission_id}] references missing MisBonus[{bonus_id}]")
-        generated.append({**entry, **fixed_rewards(bonus_id, bonus)})
+        rewards = fixed_rewards(bonus_id, bonus)
+        if system_titles is not None and (title_id := bonus.get("m_TitleID", -1)) > 0:
+            title = system_titles.get(title_id, {})
+            require_fields(title, f"TitleData[{title_id}]", {"Class": 0, "OwnerTime": -1})
+            rewards["title_id"] = title_id
+        generated.append(entry | rewards)
 
     result = generated if isinstance(profile, list) else generated[0]
     parse_missions(result)
@@ -225,9 +230,13 @@ def main():
     mode.add_argument("--quest-profile", type=Path, help="Authored quest JSON without rewards")
     mode.add_argument("--copy-scene-mission", type=int, help="Import the grounded copy-scene entry for this mission ID")
     parser.add_argument("--scene-resources", type=Path, help="Global ASTC CDN snapshot for --copy-scene-mission")
+    parser.add_argument("--include-system-titles", action="store_true",
+                        help="include permanent system titles in --quest-profile rewards")
     args = parser.parse_args()
     if (args.copy_scene_mission is None) != (args.scene_resources is None):
         parser.error("--copy-scene-mission and --scene-resources must be used together")
+    if args.include_system_titles and args.quest_profile is None:
+        parser.error("--include-system-titles requires --quest-profile")
 
     import UnityPy
     from probe_resources import BUNDLE_PATH, sha256
@@ -243,7 +252,8 @@ def main():
             profile = json.loads(args.quest_profile.read_text(encoding="utf-8"))
             missions, _ = read_table(archive, schema, "MisBase", "JD")
             bonuses, _ = read_table(archive, schema, "MisBonus", "JD")
-            result = quest_profile_with_rewards(profile, missions, bonuses)
+            titles = read_table(archive, schema, "TitleData", "JD")[0] if args.include_system_titles else None
+            result = quest_profile_with_rewards(profile, missions, bonuses, system_titles=titles)
         else:
             tables = read_copy_scene_tables(archive, schema, args.scene_resources)
             result = copy_scene_profile(args.copy_scene_mission, tables, args.scene_resources)

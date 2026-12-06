@@ -49,13 +49,15 @@ python3 -B experiments/local_world.py \
 
 Для цели с отсчётом добавьте `action: {"countdown_seconds": N}`, где `N` взято из записи `MisTimer`. Сервер сохраняет срок при принятии, обновляет остаток при входе и автоматически завершает цель после отсчёта.
 
-Чтобы взять фиксированную награду из Global JD, подготовьте обычный JSON `--game-quest` с координатами, NPC и целями. Уберите поля `experience`, `silver` и `items` из исходных записей. С подходящими APK и `dump.cs` запустите:
+Чтобы взять фиксированную награду из Global JD, подготовьте обычный JSON `--game-quest` с координатами, NPC и целями. Уберите поля `experience`, `silver`, `items` и `title_id` из исходных записей. С подходящими APK и `dump.cs` запустите:
 
 ```sh
 python3 experiments/build_global_quest_reward_profile.py \
   --apk /path/to/Global.apk --schema /path/to/dump.cs \
   --quest-profile quest-route.json > quest-with-rewards.json
 ```
+
+Добавьте `--include-system-titles`, чтобы записать постоянные системные титулы в `title_id`. Для уже настроенного маршрута укажите `"title_id": 114` в задании 321 и `"title_id": 150` в задании 945. Титул выдаётся при первой успешной сдаче. [Источники и проверка](../research/quest-runtime.md#титулы-за-задания-321-и-945)
 
 Передайте `quest-with-rewards.json` в `--game-quest`. Генератор связывает `MisBase.BonusID` с `MisBonus` и переносит EXP, серебро и фиксированные пары предметов. Выдача при сдаче следует правилам лаборатории. Генератор отклоняет записи с выбором предмета, классовым предметом или случайной наградой. Для выдачи предметов добавьте их ID в каталог `--game-bag`.
 

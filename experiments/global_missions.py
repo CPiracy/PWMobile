@@ -164,6 +164,7 @@ class MissionProfile:
     auto_accept_next: int | None = None
     start_professions: tuple[int, ...] = ()
     countdown_seconds: int | None = None
+    title_id: int | None = None
 
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
@@ -312,7 +313,7 @@ def parse_copy_events(config):
 
 def parse_mission(profile, previous_mission_id):
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
-                "start_professions"}
+                "start_professions", "title_id"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -395,6 +396,9 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
         raise ValueError("Invalid mission silver award")
+    title_id = profile.get("title_id")
+    if title_id is not None and not positive_item_integer(title_id):
+        raise ValueError("Invalid mission title award")
     items = profile.get("items", [])
     if not isinstance(items, list) or not all(
         isinstance(item, dict) and item.keys() == {"item_id", "quantity"}
@@ -405,4 +409,5 @@ def parse_mission(profile, previous_mission_id):
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
                           requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene,
                           complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
-                          start_professions=tuple(start_professions), countdown_seconds=countdown_seconds)
+                          start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
+                          title_id=title_id)

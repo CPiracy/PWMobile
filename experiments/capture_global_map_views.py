@@ -18,7 +18,7 @@ def events_since(log, start, end=None):
     with log.open("rb") as stream:
         stream.seek(start)
         lines = stream if end is None else stream.read(end - start).splitlines(keepends=True)
-        return [json.loads(line) for line in lines if line.startswith(b"{") and line.endswith(b"}\n")]
+        return [json.loads(line) for line in lines if line.startswith(b"{") and line.endswith((b"}\n", b"}\r\n"))]
 
 class PointDeclined(ValueError):
     pass

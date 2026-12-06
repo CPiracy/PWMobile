@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from capture_global_map_views import PointDeclined, capture, capture_points, copy_exit_result, main
+from capture_global_map_views import PointDeclined, capture, capture_points, copy_exit_result, events_since, main
 
 
 class ScreenshotEvidenceTest(unittest.TestCase):
@@ -72,6 +72,20 @@ class ScreenshotEvidenceTest(unittest.TestCase):
 
 
 class EntryTimelineTest(unittest.TestCase):
+    def test_reads_complete_lf_and_crlf_events_with_byte_offsets(self):
+        with TemporaryDirectory() as output:
+            log = Path(output) / "world.log"
+            prefix = b'Listening\r\n'
+            first = b'{"event": "assigned"}\r\n'
+            second = b'{"event": "acknowledged"}\n'
+            incomplete = b'{"event": "next"}\r'
+            log.write_bytes(prefix + first + second + incomplete)
+
+            start = len(prefix)
+            self.assertEqual(events_since(log, start, start + len(first)), [{"event": "assigned"}])
+            self.assertEqual(events_since(log, start), [{"event": "assigned"}, {"event": "acknowledged"}])
+            self.assertEqual(events_since(log, start, start + len(first) - 1), [])
+
     def test_observes_new_entry_and_records_actual_screenshot_windows(self):
         with TemporaryDirectory() as output:
             output = Path(output)

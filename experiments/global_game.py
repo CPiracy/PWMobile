@@ -939,7 +939,7 @@ class GameHandler(BaseRequestHandler):
             target = self.server.combat_targets.get((self.scene.class_id, npc.server_id))
             if target is None:
                 self.reply(CREATE_NPC, npc_message(npc))
-            elif (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0:
+            elif target.available(health) and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0:
                 self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp))
 
     def sync_combat_skills(self, role):
@@ -998,7 +998,7 @@ class GameHandler(BaseRequestHandler):
         result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id)
         if result is None:
             return
-        hp, damage, direction, position, progress, activeness = result
+        hp, damage, direction, position, progress, activeness, unlocked, return_scene = result
         record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=target_id, hp=hp, damage=damage)
         self.reply(USE_SKILL_RESULT, skill_result_message(skill_id, self.role_id, target_id, direction, position))
         self.reply(TARGET_HP, integer(1, target_id) + integer(2, hp))
@@ -1008,12 +1008,17 @@ class GameHandler(BaseRequestHandler):
             self.reply(BROADCAST_ATTRIBUTES, integer(1, target_id) + integer(6, 1))
             self.reply(DELETE_OBJECT, integer(1, target_id))
         for mission_id, count, stage in progress:
-            self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, count))
+            if count is not None:
+                self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, count))
             if stage == COMPLETED:
                 self.publish_completed_mission(mission_id)
 
         if activeness is not None:
             self.reply(ACTIVENESS_UPDATE, activeness)
+        for npc, hp in unlocked:
+            self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=hp))
+        if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
+            self.enter_scene(role, destination=return_scene)
 
     def trade_at_shop(self, message, payload):
         shop = self.server.shop
@@ -1967,6 +1972,14 @@ WHERE c.account_id = ?
 """
 
 
+def update_role_position(database, account_id, role_id, position, scene, ground_profile):
+    return database.execute("""
+        UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?
+        WHERE character_id = ?
+            AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
+    """, (*position, ground_profile, scene.class_id, role_id, role_id, account_id)).rowcount
+
+
 def credit_experience(database, role, amount):
     experience = role["experience"] + amount
     if experience > MAX_EXPERIENCE:
@@ -2072,6 +2085,14 @@ class GlobalGameServer(ThreadingTCPServer):
             if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
                 raise ValueError("Market entrance NPC is missing from the game scene")
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        for quest in self.missions.values():
+            copy = quest.copy_scene
+            if copy is None or not copy.defeat_targets:
+                continue
+            targets = (self.combat_targets.get((copy.scene_class, target)) for target in copy.defeat_targets)
+            if (self.scenes[copy.scene_class].exit_to != quest.npc.scene_class
+                    or any(target is None or target.requires_mission != quest.mission_id for target in targets)):
+                raise ValueError("A copy scene victory requires registered mission targets and a checked return route")
         if self.activeness is not None and not any(
             npc.data_id == self.activeness.defeat.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
             for profile in profiles for npc in profile.npcs
@@ -2357,11 +2378,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             health = load_target_health(database, role_id, scene)
             hp = min(target.hp, health.get(target_id, target.hp))
-            if not hp or (hit := apply_hit(database, role_id, scene, target_id, hp, attack, time_ns() // 1_000_000)) is None:
+            if (not hp or not target.available(health)
+                    or (hit := apply_hit(database, role_id, scene, target_id, hp, attack, time_ns() // 1_000_000)) is None):
                 return None
             hp, damage = hit
             progress = []
             activeness = None
+            unlocked = []
+            return_scene = None
             if hp == 0:
                 if (activity := self.activeness) is not None:
                     activeness = activity.award_defeat(database, role, activity.day(time()), npc.data_id)
@@ -2370,9 +2394,24 @@ class GlobalGameServer(ThreadingTCPServer):
                             and mission.loot.npc_data_id == npc.data_id
                             and (result := mission.credit_defeat(database, role_id)) is not None):
                         progress.append((mission.mission_id, *result))
+                health[target_id] = 0
+                for actor in scene.npcs:
+                    next_target = self.combat_targets.get((scene.class_id, actor.server_id))
+                    if (next_target is not None and target_id in next_target.requires_defeated
+                            and next_target.available(health)):
+                        unlocked.append((actor, next_target.hp))
+                quest = self.missions.get(target.requires_mission)
+                copy = quest.copy_scene if quest is not None else None
+                if (copy is not None and copy.scene_class == scene.class_id and target_id in copy.defeat_targets
+                        and all(health.get(actor) == 0 for actor in copy.defeat_targets)
+                        and quest.advance(database, role_id, ACCEPTED, COMPLETED)):
+                    return_scene = self.scenes[scene.exit_to]
+                    update_role_position(database, account_id, role_id, return_scene.spawn, return_scene,
+                                         return_scene.ground_profile)
+                    progress.append((quest.mission_id, None, COMPLETED))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
-            return hp, damage, direction, npc.position, progress, activeness
+            return hp, damage, direction, npc.position, progress, activeness, unlocked, return_scene
 
     def weapon_visual(self, role_id):
         if self.bag is not None and self.bag.equipment:
@@ -2626,11 +2665,7 @@ class GlobalGameServer(ThreadingTCPServer):
         with closing(self.world.connect()) as database, database:
             if quests:
                 database.execute("BEGIN IMMEDIATE")
-            moved = database.execute("""
-                UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?
-                WHERE character_id = ?
-                    AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
-            """, (*position, ground_profile, scene.class_id, role_id, role_id, account_id)).rowcount
+            moved = update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if not moved:
                 return ()
             return tuple(quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED))

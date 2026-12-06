@@ -1,6 +1,7 @@
 """Authored combat profiles for the local Global game server."""
 
 from dataclasses import dataclass
+from graphlib import TopologicalSorter
 
 from global_inventory import positive_item_integer
 from global_wire import integer, real, scalar_fields
@@ -66,6 +67,10 @@ class BasicAttack:
 class CombatTarget:
     hp: int
     requires_mission: int | None = None
+    requires_defeated: tuple[int, ...] = ()
+
+    def available(self, health):
+        return all(health.get(server_id) == 0 for server_id in self.requires_defeated)
 
 
 @dataclass(frozen=True)
@@ -107,7 +112,7 @@ def parse_combat(profile, scenes, missions):
     targets = {}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
-                or entry.keys() - {"requires_mission"} != {"scene_class", "server_id", "hp"}
+                or entry.keys() - {"requires_mission", "requires_defeated"} != {"scene_class", "server_id", "hp"}
                 or not all(positive_item_integer(entry[key]) for key in ("scene_class", "server_id", "hp"))):
             raise ValueError("Invalid combat target profile")
         scene_class, server_id = entry["scene_class"], entry["server_id"]
@@ -120,7 +125,19 @@ def parse_combat(profile, scenes, missions):
         key = (scene_class, server_id)
         if key in targets:
             raise ValueError("Duplicate combat target")
-        targets[key] = CombatTarget(entry["hp"], mission_id)
+        predecessors = entry.get("requires_defeated", [])
+        if (not isinstance(predecessors, list) or not all(map(positive_item_integer, predecessors))
+                or len(predecessors) != len(set(predecessors))):
+            raise ValueError("Invalid combat target prerequisites")
+        targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors))
+    phases = {}
+    for (scene_class, server_id), target in targets.items():
+        predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]
+        if any(key not in targets or targets[key].requires_mission != target.requires_mission
+               for key in predecessors):
+            raise ValueError("Combat target prerequisites must reference targets in its scene and mission")
+        phases[(scene_class, server_id)] = predecessors
+    TopologicalSorter(phases).prepare()
     return attacks, targets, parse_skill_bars(profile.get("skill_bar", []), attacks)
 
 

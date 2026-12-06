@@ -118,6 +118,7 @@ class MissionCopyScene:
     min_level: int
     profession: int
     excluded_missions: tuple[int, ...]
+    defeat_targets: tuple[int, ...] = ()
 
     def admits(self, database, role):
         return (role["level"] >= self.min_level and role["profession"] == self.profession
@@ -256,7 +257,8 @@ def parse_mission(profile, previous_mission_id):
         loot = MissionLoot(**values)
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
-        if not isinstance(values, dict) or values.keys() != {"scene_class", "min_level", "profession", "excluded_missions"}:
+        if (not isinstance(values, dict) or values.keys() - {"defeat_targets"}
+                != {"scene_class", "min_level", "profession", "excluded_missions"}):
             raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
         destination, level, profession, excluded = (values[key] for key in
                                                     ("scene_class", "min_level", "profession", "excluded_missions"))
@@ -265,7 +267,11 @@ def parse_mission(profile, previous_mission_id):
                 or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in excluded)
                 or len(excluded) != len(set(excluded)) or {mission_id, prerequisite_id}.intersection(excluded)):
             raise ValueError("Invalid mission copy scene requirements")
-        copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded))
+        defeat_targets = values.get("defeat_targets", [])
+        if (not isinstance(defeat_targets, list) or not all(map(positive_item_integer, defeat_targets))
+                or len(defeat_targets) != len(set(defeat_targets))):
+            raise ValueError("Invalid mission copy scene defeat targets")
+        copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets))
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
     else:

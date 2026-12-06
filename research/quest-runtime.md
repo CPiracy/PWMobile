@@ -606,6 +606,12 @@ Flamefan 40901 обнулил HP пяти малых целей первым п�
 
 Кадры подписаны GLES SwiftShader и именем Android-эмулятора. Для приёмки поверхности нужны отдельные кадры на рендерере, прошедшем контроль ASTC. [Графический контроль](terrain-rendering.md#контроль-формата)
 
+Продолжение того же прогона подтвердило победу в 185: Flamefan 40901 поразил оставшуюся группу, у Rock Puppet 6297 здоровье изменилось 300 → 145 → 0. Сервер один раз перевёл 713 в стадию 2 и вернул LabMint в класс 11. Сдача у Guide дала 34 опыта и 54 серебра. [Навык](screenshots/quest-runtime/labmint-native-chain/practice-flamefan.png) · [Зачёт и возврат](screenshots/quest-runtime/labmint-native-chain/practice-victory.png)
+
+Трекер 916 довёл LabMint до Horse Vendor 5841. Сдача дала один привязанный Amber 20136, 28 опыта и 40 серебра. В той же пачке сервер принял 257 и обновил её стадию 1 → 2 до подтверждения сдачи 916. После перезапуска сервера и APK сохранились стадии 713=3, 916=3 и 257=2, 137 опыта, 387 серебра и зелёная цель Guard's Worries. [Horse Vendor](screenshots/quest-runtime/labmint-native-chain/horse-vendor-dialog.png) · [Guard после входа](screenshots/quest-runtime/labmint-native-chain/guard-after-reentry.png) · [Stats после входа](screenshots/quest-runtime/labmint-native-chain/stats-after-reentry.png) · [Журнал ответа и состояния](screenshots/quest-runtime/labmint-native-chain/practice-and-horse.jsonl)
+
+LabMint уровня 2 вручную применила заработанный Amber. Предмет исчез из Bag, а в SQLite после перезапуска сохранились облик 91, цвет Amber (индекс 0, ID 22, ColorCollect 50), AutoMountFlag 14 и значение Charisma 14. Другой живой прогон на LabActivity уровня 15 показал Charisma 14. Экран Stats → Other у LabMint после входа показал 0. Причина расхождения между двумя ролями остаётся открытой. [Ручной Use](screenshots/quest-runtime/labmint-native-chain/amber-use.png) · [Сумка после Use](screenshots/quest-runtime/labmint-native-chain/amber-consumed.png) · [Charisma LabMint](screenshots/quest-runtime/labmint-native-chain/amber-charisma-labmint.png) · [Кадры LabActivity](inventory.md#gale-amber-20136-в-исходном-global)
+
 ## Lost Sword на LabChain
 
 5 декабря 2026 года в Global AppGallery 17990, EN/JD, ASTC 3715 на Mesa

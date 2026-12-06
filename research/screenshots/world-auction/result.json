@@ -1,0 +1,39 @@
+{
+  "lots": [
+    {
+      "owner_id": 1,
+      "item_id": 2245,
+      "quantity": 2,
+      "base_price": 10,
+      "buyout_price": 20,
+      "listed_at": 1796570417,
+      "presented_until": 1796570657,
+      "cancelled_at": 1796570457
+    }
+  ],
+  "mail": [
+    {
+      "role_id": 1,
+      "writer": "World Auction",
+      "item_id": 2245,
+      "quantity": 2,
+      "claimed": 1,
+      "bound": 0
+    }
+  ],
+  "bag": [
+    {
+      "character_id": 1,
+      "item_id": 2245,
+      "quantity": 2,
+      "bound": 0
+    }
+  ],
+  "wallet": [
+    {
+      "character_id": 1,
+      "currency_type": 0,
+      "balance": 78
+    }
+  ]
+}

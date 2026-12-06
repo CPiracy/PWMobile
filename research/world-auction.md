@@ -98,3 +98,21 @@ TCP-тест сравнивает список продавца и публич�
 ```sh
 python3 -B -m unittest discover -s experiments -p test_global_game.py -k world_auction
 ```
+
+### Проверка в двух APK
+
+6 декабря LabPartyA и LabPartyB вошли в Tellus City на двух Windows
+Android Emulator с Global 17990 / ASTC 3715. Серверный метод выдачи
+поместил непривязанный Dim Hydra Essence ×2 в сумку LabPartyA. Исходный
+предмет допускается к выставлению по `CommonItem[2245].AuctionItemID`.
+
+| Действие | Результат |
+|---|---|
+| **Bag → Post Item → Sell** | Котировка показала цену 10, выкуп 20 и сбор 22 серебра. Стак переместился из сумки в один лот, остаток 100 → 78. [Котировка](screenshots/world-auction/quote.png) · [Лот продавца](screenshots/world-auction/listed.png) |
+| **Presentation → All** у второй роли | Лот появился с прежними ценами и оставшимся временем. [Лот наблюдателя](screenshots/world-auction/visible-to-peer.png) |
+| **Cancel** у владельца | После обновления списка наблюдателя лот пропал. Почта продавца показала одно письмо World Auction с двумя предметами. [Список после отмены](screenshots/world-auction/removed-for-peer.png) · [Письмо](screenshots/world-auction/return-mail.png) |
+| **Friends → Mail → Claim** | В Bag вернулись ровно две единицы с прежней привязкой. Серебро осталось 78. [Bag после получения](screenshots/world-auction/claimed-bag.png) · [Снимок SQLite](screenshots/world-auction/result.json) |
+
+Длительность показа и сбор в этом прогоне заданы лабораторным
+профилем. Ставки, выкуп, истечение, расчёт выплаты и условия исходного
+аукциона остаются в приёмке. [Задача #18](https://github.com/CPiracy/PWMobile/issues/18)

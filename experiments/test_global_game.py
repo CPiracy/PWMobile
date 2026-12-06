@@ -4841,6 +4841,68 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role), start)
 
+    def test_restored_legacy_position_requires_a_single_unconditional_ground_surface(self):
+        spawn = (0.25, 6.0, 0.25)
+        saved = (0.75, 6.125, 0.25)
+        class_id = 592
+        one_surface = struct.pack("<IBBHH", 0, 1, 0, 600, 590)
+        two_surfaces = struct.pack("<IBBHHHH", 0, 2, 0, 200, 190, 600, 590)
+        conditional_surface = struct.pack("<IBBHHHH", 0, 1, 1, 600, 590, 650, 645)
+        (self.directory / "test.poles").write_bytes(
+            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 0.0, 4, 1)
+            + one_surface * 2 + two_surfaces + conditional_surface
+        )
+        profile = self.directory / "scene.json"
+        settings = {"class_id": class_id, "spawn": spawn, "ground_poles": "test.poles"}
+        profile.write_text(json.dumps(settings), encoding="utf-8")
+        with self.serve(load_scene(profile)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LegacyTerrain")
+                self.read_scene(client, role, class_id=class_id)
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(saved))
+                self.flush_commands(client)
+            row = game.role("local", role)
+            self.assertEqual(tuple(row[key] for key in ("x", "y", "z", "scene_class", "ground_profile")),
+                             (*saved, class_id, None))
+
+        profile.write_text(json.dumps(settings | {"require_ground_contact": True}), encoding="utf-8")
+        scene = load_scene(profile)
+        original = self.database
+        cases = (
+            ("verified", None, saved),
+            ("ambiguous", (1.25, 6.0, 0.25, class_id, None), spawn),
+            ("conditional", (1.75, 6.0, 0.25, class_id, None), spawn),
+            ("invalid_height", (0.75, 6.75, 0.25, class_id, None), spawn),
+            ("wrong_scene", (*saved, 593, None), spawn),
+            ("unknown_scene", (*saved, None, None), spawn),
+            ("unknown_profile", (*saved, class_id, "0" * 64), spawn),
+        )
+        for label, saved_row, expected in cases:
+            with self.subTest(case=label):
+                self.database = self.directory / f"{label}.sqlite3"
+                with (closing(sqlite3.connect(original.as_uri() + "?mode=ro", uri=True)) as source,
+                      closing(sqlite3.connect(self.database)) as restored, restored):
+                    source.backup(restored)
+                    if saved_row is not None:
+                        restored.execute("""
+                            UPDATE global_roles SET x = ?, y = ?, z = ?, scene_class = ?, ground_profile = ?
+                            WHERE character_id = ?
+                        """, (*saved_row, role))
+                with self.serve(scene) as (web, game):
+                    for _ in range(2 if saved_row is None else 1):
+                        _, ticket = self.ticket(web, TEST_KEY)
+                        with self.connect(game, ticket) as client:
+                            self.take(client, 10003)
+                            client.send(11271, integer(1, role))
+                            self.take(client, 12354)
+                            self.assertEqual(self.read_scene(client, role, class_id=class_id), expected)
+                        row = game.role("local", role)
+                        self.assertEqual(tuple(row[key] for key in ("x", "y", "z", "scene_class", "ground_profile")),
+                                         (*expected, class_id, scene.ground_profile))
+
     def test_applies_the_copy_environment_after_enter_and_clears_it_on_exit(self):
         source = Scene(11, (206.5, 323.5, 201.0))
         water = Scene(3553, (53.0, 291.5, 349.5), exit_to=11, environment_id=232)

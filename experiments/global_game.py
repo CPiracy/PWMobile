@@ -383,6 +383,15 @@ class Scene:
             return ground_profile == self.ground_profile and self.ground.on_surface(position)
         return self.ground is None or self.ground.allows_walk(position)
 
+    def accepts_legacy_saved_position(self, position):
+        if not self.require_ground_contact:
+            return False
+        try:
+            x, _, z = self.ground.resolve_entry(position)
+        except ValueError:
+            return False
+        return len(self.ground.surfaces_at(x, z)) == 1
+
     def accepts_move(self, start, end):
         if self.require_ground_contact:
             return self.ground.supports_grounded_move(start, end)
@@ -2258,8 +2267,12 @@ class GameHandler(BaseRequestHandler):
         position = tuple(role[axis] for axis in "xyz")
         wrong_scene = saved_class is not None and saved_class != scene.class_id
         already_at_destination = saved_class == scene.class_id and position == tuple(arrival)
-        if (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
-                or (destination is not None and not already_at_destination)):
+        if (destination is None and saved_class == scene.class_id and role["ground_profile"] is None
+                and scene.accepts_legacy_saved_position(position)):
+            self.server.save_position(self.account.id, role["id"], position,
+                                      scene=scene, ground_profile=scene.ground_profile)
+        elif (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
+              or (destination is not None and not already_at_destination)):
             self.server.save_position(self.account.id, role["id"], arrival,
                                       scene=scene, ground_profile=scene.ground_profile)
             if destination is None:

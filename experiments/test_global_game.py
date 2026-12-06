@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from functools import partial
 import json
 from pathlib import Path
@@ -6185,51 +6185,71 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
 
-    def test_timed_mission_completes_after_its_saved_deadline(self):
-        scene = Scene(41, (0.0, 0.0, 0.0))
-        quest = dict(LAB_QUEST, mission_id=5603, action={"countdown_seconds": 5})
+    def test_timed_mission_reconciles_deadline_during_tick_turn_in_and_reentry(self):
+        aya_position = (91.5, 298.209991, 92.830002)
+        scene = Scene(592, aya_position)
+        quest = {
+            "scene_class": 592, "mission_id": 5603,
+            "npc": {"data_id": 22502, "position": list(aya_position), "radius": 2},
+            "action": {"countdown_seconds": 5}, "experience": 43, "silver": 69,
+        }
         mission = integer(1, 5603)
-        clock = [1000]
         serve = partial(self.serve, scene, quest=quest, starting_stats=LAB_STARTING_STATS)
-        with serve() as (web, game):
-            web.clock = lambda: clock[0]
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                role = self.create(client, "TimedMission")
-                self.read_scene(client, role, class_id=scene.class_id)
-                client.send(10276, integer(1, 1))
-                self.take(client, 12432)
-                self.take(client, 11306)
-                client.send(11257, mission)
-                self.assert_mission_entry(self.take(client, 10482)[1], 5603, 1)
-                self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 1})
-                self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 5})
-                clock[0] += 2
-                client.send(12895, mission)
-                self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
 
-        with serve() as (web, game):
-            web.clock = lambda: clock[0]
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                client.send(11271, integer(1, role))
-                self.take(client, 12354)
-                self.read_scene(client, role, class_id=scene.class_id)
-                client.send(10276, integer(1, 1))
-                self.take(client, 12432)
-                self.assert_mission_entry(self.take(client, 11306)[1], 5603, 1)
-                self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 3})
-                clock[0] += 3
-                self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 0})
-                self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 2})
-                client.send(12895, mission)
-                self.assertEqual(self.take(client, 12550), {1: 5603, 2: 1})
-                self.assertEqual(self.take(client, 12432)[9], 7)
-                self.assertEqual(self.take(client, 11468), {1: 7})
-                client.send(12895, mission)
-                self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
+        def acknowledge(client, role):
+            self.read_scene(client, role, class_id=scene.class_id)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+            self.assertEqual(self.take(client, 12432)[9], 0)
+            return self.take(client, 11306)
+
+        for trigger in ("tick", "turn-in", "reentry"):
+            with self.subTest(trigger=trigger):
+                self.database = self.directory / f"timer-{trigger}.sqlite3"
+                clock = Mock(return_value=1000)
+                with serve() as (web, game):
+                    web.clock = clock
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "TimedMission")
+                        self.assertNotIn(1, acknowledge(client, role))
+                        client.send(11257, mission)
+                        self.assert_mission_entry(self.take(client, 10482)[1], 5603, 1)
+                        self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 1})
+                        self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 5})
+                        clock.return_value = 1002
+                        client.send(12895, mission)
+                        self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
+
+                if trigger == "reentry":
+                    clock.return_value = 1006
+                with serve() as (web, game):
+                    web.clock = clock
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    tick = patch.object(game, "service_actions") if trigger == "turn-in" else nullcontext()
+                    with tick, self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                        entry = acknowledge(client, role)[1]
+                        self.assert_mission_entry(entry, 5603, 2 if trigger == "reentry" else 1)
+                        if trigger != "reentry":
+                            self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 3})
+                            clock.return_value = 1005
+                        if trigger == "turn-in":
+                            client.send(12895, mission)
+                        self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 0})
+                        self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 2})
+                        if trigger != "turn-in":
+                            client.send(12895, mission)
+                        self.assertEqual(self.take(client, 12550), {1: 5603, 2: 1})
+                        self.assertEqual(self.take(client, 12432)[9], 43)
+                        self.assertEqual(self.take(client, 11468), {1: 43})
+                        self.assertEqual(self.take(client, 12432), {1: role, 10: 69})
+                        client.send(12895, mission)
+                        self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
+                        self.flush_commands(client)
 
     def test_role_creation_starts_authored_mission_once_before_scene_assignment(self):
         scene = Scene(41, (0.0, 0.0, 0.0))

@@ -802,7 +802,7 @@ class GameHandler(BaseRequestHandler):
             wall_time = int(time())
             if self.scene_acknowledged:
                 if self.mission_timer_due(self.server.world.clock()):
-                    self.sync_mission_timers()
+                    self.sync_missions()
                 self.expire_mail(wall_time)
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
@@ -1025,14 +1025,9 @@ class GameHandler(BaseRequestHandler):
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
                         self.reply(MY_MARKET_INFO, self.market_snapshot(int(time())))
             self.sync_attributes(role)
-            if (self.server.missions and role is not None
-                    and self.scene_acknowledged and not self.mission_list_sent):
-                with closing(self.server.world.connect()) as database:
-                    self.reply(MISSION_LIST, mission_snapshot(database, self.server.missions, self.role_id,
-                                                              scene_class=self.scene.class_id))
-                self.mission_list_sent = True
-            if first_ack and role is not None and self.server.has_mission_timers:
-                self.sync_mission_timers()
+            if (self.server.missions and role is not None and self.scene_acknowledged
+                    and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
+                self.sync_missions(send_list=not self.mission_list_sent)
             if first_ack and self.server.scene_players and role is not None:
                 visual = self.server.weapon_visual(self.role_id)
                 self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
@@ -1872,6 +1867,8 @@ class GameHandler(BaseRequestHandler):
         if quest is not None and self.scene_acknowledged:
             npc = quest.turn_in_npc if commit else quest.npc
             if npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position):
+                if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
+                    self.sync_missions()
                 result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
                 if result is not None:
                     record("game_mission_turned_in" if commit else "game_mission_accepted",
@@ -1929,18 +1926,25 @@ class GameHandler(BaseRequestHandler):
         elif quest is not None and quest.complete_on_accept:
             self.publish_completed_mission(quest.mission_id)
         elif quest is not None and quest.countdown_seconds and self.scene_acknowledged:
-            self.sync_mission_timers()
+            self.sync_missions()
 
     def mission_timer_due(self, now):
         return (self.scene_acknowledged and self.next_mission_deadline is not None
                 and now >= self.next_mission_deadline)
 
-    def sync_mission_timers(self):
+    def sync_missions(self, *, send_list=False):
         now = self.server.world.clock()
+        completed, active = (), ()
         with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            completed, active = mission_timers(database, self.role_id, now)
+            if self.server.has_mission_timers:
+                database.execute("BEGIN IMMEDIATE")
+                completed, active = mission_timers(database, self.role_id, now)
+            if send_list:
+                snapshot = mission_snapshot(database, self.server.missions, self.role_id, scene_class=self.scene.class_id)
         self.next_mission_deadline = min((deadline for _, deadline in active), default=None)
+        if send_list:
+            self.reply(MISSION_LIST, snapshot)
+            self.mission_list_sent = True
         for mission_id in completed:
             self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, 0))
             self.publish_completed_mission(mission_id)

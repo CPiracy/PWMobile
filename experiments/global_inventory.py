@@ -1,5 +1,7 @@
 """Persistent backpack slots and item updates for the Global lab server."""
 
+import csv
+import gzip
 from dataclasses import dataclass, field
 from itertools import chain
 
@@ -13,12 +15,27 @@ MERGE_ITEM = 12172
 USE_ITEM = 10894
 UPDATE_COOLDOWN = 10241
 BACKPACK = 0
+KITBAG = 9
+KITBAG_SLOTS = 40
+DEFAULT_BACKPACK_SLOTS = 40
 MAX_ITEM_INTEGER = 2**31 - 1
+MAX_BACKPACK_SLOTS_WITH_KITBAG = MAX_ITEM_INTEGER - (KITBAG_SLOTS - 1)
 BAG_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_bag (
         guid INTEGER PRIMARY KEY AUTOINCREMENT,
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         slot INTEGER NOT NULL CHECK (slot >= 0),
+        item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
+        bound INTEGER NOT NULL CHECK (bound IN (0, 1)),
+        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
+        UNIQUE (character_id, slot)
+    )
+"""
+KITBAG_SCHEMA = f"""
+    CREATE TABLE IF NOT EXISTS global_kitbag (
+        guid INTEGER PRIMARY KEY CHECK (guid > 0),
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        slot INTEGER NOT NULL CHECK (slot >= 0 AND slot < {KITBAG_SLOTS}),
         item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
         bound INTEGER NOT NULL CHECK (bound IN (0, 1)),
         quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
@@ -129,10 +146,23 @@ def parse_bag(config):
     return BagProfile(config["slots"], items)
 
 
-def load_bag(database, role_id):
+def kitbag_items_from_catalog(path):
+    """Read the Global KitBagItem JD IDs from the existing APK catalogue export."""
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as stream:
+        rows = csv.DictReader(stream, delimiter="\t")
+        if rows.fieldnames != ["table", "variant", "id"]:
+            raise ValueError("Invalid APK row-identifiers catalogue")
+        items = frozenset(int(row["id"]) for row in rows if (row["table"], row["variant"]) == ("KitBagItem", "JD"))
+    if not items or not all(map(positive_item_integer, items)):
+        raise ValueError("The APK catalogue requires positive KitBagItem JD IDs")
+    return items
+
+
+def load_bag(database, role_id, *, kitbag=False):
+    table = "global_kitbag" if kitbag else "global_bag"
     return {slot: Stack(item_id, guid, bool(bound), quantity)
-            for slot, item_id, guid, bound, quantity in database.execute("""
-                SELECT slot, item_id, guid, bound, quantity FROM global_bag
+            for slot, item_id, guid, bound, quantity in database.execute(f"""
+                SELECT slot, item_id, guid, bound, quantity FROM {table}
                 WHERE character_id = ? ORDER BY slot
             """, (role_id,))}
 

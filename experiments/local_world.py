@@ -545,6 +545,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
+    parser.add_argument("--game-knapsack-catalog", type=Path,
+                        help="APK row-identifiers.tsv.gz for displaying prepared personal Knapsack stacks")
     parser.add_argument("--game-depot-slots", type=int, help="enable a personal Depot at NPCs with a Depot dialogue")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
@@ -565,6 +567,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--tls-cert and --tls-key are required together")
     if args.game_bag_data is not None and args.game_bag is None:
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
+    if args.game_knapsack_catalog is not None and args.game_bag is None:
+        parser.error("--game-knapsack-catalog requires --game-bag with backpack capacity and item selection")
     if args.game_depot_slots is not None and args.game_bag_data is None:
         parser.error("--game-depot-slots requires --game-bag-data for item eligibility")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
@@ -683,6 +687,11 @@ def main(argv=None, *, game_factory=None):
 
                     npc_data_ids = {npc.data_id for profile in (scene, *extra_scenes) for npc in profile.npcs}
                     depot = depot_from_tables(args.game_bag_data, bag, args.game_depot_slots, npc_data_ids=npc_data_ids)
+                kitbag_items = None
+                if args.game_knapsack_catalog is not None:
+                    from global_inventory import kitbag_items_from_catalog
+
+                    kitbag_items = kitbag_items_from_catalog(args.game_knapsack_catalog)
                 game = (game_factory or GlobalGameServer)(
                     server, args.game_port, scene, world_id=args.game_world_id,
                     send_mask=load_send_mask(args.game_send_mask_file), extra_scenes=extra_scenes,
@@ -700,6 +709,7 @@ def main(argv=None, *, game_factory=None):
                     **({"activeness": activeness} if activeness is not None else {}),
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
                     **({"depot": depot} if depot is not None else {}),
+                    **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
                     **({"scene_players": True} if args.game_scene_players else {}),
                 )

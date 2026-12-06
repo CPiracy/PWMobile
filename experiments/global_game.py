@@ -45,8 +45,10 @@ from global_ground_items import (
     pickup_object_id, place_ground_drop,
 )
 from global_inventory import (
-    BAG_SCHEMA, COOLDOWN_SCHEMA, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG, UPDATE_COOLDOWN, UPDATE_ITEM,
-    USE_ITEM, add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_arguments,
+    BAG_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
+    MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
+    UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
+    add_items, consume_restorative, cooldown_message, is_backpack_sort, item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, resize_message,
     sort_bag,
 )
@@ -103,6 +105,7 @@ SELECT_ROLE_RESULT = 12354
 GAME_CONFIG = 12035
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
+OPEN_KITBAG = 1946
 OPEN_WORLD_CHAT = 223
 WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
@@ -494,6 +497,8 @@ class GameHandler(BaseRequestHandler):
         self.world_chat_author = None
         self.mission_list_sent = False
         self.bag_slots = set()
+        self.bag_capacity = 0
+        self.kitbag_slots = set()
         self.depot_slots = set()
         self.buyback_slots = set()
         self.equipment_slots = set()
@@ -1192,6 +1197,7 @@ class GameHandler(BaseRequestHandler):
     def sync_bag(self):
         buyback = None
         depot = None
+        kitbag = None
         with closing(self.server.world.connect()) as database:
             database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
@@ -1202,10 +1208,20 @@ class GameHandler(BaseRequestHandler):
                 buyback = load_buyback(database, self.role_id)
             if self.server.depot is not None:
                 depot = load_depot(database, self.role_id)
+            if self.server.kitbag_items is not None:
+                kitbag = load_bag(database, self.role_id, kitbag=True)
         capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
+        if kitbag is not None:
+            self.bag_capacity = capacity = max(capacity, self.bag_capacity)
         self.reply(RESIZE_BAG, resize_message(capacity))
+        if kitbag is not None:
+            self.reply(RESIZE_BAG, resize_message(KITBAG_SLOTS, pack_type=KITBAG))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
         self.publish_bag_slots(slots)
+        if kitbag is not None:
+            for slot in sorted(self.kitbag_slots | kitbag.keys()):
+                self.reply(UPDATE_ITEM, item_message(capacity + slot, kitbag.get(slot)))
+            self.kitbag_slots = set(kitbag)
         if depot is not None:
             capacity = max(self.server.depot.slots, max(depot, default=-1) + 1)
             self.reply(RESIZE_BAG, resize_message(capacity, pack_type=DEPOT_PACK))
@@ -1565,6 +1581,8 @@ class GameHandler(BaseRequestHandler):
             self.reply(EXIT_COPY_ENVIRONMENT, b"")
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
+            if self.server.kitbag_items is not None:
+                config += integer(OPEN_KITBAG, 1)
             if self.server.world_chat_cooldown is not None:
                 config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
                 config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
@@ -1644,7 +1662,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
-                 recharge_catalog=False, depot=None, airbus=None, scene_players=False):
+                 recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None):
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -1661,6 +1679,12 @@ class GlobalGameServer(ThreadingTCPServer):
         self.missions = parse_missions(quest)
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.bag = parse_bag(bag)
+        self.kitbag_items = kitbag_items
+        if kitbag_items is not None and (self.bag is None or not (
+            DEFAULT_BACKPACK_SLOTS <= self.bag.slots <= MAX_BACKPACK_SLOTS_WITH_KITBAG
+        )):
+            raise ValueError(f"Knapsack requires a regular backpack capacity between {DEFAULT_BACKPACK_SLOTS} "
+                             f"and {MAX_BACKPACK_SLOTS_WITH_KITBAG}")
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
         self.craft_lock = Lock()
@@ -1789,6 +1813,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)
                 database.execute(EQUIPMENT_SCHEMA)
+            if self.kitbag_items is not None:
+                oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
+                                             (MAX_BACKPACK_SLOTS_WITH_KITBAG,)).fetchone()
+                if oversized is not None:
+                    raise ValueError("Knapsack cannot represent a saved backpack slot together with its own slots")
+                database.execute(KITBAG_SCHEMA)
+                staged_ids = {item_id for item_id, in database.execute("SELECT DISTINCT item_id FROM global_kitbag")}
+                if not staged_ids <= self.kitbag_items & self.bag.items.keys():
+                    raise ValueError("A prepared Knapsack item is missing from its catalogue or backpack profile")
+                if database.execute("SELECT 1 FROM global_kitbag JOIN global_bag USING (guid) LIMIT 1").fetchone():
+                    raise ValueError("A prepared Knapsack GUID still exists in the regular backpack")
             if self.wallet_defaults:
                 initialize_wallet(database, self.wallet_defaults)
             if self.depot is not None:

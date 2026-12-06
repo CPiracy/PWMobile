@@ -1782,6 +1782,139 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def test_prepared_knapsack_slots_use_the_backpack_tail_and_keep_their_guid(self):
+        from gzip import open as open_gzip
+
+        from global_inventory import kitbag_items_from_catalog
+
+        catalog = self.directory / "row-identifiers.tsv.gz"
+        with open_gzip(catalog, "wt", encoding="utf-8") as output:
+            output.write("table\tvariant\tid\nKitBagItem\tJD\t5000\nKitBagItem\tHJ\t6000\nCommonItem\tJD\t6000\n")
+        items = kitbag_items_from_catalog(catalog)
+        self.assertEqual(items, {5000})
+        bag = {"slots": 60, "items": {"5000": {"max_stack": 999, "bound": True},
+                                     "6000": {"max_stack": 9999, "bound": True}}}
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "KitBagOwner")
+                self.read_scene(client, role)
+                self.assertTrue(game.grant_item("local", role, 6000, 4))
+                self.assertTrue(game.grant_item("local", role, 5000, 3))
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 60, 3: 0})
+                ordinary = self.take(client, 10408)
+                prepared = self.take(client, 10408)
+                guid = dict(scalar_fields(prepared[3]))[2]
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertIsNone(database.execute("SELECT 1 FROM sqlite_master WHERE name='global_kitbag'").fetchone())
+
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, kitbag_items=items))
+        with serve() as (web, game):
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    INSERT INTO global_kitbag (guid, character_id, slot, item_id, bound, quantity)
+                    SELECT guid, character_id, 0, item_id, bound, quantity FROM global_bag
+                    WHERE character_id = ? AND guid = ?
+                """, (role, guid))
+                database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role, guid))
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config={587: 0, 1946: 1})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 60, 3: 0})
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 40, 3: 9})
+                self.assertEqual(self.take(client, 10408), ordinary)
+                self.assertEqual(self.take(client, 10408), prepared | {2: 60})
+
+                client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                client.send(12172, integer(1, guid))
+                self.flush_commands(client)
+                self.assertTrue(game.grant_item("local", role, 5000, 1))
+                granted = self.take(client, 10408)
+                self.assertEqual((granted[1], granted[2]), (0, 1))
+                self.assertGreater(dict(scalar_fields(granted[3]))[2], guid)
+
+                alternate = self.create(client, "KitBagAlternate")
+                self.read_scene(client, alternate, config={587: 0, 1946: 1})
+                self.assertTrue(game.grant_item("local", alternate, 6000, 1))
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_bag SET slot=70 WHERE character_id=?", (alternate,))
+                client.send(10276, integer(1, 1))
+                empty_item = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+                grown = self.take(client, 11606)
+                self.assertEqual(grown, {1: 0, 2: 71, 3: 0})
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 40, 3: 9})
+                displayed = [None] * 100
+                for slot, update in ((0, ordinary), (1, granted), (60, prepared)):
+                    displayed[slot] = dict(scalar_fields(update[3]))
+                displayed[60:60] = [None] * (grown[2] - 60)
+                for slot in (0, 1, 70, 71):
+                    update = self.take(client, 10408)
+                    self.assertEqual((update[1], update[2], update[4]), (0, slot, 0))
+                    item = dict(scalar_fields(update[3]))
+                    displayed[slot] = None if item == empty_item else item
+                self.assertEqual([slot for slot, item in enumerate(displayed) if item is not None], [70])
+                self.assertEqual((displayed[70][1], displayed[70][4]), (6000, 1))
+                self.flush_commands(client)
+
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config={587: 0, 1946: 1})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 71, 3: 0})
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 40, 3: 9})
+                self.assertEqual(self.take(client, 10408), ordinary)
+                self.assertEqual(self.take(client, 10408), granted)
+                cleared_legacy = self.take(client, 10408)
+                self.assertEqual((cleared_legacy[1], cleared_legacy[2]), (0, 70))
+                self.assertEqual(dict(scalar_fields(cleared_legacy[3])), empty_item)
+                self.assertEqual(self.take(client, 10408), prepared | {2: 71})
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                item = database.execute("SELECT guid, item_id, bound, quantity FROM global_kitbag WHERE character_id=?",
+                                        (role,)).fetchone()
+                self.assertEqual(tuple(item), (guid, 5000, 1, 3))
+
+    def test_knapsack_rejects_backpack_capacity_or_saved_slot_that_overflows_wire_index(self):
+        max_capacity = 2**31 - 40
+        bag = {"slots": max_capacity, "items": {"5000": {"max_stack": 999, "bound": True}}}
+        oversized_bag = bag | {"slots": max_capacity + 1}
+        kitbag_server = partial(GlobalGameServer, kitbag_items={5000})
+        with self.assertRaisesRegex(ValueError, "Knapsack.*backpack capacity"):
+            with self.serve(bag=oversized_bag, game_factory=kitbag_server):
+                self.fail("An oversized backpack started with Knapsack enabled")
+
+        with self.serve(bag=oversized_bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "KitBagLimit")
+                self.read_scene(client, role)
+                self.assertTrue(game.grant_item("local", role, 5000, 1))
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_bag SET slot=? WHERE character_id=?", (max_capacity - 1, role))
+
+        with self.serve(bag=bag, game_factory=kitbag_server) as (web, game):
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_bag SET slot=? WHERE character_id=?", (max_capacity, role))
+
+        with self.assertRaisesRegex(ValueError, "Knapsack.*saved backpack slot"):
+            with self.serve(bag=bag, game_factory=kitbag_server):
+                self.fail("Knapsack started with an oversized saved backpack slot")
+
+        with self.serve(bag=bag) as (web, game):
+            with closing(web.connect()) as database:
+                slot = database.execute("SELECT slot FROM global_bag WHERE character_id=?", (role,)).fetchone()[0]
+                self.assertEqual(slot, max_capacity)
+
     def test_bank_clerk_moves_a_whole_stack_and_restores_the_depot_after_restart(self):
         from global_depot import DepotProfile
 

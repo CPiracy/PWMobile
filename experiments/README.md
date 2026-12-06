@@ -61,6 +61,26 @@ python3 experiments/build_global_quest_reward_profile.py \
 Ёмкость можно уменьшить для локальной проверки заполненного склада.
 [Позиции, протокол и шаги живого прогона](../research/inventory.md#вход-в-ручной-depot-через-bank-clerk)
 
+### Снимок Knapsack с подготовленным предметом
+
+Добавьте `--game-knapsack-catalog /path/to/row-identifiers.tsv.gz` к `--game-bag`. Используйте каталог, созданный `inspect_apk_content.py` из Global APK, и профиль с исходной ёмкостью Bag от 40 ячеек. Стенд читает список `KitBagItem` варианта JD и проверяет, что подготовленные предметы присутствуют также в профиле сумки.
+
+На отдельной копии базы выдайте роли `5000` Lv.1 Crimson Stone через `GlobalGameServer.grant_item`. После первого запуска с каталогом остановите сервер. Перенесите уже выданный стак с его GUID, привязкой и количеством из `global_bag` в логический слот 0 таблицы `global_kitbag` одной SQLite-транзакцией. Ниже `:role` и `:guid` — параметры именно подготовленной роли и её стака.
+
+```sql
+BEGIN IMMEDIATE;
+INSERT INTO global_kitbag (guid, character_id, slot, item_id, bound, quantity)
+SELECT guid, character_id, 0, item_id, bound, quantity FROM global_bag
+WHERE character_id = :role AND guid = :guid AND item_id = 5000;
+DELETE FROM global_bag WHERE character_id = :role AND guid = :guid AND item_id = 5000
+  AND EXISTS (SELECT 1 FROM global_kitbag WHERE character_id = :role AND guid = :guid);
+COMMIT;
+```
+
+После нового запуска выберите роль и подтвердите сцену. `12035` передаёт `OpenKitBag` в поле 1946 (сериализатор `0x42DB3E0–0x42DB448`). Два `11606` задают обычную ёмкость (`packtype=0`) и 40 ячеек Knapsack (`packtype=9`). Клиент хранит их в одном массиве `BackPack`, поэтому снимок обоих отсеков идёт через `10408` с `packtype=0`. Индекс Knapsack равен ёмкости обычной Bag плюс номер слота Knapsack. У роли с Bag на 60 ячеек первый слот Knapsack имеет индекс 60. Это следует из `ItemPack.AddContainerSize` (`0x4E1D168`) и `ItemTool.ItemFilterKitBagItem` (`0x4E20C64`).
+
+TCP-проверка сверяет ёмкости, индекс, GUID, привязку и количество после перезапуска и отказы обычных Use и Merge. При смене роли с увеличением Bag `11606/0` сначала вставляет новые обычные ячейки у прежней границы и смещает хвост Knapsack. Тест воспроизводит эту вставку и сверяет оба отсека после смены роли и возврата. Снимок доступен только с включённым профилем. Автоматическая выдача, сортировка между отсеками и перенос через Depot требуют отдельных сценариев.
+
 ### Посадка на AirBus
 
 Соберите профиль из `AirLine` в APK и сохранённых EN/JD таблиц `ClientNpc` и

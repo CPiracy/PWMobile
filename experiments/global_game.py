@@ -472,7 +472,7 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         + integer(4, role["id"]) + integer(5, role["profession"]) + title + integer(10, role["sex"])
         + integer(11, body) + integer(12, weapon_visual) + integer(13, face) + integer(29, hair)
         + team + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
-        + integer(46, NO_TRANSFORMATION)
+        + integer(46, NO_TRANSFORMATION) + integer(52, global_party.NO_ARMY)
         + b"".join(integer(44, value) for value in appearance_values(role))
         + mount_appearance(mount_skin)
     )

@@ -7423,8 +7423,9 @@ class GlobalGameTest(unittest.TestCase):
                     for peer, peer_id in zip(participants[:index], roles[:index]):
                         existing = self.take(client, 12507)
                         newcomer = self.take(peer, 12507)
-                        self.assertEqual((existing[4], existing[35]), (peer_id, 2**64 - 1))
-                        self.assertEqual((newcomer[4], newcomer[35]), (roles[-1], 2**64 - 1))
+                        self.assertEqual((existing[4], existing[35], existing[52]), (peer_id, 2**64 - 1, 2**64 - 1))
+                        self.assertEqual((newcomer[4], newcomer[35], newcomer[52]),
+                                         (roles[-1], 2**64 - 1, 2**64 - 1))
                     self.flush_commands(client)
                 invitee_id, leader_id, _ = roles
                 create_request = integer(1, 2**64 - 1) + integer(2, 2**64 - 1) + integer(3, 1) + integer(4, 60)

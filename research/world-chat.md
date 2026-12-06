@@ -66,3 +66,21 @@ TCP-проверка воспроизводит обмен с двумя сер�
 ведёт `ChatHistory` после `GC_CHAT` 12560. `10557` обслуживает
 `PersonalChatHistory` для FriendChat. Для приёмки этой ветки осталось
 живое открытие окна FriendChat с `10557`. [#161](https://github.com/CPiracy/PWMobile/issues/161)
+
+## Обмен между двумя APK
+
+LabPartyB отправил `PartyPing580` из **Send whisper** в портрете
+LabPartyA. LabPartyA открыл полученное сообщение и ответил
+`PartyPong582`. Оба сообщения отображаются с именами отправителей.
+Адресные отказы и восстановление разговора после потери связи
+остаются в приёмке. [Клиент A](screenshots/native-party/whisper-a.png) ·
+[Клиент B](screenshots/native-party/whisper-b.png) ·
+[Приёмка #7](https://github.com/CPiracy/PWMobile/issues/7)
+
+В той же сцене LabPartyA и LabPartyB получили сообщения друг друга в
+канале **World**. Для текста из A клиент отобразил только первые три
+буквы длинного слова, короткий ответ `Yes` из B отображается полностью.
+Третий наблюдатель, границы доставки и длина сообщения остаются
+в приёмке. [Клиент A](screenshots/native-party/world-a.png) ·
+[Клиент B](screenshots/native-party/world-b.png) ·
+[Приёмка #4](https://github.com/CPiracy/PWMobile/issues/4)

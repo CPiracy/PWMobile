@@ -1959,12 +1959,12 @@ class GameHandler(BaseRequestHandler):
         if destination is not None:
             record("game_scene_transition", role_id=role["id"], source=self.scene.class_id,
                    destination=scene.class_id, position=scene.spawn)
-        if clear_environment:
-            self.reply(EXIT_COPY_ENVIRONMENT, b"")
         for mission_id in waiting_missions:
             waiting = integer(1, mission_id) + integer(2, 0) + integer(3, WAIT_ENTER_COPY_SCENE)
             self.reply(MISSION_STATE, waiting)
             self.reply(MISSION_STATE, waiting)
+        if clear_environment or waiting_missions:
+            self.reply(EXIT_COPY_ENVIRONMENT, b"")
         if copy_mission_id is not None:
             self.reply(MISSION_STATE, integer(1, copy_mission_id) + integer(2, 0) + integer(3, ACCEPTED))
         if destination is None:

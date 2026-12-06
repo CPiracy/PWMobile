@@ -5984,6 +5984,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10449)
                 self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 3})
                 self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 3})
+                self.assertEqual(self.take(client, 10167), {})
                 self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
                 with closing(web.connect()) as database:
                     stage, = database.execute("""

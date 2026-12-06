@@ -221,6 +221,18 @@ Source → Sys-Store` снова показал приглашение верн�
 на этом профиле. Во время повторного входа с профилем Guild Speaker том C
 заполнился, WSL перешёл в режим чтения и ADB потерял связь. До покупки
 не дошли. В SQLite остались 30 YuanBao и пустые записи по товарам.
+
+На повторном стенде Windows `emulator-5582` с SwiftShader та же сборка
+купила один Guild Speaker из вкладки Rare за 30 тестовых Gold Ingots.
+APK отправил `10148 [3224,1,0,30]`. Сервер выполнил одну транзакцию,
+`10408` добавил предмет `35053`, `12432` обновил YuanBao с 30 до 0.
+В сумке появилась привязанная единица с GUID 4. Следующее нажатие Buy
+показало предложение пополнения при нулевом балансе. Второй запрос
+`10148` сервер не получил. Независимый TCP-тест проверяет отказ на
+самом сервере, повтор кадра и сохранение после перезапуска.
+
+[Подтверждение](screenshots/mall/windows-guild-speaker-confirm.png) · [Нулевой баланс](screenshots/mall/windows-guild-speaker-after.png) · [Отказ клиента](screenshots/mall/windows-guild-speaker-insufficient.png) · [Предмет в сумке](screenshots/mall/windows-guild-speaker-bag.png) · [Пакеты и снимок SQLite](screenshots/mall/guild-speaker-windows-run.json)
+
 [Открытие Mall](screenshots/mall/hud-mall.png) · [Цена Guild Speaker](screenshots/mall/guild-speaker-offer.png) · [Поиск](screenshots/mall/inheritance-search.png) · [Снимок состояния](screenshots/mall/mall-observation.json)
 
 Классический `PlayerDoShopping` проверяет товар и денежный остаток, сверяет

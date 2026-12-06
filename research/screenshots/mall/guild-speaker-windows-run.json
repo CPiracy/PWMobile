@@ -1,0 +1,95 @@
+{
+  "apk": "Global AppGallery 17990",
+  "resources": "ASTC 3715",
+  "renderer": "SwiftShader",
+  "device": "emulator-5582",
+  "server_commit": "a2c41a8edaa3644a1292dd230f2807b583082581",
+  "negative_check": {
+    "display": "You don't have enough Gold Ingots. Recharge now?",
+    "purchase_requests_total": 1
+  },
+  "persisted": {
+    "role_id": 1,
+    "yuanbao": 0,
+    "inventory": {
+      "guid": 4,
+      "item_id": 35053,
+      "quantity": 1,
+      "bound": true
+    }
+  },
+  "events": [
+    {
+      "time": "2026-12-06T03:06:49+00:00",
+      "event": "game_login_accepted",
+      "roles": 1
+    },
+    {
+      "time": "2026-12-06T03:08:12+00:00",
+      "event": "game_role_selected",
+      "role_id": 1
+    },
+    {
+      "time": "2026-12-06T03:08:12+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 1,
+      "scene": 592,
+      "instance": 1,
+      "position": [
+        247.505126953125,
+        308.010009765625,
+        122.97000122070312
+      ]
+    },
+    {
+      "time": "2026-12-06T03:08:58+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-06T03:08:58+00:00",
+      "event": "mall_wire_balance",
+      "message_id": 12432,
+      "role_id": 1,
+      "balance": 30
+    },
+    {
+      "time": "2026-12-06T03:15:58+00:00",
+      "event": "mall_wire_in",
+      "message_id": 10148,
+      "arguments": [
+        3224,
+        1,
+        0,
+        30
+      ],
+      "sequence": 120
+    },
+    {
+      "time": "2026-12-06T03:15:58+00:00",
+      "event": "game_mall_purchase",
+      "role_id": 1,
+      "goods_id": 3224,
+      "count": 1,
+      "cost": 30,
+      "slots": [
+        1
+      ]
+    },
+    {
+      "time": "2026-12-06T03:15:58+00:00",
+      "event": "mall_wire_item",
+      "message_id": 10408,
+      "item_id": 35053,
+      "quantity": 1
+    },
+    {
+      "time": "2026-12-06T03:15:58+00:00",
+      "event": "mall_wire_balance",
+      "message_id": 12432,
+      "role_id": 1,
+      "balance": 0
+    }
+  ]
+}

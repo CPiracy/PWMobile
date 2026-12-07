@@ -5692,7 +5692,7 @@ class GlobalGameTest(unittest.TestCase):
             "reward": {"award_index": 0, "required_points": 20, "item_id": 802, "quantity": 1},
         }
         bag = {"slots": 1, "items": {"802": {"max_stack": 999, "bound": True}}}
-        targets = (10001, 10002, 10003)
+        targets = (10001, 10002, 10003, 10004)
         combat = {
             "attacks": [{"profession": 1, "skill_id": 42100, "min_level": 1,
                          "damage": 5, "radius": 4, "cooldown_ms": 1}],
@@ -5737,7 +5737,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.read_scene(client, role)
                     with closing(web.connect()) as database, database:
                         database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id = ?", (role,))
-                    select(client, role, 0, 0, visible_targets=3)
+                    select(client, role, 0, 0, visible_targets=4)
                     client.send(11174, claim)
                     self.flush_commands(client)
                     defeat(client, targets[0])
@@ -5774,7 +5774,7 @@ class GlobalGameTest(unittest.TestCase):
                 _, ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
-                    self.assertEqual(select(client, role, 1, 1, visible_targets=1, has_bag=True), item)
+                    self.assertEqual(select(client, role, 1, 1, visible_targets=2, has_bag=True), item)
                     client.send(11174, claim)
                     self.flush_commands(client)
                     clock.return_value += 1
@@ -5787,6 +5787,31 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(11174, claim)
                     self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {**item, 4: 2})
                     state(client, 1, 1)
+                    clock.return_value += 86400
+                    game.next_heartbeat = 0
+                    state(client, 0, 0)
+                    next_boundary = clock.return_value + 86400
+                    clock.return_value = next_boundary - 1
+                    defeat(client, targets[3])
+                    state(client, 1, 0)
+
+            clock.return_value = next_boundary
+            with serve() as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    self.assertEqual(select(client, role, 0, 0, visible_targets=0, has_bag=True), {**item, 4: 2})
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+                    client.send(10147)
+                    state(client, 0, 0)
+                with closing(web.connect()) as database:
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT defeats, claimed FROM global_activeness WHERE character_id = ? ORDER BY day", (role,)
+                    )], [(1, 1), (1, 1), (1, 0)])
+                    self.assertEqual(database.execute(
+                        "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = 802", (role,)
+                    ).fetchone()[0], 2)
 
     def test_mission_unlocks_configured_skill_and_spends_one_cooldown_for_its_area_hits(self):
         scene = Scene(41, (0, 0, 0), npcs=(

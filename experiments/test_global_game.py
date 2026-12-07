@@ -6192,6 +6192,101 @@ class GlobalGameTest(unittest.TestCase):
         with enter(after, new) as (web, _):
             self.assertEqual(stored(web), new)
 
+    def test_activeness_defeat_rolls_back_if_progress_write_is_skipped(self):
+        """Recover the target and mission after a skipped first Activeness write."""
+        target, npc_data_id, mission_id = 10001, 1007, 701
+        scene = Scene(11, (0, 0, 0), npcs=(
+            SceneNpc(2001309, 5657, (0, 0, 0), 10, 1),
+            SceneNpc(target, npc_data_id, (0, 0, 1), 28, 3),
+        ))
+        quest = {"scene_class": 11, "mission_id": mission_id,
+                 "npc": {"data_id": 5657, "position": list(scene.spawn), "radius": 2},
+                 "action": {"loot": {"npc_data_id": npc_data_id, "count": 1, "per_defeat": 1}}}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 42100, "min_level": 1,
+                         "damage": 5, "radius": 4, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 11, "server_id": target, "hp": 5, "experience": 7}],
+        }
+        activeness = {
+            "day_start_hour_utc": 16, "minimum_level": 15,
+            "defeat": {"npc_data_id": npc_data_id, "activity_id": 20, "points": 20, "limit": 1},
+            "reward": {"award_index": 0, "required_points": 20, "item_id": 802, "quantity": 1},
+        }
+        bag = {"slots": 1, "items": {"802": {"max_stack": 999, "bound": True}}}
+        serve = partial(self.serve, scene, quest=quest, combat=combat, activeness=activeness,
+                        bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        def acknowledge(client):
+            """Read the scene snapshot with a live target and no accrued points."""
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            actor = dict(scalar_fields(self.take(client, 10870)[1]))
+            self.assertEqual((actor[1], actor[12], actor[15]), (target, 5, 5))
+            for message in (11754, 12914, 11606):
+                self.take(client, message)
+            self.assertEqual(self.take(client, 12695)[1], 0)
+            self.assertEqual(self.take(client, 12432)[9], 0)
+            return self.take(client, 11306)
+
+        def defeat(client):
+            """Send one hit and read the reported points, or EOF after a storage failure."""
+            client.send(12890, integer(1, 42100) + integer(2, target))
+            response = client.receive()
+            if response is None:
+                return None
+            self.assertEqual(response[0], 10639)
+            self.assertEqual(self.take(client, 10672), {1: target, 2: 0})
+            for message in (10708, 10937, 10716):
+                self.take(client, message)
+            self.assertEqual(self.take(client, 10528), {1: target})
+            self.assertEqual(self.take(client, 11525), {1: mission_id, 2: 0, 3: 0, 4: 1})
+            self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
+            return self.take(client, 12695)[1]
+
+        def saved(web, role):
+            """Read HP, mission stage and count, defeats, experience and cooldown from SQLite."""
+            with closing(web.connect()) as database:
+                return tuple(database.execute("""
+                    SELECT (SELECT hp FROM global_combat_targets WHERE character_id = m.character_id),
+                           m.stage, m.loot_count,
+                           (SELECT defeats FROM global_activeness WHERE character_id = m.character_id),
+                           s.experience,
+                           EXISTS (SELECT 1 FROM global_combat_cooldowns WHERE character_id = m.character_id)
+                    FROM global_missions m JOIN global_role_stats s USING (character_id)
+                    WHERE m.character_id = ? AND m.mission_id = ?
+                """, (role, mission_id)).fetchone())
+
+        with patch("global_game.time", return_value=1796572800 - 1), patch("global_game.time_ns", return_value=10**9):
+            with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ActivenessRetry")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id = ?", (role,))
+                    database.execute("""
+                        CREATE TRIGGER skip_activeness_defeat BEFORE INSERT ON global_activeness
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                acknowledge(client)
+                client.send(11257, integer(1, mission_id))
+                self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+                self.assertEqual((defeat(client), saved(web, role)), (None, (None, 1, 0, None, 0, 0)))
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_activeness_defeat")
+
+            with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, 15)
+                self.assert_mission_entry(acknowledge(client)[1], mission_id, 1, count=0)
+                self.assertEqual(defeat(client), 20)
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                client.send(12890, integer(1, 42100) + integer(2, target))
+                self.flush_commands(client)
+                self.assertEqual(saved(web, role), (0, 2, 1, 1, 7, 1))
+
     def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):
         activeness = {
             "day_start_hour_utc": 16, "minimum_level": 15,

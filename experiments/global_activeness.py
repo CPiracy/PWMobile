@@ -63,17 +63,31 @@ class Activeness:
                            for slot in range(COUNTER_SLOTS)))
 
     def award_defeat(self, database, role, day, npc_data_id):
-        """Count an eligible defeat within the caller's combat transaction."""
+        """Count an eligible defeat within the caller's combat transaction.
+
+        Args:
+            database: SQLite connection in the caller's write transaction.
+            role: Stored character attributes.
+            day: Activeness day used to read and update progress.
+            npc_data_id: Template ID of the defeated NPC.
+
+        Returns:
+            The updated progress packet, or None if no defeat counts.
+
+        Raises:
+            sqlite3.IntegrityError: The eligible defeat was not recorded.
+        """
         if npc_data_id != self.defeat.npc_data_id or role["level"] < self.minimum_level:
             return None
         role_id = role["id"]
         defeats, claimed = self.progress(database, role_id, day)
         if defeats >= self.defeat.limit:
             return None
-        database.execute("""
+        if database.execute("""
             INSERT INTO global_activeness (character_id, day, defeats, claimed) VALUES (?, ?, 1, 0)
             ON CONFLICT (character_id, day) DO UPDATE SET defeats = defeats + 1
-        """, (role_id, day))
+        """, (role_id, day)).rowcount != 1:
+            raise sqlite3.IntegrityError("Activeness defeat did not update its progress row")
         return self.packet(defeats + 1, claimed)
 
     def claim(self, database, role, day, bag):

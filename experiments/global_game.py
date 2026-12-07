@@ -2246,6 +2246,22 @@ class GameHandler(BaseRequestHandler):
             body = tell_chat_delivery(author, target, content)
         peer.write_reply(message, body, expected_player=player, echo=(self, sender))
 
+    def available_world_author(self, role_id):
+        """Return the published World author while this session owns the role.
+
+        Args:
+            role_id: Requested author role GUID.
+
+        Returns:
+            The published GUID and level, or None if the author is unavailable.
+        """
+        author = self.world_chat_author
+        if (author is not None and author[0] == role_id and self.role_id == role_id
+                and self.scene_acknowledged and self.account.game_socket is self.request
+                and self.server.session_valid(self.account, self.token)):
+            return author
+        return None
+
     def send_chat_player_info(self, payload):
         """Report an online World chat author's current party in their menu data.
 
@@ -2267,20 +2283,22 @@ class GameHandler(BaseRequestHandler):
         with self.server.connections_lock:
             connections = tuple(self.server.connections)
         for peer in connections:
-            author = peer.world_chat_author
-            if (author is not None and author[0] == target and peer.role_id == target
-                    and peer.scene_acknowledged and peer.account.game_socket is peer.request
-                    and self.server.session_valid(peer.account, peer.token)):
-                team_id = global_party.NO_TEAM
-                if self.server.scene_players:
-                    with closing(self.server.world.connect()) as database:
-                        membership = local_party.party_for(database, target)
-                    if membership is not None:
-                        team_id = membership["id"]
-                self.reply(CHAT_PLAYER_INFO, encode_attributes({
-                    1: target, 2: team_id, 3: -1, 4: author[1], 13: -1, 16: 1, 17: 1, 18: 1,
-                }))
-                return
+            if peer.available_world_author(target) is None:
+                continue
+            team_id = global_party.NO_TEAM
+            if self.server.scene_players:
+                with closing(self.server.world.connect()) as database:
+                    membership = local_party.party_for(database, target)
+                if membership is not None:
+                    team_id = membership["id"]
+            with self.server.connections_lock:
+                author = peer.available_world_author(target) if peer in self.server.connections else None
+            if author is None:
+                continue
+            self.reply(CHAT_PLAYER_INFO, encode_attributes({
+                1: target, 2: team_id, 3: -1, 4: author[1], 13: -1, 16: 1, 17: 1, 18: 1,
+            }))
+            return
 
     def create_role(self, payload):
         try:

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 import zlib
 
+import local_party
 from global_game import GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer
@@ -9036,6 +9037,62 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(reader, 11665)[1], team_id)
                 reader.send(11926, integer(1, author_id))
                 self.assertEqual(self.take(reader, 11820)[2], no_team)
+
+    def test_world_chat_author_menu_drops_response_if_author_disconnects_during_team_lookup(self):
+        """Keep or discard pending menu data based on the author's connection."""
+        config = {223: 1, 587: 0, 592: 0, 733: 0}
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(world_chat_cooldown=0, game_factory=factory) as (web, game):
+            _, author_ticket = self.ticket(web, TEST_KEY)
+            _, reader_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, author_ticket) as author, self.connect(game, reader_ticket) as reader:
+                self.take(author, 10003)
+                self.take(reader, 10003)
+                author_id = self.create(author, "DepartingAuthor")
+                reader_id = self.create(reader, "WorldReader")
+                for client, role_id in ((author, author_id), (reader, reader_id)):
+                    self.read_scene(client, role_id, config=config)
+                    client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(author, 12507)[4], reader_id)
+                self.assertEqual(self.take(reader, 12507)[4], author_id)
+
+                no_team = 2**64 - 1
+                author.send(11649, integer(1, no_team))
+                team_id = self.take(author, 11665)[1]
+                self.assertGreater(team_id, 0)
+                author.send(10879, text(1, "Earlier World message") + integer(2, 1))
+                for client in (author, reader):
+                    self.assertEqual(self.take(client, 12560)[1], b"Earlier World message")
+
+                lookup, resume = Event(), Event()
+                party_for = local_party.party_for
+
+                def pause_team_lookup(database, role_id):
+                    self.assertEqual(role_id, author_id)
+                    lookup.set()
+                    self.assertTrue(resume.wait(5))
+                    return party_for(database, role_id)
+
+                with patch("global_game.local_party.party_for", side_effect=pause_team_lookup):
+                    for disconnect in (False, True):
+                        with self.subTest(disconnect=disconnect):
+                            lookup.clear()
+                            resume.clear()
+                            try:
+                                reader.send(11926, integer(1, author_id))
+                                self.assertTrue(lookup.wait(2))
+                                if disconnect:
+                                    author.socket.shutdown(socket.SHUT_RDWR)
+                                    self.assertEqual(self.take(reader, 10528), {1: author_id})
+                            finally:
+                                resume.set()
+                            if disconnect:
+                                self.flush_commands(reader)
+                            else:
+                                self.assertEqual(self.take(reader, 11820), {
+                                    1: author_id, 2: team_id, 3: no_team, 4: 1,
+                                    13: no_team, 16: 1, 17: 1, 18: 1,
+                                })
 
     def test_world_chat_rejects_malformed_input_and_keeps_cooldown_on_reconnect(self):
         config = {223: 1, 587: 0, 592: 0, 733: 10}

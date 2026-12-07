@@ -187,7 +187,23 @@ def list_stack(database, profile, role_id, guid, base, buyout, now):
 
 
 def cancel_listing(database, role_id, lot_guid, now):
-    """Return one active owned lot by mail before committing its cancellation."""
+    """Cancel one active owned lot and return its stack by mail.
+
+    The caller commits both writes together. Require the cancellation to
+    update the lot so a skipped write also rolls back the return letter.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        role_id: Owner requesting cancellation.
+        lot_guid: Public identifier of the lot.
+        now: Current time in Unix seconds.
+
+    Returns:
+        The return letter, or None when the lot cannot be cancelled.
+
+    Raises:
+        IntegrityError: A return letter or cancellation write failed.
+    """
     lot = database.execute("""
         SELECT * FROM global_auction_lots
         WHERE id = ? AND owner_id = ? AND cancelled_at IS NULL AND listed_at <= ?
@@ -198,7 +214,9 @@ def cancel_listing(database, role_id, lot_guid, now):
                 "Your cancelled listing has been returned.", now, item_id=lot["item_id"], quantity=lot["quantity"])
     if not deliver(database, mail):
         return None
-    database.execute("UPDATE global_auction_lots SET cancelled_at = ? WHERE id = ?", (now, lot["id"]))
+    updated = database.execute("UPDATE global_auction_lots SET cancelled_at = ? WHERE id = ?", (now, lot["id"]))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not save the auction cancellation")
     return mail
 
 

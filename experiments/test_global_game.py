@@ -1821,6 +1821,21 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(buyer)
                 seller.send(12061, sale)
                 self.flush_commands(seller)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_auction_cancel BEFORE UPDATE OF cancelled_at ON global_auction_lots
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                try:
+                    seller.send(10280, request)
+                    reply = seller.receive()
+                    with closing(web.connect()) as database:
+                        returns = database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0]
+                    self.assertEqual((reply[0] if reply is not None else None, returns), (None, 0))
+                finally:
+                    with closing(web.connect()) as database:
+                        database.execute("DROP TRIGGER skip_auction_cancel")
+                self.assertEqual([entry[1] for entry in look(buyer)], [lot_guid])
 
         with self.serve(bag=bag, auction=auction) as (web, game):
             _, seller_ticket = self.ticket(web, TEST_KEY)

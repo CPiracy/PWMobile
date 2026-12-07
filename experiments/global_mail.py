@@ -236,10 +236,26 @@ def toggle_favorite(database, role_id, guid, now):
 
 
 def delete(database, role_id, guid, now):
+    """Record deletion of one active letter in the caller's transaction.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        role_id: Owner requesting deletion.
+        guid: Identifier of the active letter.
+        now: Current time in Unix seconds for the expiration check.
+
+    Returns:
+        True when deleted, or False when deletion is unavailable.
+
+    Raises:
+        IntegrityError: The deletion could not be recorded.
+    """
     mail = find_mail(database, role_id, guid, now)
     if mail is None or (mail.has_attachment and not mail.claimed):
         return False
-    database.execute("UPDATE global_mail SET deleted = 1 WHERE guid = ?", (guid,))
+    updated = database.execute("UPDATE global_mail SET deleted = 1 WHERE guid = ? AND deleted = 0", (guid,))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not record mail deletion")
     return True
 
 

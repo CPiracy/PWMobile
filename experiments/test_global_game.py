@@ -1365,6 +1365,59 @@ class GlobalGameTest(unittest.TestCase):
                         client.send(10210, request)
                     self.flush_commands(client)
 
+    def test_mail_batch_delete_rolls_back_if_one_deletion_is_skipped(self):
+        """Restore the selected letters on failed deletion and accept retry once."""
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "BatchDeleteOwner")
+                self.read_scene(client, role)
+
+        first, blocked, untouched = 910010, 910011, 910012
+        sent_at = int(time()) - 1
+        deliveries = [{"guid": guid, "role_id": role, "writer": "Supply", "content": f"Notice {guid}",
+                       "sent_at": sent_at} for guid in (first, blocked, untouched)]
+        delete = integer(1, 0) + integer(2, first) + integer(2, blocked)
+
+        def reenter(client, count):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, config={587: 0, 2147: 1})
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            return [self.take(client, 10041) for _ in range(count)]
+
+        with self.serve(mail=deliveries) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                original = reenter(client, 3)
+                self.assertEqual([letter[1] for letter in original], [untouched, blocked, first])
+                with closing(web.connect()) as database:
+                    database.execute(f"""
+                        CREATE TRIGGER ignore_selected_deletion BEFORE UPDATE OF deleted ON global_mail
+                        WHEN OLD.guid = {blocked}
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10210, delete)
+                self.assertIsNone(client.receive())
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT guid, deleted FROM global_mail ORDER BY guid"
+                )], [(first, 0), (blocked, 0), (untouched, 0)])
+                database.execute("DROP TRIGGER ignore_selected_deletion")
+
+        for retry in (True, False):
+            with self.serve(mail=deliveries) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.assertEqual(reenter(client, 3 if retry else 1), original if retry else original[:1])
+                    client.send(10210, delete)
+                    if retry:
+                        self.assertEqual([self.take(client, 12524) for _ in range(2)], [{1: first}, {1: blocked}])
+                    self.flush_commands(client)
+
     def test_mail_favorite_toggles_for_the_owner_and_survives_restart(self):
         with self.serve() as (web, game):
             roles = []

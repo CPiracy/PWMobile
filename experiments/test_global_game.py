@@ -7740,6 +7740,76 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
                 self.flush_commands(client)
 
+    def test_lost_sword_follow_up_and_mirage_stone_survive_restart(self):
+        """Restore the area turn-in's automatic follow-up and grant its reward once."""
+        profile = Path(__file__).with_name("mission_profiles") / "lab-global-17990-lost-sword.json"
+        quests = json.loads(profile.read_text(encoding="utf-8"))
+        sword = tuple(quests[1]["action"]["position"])
+        ford = tuple(quests[1]["npc"]["position"])
+        scene = Scene(11, ford)
+        bag = {"slots": 1, "items": {"2000": {"max_stack": 9999, "bound": True}}}
+        serve = partial(self.serve, scene, quest=quests, bag=bag, starting_stats=LAB_STARTING_STATS)
+        restore_sword, reward = integer(1, 2448), integer(1, 2449)
+
+        @contextmanager
+        def login(web, game, role=None, *, has_award=False):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, "LabLostSword")
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 2447, 3)
+                        """, (role,))
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                award = self.take(client, 10408) if has_award else None
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                yield client, role, self.take(client, 11306), award
+
+        with serve() as (web, game), login(web, game) as (client, role, _, _):
+            client.send(11257, restore_sword)
+            self.assert_mission_entry(self.take(client, 10482)[1], 2448, 1)
+            client.send(13032, position(sword))
+            client.send(12040, restore_sword + integer(2, 0) + integer(3, 2))
+            self.assertEqual(self.take(client, 11827), {1: 2448, 2: 0, 3: 2})
+            client.send(12895, restore_sword)
+            self.assert_mission_entry(self.take(client, 10482)[1], 2449, 1)
+            self.assertEqual(self.take(client, 12550), {1: 2448, 2: 1})
+            self.flush_commands(client)
+
+        with serve() as (web, game), login(web, game, role) as (client, _, missions, _):
+            self.assert_mission_entry(missions[1], 2449, 1)
+            client.send(12895, reward)
+            self.assertEqual(self.take(client, 12550), {1: 2449, 2: 0})
+            client.send(13032, position(ford))
+            self.assertEqual(self.take(client, 11827), {1: 2449, 2: 0, 3: 2})
+            client.send(12895, reward)
+            self.assertEqual(self.take(client, 12550), {1: 2449, 2: 1})
+            award = self.take(client, 10408)
+            self.assertEqual((award[1], award[2], award[4]), (0, 0, 0))
+            item = dict(scalar_fields(award[3]))
+            self.assertEqual((item[1], item[3], item[4]), (2000, 1, 1))
+
+        with serve() as (web, game), login(web, game, role, has_award=True) as (client, _, missions, saved):
+            self.assertEqual(saved, award)
+            self.assertNotIn(1, missions)
+            client.send(12895, reward)
+            self.assertEqual(self.take(client, 12550), {1: 2449, 2: 0})
+            self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(dict(database.execute(
+                    "SELECT mission_id, stage FROM global_missions WHERE character_id = ?", (role,)
+                )), {2447: 3, 2448: 3, 2449: 3})
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT item_id, guid, quantity FROM global_bag WHERE character_id = ?", (role,)
+                )], [(2000, item[2], 1)])
+
     def test_tellus_client_action_requires_predecessor_profession_scene_and_confirmation(self):
         profile = Path(__file__).with_name("mission_profiles") / "global-17990-tellus-5605.json"
         quest = json.loads(profile.read_text(encoding="utf-8"))

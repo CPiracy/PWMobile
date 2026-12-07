@@ -4127,40 +4127,46 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_bag_sort_rolls_back_if_slot_write_fails(self):
-        bag = {"slots": 2, "items": {}}
-        before = ((0, 6000, 31, 1, 4), (1, 5000, 32, 0, 1))
-        with self.serve(bag=bag) as (web, game):
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                role = self.create(client, "SortRollback")
-                self.read_scene(client, role)
-                with closing(web.connect()) as database, database:
-                    database.executemany("""
-                        INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, ((role, *stack) for stack in before))
-                    database.execute("""
-                        CREATE TRIGGER reject_sort BEFORE UPDATE OF slot ON global_bag
-                        WHEN NEW.slot = 1
-                        BEGIN SELECT RAISE(FAIL, 'test sort write failure'); END
-                    """)
-                client.send(10276, integer(1, 1))
-                self.take(client, 11606)
-                for _ in before:
-                    self.take(client, 10408)
-                client.send(10562, integer(1, 0) + integer(2, 1) + integer(4, 2**64 - 1))
-                try:
-                    self.assertIsNone(client.receive())
-                except TimeoutError:
-                    self.fail("Sort did not complete after the rejected slot write")
+        """Preserve both stacks and suppress slot updates when a sort cannot finish."""
+        bag = {"slots": 5, "items": {}}
+        before = ((2, 6000, 31, 1, 4), (4, 5000, 32, 0, 1))
+        sort_request = integer(1, 0) + integer(2, 1) + integer(4, 2**64 - 1)
+        for scenario, condition, action in (
+            ("rejected_destination", "NEW.slot = 1", "FAIL, 'test sort write failure'"),
+            ("skipped_temporary_slot", "NEW.slot >= 5", "IGNORE"),
+            ("skipped_destination", "NEW.slot = 1", "IGNORE"),
+        ):
+            with self.subTest(scenario=scenario):
+                self.database = self.directory / f"sort-{scenario}.sqlite3"
+                with self.serve(bag=bag) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "SortRollback")
+                        self.read_scene(client, role)
+                        with closing(web.connect()) as database, database:
+                            database.executemany("""
+                                INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                            """, ((role, *stack) for stack in before))
+                            database.execute(f"""
+                                CREATE TRIGGER reject_sort BEFORE UPDATE OF slot ON global_bag
+                                WHEN OLD.guid = 31 AND {condition}
+                                BEGIN SELECT RAISE({action}); END
+                            """)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        for _ in before:
+                            self.take(client, 10408)
+                        client.send(10562, sort_request)
+                        reply = client.receive()
 
-            with closing(web.connect()) as database:
-                rows = database.execute("""
-                    SELECT slot, item_id, guid, bound, quantity FROM global_bag
-                    WHERE character_id = ? ORDER BY slot
-                """, (role,))
-                self.assertEqual(tuple(map(tuple, rows)), before)
+                    with closing(web.connect()) as database:
+                        rows = database.execute("""
+                            SELECT slot, item_id, guid, bound, quantity FROM global_bag
+                            WHERE character_id = ? ORDER BY slot
+                        """, (role,))
+                        self.assertEqual((tuple(map(tuple, rows)), reply), (before, None))
 
     def test_table_backpack_uses_source_amount_stack_cooldown_and_level(self):
         from global_item_data import backpack_from_tables

@@ -183,7 +183,21 @@ def is_backpack_sort(payload):
 
 
 def sort_bag(database, role_id):
-    """Compact whole stacks by item ID inside the caller's write transaction."""
+    """Compact whole stacks by item ID inside the caller's write transaction.
+
+    Stage stacks in temporary slots before writing final positions to avoid
+    unique slot conflicts. Both batches must update every moved stack.
+
+    Args:
+        database: Connection in the transaction recording the sort.
+        role_id: Character who owns the backpack.
+
+    Returns:
+        Changed slots mapped to their new stacks or None for vacated slots.
+
+    Raises:
+        IntegrityError: A batch did not update every moved stack.
+    """
     before = load_bag(database, role_id)
     ordered = sorted(before.values(), key=lambda stack: stack.item_id)
     after = dict(enumerate(ordered))
@@ -195,9 +209,13 @@ def sort_bag(database, role_id):
     moves = [(slot, stack.guid) for slot, stack in changes.items() if stack is not None]
     temporary_slot = max(before) + 1
     update = "UPDATE global_bag SET slot = ? WHERE character_id = ? AND guid = ?"
-    database.executemany(update, ((temporary_slot + index, role_id, guid)
-                                  for index, (_, guid) in enumerate(moves)))
-    database.executemany(update, ((slot, role_id, guid) for slot, guid in moves))
+    staged = database.executemany(update, ((temporary_slot + index, role_id, guid)
+                                          for index, (_, guid) in enumerate(moves)))
+    if staged.rowcount != len(moves):
+        raise IntegrityError("Could not stage all backpack stacks for sorting")
+    placed = database.executemany(update, ((slot, role_id, guid) for slot, guid in moves))
+    if placed.rowcount != len(moves):
+        raise IntegrityError("Could not place all sorted backpack stacks")
     return changes
 
 

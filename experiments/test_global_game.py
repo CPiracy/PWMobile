@@ -7146,11 +7146,13 @@ class GlobalGameTest(unittest.TestCase):
         destination = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11)
         npc = {"data_id": 5657, "position": list(source.spawn), "radius": 0.5}
         objective = (1.25, 2.5, 0.25)
+        return_position = (0.375, 2.5, 0.25)
         predecessor = {"mission_id": 945, "scene_class": 11, "npc": npc,
                        "action": {"position": list(objective), "radius": 0.125}}
         quest = {"mission_id": 713, "scene_class": 11, "npc": npc, "prerequisite_id": 945,
                  "action": {"copy_scene": {"scene_class": 185, "min_level": 1, "profession": 4,
-                                          "excluded_missions": [1982, 705, 137]}}}
+                                          "excluded_missions": [1982, 705, 137],
+                                          "return_position": list(return_position)}}}
         serve = partial(self.serve, source, extra_scenes=(destination,), quest=[predecessor, quest])
         request = integer(1, 713)
         prior = integer(1, 945)
@@ -7228,7 +7230,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 3})
                 self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 3})
                 self.assertEqual(self.take(client, 10167), {})
-                self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
+                self.assertEqual(self.read_scene(client, role, include_config=False), return_position)
                 with closing(web.connect()) as database:
                     stage, = database.execute("""
                         SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
@@ -7237,7 +7239,15 @@ class GlobalGameTest(unittest.TestCase):
 
                 client.send(11385, request)
                 self.flush_commands(client)
-                client.send(10276, integer(1, 1))
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), return_position)
+                self.assertEqual(snapshot(client, waiting=3), done)
                 client.send(11385, request)
                 self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 1})
                 self.assertEqual(self.read_scene(client, role, class_id=185, include_config=False), destination.spawn)
@@ -7251,6 +7261,20 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.read_scene(client, role, class_id=185), destination.spawn)
                 self.assertEqual(snapshot(client, waiting=1), done)
                 self.flush_commands(client)
+
+        route = quest["action"]["copy_scene"]
+        off_ground = quest | {"action": {"copy_scene": route | {"return_position": [0.375, 4.0, 0.25]}}}
+        misdirected = Scene(185, destination.spawn, ground=ground, require_ground_contact=True, exit_to=38)
+        conflicting = quest | {"mission_id": 714,
+                               "action": {"copy_scene": route | {"return_position": [0.5, 2.5, 0.25]}}}
+        for extra_scenes, chain, error in (
+            ((destination,), [predecessor, off_ground], "checked return position"),
+            ((misdirected, Scene(38, source.spawn)), [predecessor, quest], "checked return position"),
+            ((destination,), [predecessor, quest, conflicting], "single configured leave position"),
+        ):
+            with (self.subTest(chain=chain, extra_scenes=extra_scenes), self.assertRaisesRegex(ValueError, error),
+                  self.serve(source, extra_scenes=extra_scenes, quest=chain)):
+                self.fail("Server started with an invalid copy return route")
 
         for extra_scenes in ((), (Scene(185, destination.spawn),)):
             with (self.subTest(extra_scenes=extra_scenes),

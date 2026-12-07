@@ -2288,6 +2288,11 @@ class GameHandler(BaseRequestHandler):
         self.enter_scene(role)
 
     def leave_scene(self):
+        """Return the active role to the current scene's configured exit.
+
+        Keep accepted copy missions waiting for reentry. Use the validated
+        return position when the profile specifies one for the Leave action.
+        """
         if self.scene.exit_to is None:
             return
         role = self.server.role(self.account.id, self.role_id)
@@ -2305,7 +2310,8 @@ class GameHandler(BaseRequestHandler):
                 waiting_missions = tuple(mission_id for mission_id in copy_missions
                                          if mission_stage(database, self.role_id, mission_id) == ACCEPTED)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
-        entry_position = copy_quest.npc.area.position if copy_quest is not None else None
+        entry_position = (copy_quest.npc.area.position if copy_quest is not None
+                          else self.server.copy_leave_positions.get(self.scene.class_id))
         self.enter_scene(role, destination=destination, waiting_missions=waiting_missions, entry_position=entry_position)
 
     def board_airbus(self, payload):
@@ -2519,6 +2525,46 @@ class GlobalGameServer(ThreadingTCPServer):
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  item_combine=None, auction=None, auction_tables=None):
+        """Initialize the game service with scene and feature profiles.
+
+        Validate referenced maps and positions before opening the listener.
+        Missions sharing a copy scene must agree on its Leave position.
+
+        Args:
+            world: Account and persistence service for this game world.
+            port: Local game port, or zero to allocate an available port.
+            scene: Default world scene.
+            send_mask: Configured encoding mask for outgoing game frames.
+            world_id: Identifier advertised to clients for this game world.
+            extra_scenes: Additional entrances, destinations, and copies.
+            progression: Role progression rule profile.
+            quest: Mission and copy-scene configuration.
+            starting_stats: Initial role attributes by profession and profile.
+            world_chat_cooldown: Minimum interval between World messages.
+            homestead_map: Enable the homestead map branch on this server.
+            bag: Backpack catalog and capacity.
+            shop: NPC shop configuration.
+            level_gate: Manual promotion rules.
+            combat: Encounter and combat rules.
+            mail: Initial mailbox deliveries and availability.
+            market: Riverside market rules.
+            mall: Mall offers and supported currencies.
+            exchange: Currency exchange profile.
+            token_shop: Token shop offers.
+            craft: Crafting recipes.
+            activeness: Daily objectives and rewards.
+            recharge_catalog: Enable the local Recharge catalog.
+            depot: Personal storage rules.
+            airbus: Configured transit lines.
+            scene_players: Enable visibility of other actors and native parties.
+            kitbag_items: Item IDs eligible for Knapsack.
+            item_combine: Supported stack combination recipes.
+            auction: Auction availability and listing rules.
+            auction_tables: Client table directory for auction rules.
+
+        Raises:
+            ValueError: A profile conflicts with the active maps or rules.
+        """
         if not 0 < world_id < 2**31:
             raise ValueError("Invalid game world ID")
         if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
@@ -2608,6 +2654,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
         self.copy_event_quests = {}
+        self.copy_leave_positions = {}
         for quest in self.missions.values():
             if quest.copy_scene is not None:
                 copy = quest.copy_scene
@@ -2628,6 +2675,15 @@ class GlobalGameServer(ThreadingTCPServer):
                             copy.transient_mount.position, destination.ground_profile)):
                         raise ValueError("A transient copy mount requires a checked position in the destination")
                     self.copy_event_quests[copy.scene_class] = quest
+                elif copy.return_position is not None:
+                    if (destination.exit_to != source.class_id
+                            or not source.accepts_saved_position(copy.return_position, source.ground_profile)):
+                        raise ValueError("Mission copy requires a checked return position in its exit scene")
+                    position = self.copy_leave_positions.setdefault(copy.scene_class, copy.return_position)
+                    if position != copy.return_position:
+                        raise ValueError("A copy scene requires a single configured leave position")
+        if self.copy_leave_positions.keys() & self.copy_event_quests.keys():
+            raise ValueError("A scripted copy scene already has a configured leave route")
         if self.depot is not None and (self.bag is None or not any(
             npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs
         )):

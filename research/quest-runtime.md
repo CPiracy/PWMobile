@@ -469,9 +469,17 @@ HP, урон, дальность, задержка и прибавка 2 за п
 
 ```json
 {
-  "copy_scene": {"scene_class": 185, "min_level": 1, "profession": 4, "excluded_missions": [1982, 705, 137]}
+  "copy_scene": {
+    "scene_class": 185,
+    "min_level": 1,
+    "profession": 4,
+    "excluded_missions": [1982, 705, 137],
+    "return_position": [120.25, 299.4800109863281, 72.33999633789062]
+  }
 }
 ```
+
+Для копии 185 задайте `exit_to: 11`. В исходной трассе Conquest от 6 декабря `10954` в 09:44:55.541 UTC назначил эти координаты сразу после `Leave`. POLE Etherblade даёт здесь высоту 299,48. TCP-проверка подтверждает сохранение заданной точки и ожидание входа после перезапуска, затем повторный `11385` открывает класс 185.
 
 `NpcDialog.PopNpcEnterCopySceneMisIDList` проверяет наличие принятого
 задания, соответствие NPC и `MISSTATE_WAIT_ENTER_COPYSCENE=3`

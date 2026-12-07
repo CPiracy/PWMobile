@@ -393,6 +393,21 @@ def parse_copy_mount(config):
 
 
 def parse_mission(profile, previous_mission_id):
+    """Validate and parse one mission profile.
+
+    Scripted copies need an explicit return position for their final event.
+    A regular copy can also specify a return position for its Leave action.
+
+    Args:
+        profile: Mission configuration loaded from the server profile.
+        previous_mission_id: Default prerequisite for this mission.
+
+    Returns:
+        The parsed mission and its admission, objectives, and rewards.
+
+    Raises:
+        ValueError: The profile is inconsistent or uses unsupported settings.
+    """
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
                 "start_professions", "title_id", "client_accept", "can_abandon"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
@@ -459,9 +474,9 @@ def parse_mission(profile, previous_mission_id):
                 or len(defeat_targets) != len(set(defeat_targets))):
             raise ValueError("Invalid mission copy scene defeat targets")
         events = parse_copy_events(values["events"]) if "events" in values else ()
-        if ("return_position" in values) != bool(events) or (events and defeat_targets):
+        if events and ("return_position" not in values or defeat_targets):
             raise ValueError("Scripted mission copies require a return position and cannot use defeat targets")
-        return_position = parse_area(values["return_position"], 1).position if events else None
+        return_position = parse_area(values["return_position"], 1).position if "return_position" in values else None
         transient_mount = parse_copy_mount(values["transient_mount"]) if "transient_mount" in values else None
         if transient_mount is not None and not events:
             raise ValueError("A transient mount requires scripted mission copy events")

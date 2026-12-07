@@ -8555,6 +8555,7 @@ class GlobalGameTest(unittest.TestCase):
                         """, (role,)).fetchone()), (49, 0))
 
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
+        """Verify role-bound invites and restore a rejoin whose reply was lost."""
         accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}
         with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
             now = 1000
@@ -8652,13 +8653,32 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT character_id FROM party_members WHERE party_id = ?", (party_id,)
                     )], [leader_id])
 
-                respond(invitee, invite())
-                self.assertEqual(self.take(leader, 11665, repeated=True), roster)
-                self.assertEqual(self.take(invitee, 11665, repeated=True), roster)
-                self.assertEqual(self.take(invitee, 10936), {1: invitee_id, 2: party_id})
+                renewed_sign = invite()
+                self.assertNotEqual(renewed_sign, valid)
+                receiver = game.active_handler(web.account_for_session("local"), invitee_id)
+                sending, resume = Event(), Event()
+                write_frame = GameHandler.write_wire_frame
+
+                def pause_rejoin_roster(handler, message, body):
+                    if handler is receiver and message == 11665:
+                        sending.set()
+                        self.assertTrue(resume.wait(5))
+                    write_frame(handler, message, body)
+
+                with patch.object(GameHandler, "write_wire_frame", pause_rejoin_roster):
+                    try:
+                        respond(invitee, renewed_sign)
+                        self.assertTrue(sending.wait(2))
+                        self.assertEqual(self.take(leader, 11665, repeated=True), roster)
+                        invitee.socket.shutdown(socket.SHUT_RDWR)
+                        for client in (leader, observer):
+                            self.assertEqual(self.take(client, 10528), {1: invitee_id})
+                    finally:
+                        resume.set()
                 self.flush_commands(observer)
 
         with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            web.clock = lambda: now
             _, invitee_ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, invitee_ticket) as reconnected:
                 self.take(reconnected, 10003)
@@ -8670,6 +8690,15 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(dict(restored)[1], party_id)
                 self.assertEqual([value for field, value in restored if field == 5], [leader_id, invitee_id])
                 self.assertEqual([value for field, value in restored if field == 16], [2, 0])
+                respond(reconnected, renewed_sign)
+                self.flush_commands(reconnected)
+                with closing(web.connect()) as database:
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT character_id, party_id FROM party_members ORDER BY character_id"
+                    )], [(invitee_id, party_id), (leader_id, party_id)])
+                    self.assertEqual(database.execute(
+                        "SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?", (invitee_id,)
+                    ).fetchone()[0], 0)
 
     def test_competing_team_invitations_settle_once_and_preserve_the_surviving_team(self):
         accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}

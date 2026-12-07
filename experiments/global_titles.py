@@ -1,6 +1,9 @@
-"""Permanent system titles awarded by Global missions."""
+"""Earned titles and a role's saved display choice."""
+
+from sqlite3 import IntegrityError
 
 from global_wire import integer
+from local_rules import require
 
 
 SYNC_TITLE_INFO = 11489
@@ -14,6 +17,12 @@ TITLE_SCHEMA = """
         title_id INTEGER NOT NULL CHECK (title_id > 0),
         acquired_at INTEGER NOT NULL CHECK (acquired_at > 0),
         UNIQUE (character_id, title_id)
+    )
+"""
+TITLE_SELECTION_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS lab_title_selection (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        title_id INTEGER NOT NULL CHECK (title_id >= 0)
     )
 """
 
@@ -40,9 +49,84 @@ def load_titles(database, role_id):
     """, (role_id,)).fetchall()
 
 
-def title_info(titles):
-    fields = b"".join(integer(1, title_id) for title_id, _ in titles)
+def selected_title(database, role_id, titles=()):
+    """Resolve the saved display choice or use the latest earned title.
+
+    An explicit zero hides titles. Saves with no selection retain the
+    default of wearing their most recently earned title.
+
+    Args:
+        database: Connection containing title and selection records.
+        role_id: Owner whose title to display.
+        titles: Earned titles in acquisition order, if loaded by the caller.
+
+    Returns:
+        The visible title ID, zero for an explicit hide, or None if absent.
+    """
+    row = database.execute("SELECT title_id FROM lab_title_selection WHERE character_id = ?", (role_id,)).fetchone()
+    if row is not None:
+        return row[0]
+    return titles[-1][0] if titles else None
+
+
+def title_state(database, account_id, role_id, body):
+    """Read owned titles and apply an optional display choice.
+
+    Keep the choice separate from the earned set so hiding a title or
+    wearing an earlier title never removes a reward.
+
+    Args:
+        database: Database connection within the caller's transaction.
+        account_id: Account in the authenticated session.
+        role_id: Role whose titles are being read or selected.
+        body: Display selection containing an earned ID or null, if present.
+
+    Returns:
+        Owned titles and the active title for the API, plus whether it changed.
+
+    Raises:
+        RuleError: The role, selection or title cannot be used.
+        IntegrityError: The display choice could not be saved.
+    """
+    owned = database.execute("""
+        SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
+        WHERE characters.id = ? AND account_id = ?
+    """, (role_id, account_id)).fetchone()
+    require(owned is not None, "character_not_found", 404)
+    titles = load_titles(database, role_id)
+    old_title = selected_title(database, role_id, titles)
+    if body is None:
+        return {"active_title": old_title or None, "titles": [dict(row) for row in titles]}, False
+    title_id = body.get("title_id")
+    require(body.keys() == {"title_id"} and (title_id is None or (type(title_id) is int and title_id > 0)),
+            "invalid_title_selection", 400)
+    require(title_id is None or any(row["title_id"] == title_id for row in titles), "title_not_owned")
+    saved = database.execute("""
+        INSERT INTO lab_title_selection (character_id, title_id) VALUES (?, ?)
+        ON CONFLICT (character_id) DO UPDATE SET title_id = excluded.title_id
+    """, (role_id, title_id or 0))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save title selection")
+    return {"active_title": title_id, "titles": [dict(row) for row in titles]}, (old_title or None) != title_id
+
+
+def title_info(titles, title_id=None):
+    """Encode the earned titles and current display selection.
+
+    An explicit zero remains in the message so a role can hide an earned
+    title. Omitting the selection retains the most recent title default.
+
+    Args:
+        titles: Earned titles in acquisition order.
+        title_id: Current ID, zero to hide, or None to use the default.
+
+    Returns:
+        Encoded title information for the local game connection.
+    """
+    fields = b"".join(integer(1, earned) for earned, _ in titles)
     fields += b"".join(integer(2, acquired_at) for _, acquired_at in titles)
-    if titles:
-        fields += integer(7, titles[-1][0])
+    if title_id is None and titles:
+        title_id = titles[-1][0]
+    if title_id is not None:
+        fields += integer(7, title_id)
     return fields + integer(8, 0) + integer(9, 0) * len(titles)

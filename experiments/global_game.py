@@ -106,8 +106,8 @@ from global_shop import (
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_titles import (
-    BROADCAST_CURRENT_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, UPDATE_TITLE,
-    award_title, current_title, load_titles, title_info, title_update,
+    BROADCAST_CURRENT_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, TITLE_SELECTION_SCHEMA, UPDATE_TITLE,
+    award_title, current_title, load_titles, selected_title, title_info, title_state, title_update,
 )
 from global_token_shop import (
     OPEN_TOKEN_SHOP, TOKEN_COUNT_SCHEMA, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS, TOKEN_SHOP_REQUEST, TOKEN_SHOP_STATE,
@@ -2039,7 +2039,10 @@ class GameHandler(BaseRequestHandler):
         if title_acquired_at is not None:
             record("game_title_awarded", role_id=role["id"], mission_id=mission_id, title_id=quest.title_id)
             self.reply(UPDATE_TITLE, title_update(quest.title_id, title_acquired_at))
-            self.reply(BROADCAST_CURRENT_TITLE, current_title(role["id"], quest.title_id))
+            with closing(self.server.world.connect()) as database:
+                follows_latest_award = selected_title(database, role["id"]) is None
+            if follows_latest_award:
+                self.reply(BROADCAST_CURRENT_TITLE, current_title(role["id"], quest.title_id))
         if advanced:
             self.publish_experience(role, quest.experience, advanced=True)
         experience_only = quest.experience and not advanced
@@ -2539,6 +2542,7 @@ class GameHandler(BaseRequestHandler):
             self.publish_mission_acceptance(quest, include_state=True)
         with closing(self.server.world.connect()) as database:
             titles = load_titles(database, role["id"])
+            title_id = selected_title(database, role["id"], titles)
             membership = local_party.party_for(database, role["id"])
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
@@ -2570,11 +2574,10 @@ class GameHandler(BaseRequestHandler):
             if self.server.homestead_map:
                 self.reply(FREE_SETTLEMENT, integer(1, 0))
             if titles or self.server.has_title_rewards:
-                self.reply(SYNC_TITLE_INFO, title_info(titles))
+                self.reply(SYNC_TITLE_INFO, title_info(titles, title_id))
             self.mission_list_sent = False
         self.reply(ENTER_SCENE, scene_message(scene, role))
         visual = self.server.weapon_visual(role["id"])
-        title_id = titles[-1][0] if titles else None
         self.reply(CREATE_PLAYER, player_message(
             scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
             mount_skin=self.selected_mount_skin,
@@ -2975,6 +2978,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.missions:
                 initialize_missions(database)
             database.execute(TITLE_SCHEMA)
+            database.execute(TITLE_SELECTION_SCHEMA)
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
@@ -3618,6 +3622,29 @@ class GlobalGameServer(ThreadingTCPServer):
                 with suppress(OSError):
                     handler.publish_mail(mail)
         return receipt
+
+    def role_title_state(self, account, role_id, body):
+        """Return earned titles and publish a committed display change.
+
+        Args:
+            account: Authenticated account with its session lock held.
+            role_id: Selected title owner in that account.
+            body: Optional choice in a JSON object.
+
+        Returns:
+            The role's earned and displayed titles.
+
+        Raises:
+            RuleError: The role or title is unavailable.
+            sqlite3.Error: The title state could not be read or saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
+            state, changed = title_state(database, account.id, role_id, body)
+        if changed and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.reply(BROADCAST_CURRENT_TITLE, current_title(role_id, state["active_title"] or 0))
+        return state
 
     def transfer_role(self, account_id, role_id, scene_class):
         """Move a confirmed online role to a registered map from server code."""

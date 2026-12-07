@@ -6777,6 +6777,53 @@ class GlobalGameTest(unittest.TestCase):
                 ) VALUES (?, 2, 31, 49, 60, 61, ?, 7, 9, 8, 6)
             """, (role, experience))
 
+    def test_local_title_selection_restores_an_owned_title_and_hides_it_on_request(self):
+        """Display an older earned title without losing access to earned titles."""
+        from global_titles import award_title
+
+        with self.serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TitleKeeper")
+                self.read_scene(client, role)
+            with closing(web.connect()) as database, database:
+                award_title(database, role, 71001, 2_000)
+                award_title(database, role, 71002, 2_001)
+            path = f"/characters/{role}/titles"
+            self.assertEqual(request(web.server_port, "GET", path, other)[0], 404)
+            status, state = request(web.server_port, "GET", path, token)
+            self.assertEqual(status, 200, state)
+            self.assertEqual(state["active_title"], 71002)
+            self.assertEqual(request(web.server_port, "POST", path, token, {"title_id": 71003})[0], 409)
+            self.assertEqual(request(web.server_port, "POST", path, token, {"title_id": 71001})[1]["active_title"],
+                             71001)
+
+        for expected in (71001, 0):
+            with self.serve() as (web, game):
+                token, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.take(client, 12035)
+                    titles = self.take(client, 11489, repeated=True)
+                    self.assertEqual([value for field, value in titles if field == 1], [71001, 71002])
+                    self.assertEqual(dict(titles)[7], expected)
+                    self.read_scene(client, role, include_config=False, title_id=expected)
+                    client.send(10276, integer(1, 1))
+                    self.flush_commands(client)
+                    status, unchanged = request(web.server_port, "GET", path, token)
+                    self.assertEqual(status, 200, unchanged)
+                    self.assertEqual(unchanged["active_title"], expected or None)
+                    if expected:
+                        status, hidden = request(web.server_port, "POST", path, token, {"title_id": None})
+                        self.assertEqual(status, 200, hidden)
+                        self.assertIsNone(hidden["active_title"])
+                        self.assertEqual(hidden["titles"], unchanged["titles"])
+                        self.assertEqual(self.take(client, 10574), {1: role, 2: 0})
+
     def test_quest_titles_are_granted_once_and_restore_the_current_title(self):
         scene = Scene(41, (0, 0, 0))
         quests = [dict(LAB_QUEST, mission_id=mission, title_id=title, experience=experience,

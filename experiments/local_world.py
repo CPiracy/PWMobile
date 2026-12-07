@@ -170,6 +170,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.client_properties(int(match[1]))
         elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]))
+        elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/titles", self.path):
+            self.role_titles(int(match[1]))
         elif self.path == "/world/matchmaking":
             self.matchmaking()
         elif self.path == "/world/friends":
@@ -311,6 +313,9 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Route local account and world mutations."""
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/titles", self.path):
+            self.role_titles(int(match[1]), update=True)
+            return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/mail/send", self.path):
             self.send_mail_attachment(int(match[1]))
             return
@@ -386,6 +391,33 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
+
+    def role_titles(self, role_id, *, update=False):
+        """Serve the role's titles or update its displayed title.
+
+        Args:
+            role_id: Role identified by the local route.
+            update: Whether to read and persist the requested choice.
+        """
+        game = self.server.game
+        if game is None:
+            self.reply(404, {"error": "titles_unavailable"})
+            return
+        with self.account_session() as account:
+            if account is None:
+                return
+            body = self.read_body() if update else None
+            if update and body is None:
+                return
+            try:
+                state = game.role_title_state(account, role_id, body)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(200, state)
 
     def send_mail_attachment(self, role_id):
         """Send a backpack stack from a role in the authenticated session.

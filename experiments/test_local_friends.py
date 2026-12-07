@@ -51,6 +51,70 @@ class LocalFriendsTest(unittest.TestCase):
         body = {"action": action, "target": target}
         return self.call("POST", ROUTE, self.tokens[account], body, status=status)
 
+    def partner(self, account, action=None, target=None, *, status=200):
+        """Read or act on a partnership using the account's selected role."""
+        method = "GET" if action is None else "POST"
+        body = None if action is None else {"action": action, "target": target}
+        return self.call(method, "/world/partner", self.tokens.get(account), body, status=status)
+
+    def test_partnership_requires_consent_and_survives_restarts_until_either_role_ends_it(self):
+        """Only the invited role may accept, and an ended proposal cannot be replayed."""
+        empty = {"partner": None, "incoming": [], "outgoing": []}
+        with self.serve():
+            self.partner("anonymous", status=401)
+            self.partner("sender", status=409)
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            self.act("sender", "invite", recipient["id"])
+            self.act("recipient", "accept", sender["id"])
+            alternate = self.call("POST", "/characters", self.tokens["sender"], {"name": "Scout"}, status=201)
+            self.partner("sender", "propose", alternate["id"], status=404)
+            cancelled = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.partner("recipient", "cancel", cancelled["id"], status=404)
+            self.assertEqual(self.partner("sender", "cancel", cancelled["id"]), empty)
+            declined = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.assertEqual(self.partner("recipient", "decline", declined["id"]), empty)
+            offer = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.assertNotEqual(offer["id"], declined["id"])
+            self.partner("sender", "accept", offer["id"], status=404)
+            self.partner("outsider", "accept", offer["id"], status=404)
+            self.assertEqual(self.partner("outsider"), empty)
+
+        with self.serve():
+            self.enter("sender", sender)
+            self.enter("recipient", recipient)
+            self.assertEqual(self.partner("recipient")["incoming"], [{"id": offer["id"], "role": sender}])
+            self.assertEqual(self.partner("recipient", "accept", offer["id"]),
+                             {**empty, "partner": {"id": offer["id"], "role": sender}})
+
+        with self.serve():
+            self.enter("sender", sender)
+            self.enter("recipient", recipient)
+            self.assertEqual(self.partner("sender")["partner"], {"id": offer["id"], "role": recipient})
+            self.assertEqual(self.partner("sender", "end", offer["id"]), empty)
+            self.assertEqual(self.partner("recipient"), empty)
+            self.assertEqual(self.friends("sender")["friends"], [recipient])
+            renewed = self.partner("recipient", "propose", sender["id"])["outgoing"][0]
+            self.partner("sender", "end", offer["id"], status=404)
+            self.assertEqual(self.partner("sender")["incoming"], [{"id": renewed["id"], "role": recipient}])
+
+    def test_partnership_accepts_only_one_of_two_concurrent_matches(self):
+        """Exclusive partnerships settle only one acceptance in competing requests."""
+        with self.serve():
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            first = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            second = self.partner("sender", "propose", outsider["id"])["outgoing"][-1]
+            attempts = together(
+                lambda: request(self.port, "POST", "/world/partner", self.tokens["recipient"],
+                                {"action": "accept", "target": first["id"]}),
+                lambda: request(self.port, "POST", "/world/partner", self.tokens["outsider"],
+                                {"action": "accept", "target": second["id"]}),
+            )
+            self.assertCountEqual([status for status, _ in attempts], [200, 404])
+            partner = self.partner("sender")["partner"]
+            winner = recipient if attempts[0][0] == 200 else outsider
+            self.assertEqual(partner["role"], winner)
+            self.assertEqual(self.partner("sender")["outgoing"], [])
+
     def test_requires_recipient_acceptance_and_persists_friendship_until_removal(self):
         """Keep invitations private and preserve only authorized relationship changes."""
         empty = {"friends": [], "incoming": [], "outgoing": [], "blocked": []}

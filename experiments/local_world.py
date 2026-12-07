@@ -21,6 +21,7 @@ import local_campaign as campaign
 import local_friends as friends
 import local_guild as guild
 import local_party as party
+import local_partners as partners
 import local_round as rounds
 import local_shared_instance as shared_instance
 import local_trade as trade
@@ -217,7 +218,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         elif self.path == "/world/matchmaking":
             self.matchmaking()
         elif self.path == "/world/friends":
-            self.world_friends()
+            self.world_relationships(friends)
+        elif self.path == "/world/partner":
+            self.world_relationships(partners)
         elif self.path == "/world/round":
             self.world_round()
         elif self.path == "/world/guild":
@@ -405,7 +408,10 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.matchmaking(update=True)
             return
         if self.path == "/world/friends":
-            self.world_friends(update=True)
+            self.world_relationships(friends, update=True)
+            return
+        if self.path == "/world/partner":
+            self.world_relationships(partners, update=True)
             return
         if self.path == "/world/guild":
             self.world_guild(update=True)
@@ -656,11 +662,15 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         self.reply(200, result)
 
-    def world_friends(self, *, update=False):
-        """List or change friendships of the selected local character.
+    def world_relationships(self, relationships, *, update=False):
+        """List or change relationships of the selected local character.
+
+        Share the authentication and transaction for relationship actions
+        that mutate the same world database.
 
         Args:
-            update: Whether to read and apply a friendship action from JSON.
+            relationships: Local friendship or partnership storage module.
+            update: Whether to read and apply an action from JSON.
         """
         with self.account_session() as account:
             if account is None:
@@ -677,8 +687,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                     database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
                     self.owned_character(database, account, character_id)
                     if body is not None:
-                        friends.apply(database, character_id, account.id, body)
-                    result = friends.snapshot(database, character_id)
+                        relationships.apply(database, character_id, account.id, body)
+                    result = relationships.snapshot(database, character_id)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -958,6 +968,7 @@ class LocalWorldServer(ThreadingHTTPServer):
                 raise ValueError("Set PWM_LAB_ACCESS_KEY, --accounts-file, or --allow-registration")
             campaign.initialize(database)
             friends.initialize(database)
+            partners.initialize(database)
             guild.initialize(database)
             party.initialize(database)
             rounds.initialize(database)

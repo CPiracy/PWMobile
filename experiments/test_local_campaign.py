@@ -106,6 +106,90 @@ class CampaignTest(unittest.TestCase):
         self.walk(1, 2, 3, 4, 5, 6)
         return self.command("travel", "vault-gate")
 
+    def test_field_monster_respawns_at_the_saved_deadline(self):
+        """Restore the same target without replaying progress or another role's battle."""
+        with self.serve():
+            avatar = self.create("Field Explorer")
+            self.enter(avatar)
+            self.command("talk", "lab-guide")
+            self.command("accept", "field-study")
+            self.walk(1, 2, 3)
+            self.command("travel", "field-path")
+            self.walk(1, 2, 3)
+            self.command("use_skill", "field-mote", skill="strike")
+            defeated = self.command("use_skill", "field-mote", skill="strike", key="field-defeat")
+            self.assertEqual(defeated["monsters"], [])
+            self.assertEqual(defeated["quests"]["field-study"]["progress"], [0, 1])
+
+            observer = self.create("Field Observer")
+            self.enter(observer)
+            self.walk(1, 2, 3)
+            other_field = self.command("travel", "field-path")
+            self.assertEqual(other_field["monsters"], [{"id": "field-mote", "position": [4, 0, 0], "health": 6}])
+
+        with self.serve():
+            self.now += 7
+            self.assertEqual(self.enter(avatar), defeated)
+            self.assertEqual(self.command("use_skill", "field-mote", skill="strike", status=404),
+                             {"error": "monster_not_found"})
+            self.now += 1
+            status, state = request(self.port, "GET", "/world/state", self.token)
+            self.assertEqual(status, 200, state)
+            restored = state["campaign"]
+            self.assertEqual(restored["monsters"], other_field["monsters"])
+            self.assertEqual(restored["state_version"], defeated["state_version"] + 1)
+            for field in ("xp", "items", "quests"):
+                self.assertEqual(restored[field], defeated[field])
+            self.assertEqual(self.enter(avatar), restored)
+            self.assertEqual(self.command("use_skill", "field-mote", skill="strike", key="field-defeat"), defeated)
+            self.assertEqual(self.enter(observer), other_field)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), restored)
+            hit = self.command("use_skill", "field-mote", skill="strike")
+            self.assertEqual(hit["monsters"][0]["health"], 3)
+            second = self.command("use_skill", "field-mote", skill="strike")
+            self.assertEqual(second["xp"], defeated["xp"] + 3)
+            self.assertEqual(second["items"]["fiber"], 2)
+            self.assertEqual(second["quests"], defeated["quests"])
+            self.now += 8
+            hit_at_deadline = self.command("use_skill", "field-mote", skill="strike")
+            self.assertEqual(hit_at_deadline["monsters"][0]["health"], 3)
+            self.assertEqual(hit_at_deadline["xp"], second["xp"])
+
+    def test_field_respawn_waits_across_travel_and_keeps_the_annex_phase(self):
+        """Apply a field timer only to its own scene after leaving and returning."""
+        with self.serve():
+            avatar = self.create("Phase Explorer")
+            self.enter(avatar)
+            self.command("talk", "lab-guide")
+            self.walk(1, 2, 3)
+            self.command("travel", "field-path")
+            self.walk(1, 2, 3)
+            self.command("use_skill", "field-mote", skill="strike")
+            self.command("use_skill", "field-mote", skill="strike")
+            self.walk(2, 1, 0)
+            self.command("travel", "entry-path")
+            self.assertEqual(self.command("travel", "field-path")["monsters"], [])
+            self.command("travel", "entry-path")
+            self.walk(3, 2, 1, 0)
+            for z in range(1, 5):
+                self.command("move", [0, 0, z])
+            annex = self.command("travel", "annex-gate")
+
+        with self.serve():
+            self.now += 8
+            restored_annex = self.enter(avatar)
+            self.assertEqual(restored_annex["monsters"], annex["monsters"])
+            self.assertEqual(restored_annex["instance"]["phase"], annex["instance"]["phase"])
+            self.assertEqual(restored_annex["state_version"], annex["state_version"])
+            self.command("travel", "annex-exit")
+            for z in range(4, -1, -1):
+                self.command("move", [0, 0, z])
+            self.walk(1, 2, 3)
+            self.assertEqual(self.command("travel", "field-path")["monsters"],
+                             [{"id": "field-mote", "position": [4, 0, 0], "health": 6}])
+
     def test_daily_reward_requires_the_intro_and_persists_once_per_utc_day(self):
         """Claim one daily supply after the intro and carry it across restarts."""
         def reward_status():

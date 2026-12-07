@@ -39,7 +39,7 @@
         }
       },
       "nodes": {"reed-bank": {"at": [2, 0], "item": "reed"}},
-      "monsters": {"field-mote": {"at": [4, 0], "health": 6, "damage": 2, "xp": 3, "item": "fiber"}},
+      "monsters": {"field-mote": {"at": [4, 0], "health": 6, "damage": 2, "xp": 3, "item": "fiber", "respawn_seconds": 8}},
       "portals": {
         "entry-path": {"at": [0, 0], "scene": "lab-entry", "arrival": [4, 0]},
         "field-shift": {"at": [1, 0], "scene": "lab-field", "arrival": [4, 2]},

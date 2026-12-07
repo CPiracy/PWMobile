@@ -79,6 +79,8 @@ class Campaign:
     def arrive(self, scene, position):
         """Enter a scene at the given position and close the previous dialogue.
 
+        Keep defeated targets unavailable until their saved deadlines expire.
+
         Args:
             scene: Tutorial scene identifier.
             position: Two-dimensional arrival coordinates.
@@ -87,9 +89,12 @@ class Campaign:
         self.data["position"] = position
         self.data.pop("dialogue", None)
         self.data["gathered"] = []
+        pending = self.data.get("monster_respawns", {}).get(scene, {})
         self.data["monsters"] = {
-            name: monster["health"] for name, monster in self.scene.get("monsters", {}).items()
+            name: 0 if name in pending else monster["health"]
+            for name, monster in self.scene.get("monsters", {}).items()
         }
+        self.respawn_due_monsters()
 
     def quest_status(self, quest_id):
         if quest_id == INTRO_QUEST_ID:
@@ -402,6 +407,27 @@ class Campaign:
         else:
             items.pop(item, None)
 
+    def respawn_due_monsters(self):
+        """Restore configured targets whose deadlines elapsed in this scene.
+
+        Deadlines for other scenes are kept until that scene is visited again.
+
+        Returns:
+            Whether the saved set of pending respawns changed.
+        """
+        schedules = self.data.get("monster_respawns", {})
+        scene_id = self.data["scene"]
+        pending = schedules.get(scene_id, {})
+        ready = [target for target, deadline in pending.items() if self.now >= deadline]
+        monsters = self.scene.get("monsters", {})
+        for target in ready:
+            if target in monsters:
+                self.data["monsters"][target] = monsters[target]["health"]
+            del pending[target]
+        if ready and not pending:
+            del schedules[scene_id]
+        return bool(ready)
+
     def gather(self, target):
         node = self.scene.get("nodes", {}).get(target)
         require(node is not None, "node_not_found", 404)
@@ -438,14 +464,23 @@ class Campaign:
         self.defeat(target, monster)
 
     def defeat(self, target, monster):
+        """Award a defeat and advance the instance or schedule a field respawn.
+
+        Args:
+            target: Identifier of the defeated creature.
+            monster: Creature's configured statistics and rewards.
+        """
         self.data["xp"] += monster["xp"]
         if "item" in monster:
             self.change_item(monster["item"], 1)
         self.record("defeat", target)
         instance = self.data["instance"]
-        if instance is None:
-            return
         scene = self.data["scene"]
+        if instance is None:
+            if "respawn_seconds" in monster:
+                pending = self.data.setdefault("monster_respawns", {}).setdefault(scene, {})
+                pending[target] = self.now + monster["respawn_seconds"]
+            return
         rules = INSTANCES[scene]
         if target == rules.get("sentinel"):
             instance["phase"] = "warden"
@@ -867,6 +902,7 @@ def refresh(database, character_id, now):
     game = load(database, character_id, now)
     changed = game.expire_scheduled_quests()
     changed = shared_instance.synchronize(database, character_id, game) or changed
+    changed = game.respawn_due_monsters() or changed
     if game.expire() or changed:
         save(database, character_id, game)
     return game
@@ -980,6 +1016,7 @@ def process(database, character_id, now, body):
     campaign = load(database, character_id, now)
     changed = campaign.expire_scheduled_quests()
     changed = shared_instance.synchronize(database, character_id, campaign) or changed
+    changed = campaign.respawn_due_monsters() or changed
     expired = campaign.expire()
     if receipt is not None:
         if changed or expired:

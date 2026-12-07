@@ -223,3 +223,36 @@ class LocalWorldTest(unittest.TestCase):
                 request(port, "GET", "/bootstrap", tls=client_context)
             with self.assertRaises(ssl.SSLCertVerificationError):
                 request(port, "GET", "/bootstrap", host="localhost", tls=ssl.create_default_context())
+
+    def test_scene_chat_requires_a_live_entered_session_and_keeps_recent_text_in_memory(self):
+        """Reject invalid messages and keep only the latest in-process chat text."""
+        route = "/world/chat"
+        with self.serve() as port:
+            self.assertEqual(request(port, "GET", route), (401, {"error": "session_required"}))
+            token = self.login(port)
+            self.assertEqual(request(port, "GET", route, token), (409, {"error": "enter_world_first"}))
+            self.assertEqual(request(port, "POST", route, token, {"text": "Hello"}),
+                             (409, {"error": "enter_world_first"}))
+            status, role = request(port, "POST", "/characters", token, {"name": "Chatter"})
+            self.assertEqual(status, 201)
+            entry = {"character_id": role["id"], "locale": "EN"}
+            self.assertEqual(request(port, "POST", "/world/enter", token, entry)[0], 200)
+            for value in (None, [], "  ", "Split\nline", "x" * 257, "\ud800"):
+                with self.subTest(value=value):
+                    self.assertEqual(request(port, "POST", route, token, {"text": value}),
+                                     (400, {"error": "invalid_chat_text"}))
+            self.assertEqual(request(port, "GET", route, token), (200, {"messages": []}))
+
+            for index in range(65):
+                self.assertEqual(request(port, "POST", route, token, {"text": f"Message {index}"})[0], 201)
+            status, history = request(port, "GET", route, token)
+            self.assertEqual(status, 200)
+            self.assertEqual([message["text"] for message in history["messages"]],
+                             [f"Message {index}" for index in range(1, 65)])
+            self.assertEqual(request(port, "DELETE", "/session", token)[0], 200)
+            self.assertEqual(request(port, "GET", route, token), (401, {"error": "session_required"}))
+
+        with self.serve() as port:
+            token = self.login(port)
+            self.assertEqual(request(port, "POST", "/world/enter", token, entry)[0], 200)
+            self.assertEqual(request(port, "GET", route, token), (200, {"messages": []}))

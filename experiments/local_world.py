@@ -2,6 +2,7 @@
 """Run the local world prototype over its loopback JSON API."""
 
 import argparse
+from collections import deque
 from contextlib import closing, contextmanager, nullcontext
 from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +26,8 @@ from global_wire import close_game_socket
 LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT")
 SESSION_SECONDS = 3600
 BODY_LIMIT = 4096
+SCENE_CHAT_HISTORY_LIMIT = 64
+SCENE_CHAT_TEXT_LIMIT = 256
 DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -156,6 +159,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             })
         elif self.path == "/world/catalog":
             self.reply(200, campaign.CONTENT)
+        elif self.path == "/world/chat":
+            self.scene_chat()
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
         elif self.path in {"/characters", "/world/state", "/world/party"}:
@@ -273,6 +278,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             with self.account_session() as account:
                 if account is not None and self.read_body() is not None:
                     self.reply(201, self.server.game.issue_ticket(account))
+            return
+        if self.path == "/world/chat":
+            self.scene_chat(publish=True)
             return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
             self.reply(404, {"error": "unknown_route"})
@@ -427,6 +435,50 @@ class WorldHandler(BaseHTTPRequestHandler):
             result = campaign.process(database, character_id, int(self.server.clock()), body)
         self.reply(200, result)
 
+    def scene_chat(self, *, publish=False):
+        """Read or publish chat in the selected character's current scene instance.
+
+        Resolve the scope and access the history under the same lock so a
+        reader cannot see messages published after its campaign snapshot.
+
+        Args:
+            publish: Whether to read a message from the request and publish it.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            if account.character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            if publish:
+                body = self.read_body()
+                if body is None:
+                    return
+                raw = body.get("text")
+                text = raw.strip() if isinstance(raw, str) else ""
+                if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
+                    self.reply(400, {"error": "invalid_chat_text"})
+                    return
+            try:
+                with self.server.scene_chat_lock:
+                    character, game = self.read_campaign(account, account.character_id)
+                    instance = game.data["instance"]
+                    scope = (game.data["scene"], instance["id"] if instance else None)
+                    history = self.server.scene_chat_history
+                    if publish:
+                        message = {"author": dict(character), "text": text}
+                        history.append((scope, message))
+                        result = {"message": message}
+                    else:
+                        result = {"messages": [message for area, message in history if area == scope]}
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(201 if publish else 200, result)
+
 
 class LocalWorldServer(ThreadingHTTPServer):
     def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False):
@@ -437,6 +489,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         )
         self.accounts = self.configured_accounts.copy()
         self.accounts_lock = Lock()
+        self.scene_chat_lock = Lock()
+        self.scene_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.tls = tls
         self.clock = time
         self.game = None

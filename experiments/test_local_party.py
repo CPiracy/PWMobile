@@ -550,3 +550,31 @@ class PartyTest(unittest.TestCase):
                     self.command(player, "move", [x, 0, 0])
                 returned = self.command(player, "travel", "vault-exit")
                 self.assertEqual((returned["scene"], returned["position"]), (scene, coords))
+
+    def test_scene_chat_is_scoped_to_the_current_scene_and_instance(self):
+        """Share chat with the current instance while isolating private copies."""
+        route = "/world/chat"
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            party_id = self.join_party("north", "west")
+            public = {"author": {"id": self.roles["west"], "name": "west"}, "text": "At the entrance"}
+            self.assertEqual(self.call("west", "POST", route, {"text": public["text"]}, status=201),
+                             {"message": public})
+            self.assertEqual(self.call("north", "GET", route), {"messages": [public]})
+
+            shared = self.command("north", "party_travel", "annex-gate")
+            other = self.command("south", "travel", "annex-gate")
+            self.assertEqual((shared["scene"], other["scene"]), ("lab-annex", "lab-annex"))
+            self.assertNotEqual(shared["instance"]["id"], other["instance"]["id"])
+            self.assertEqual(self.call("north", "GET", route), {"messages": []})
+            private = {"author": {"id": self.roles["north"], "name": "north"}, "text": "Внутри"}
+            message = {"text": " Внутри ", "author": public["author"], "scene": "lab-entry"}
+            self.assertEqual(self.call("north", "POST", route, message, status=201), {"message": private})
+            self.assertEqual(self.call("west", "GET", route), {"messages": [public]})
+            self.assertEqual(self.call("south", "GET", route), {"messages": []})
+
+            joined = self.command("west", "party_travel", "annex-gate")
+            self.assertEqual(joined["instance"]["id"], shared["instance"]["id"])
+            self.assertEqual(self.call("west", "GET", route), {"messages": [private]})
+            self.leave("west", party_id)
+            self.assertEqual(self.call("west", "GET", route), {"messages": [public]})

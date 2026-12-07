@@ -274,8 +274,28 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.enter(renewed, left)["campaign"], first_move)
 
     def test_two_instances_and_sqlite_backup_restore_for_both_accounts(self):
+        """Restore both roles from a live database with a rollback journal."""
+        self.check_two_account_backup("delete")
+
+    def test_sqlite_backup_includes_uncheckpointed_wal_for_both_accounts(self):
+        """Restore both roles whose latest state exists only in the live WAL."""
+        self.check_two_account_backup("wal")
+
+    def check_two_account_backup(self, journal_mode):
+        """Compare live and restored roles, including ownership and game state.
+
+        For WAL, keep an older read snapshot open to prevent checkpointing
+        the frames written by the test accounts before the backup.
+
+        Args:
+            journal_mode: SQLite journal mode for the temporary source database.
+        """
         backup = self.directory / "backup.sqlite3"
-        with self.serve():
+        with self.serve(), closing(sqlite3.connect(self.database)) as reader:
+            self.assertEqual(reader.execute(f"PRAGMA journal_mode = {journal_mode}").fetchone()[0], journal_mode)
+            if journal_mode == "wal":
+                reader.execute("BEGIN")
+                self.assertEqual(reader.execute("SELECT COUNT(*) FROM campaign_state").fetchone(), (0,))
             first, second = self.sign_in_both()
             left, right = together(lambda: self.create(first, "North"), lambda: self.create(second, "South"))
             left_state, right_state = together(
@@ -287,15 +307,26 @@ class LocalAccountTest(unittest.TestCase):
             cleared = self.action(first, left, "fight", "use_skill", "annex-guard", skill="strike")["campaign"]
             self.assertEqual(cleared["last_instance"], {"id": left_id, "status": "cleared"})
             self.assertEqual(self.enter(second, right)["campaign"], right_state)
+            if journal_mode == "wal":
+                self.assertTrue(self.database.with_name(self.database.name + "-wal").is_file())
+                main_file_uri = f"{self.database.as_uri()}?immutable=1"
+                with closing(sqlite3.connect(main_file_uri, uri=True)) as main_only:
+                    self.assertEqual(main_only.execute("SELECT COUNT(*) FROM campaign_state").fetchone(), (0,))
             with closing(sqlite3.connect(self.database)) as source, closing(sqlite3.connect(backup)) as target:
                 source.backup(target)
+                self.assertEqual(target.execute("PRAGMA quick_check").fetchone(), ("ok",))
             live = self.action(second, right, "exit-after-backup", "travel", "annex-exit")["campaign"]
             self.assertEqual(live["scene"], "lab-entry")
 
+        for suffix in ("-wal", "-shm"):
+            self.assertFalse(backup.with_name(backup.name + suffix).exists())
         with self.serve(backup):
             self.call("GET", "/characters", first, status=401)
             self.call("GET", "/characters", second, status=401)
             restored_first, restored_second = self.sign_in_both()
+            for token, own, other in ((restored_first, left, right), (restored_second, right, left)):
+                self.assertEqual(self.call("GET", "/characters", token), {"characters": [own]})
+                self.assertEqual(self.enter(token, other, status=404), {"error": "character_not_found"})
             first_scene, second_scene = together(
                 lambda: self.enter(restored_first, left), lambda: self.enter(restored_second, right),
             )

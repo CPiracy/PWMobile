@@ -858,6 +858,94 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_grass_dew_rolls_back_if_a_material_stack_write_is_skipped(self):
+        """Restore both ingredient stacks when the second write is skipped."""
+        scene = Scene(93, (118, 273, 303))
+        bag = {"slots": 2, "items": {"7100": {"max_stack": 9999, "bound": False},
+                                    "6200": {"max_stack": 9999, "bound": True}}}
+        profile = {
+            "starting_vigor": 20, "min_role_level": 17, "gather_level": 1, "cooking_level": 1,
+            "source": {"scene_class": 93, "pos_id": 7, "index": 0, "position": list(scene.spawn),
+                       "radius": 3, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1},
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100,
+                       "material_quantity": 5, "vigor": 5, "skill_level": 1},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, craft=profile)
+        make = integer(1, 6200) + integer(2, 7100) + integer(3, 1)
+
+        def bag_item(client):
+            """Read the slot and the item's fields from a Bag update."""
+            entry = self.take(client, 10408)
+            return entry[2], dict(scalar_fields(entry[3]))
+
+        def enter(client, role, ingredients):
+            """Select the cook and verify the original Bag and crafting counters."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, level=17, class_id=93)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            for slot, item, guid, bound, quantity in ingredients:
+                self.assertEqual(bag_item(client), (slot, {1: item, 2: guid, 3: bound, 4: quantity}))
+            self.assertEqual(self.take(client, 12432), {1: role, 50: 20})
+            self.assertEqual(self.take(client, 12331), {2: 1, 4: 1, 8: 0, 9: 0})
+            self.take(client, 12143)
+            self.take(client, 12432)
+
+        def saved(web, role):
+            """Read the persisted Bag, Vigor, and crafting counters."""
+            with closing(web.connect()) as database:
+                stacks = [tuple(row) for row in database.execute("""
+                    SELECT slot, item_id, guid, bound, quantity FROM global_bag WHERE character_id = ? ORDER BY slot
+                """, (role,))]
+                counts = database.execute("""
+                    SELECT vigor, gathered, made FROM global_craft_roles WHERE role_id = ?
+                """, (role,)).fetchone()
+                return stacks, tuple(counts)
+
+        for operation, quantity in (("UPDATE OF quantity", 6), ("DELETE", 3)):
+            with self.subTest(operation=operation):
+                self.database = self.directory / f"ingredients-{quantity}.sqlite3"
+                ingredients = [(0, 7100, 21, 0, 2), (1, 7100, 22, 0, quantity)]
+                with serve() as (web, game):
+                    role = game.create_role("local", "CookingRetry", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level = 17 WHERE character_id = ?", (role,))
+                        database.execute("INSERT INTO global_craft_roles VALUES (?, 20, 0, 0)", (role,))
+                        database.executemany("""
+                            INSERT INTO global_bag (slot, item_id, guid, bound, quantity, character_id)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                        """, [(*stack, role) for stack in ingredients])
+                        database.execute(f"""
+                            CREATE TRIGGER skip_craft_material BEFORE {operation} ON global_bag
+                            WHEN OLD.character_id = {role} AND OLD.guid = 22
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                        enter(client, role, ingredients)
+                        client.send(12125, make)
+                        reply = client.receive()
+                        self.assertEqual((reply[0] if reply is not None else None, saved(web, role)),
+                                         (None, (ingredients, (20, 0, 0))))
+                    with closing(web.connect()) as database:
+                        database.execute("DROP TRIGGER skip_craft_material")
+
+                with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    enter(client, role, ingredients)
+                    client.send(12125, make)
+                    slot, product = bag_item(client)
+                    self.assertEqual((slot, product[1], product[3], product[4]), (0, 6200, 1, 50))
+                    slot, remainder = bag_item(client)
+                    self.assertEqual((slot, remainder[4]), (1, quantity - 3))
+                    self.assertEqual(self.take(client, 12432), {1: role, 50: 15})
+                    self.assertEqual(self.take(client, 12062), {1: 1, 2: 1})
+                    self.flush_commands(client)
+                    expected = [(0, 6200, product[2], 1, 50)]
+                    if quantity > 3:
+                        expected.append((1, 7100, 22, 0, quantity - 3))
+                    self.assertEqual(saved(web, role), (expected, (15, 0, 1)))
+
     def test_rich_point_flag_and_resource_yield_follow_its_active_index(self):
         scene = Scene(93, (118, 273, 303))
         bag = {"slots": 2, "items": {"7100": {"max_stack": 9999, "bound": False},

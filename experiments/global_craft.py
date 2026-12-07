@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field, replace
 import random
 
-from global_inventory import Stack, add_items, load_bag, positive_item_integer
+from global_inventory import add_items, consume_item_stack, load_bag, positive_item_integer
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 
@@ -316,7 +316,20 @@ def gather_once(database, role_id, bag, source, instance):
 
 
 def make_recipe(database, role_id, bag, recipe):
-    """Consume ordinary material and grant recipe outputs, with rollback required on refusal."""
+    """Consume ordinary material and grant outputs in the caller's write transaction.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Character whose backpack is used.
+        bag: The backpack profile for ingredients and outputs.
+        recipe: The eligible recipe to make.
+
+    Returns:
+        Changed backpack slots, or None if the caller must roll back a refusal.
+
+    Raises:
+        sqlite3.IntegrityError: An expected backpack write did not take effect.
+    """
     materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
                  if stack.item_id == recipe.material_id and not stack.bound}
     needed = recipe.material_quantity
@@ -325,13 +338,7 @@ def make_recipe(database, role_id, bag, recipe):
     changes = {}
     for slot, stack in materials.items():
         consumed = min(stack.quantity, needed)
-        remaining = stack.quantity - consumed
-        if remaining:
-            database.execute("UPDATE global_bag SET quantity=? WHERE guid=?", (remaining, stack.guid))
-            changes[slot] = Stack(stack.item_id, stack.guid, stack.bound, remaining)
-        else:
-            database.execute("DELETE FROM global_bag WHERE guid=?", (stack.guid,))
-            changes[slot] = None
+        changes.update(consume_item_stack(database, role_id, slot, stack, consumed))
         needed -= consumed
         if not needed:
             break

@@ -2091,6 +2091,72 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: 3})
 
 
+    def test_hero_exchange_rolls_back_when_daily_count_write_is_skipped(self):
+        """Restore the Bag, GloryCoins and purchase limit if the count cannot be saved."""
+        exchange = {
+            "starting_glory_coins": 30, "day_start_hour_utc": 16,
+            "offers": {"1": {"item_id": 929, "price": 10, "daily_limit": 2,
+                             "max_purchase": 2, "min_level": 1, "bound": True}},
+        }
+        bag = {"slots": 1, "items": {"929": {"max_stack": 10, "bound": True}}}
+
+        def verify_purchase(client, role, count):
+            stack = dict(scalar_fields(self.take(client, 10408)[3]))
+            self.assertEqual((stack[1], stack[3], stack[4]), (929, 1, count))
+            self.assertEqual(self.take(client, 12432), {1: role, 49: 30 - 10 * count})
+            self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: count})
+            return stack
+
+        with patch("global_game.time", return_value=1796572800 - 1):
+            for previous, operation in enumerate(("INSERT", "UPDATE")):
+                with self.subTest(operation=operation):
+                    self.database = self.directory / f"exchange-{operation}.sqlite3"
+                    order = integer(1, 1) + integer(2, 2 - previous)
+                    with self.serve(bag=bag, exchange=exchange) as (web, game):
+                        _, ticket = self.ticket(web, TEST_KEY)
+                        with self.connect(game, ticket) as client:
+                            self.take(client, 10003)
+                            role = self.create(client, "ExchangeRetry")
+                            self.read_scene(client, role)
+                            client.send(10276, integer(1, 1))
+                            self.take(client, 11606)
+                            self.assertEqual(self.take(client, 12432), {1: role, 49: 30})
+                            self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: 0})
+                            if previous:
+                                client.send(10668, integer(1, 1) + integer(2, 1))
+                                before = verify_purchase(client, role, 1)
+                            self.flush_commands(client)
+                            with closing(web.connect()) as database:
+                                database.execute(f"""
+                                    CREATE TRIGGER ignore_exchange_count BEFORE {operation} ON global_exchange_counts
+                                    BEGIN SELECT RAISE(IGNORE); END
+                                """)
+                            try:
+                                client.send(10668, order)
+                                response = client.receive()
+                            finally:
+                                with closing(web.connect()) as database:
+                                    database.execute("DROP TRIGGER ignore_exchange_count")
+                            self.assertIsNone(response)
+
+                        _, ticket = self.ticket(web, TEST_KEY)
+                        with self.connect(game, ticket) as client:
+                            self.take(client, 10003)
+                            client.send(11271, integer(1, role))
+                            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                            self.read_scene(client, role)
+                            client.send(10276, integer(1, 1))
+                            self.take(client, 11606)
+                            if previous:
+                                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), before)
+                            self.assertEqual(self.take(client, 12432), {1: role, 49: 30 - 10 * previous})
+                            self.assertEqual(self.take(client, 12204), {1: 0, 2: 1, 3: previous})
+                            self.flush_commands(client)
+                            client.send(10668, order)
+                            verify_purchase(client, role, 2)
+                            client.send(10668, integer(1, 1) + integer(2, 1))
+                            self.flush_commands(client)
+
     def test_token_shop_preserves_timed_coin_and_offer_counts(self):
         shop = {
             "version": 147, "start": 20261125000000, "end": 20261201235959, "min_level": 30,

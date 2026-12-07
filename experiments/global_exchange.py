@@ -1,6 +1,7 @@
 """Daily settlement for the static Hero's Order exchange."""
 
 from dataclasses import dataclass
+from sqlite3 import IntegrityError
 
 from global_inventory import add_items, positive_item_integer
 from global_shop import CURRENCY_BALANCE_LIMITS, GLORY_COIN, Trade, save_wallet_balance, wallet_balance
@@ -41,7 +42,22 @@ class HeroExchange:
         return saved[0] if saved else 0
 
     def buy(self, database, role, bag, offer_id, count, day):
-        """Settle a purchase within the caller's write transaction."""
+        """Settle a purchase within the caller's write transaction.
+
+        Args:
+            database: SQLite connection used for the transaction.
+            role: Character record for the buyer.
+            bag: Backpack profile for the purchased items.
+            offer_id: Client's exchange offer identifier.
+            count: Number of items requested.
+            day: Purchase period calculated by the exchange.
+
+        Returns:
+            The trade and new daily count, or None if the purchase is ineligible.
+
+        Raises:
+            IntegrityError: A purchase write was skipped.
+        """
         if offer_id != HERO_OFFER or not 1 <= count <= self.max_purchase or role["level"] < self.min_level:
             return None
         role_id = role["id"]
@@ -53,10 +69,12 @@ class HeroExchange:
         if slots is None:
             return None
         save_wallet_balance(database, role_id, GLORY_COIN, balance)
-        database.execute("""
+        saved = database.execute("""
             INSERT INTO global_exchange_counts (character_id, day, purchased) VALUES (?, ?, ?)
             ON CONFLICT (character_id, day) DO UPDATE SET purchased = excluded.purchased
         """, (role_id, day, purchased))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save the daily exchange count")
         return Trade(slots, GLORY_COIN, balance), purchased
 
 

@@ -180,6 +180,7 @@ DEFAULT_FACE_VISUAL = 71
 PROFESSION_BODY_VISUAL = -1
 NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
+NO_TEAM_BIND_PARENT = -1
 ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
@@ -490,6 +491,22 @@ def scene_message(scene, role):
 
 
 def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None):
+    """Encode a role's initial scene object.
+
+    An explicit team-follow sentinel lets the client apply movement updates
+    to a role that is not following another player.
+
+    Args:
+        scene: Scene supplying the instance, role appearance, and move speed.
+        role: Saved role attributes and coordinates.
+        weapon_visual: Display identifier for the equipped weapon.
+        title_id: Equipped title identifier, if any.
+        membership: Current party membership, if any.
+        mount_skin: Current visible mount skin, if any.
+
+    Returns:
+        The encoded GC_CREATE_PLAYER payload.
+    """
     hair, face, body = visual_ids(role)
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
@@ -501,7 +518,8 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
     if scene.move_speed is not None:
         attributes += real(10, scene.move_speed)
     title = integer(8, title_id) if title_id is not None else b""
-    team = integer(35, membership["id"] if membership is not None else global_party.NO_TEAM)
+    team_id = membership["id"] if membership is not None else global_party.NO_TEAM
+    team = integer(22, NO_TEAM_BIND_PARENT) + integer(35, team_id)
     if membership is not None:
         team += integer(36, membership["leader_id"] == role["id"])
     return (

@@ -331,7 +331,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(runner)
                 peer.send(10276, integer(1, 1))
                 self.assertEqual(self.take(runner, 12507)[4], peer_role)
-                self.assertEqual(self.take(peer, 12507)[4], runner_role)
+                spawn = self.take(peer, 12507)
+                self.assertEqual((spawn[4], spawn.get(22)), (runner_role, 2**64 - 1))
 
                 runner.send(13032, position((float("nan"), 324.0, 202.0)))
                 self.flush_commands(runner)

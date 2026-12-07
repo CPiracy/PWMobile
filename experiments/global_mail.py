@@ -218,20 +218,57 @@ def find_mail(database, role_id, guid, now):
 
 
 def read(database, role_id, guid, now):
+    """Mark one active owned letter as read.
+
+    Check that SQLite saved the read time before returning the new state.
+    A failed write must let the caller roll back the entire selection.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        role_id: Owner of the letter.
+        guid: Identifier of the active letter.
+        now: Current time in Unix seconds.
+
+    Returns:
+        The letter after the operation, or None when unavailable.
+
+    Raises:
+        IntegrityError: The read time could not be saved.
+    """
     mail = find_mail(database, role_id, guid, now)
     if mail is None or mail.read_at:
         return mail
-    database.execute("UPDATE global_mail SET read_at = ? WHERE guid = ?", (now, guid))
+    updated = database.execute("UPDATE global_mail SET read_at = ? WHERE guid = ?", (now, guid))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not save mail read time")
     return replace(mail, read_at=now)
 
 
 def toggle_favorite(database, role_id, guid, now):
-    """Toggle one active owned mail in the caller's write transaction."""
+    """Toggle the favorite mark on one active owned letter.
+
+    Check the persisted change so the caller can roll back all changes
+    when one letter in the selection fails to update.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        role_id: Owner of the letter.
+        guid: Identifier of the active letter.
+        now: Current time in Unix seconds for the expiration check.
+
+    Returns:
+        The letter with its new favorite mark, or None when unavailable.
+
+    Raises:
+        IntegrityError: The favorite mark could not be saved.
+    """
     mail = find_mail(database, role_id, guid, now)
     if mail is None:
         return None
     favorite = not mail.favorite
-    database.execute("UPDATE global_mail SET favorite = ? WHERE guid = ?", (favorite, guid))
+    updated = database.execute("UPDATE global_mail SET favorite = ? WHERE guid = ?", (favorite, guid))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not save mail favorite mark")
     return replace(mail, favorite=favorite)
 
 

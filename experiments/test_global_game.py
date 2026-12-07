@@ -1678,6 +1678,75 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 10041), letter | {20: next_value})
                     self.flush_commands(client)
 
+    def test_mail_batch_read_and_favorite_preserve_both_letters_when_a_write_is_skipped(self):
+        """Restore the selected letters together if one mailbox flag cannot be saved."""
+        with self.serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MailboxFlags")
+                self.read_scene(client, role)
+        sent_at = int(time()) - 1
+        guids = (910004, 910005)
+        deliveries = [{"guid": guid, "role_id": role, "writer": "Supply", "content": "Mailbox check.",
+                       "sent_at": sent_at} for guid in guids]
+
+        def reenter(client):
+            """Enter the existing role and read both complete mailbox messages."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, config={587: 0, 2147: 1})
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            return {letter[1]: letter for letter in (self.take(client, 10041), self.take(client, 10041))}
+
+        def saved_flags(web):
+            """Read both persisted flags in delivery order."""
+            with closing(web.connect()) as database:
+                return [tuple(row) for row in database.execute(
+                    "SELECT read_at, favorite FROM global_mail WHERE role_id = ? ORDER BY guid", (role,),
+                )]
+
+        for operation, column, tag in ((2, "read_at", 7), (3, "favorite", 20)):
+            with self.subTest(operation=operation):
+                request = integer(1, operation) + b"".join(integer(2, guid) for guid in guids)
+                with self.serve(mail=deliveries) as (web, game):
+                    with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                        original = reenter(client)
+                        before = saved_flags(web)
+                        with closing(web.connect()) as database:
+                            database.execute(f"""
+                                CREATE TRIGGER skip_mail_flag BEFORE UPDATE OF {column} ON global_mail
+                                WHEN OLD.guid = {guids[1]}
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        try:
+                            client.send(10210, request)
+                            reply = client.receive()
+                            self.assertEqual((reply[0] if reply is not None else None, saved_flags(web)),
+                                             (None, before))
+                        finally:
+                            with closing(web.connect()) as database:
+                                database.execute("DROP TRIGGER skip_mail_flag")
+
+                with self.serve(mail=deliveries) as (web, game):
+                    with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                        self.assertEqual(reenter(client), original)
+                        client.send(10210, request)
+                        updates = [self.take(client, 10041) for _ in guids]
+                        self.assertEqual([update[1] for update in updates], list(guids))
+                        for update in updates:
+                            if operation == 2:
+                                self.assertGreater(update[tag], sent_at)
+                            else:
+                                self.assertEqual(update[tag], 1)
+                            self.assertEqual(update, original[update[1]] | {tag: update[tag]})
+                        self.flush_commands(client)
+
+                with self.serve(mail=deliveries) as (web, game):
+                    with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                        self.assertEqual(reenter(client), {update[1]: update for update in updates})
+
     def test_world_auction_escrows_a_stack_and_returns_it_once_to_the_seller(self):
         from global_auction import cancel_listing
 

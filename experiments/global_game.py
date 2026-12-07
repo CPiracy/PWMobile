@@ -545,8 +545,9 @@ class ScenePlayer:
     def room(self):
         return self.scene.class_id, self.scene.instance
 
-    def packet(self, position, world_id, membership, mount_skin=None):
-        role = self.role | dict(zip("xyz", position))
+    def packet(self, position, level, world_id, membership, mount_skin=None):
+        """Encode a visible player with their current position and committed level."""
+        role = self.role | dict(zip("xyz", position), level=level)
         return (player_message(self.scene, role, weapon_visual=self.weapon_visual,
                                membership=membership, mount_skin=mount_skin)
                 + integer(43, world_id))
@@ -756,6 +757,7 @@ class GameHandler(BaseRequestHandler):
             self.sync_scene_players()
 
     def sync_scene_players(self):
+        """Send the appearance and disappearance of other players in the room."""
         with self.send_lock:
             if (not self.scene_acknowledged or self.account.game_socket is not self.request
                     or not self.server.session_valid(self.account, self.token)):
@@ -779,6 +781,10 @@ class GameHandler(BaseRequestHandler):
                 return
             with closing(self.server.world.connect()) as database:
                 memberships = {role_id: local_party.party_for(database, role_id) for role_id in newcomers}
+                placeholders = ", ".join("?" for _ in newcomers)
+                levels = dict(database.execute(f"""
+                    SELECT character_id, level FROM global_role_stats WHERE character_id IN ({placeholders})
+                """, newcomers))
             for role_id in newcomers:
                 player, peer = peers[role_id]
                 with self.server.connections_lock:
@@ -787,7 +793,8 @@ class GameHandler(BaseRequestHandler):
                     with self.scene_update_condition:
                         self.visible_scene_players[role_id] = player
                         self.write_reply(CREATE_PLAYER, player.packet(
-                            peer.position, self.server.world_id, memberships[role_id], peer.selected_mount_skin,
+                            peer.position, levels.get(role_id, 1), self.server.world_id, memberships[role_id],
+                            peer.selected_mount_skin,
                         ))
 
     def queue_scene_update(self, *, refresh=False, tick=False, move=None):

@@ -5419,11 +5419,13 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role, class_id=scene.class_id, include_config=False, title_id=150)
 
     def test_quest_experience_automatically_levels_a_fresh_blademaster_and_persists(self):
+        """Publish the committed level to the owner and a subsequently visible peer."""
         scene = Scene(41, (0, 0, 0))
         quests = [dict(LAB_QUEST, mission_id=105, experience=16, skill_soul=5000),
                   dict(LAB_QUEST, mission_id=254, experience=27)]
         options = dict(quest=quests, progression=EARLY_CONQUEST_PROGRESSION,
-                       starting_stats=EARLY_CONQUEST_STARTING_STATS)
+                       starting_stats=EARLY_CONQUEST_STARTING_STATS,
+                       game_factory=partial(GlobalGameServer, scene_players=True))
         with self.serve(scene, **options) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -5458,6 +5460,18 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 12550), {1: 254, 2: 1})
                         client.send(12895, payload)
                         self.assertEqual(self.take(client, 12550), {1: 254, 2: 0})
+
+                _, observer_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, observer_ticket) as observer:
+                    self.take(observer, 10003)
+                    peer = self.create(observer, "ConquestObserver")
+                    self.read_scene(observer, peer, class_id=scene.class_id)
+                    observer.send(10276, integer(1, 1))
+                    self.take(observer, 12432)
+                    self.take(observer, 11306)
+                    player = self.take(observer, 12507)
+                    self.assertEqual(player[4], role)
+                    self.assertEqual(dict(scalar_fields(player[1]))[11], 2)
 
         with self.serve(scene, **options) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

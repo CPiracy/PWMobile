@@ -67,7 +67,13 @@
       "walls": [],
       "npcs": {"annex-surveyor": [0, 1], "annex-coordinator": [0, 2]},
       "shared_talk": {"annex-coordinator": {"quest": "annex-survey", "goal": 1}},
-      "monsters": {"annex-guard": {"at": [2, 0], "health": 3, "damage": 1, "xp": 1, "phase": "warden"}},
+      "monsters": {
+        "annex-guard": {"at": [2, 0], "health": 3, "damage": 1, "xp": 1, "phase": "warden"},
+        "annex-scout": {
+          "at": [3, 2], "health": 6, "damage": 1, "xp": 1, "phase": "warden", "party_only": true,
+          "respawn_seconds": 8
+        }
+      },
       "portals": {"annex-exit": {"at": [0, 0], "return_to_entry": true}}
     }
   },

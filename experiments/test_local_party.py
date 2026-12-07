@@ -627,6 +627,118 @@ class PartyTest(unittest.TestCase):
             self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
             self.assertEqual(returned["last_instance"], leaving["last_instance"])
 
+    def test_late_member_sees_shared_target_respawn_at_the_same_deadline_after_restart(self):
+        """Restore one shared target without awarding anything before the next defeat."""
+        scout = {"id": "annex-scout", "position": [3, 0, 2], "health": 6}
+        steps = ([1, 0, 0], [2, 0, 0], [3, 0, 0], [3, 0, 1])
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            self.act("north", "invite", self.roles["west"])
+            opened = self.command("north", "party_travel", "annex-gate")
+            instance_id = opened["instance"]["id"]
+            self.assertIn(scout, opened["monsters"])
+            solo = self.command("south", "travel", "annex-gate")
+            self.assertNotIn(scout["id"], {monster["id"] for monster in solo["monsters"]})
+            for step in steps:
+                self.command("north", "move", step)
+            self.command("north", "use_skill", scout["id"], skill="strike")
+            defeated = self.command("north", "use_skill", scout["id"], skill="strike", request_id="scout-first")
+            self.assertNotIn(scout["id"], {monster["id"] for monster in defeated["monsters"]})
+            self.assertEqual((defeated["instance"]["status"], defeated["xp"]), ("active", 1))
+
+            self.now += 3
+            invitation = self.party("west")["invitations"][0]
+            self.act("west", "accept", invitation["id"])
+            late = self.command("west", "party_travel", "annex-gate")
+            self.assertEqual(late["instance"]["id"], instance_id)
+            self.assertNotIn(scout["id"], {monster["id"] for monster in late["monsters"]})
+            self.assertEqual(late["xp"], 0)
+            for step in steps:
+                self.command("west", "move", step)
+            before = {player: self.world(player) for player in ("north", "west")}
+
+        with self.serve():
+            self.now += 4
+            for player in before:
+                waiting = self.enter(player)["campaign"]
+                self.assertEqual(waiting["instance"]["id"], instance_id)
+                self.assertEqual(waiting["monsters"], before[player]["monsters"])
+            self.assertEqual(self.command("west", "use_skill", scout["id"], skill="strike", status=404),
+                             {"error": "monster_not_found"})
+            self.now += 1
+            north, west = together(lambda: self.world("north"), lambda: self.world("west"))
+            self.assertEqual(north["monsters"], west["monsters"])
+            for player, restored in (("north", north), ("west", west)):
+                self.assertIn(scout, restored["monsters"])
+                self.assertEqual(restored["state_version"], before[player]["state_version"] + 1)
+                for field in ("xp", "items", "quests"):
+                    self.assertEqual(restored[field], before[player][field])
+            self.assertEqual(self.command("north", "use_skill", scout["id"], skill="strike", request_id="scout-first"),
+                             defeated)
+            self.assertEqual(self.enter("south")["campaign"]["monsters"], solo["monsters"])
+
+            self.command("west", "skill_assign", {"slot": 1, "skill": "strike"})
+            attack = {"slot": 1, "monster": scout["id"]}
+            damaged = self.command("west", "skill_use", attack)
+            self.assertIn({**scout, "health": 3}, damaged["monsters"])
+            self.assertEqual(self.world("north")["monsters"], damaged["monsters"])
+            second = self.command("west", "skill_use", attack)
+            self.assertEqual((second["instance"]["status"], second["xp"]), ("active", 1))
+            self.now += 8
+            self.assertIn(scout, self.world("north")["monsters"])
+            self.assertEqual(self.world("west")["xp"], 1)
+
+            self.command("west", "move", [3, 0, 0])
+            won = self.command("west", "use_skill", "annex-guard", skill="strike")
+            self.assertEqual(won["instance"]["status"], "cleared")
+            self.assertEqual(self.world("north")["monsters"], [])
+
+    def test_shared_respawn_does_not_extend_an_expiring_instance(self):
+        """Return both roles when the instance and its respawn reach their deadline together."""
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            first = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.command("west", "party_travel", "annex-gate")
+            self.now = first["deadline"] - 8
+            for step in ([1, 0, 0], [2, 0, 0], [3, 0, 0], [3, 0, 1]):
+                self.command("north", "move", step)
+            for _ in range(2):
+                self.command("north", "use_skill", "annex-scout", skill="strike")
+
+            self.now = first["deadline"]
+            for player in ("north", "west"):
+                returned = self.world(player)
+                self.assertEqual(returned["scene"], "lab-entry")
+                self.assertIsNone(returned["instance"])
+                self.assertEqual(returned["last_instance"], {"id": first["id"], "status": "timeout"})
+                with closing(sqlite3.connect(self.database)) as database:
+                    saved_status = database.execute("SELECT status FROM party_instances WHERE id = ?",
+                                                    (first["id"],)).fetchone()
+                self.assertEqual(saved_status, ("timeout",))
+            fresh = self.command("north", "party_travel", "annex-gate")
+            self.assertNotEqual(fresh["instance"]["id"], first["id"])
+            self.assertIn({"id": "annex-scout", "position": [3, 0, 2], "health": 6}, fresh["monsters"])
+
+    def test_existing_shared_instance_keeps_its_saved_targets(self):
+        """Keep the old flat combat snapshot playable after a catalogue update."""
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            old = self.command("north", "party_travel", "annex-gate")["instance"]
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("UPDATE party_instances SET monsters = ? WHERE id = ?",
+                                 ('{"annex-guard": 3}', old["id"]))
+
+        with self.serve():
+            self.enter("west")
+            joined = self.command("west", "party_travel", "annex-gate")
+            self.assertEqual(joined["instance"]["id"], old["id"])
+            self.assertEqual([monster["id"] for monster in joined["monsters"]], ["annex-guard"])
+            self.command("west", "move", [1, 0, 0])
+            won = self.command("west", "use_skill", "annex-guard", skill="strike")
+            self.assertEqual(won["instance"]["status"], "cleared")
+
     def test_party_travel_rolls_back_if_the_shared_instance_write_is_skipped(self):
         """Keep both roles at the entrance until their common instance is saved.
 

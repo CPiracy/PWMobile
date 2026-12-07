@@ -53,6 +53,7 @@ class Campaign:
     def __init__(self, now, data=None, guided=False):
         self.now = now
         self.guided = guided
+        self.shared_respawns = {}
         if data is not None:
             self.data = data
             return
@@ -462,11 +463,20 @@ class Campaign:
         self.record("gather", target)
 
     def active_monsters(self):
+        """List live targets in the current phase of the selected campaign.
+
+        A saved instance from an older catalogue may lack an optional target.
+
+        Returns:
+            Visible monster definitions keyed by identifier.
+        """
         instance = self.data["instance"]
         phase = instance["phase"] if instance else None
+        active_party = instance and "party_id" in instance and instance["status"] == "active"
         return {
             name: monster for name, monster in self.scene.get("monsters", {}).items()
-            if self.data["monsters"][name] and monster.get("phase") == phase
+            if self.data["monsters"].get(name) and monster.get("phase") == phase
+            and (active_party or not monster.get("party_only"))
         }
 
     def use_skill(self, target, skill):
@@ -1155,7 +1165,8 @@ def process(database, character_id, now, body):
         else:
             campaign.apply(action, target, skill)
             if action in ("use_skill", "skill_use"):
-                shared_instance.publish_combat(database, campaign)
+                monster = target if action == "use_skill" else target[1]
+                shared_instance.publish_combat(database, campaign, monster)
             elif action == "talk":
                 share_talk(database, character_id, campaign, target)
         event = action

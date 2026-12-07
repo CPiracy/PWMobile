@@ -2155,6 +2155,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_forger_catalog_charges_once_per_purchase_frame(self):
+        """Check the Forger order, slot and silver payloads against captured TCP bytes."""
         forger = SceneNpc(2006627, 22505, (247.87, 308.01, 122.97), 1, 0)
         scene = Scene(592, (245.87, 308.19, 122.97), npcs=(forger,))
         bag = {"slots": 2, "items": {"96568": {"max_stack": 1, "bound": True}}}
@@ -2177,13 +2178,16 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 100})
 
                 order = integer(1, 8) + integer(2, 0) + integer(3, 1)
+                self.assertEqual(order, bytes.fromhex("08 08 10 00 18 01"))
                 purchase_sequence = client.sequence
                 client.send(12131, order)
-                slot = self.take(client, 10408)
+                body = self.take_body(client, 10408)
+                self.assertEqual(body, bytes.fromhex("08 00 10 00 1a 0a 08 b8 f2 05 10 01 18 01 20 01 20 00"))
+                slot = dict(scalar_fields(body))
                 self.assertEqual((slot[1], slot[2]), (0, 0))
                 item = dict(scalar_fields(slot[3]))
                 self.assertEqual((item[1], item[3], item[4]), (96568, 1, 1))
-                self.assertEqual(self.take(client, 12432), {1: role, 10: 50})
+                self.assertEqual(self.take_body(client, 12432), bytes.fromhex("08 01 50 32"))
 
                 next_sequence = client.sequence
                 client.sequence = purchase_sequence
@@ -2192,9 +2196,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
                 client.send(12131, order)
-                slot = self.take(client, 10408)
-                self.assertEqual((slot[1], slot[2]), (0, 1))
-                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.assertEqual(self.take_body(client, 10408), bytes.fromhex(
+                    "08 00 10 01 1a 0a 08 b8 f2 05 10 02 18 01 20 01 20 00"
+                ))
+                self.assertEqual(self.take_body(client, 12432), bytes.fromhex("08 01 50 00"))
 
             with closing(web.connect()) as database:
                 items = database.execute(
@@ -2521,6 +2526,10 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], maximum + 1)
 
     def test_bag_grants_fill_stacks_atomically_and_survive_restart(self):
+        """Verify live and restored backpack slots against captured TCP payloads."""
+        first_stack = bytes.fromhex("08 00 10 00 1a 09 08 f0 2e 10 01 18 01 20 03 20 00")
+        full_stack = bytes.fromhex("08 00 10 00 1a 09 08 f0 2e 10 01 18 01 20 05 20 00")
+        overflow_stack = bytes.fromhex("08 00 10 01 1a 09 08 f0 2e 10 02 18 01 20 01 20 00")
         bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
         with self.serve(bag=bag) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -2534,7 +2543,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertFalse(game.grant_item("second", role, 6000, 1))
                 self.assertFalse(game.grant_item("local", role, 6100, 1))
                 self.assertTrue(game.grant_item("local", role, 6000, 3))
-                first = self.take(client, 10408)
+                payload = self.take_body(client, 10408)
+                self.assertEqual(payload, first_stack)
+                first = dict(scalar_fields(payload))
                 self.assertEqual((first[1], first[2], first[4]), (0, 0, 0))
                 first_item = dict(scalar_fields(first[3]))
                 first_guid = first_item[2]
@@ -2542,7 +2553,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(first_item, {1: 6000, 2: first_guid, 3: 1, 4: 3})
 
                 self.assertTrue(game.grant_item("local", role, 6000, 3))
-                filled, remainder = (self.take(client, 10408) for _ in range(2))
+                payloads = [self.take_body(client, 10408) for _ in range(2)]
+                self.assertEqual(payloads, [full_stack, overflow_stack])
+                filled, remainder = (dict(scalar_fields(payload)) for payload in payloads)
                 self.assertEqual((filled[2], remainder[2], filled[4], remainder[4]), (0, 1, 0, 0))
                 self.assertEqual(dict(scalar_fields(filled[3])), {1: 6000, 2: first_guid, 3: 1, 4: 5})
                 remainder_item = dict(scalar_fields(remainder[3]))
@@ -2560,15 +2573,20 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role)
                 client.send(10276, integer(1, 1))
                 self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 0})
-                self.assertEqual(self.take(client, 10408), filled)
-                self.assertEqual(self.take(client, 10408), remainder)
+                self.assertEqual(self.take_body(client, 10408), full_stack)
+                self.assertEqual(self.take_body(client, 10408), overflow_stack)
 
                 alternate = self.create(client, "BagAlternate")
                 self.read_scene(client, alternate)
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 for slot in (0, 1):
-                    cleared = self.take(client, 10408)
+                    payload = self.take_body(client, 10408)
+                    self.assertEqual(payload, bytes.fromhex(
+                        f"08 00 10 {slot:02x} 1a 11 08 ff ff ff ff ff ff ff ff ff 01"
+                        " 10 00 18 00 20 00 20 00"
+                    ))
+                    cleared = dict(scalar_fields(payload))
                     self.assertEqual((cleared[1], cleared[2], cleared[4]), (0, slot, 0))
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)

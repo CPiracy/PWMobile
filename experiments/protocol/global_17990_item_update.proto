@@ -1,0 +1,21 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Reconstructed GC_UPDATEITEM (10408), server to client.
+message ItemUpdate {
+  optional int32 pack_type = 1;
+  optional int32 pack_index = 2;
+  optional ItemStack item = 3;
+  optional bool pack_dirty = 4;
+}
+
+// ProtobufPacket._ITEM fields used by slot updates in the lab.
+message ItemStack {
+  optional int32 data_id = 1;
+  optional uint64 guid = 2;
+  optional int32 bind_flag = 3;
+  optional int32 stack_count = 4;
+  // The native serializer also writes creation time. Lab updates omit it.
+  optional int64 create_time = 5;
+}

@@ -1,0 +1,16 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Reconstructed CG_STATICSYSTEMSHOP_BUY (12131), client to server.
+message StaticShopBuy {
+  optional int32 shop_id = 1;
+  optional int32 offer_index = 2;
+  optional int32 quantity = 3;
+}
+
+// The GC_SYN_ATTR (12432) fields used to update silver after a Forger purchase.
+message RoleSilverBalance {
+  optional int32 object_id = 1;
+  optional int64 silver_coin = 10;
+}

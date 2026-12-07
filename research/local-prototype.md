@@ -173,6 +173,12 @@ HTTP-тесты проверяют срок, повторный вход, две
 
 Сервер сохраняет предмет и отметку о получении в одной транзакции. Ответ содержит обновлённую сумку в `campaign.items` и статус в `daily_reward`. Повтор с тем же `request_id` возвращает сохранённый результат. Новый запрос в тот же день отвечает `409`. В 00:00 UTC открывается следующий набор, для него нужен новый `request_id`. Это правило учебного профиля. [HTTP-тест](../experiments/test_local_campaign.py) · [Награды #21](https://github.com/CPiracy/PWMobile/issues/21)
 
+## Учебное достижение «Проводник и поле»
+
+В `campaign.achievement` видны `id`, `completed`, `required` и `claimed`. Встреча с проводником (`lab-meet-guide`) и сдача `field-study` дают по одному шагу. После 2 из 2 `POST /world/action` с `action: "claim_achievement"` и `target: "guide-and-field"` выдаёт одну настойку. До завершения обеих целей запрос возвращает HTTP 409.
+
+Получение относится к выбранному персонажу и сохраняется вместе с наградой в SQLite. Повтор с тем же `request_id` возвращает сохранённый результат. Новый запрос после получения возвращает HTTP 409. [Тест прогресса и однократной выдачи после перезапуска](../experiments/test_local_campaign.py)
+
 ## Учебный спутник
 
 В `GET /world/catalog` спутник Field Scout имеет ID `field-scout`. Живая роль может получить его после знакомства с `lab-guide`. В запросе `POST /world/action` укажите ID спутника как `target` и передайте `claim_companion`, `summon_companion` или `dismiss_companion` в поле `action`.

@@ -21,6 +21,7 @@ INTRO_QUEST_ID = "lab-meet-guide"
 ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
 DAILY_REWARD = CONTENT["daily_reward"]
+ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
 BASE_HEALTH = 12
@@ -566,6 +567,36 @@ class Campaign:
         self.change_item(DAILY_REWARD["item"], DAILY_REWARD["quantity"])
         self.data["daily_reward_on"] = status["day"]
 
+    def achievement_view(self):
+        """Report progress toward the configured tutorial achievement.
+
+        Returns:
+            The achievement ID, completed and required quest counts, and claim state.
+        """
+        quests = ACHIEVEMENT["quests"]
+        return {
+            "id": ACHIEVEMENT["id"],
+            "completed": sum(self.quest_status(quest) == "complete" for quest in quests),
+            "required": len(quests),
+            "claimed": self.data.get("claimed_achievement") == ACHIEVEMENT["id"],
+        }
+
+    def claim_achievement(self, target):
+        """Grant the tutorial achievement reward and mark it as claimed.
+
+        Args:
+            target: Achievement identifier from the tutorial catalogue.
+
+        Raises:
+            RuleError: The achievement is unknown, incomplete or already claimed.
+        """
+        require(target == ACHIEVEMENT["id"], "achievement_not_found", 404)
+        state = self.achievement_view()
+        require(state["completed"] == state["required"], "achievement_locked")
+        require(not state["claimed"], "achievement_already_claimed")
+        self.change_item(ACHIEVEMENT["item"], ACHIEVEMENT["quantity"])
+        self.data["claimed_achievement"] = target
+
     def companion_view(self):
         """Report companion ownership and availability for the selected character.
 
@@ -760,12 +791,13 @@ class Campaign:
             ],
             "instance": self.instance_view(),
             "skill_bar": skill_bar.view(self.data),
+            "achievement": self.achievement_view(),
         }
 
 
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
-    "equip", "use_item", "buy", "sell", "claim_daily_reward",
+    "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_achievement",
     *COMPANION_ACTIONS,
 }
 NO_TARGET_ACTIONS = {"wait", "respawn"}

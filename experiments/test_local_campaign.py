@@ -736,3 +736,40 @@ class CampaignTest(unittest.TestCase):
         with self.serve():
             self.assertEqual(self.enter(avatar)["skill_bar"], ["strike", None, None, None])
             self.assertEqual(self.enter(spare)["skill_bar"], [None, None, None, None])
+
+    def test_tutorial_achievement_counts_completed_quests_and_grants_one_reward(self):
+        """Restore achievement progress and a single reward for the selected role."""
+        identifier = "guide-and-field"
+        initial = {"id": identifier, "completed": 0, "required": 2, "claimed": False}
+        complete = {**initial, "completed": 2}
+        with self.serve():
+            avatar = self.create("Field Guide")
+            observer = self.create("Observer")
+            third = self.create("Third Role")
+            self.assertEqual(self.enter(avatar).get("achievement"), initial)
+            self.assertEqual(self.command("claim_achievement", identifier, status=409),
+                             {"error": "achievement_locked"})
+            first = self.command("talk", "lab-guide")
+            self.assertEqual(first["achievement"], {**initial, "completed": 1})
+            field = self.finish_field()
+            self.assertEqual(field["achievement"], complete)
+
+        with self.serve():
+            before = self.enter(avatar)
+            self.assertEqual(before["achievement"], complete)
+            awarded = self.command("claim_achievement", identifier, key="achievement-award")
+            self.assertEqual(awarded["achievement"], {**complete, "claimed": True})
+            self.assertEqual(awarded["items"]["tonic"], before["items"]["tonic"] + 1)
+            self.assertEqual(self.command("claim_achievement", identifier, key="achievement-award"), awarded)
+            self.assertEqual(self.command("claim_achievement", identifier, status=409),
+                             {"error": "achievement_already_claimed"})
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), awarded)
+            self.assertEqual(self.command("claim_achievement", identifier, key="achievement-award"), awarded)
+            self.assertEqual(self.enter(observer)["achievement"], initial)
+            other_state = self.enter(third)
+            self.assertEqual(other_state["achievement"], initial)
+            self.assertEqual(other_state["items"]["tonic"], 1)
+            self.assertEqual(self.command("claim_achievement", identifier, status=409),
+                             {"error": "achievement_locked"})

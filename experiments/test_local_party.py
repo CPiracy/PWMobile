@@ -264,6 +264,127 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(group["party"]["leader_id"], self.roles["north"])
             self.assertEqual(len(group["party"]["members"]), 2)
 
+    def test_matchmaking_waits_for_both_roles_and_restores_the_first_confirmation(self):
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.enter("south")
+            self.assertEqual(self.call("south", "POST", path, {"action": "join"})["status"], "waiting")
+            self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
+            self.call("north", "POST", path, {"action": "join"}, status=409)
+            offered = self.call("west", "POST", path, join)
+            self.assertEqual(offered["status"], "confirming")
+            self.assertEqual(offered["expires_at"], self.now + 30)
+            self.assertEqual(self.call("north", "GET", path), offered)
+            self.assertEqual(self.call("south", "GET", path)["status"], "waiting")
+            ready = {"action": "ready", "proposal_id": offered["proposal_id"]}
+            self.call("south", "POST", path, ready, status=409)
+            confirmed = self.call("north", "POST", path, ready)
+            self.assertEqual(confirmed, {**offered, "confirmed": True})
+            self.assertEqual(self.call("north", "POST", path, ready), confirmed)
+            self.assertEqual(self.call("west", "GET", path), offered)
+            self.assertIsNone(self.party("north")["party"])
+            self.assertIsNone(self.party("west")["party"])
+            self.command("north", "party_travel", "annex-gate", status=409)
+
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            self.assertEqual(self.call("north", "GET", path), confirmed)
+            grouped = self.call("west", "POST", path, ready)
+            self.assertEqual(grouped["status"], "grouped")
+            self.assertEqual(grouped["party"]["leader_id"], self.roles["north"])
+            self.assertEqual(self.call("north", "GET", path), grouped)
+            instance = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"], instance)
+
+    def test_matchmaking_expired_confirmation_cannot_bind_to_the_next_proposal(self):
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        with self.serve():
+            for name in ("north", "west"):
+                self.enter(name)
+            self.call("north", "POST", path, join)
+            first = self.call("west", "POST", path, join)
+            stale = {"action": "ready", "proposal_id": first["proposal_id"]}
+            self.call("north", "POST", path, stale)
+            self.now = first["expires_at"]
+            self.call("west", "POST", path, stale, status=409)
+            self.assertEqual(self.call("north", "GET", path), {"status": "expired"})
+            self.assertEqual(self.call("west", "GET", path), {"status": "expired"})
+            self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
+            second = self.call("west", "POST", path, join)
+            self.assertNotEqual(second["proposal_id"], first["proposal_id"])
+            self.call("north", "POST", path, stale, status=409)
+            self.call("north", "POST", path,
+                      {"action": "cancel", "proposal_id": first["proposal_id"]}, status=409)
+            self.call("west", "POST", path, {"action": "cancel"}, status=409)
+            self.assertEqual(self.call("north", "GET", path), second)
+            cancel = {"action": "cancel", "proposal_id": second["proposal_id"]}
+            self.assertEqual(self.call("west", "POST", path, cancel), {"status": "idle"})
+            self.assertEqual(self.call("north", "GET", path), {"status": "idle"})
+
+    def test_matchmaking_manual_admission_closes_both_pending_entries(self):
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            self.call("north", "POST", path, join)
+            offered = self.call("west", "POST", path, join)
+            stale = {"action": "ready", "proposal_id": offered["proposal_id"]}
+            self.call("west", "POST", path, stale)
+            manual_group = self.join_party("south", "north")
+            self.assertEqual(self.call("north", "GET", path)["party"]["id"], manual_group)
+            self.assertEqual(self.call("west", "GET", path), {"status": "idle"})
+            self.call("west", "POST", path, stale, status=409)
+            self.leave("north", manual_group)
+            self.assertEqual(self.call("north", "GET", path), {"status": "idle"})
+
+    def test_matchmaking_second_confirmation_can_be_retried_after_failed_membership(self):
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        with self.serve():
+            for name in ("north", "west"):
+                self.enter(name)
+            self.call("north", "POST", path, join)
+            offered = self.call("west", "POST", path, join)
+            ready = {"action": "ready", "proposal_id": offered["proposal_id"]}
+            confirmed = self.call("north", "POST", path, ready)
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute(f"""
+                    CREATE TRIGGER skip_ready_membership BEFORE INSERT ON party_members
+                    WHEN NEW.character_id = {self.roles["west"]}
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.call("west", "POST", path, ready, status=503)
+            self.assertEqual(self.call("north", "GET", path), confirmed)
+            self.assertEqual(self.call("west", "GET", path), offered)
+            self.assertIsNone(self.party("north")["party"])
+            self.assertIsNone(self.party("west")["party"])
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_ready_membership")
+            self.assertEqual(self.call("west", "POST", path, ready)["status"], "grouped")
+            self.call("west", "POST", path, ready, status=409)
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 1)
+
+    def test_existing_matchmaking_entry_keeps_its_instant_mode_and_deadline_on_upgrade(self):
+        path = "/world/matchmaking"
+        join = {"action": "join"}
+        with self.serve():
+            self.enter("north")
+            waiting = self.call("north", "POST", path, join)
+        with closing(sqlite3.connect(self.database)) as database, database:
+            for column in ("require_ready", "proposal_id", "confirmed"):
+                database.execute(f"ALTER TABLE party_match_queue DROP COLUMN {column}")
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            self.assertEqual(self.call("north", "GET", path), waiting)
+            self.assertEqual(self.call("west", "POST", path, join)["status"], "grouped")
+
     def test_invite_decline_join_transfer_and_expire_after_restart(self):
         with self.serve():
             self.call(None, "GET", "/world/party", status=401)

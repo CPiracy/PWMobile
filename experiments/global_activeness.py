@@ -1,6 +1,7 @@
 """Combat-earned Activeness and a daily milestone from Global tables."""
 
 from dataclasses import dataclass
+import sqlite3
 
 from global_inventory import add_items, positive_item_integer
 from global_wire import integer
@@ -76,7 +77,21 @@ class Activeness:
         return self.packet(defeats + 1, claimed)
 
     def claim(self, database, role, day, bag):
-        """Grant the milestone and record its claim in one write transaction."""
+        """Grant the milestone and record its claim in one write transaction.
+
+        Args:
+            database: SQLite connection in the caller's write transaction.
+            role: Stored character attributes.
+            day: Activeness day used to read and update progress.
+            bag: Inventory profile that determines where the reward fits.
+
+        Returns:
+            Changed bag slots and the updated progress packet, or None
+            when the reward is unavailable.
+
+        Raises:
+            sqlite3.IntegrityError: The claim was not recorded.
+        """
         role_id = role["id"]
         defeats, claimed = self.progress(database, role_id, day)
         if role["level"] < self.minimum_level or claimed or defeats * self.defeat.points < self.reward.required_points:
@@ -84,9 +99,11 @@ class Activeness:
         slots = add_items(database, role_id, bag, self.reward.item_id, self.reward.quantity)
         if slots is None:
             return None
-        database.execute("""
+        saved = database.execute("""
             UPDATE global_activeness SET claimed = 1 WHERE character_id = ? AND day = ?
         """, (role_id, day))
+        if saved.rowcount != 1:
+            raise sqlite3.IntegrityError("Activeness milestone claim did not update its progress row")
         return slots, self.packet(defeats, True)
 
 

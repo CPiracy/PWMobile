@@ -6031,6 +6031,29 @@ class GlobalGameTest(unittest.TestCase):
                     for payload in (b"", integer(1, 1), claim + claim):
                         client.send(11174, payload)
                         self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        database.execute("""
+                            CREATE TRIGGER ignore_activeness_claim BEFORE UPDATE OF claimed ON global_activeness
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    client.send(11174, claim)
+                    rejected = client.receive()
+                    with closing(web.connect()) as database:
+                        database.execute("DROP TRIGGER ignore_activeness_claim")
+                        saved_progress = database.execute("""
+                            SELECT defeats, claimed FROM global_activeness WHERE character_id = ?
+                        """, (role,)).fetchone()
+                        saved_reward = database.execute("""
+                            SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = 802
+                        """, (role,)).fetchone()
+                    self.assertEqual(tuple(saved_progress), (1, 0))
+                    self.assertIsNone(rejected)
+                    self.assertIsNone(saved_reward)
+
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    select(client, role, 1, 0, visible_targets=2)
                     client.send(11174, claim)
                     item = dict(scalar_fields(self.take(client, 10408)[3]))
                     self.assertEqual(item, {1: 802, 2: item[2], 3: 1, 4: 1})

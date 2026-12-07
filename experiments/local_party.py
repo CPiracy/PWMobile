@@ -7,6 +7,7 @@ import sqlite3
 from local_rules import require
 
 
+MATCH_WAIT_SECONDS = 60
 INVITE_SECONDS = 300
 
 
@@ -22,6 +23,11 @@ def initialize(database):
             membership_id TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS members_by_party ON party_members (party_id, character_id);
+        CREATE TABLE IF NOT EXISTS party_match_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            character_id INTEGER NOT NULL UNIQUE REFERENCES characters (id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS party_invites (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             party_id INTEGER NOT NULL REFERENCES parties (id) ON DELETE CASCADE,
@@ -75,6 +81,7 @@ def join(database, character_id, party_id):
     database.execute("""
         INSERT INTO party_members (character_id, party_id, membership_id) VALUES (?, ?, ?)
     """, (character_id, party_id, secrets.token_hex(16)))
+    database.execute("DELETE FROM party_match_queue WHERE character_id = ?", (character_id,))
 
 
 def create(database, leader_id):
@@ -82,6 +89,79 @@ def create(database, leader_id):
     join(database, leader_id, party_id)
     database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (leader_id,))
     return party_id
+
+
+def update_matchmaking(database, character_id, account_id, now, body):
+    """Apply a request to join or leave the local party queue.
+
+    Run inside a write transaction so a queued role can form only one
+    party, even when several compatible roles join at once. Successful
+    membership removes queue entries for both roles through the normal join.
+
+    Args:
+        database: Campaign connection with an active write transaction.
+        character_id: Selected role whose queue entry may be changed.
+        account_id: Role owner, excluded when looking for a partner.
+        now: Current time in epoch seconds.
+        body: JSON object with a join or cancel action.
+
+    Raises:
+        RuleError: The action or request fields are invalid.
+    """
+    action = body.get("action")
+    require(body.keys() == {"action"} and action in ("join", "cancel"),
+            "invalid_matchmaking_request", 400)
+    if action == "cancel":
+        database.execute("DELETE FROM party_match_queue WHERE character_id = ?", (character_id,))
+        return
+    if party_for(database, character_id) is not None:
+        return
+    entry = database.execute(
+        "SELECT expires_at FROM party_match_queue WHERE character_id = ?", (character_id,),
+    ).fetchone()
+    if entry is not None and entry["expires_at"] > now:
+        return
+    partner = database.execute("""
+        SELECT queue.character_id FROM party_match_queue AS queue
+        JOIN characters ON characters.id = queue.character_id
+        WHERE queue.expires_at > ? AND characters.account_id != ?
+        ORDER BY queue.id LIMIT 1
+    """, (now, account_id)).fetchone()
+    if partner is None:
+        database.execute("DELETE FROM party_match_queue WHERE character_id = ?", (character_id,))
+        database.execute("""
+            INSERT INTO party_match_queue (character_id, expires_at) VALUES (?, ?)
+        """, (character_id, now + MATCH_WAIT_SECONDS))
+        return
+    join(database, character_id, create(database, partner["character_id"]))
+    database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (character_id,))
+
+
+def matchmaking_status(database, character_id, now):
+    """Return the queue or party visible to the selected role.
+
+    Expired entries remain visible to their owners until they cancel or
+    rejoin. Matching queries only consider entries with a future deadline.
+
+    Args:
+        database: Campaign connection with an active transaction.
+        character_id: Selected role requesting its current queue status.
+        now: Current time in epoch seconds.
+
+    Returns:
+        A status and, when applicable, the queue deadline or party.
+    """
+    current_party = snapshot(database, character_id, now)["party"]
+    if current_party is not None:
+        return {"status": "grouped", "party": current_party}
+    entry = database.execute(
+        "SELECT expires_at FROM party_match_queue WHERE character_id = ?", (character_id,),
+    ).fetchone()
+    if entry is None:
+        return {"status": "idle"}
+    if entry["expires_at"] <= now:
+        return {"status": "expired"}
+    return {"status": "waiting", "expires_at": entry["expires_at"]}
 
 
 def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):

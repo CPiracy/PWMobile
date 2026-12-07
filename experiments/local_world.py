@@ -169,6 +169,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.client_properties(int(match[1]))
         elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]))
+        elif self.path == "/world/matchmaking":
+            self.matchmaking()
         elif self.path == "/world/friends":
             self.world_friends()
         elif self.path == "/world/guild":
@@ -319,6 +321,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/accounts" and self.server.allow_registration:
             self.register_account()
+            return
+        if self.path == "/world/matchmaking":
+            self.matchmaking(update=True)
             return
         if self.path == "/world/friends":
             self.world_friends(update=True)
@@ -566,6 +571,41 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if body is not None:
                         guild.apply(database, character_id, account.id, body)
                     result = guild.snapshot(database, character_id)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(200, result)
+
+    def matchmaking(self, *, update=False):
+        """Serve the selected role's status or queue request.
+
+        Share the campaign transaction with party membership so manual and
+        automatic admission cannot consume the same role twice.
+
+        Args:
+            update: Whether to apply the request body before reading status.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            character_id = account.character_id
+            if character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            body = self.read_body() if update else None
+            if update and body is None:
+                return
+            try:
+                with closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
+                    self.owned_character(database, account, character_id)
+                    now = int(self.server.clock())
+                    if update:
+                        party.update_matchmaking(database, character_id, account.id, now, body)
+                    result = party.matchmaking_status(database, character_id, now)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return

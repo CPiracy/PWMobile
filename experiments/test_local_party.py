@@ -149,6 +149,85 @@ class PartyTest(unittest.TestCase):
             for x in range(1, 7):
                 self.command(player, "move", [x, 0, 0])
 
+    def test_matchmaking_waits_and_two_roles_reach_the_same_annex_after_restart(self):
+        path = "/world/matchmaking"
+        with self.serve():
+            self.call("anonymous", "GET", path, status=401)
+            self.call("north", "GET", path, status=409)
+            self.reach_annex("north", "west")
+            self.enter("south")
+            waiting = self.call("north", "POST", path, {"action": "join"})
+            self.assertEqual(waiting["status"], "waiting")
+            self.now += 30
+            self.assertEqual(self.call("north", "POST", path, {"action": "join"}), waiting)
+            chosen = self.call("west", "POST", path, {"action": "join"})
+            self.assertEqual(chosen["status"], "grouped")
+            self.assertEqual(chosen["party"]["leader_id"], self.roles["north"])
+            self.assertEqual(self.call("north", "GET", path), chosen)
+            self.assertEqual(self.call("south", "GET", path), {"status": "idle"})
+            instance = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"], instance)
+
+        with self.serve():
+            self.assertEqual(self.enter("west")["campaign"]["instance"], instance)
+            self.assertEqual(self.call("west", "GET", path), chosen)
+
+    def test_matchmaking_excludes_cancelled_expired_and_manually_grouped_roles(self):
+        path = "/world/matchmaking"
+        join = {"action": "join"}
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            self.call("north", "POST", path, {"action": "bad"}, status=400)
+            self.call("north", "POST", path, join)
+            self.assertEqual(self.call("north", "POST", path, {"action": "cancel"}), {"status": "idle"})
+            expires_at = self.call("west", "POST", path, join)["expires_at"]
+            self.now = expires_at
+            self.assertEqual(self.call("west", "GET", path), {"status": "expired"})
+            self.assertEqual(self.call("south", "POST", path, join)["status"], "waiting")
+            group = self.join_party("west", "south")
+            self.assertEqual(self.call("south", "GET", path)["party"]["id"], group)
+            self.leave("south", group)
+            self.assertEqual(self.call("south", "GET", path), {"status": "idle"})
+            self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
+            selected = self.call("south", "POST", path, join)["party"]
+            self.assertEqual({role["id"] for role in selected["members"]},
+                             {self.roles["north"], self.roles["south"]})
+
+    def test_matchmaking_excludes_own_account_and_matches_only_one_simultaneous_partner(self):
+        path = "/world/matchmaking"
+        join = {"action": "join"}
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            waiting = self.call("north", "POST", path, join)
+            other_role = self.call("north", "POST", "/characters", {"name": "north2"}, status=201)["id"]
+            status, session = request(self.port, "POST", "/session", ACCOUNTS["north"])
+            self.assertEqual(status, 201, session)
+            token = session["token"]
+            status, entered = request(
+                self.port, "POST", "/world/enter", token, {"character_id": other_role, "locale": "EN"},
+            )
+            self.assertEqual(status, 200, entered)
+            status, other_waiting = request(self.port, "POST", path, token, join)
+            self.assertEqual((status, other_waiting), (200, waiting))
+            status, cancelled = request(self.port, "POST", path, token, {"action": "cancel"})
+            self.assertEqual((status, cancelled), (200, {"status": "idle"}))
+            attempts = together(
+                lambda: request(self.port, "POST", path, self.tokens["west"], join),
+                lambda: request(self.port, "POST", path, self.tokens["south"], join),
+            )
+            self.assertEqual([status for status, _ in attempts], [200, 200])
+            self.assertCountEqual([state["status"] for _, state in attempts], ["grouped", "waiting"])
+            group = next(state for _, state in attempts if state["status"] == "grouped")
+            status, session = request(self.port, "POST", "/session", ACCOUNTS["north"])
+            self.assertEqual(status, 201, session)
+            self.tokens["north"] = session["token"]
+            self.enter("north")
+            self.assertEqual(self.call("north", "GET", path), group)
+            self.assertEqual(group["party"]["leader_id"], self.roles["north"])
+            self.assertEqual(len(group["party"]["members"]), 2)
+
     def test_invite_decline_join_transfer_and_expire_after_restart(self):
         with self.serve():
             self.call(None, "GET", "/world/party", status=401)

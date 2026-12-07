@@ -1,10 +1,15 @@
 """Persist local guild membership and its invitation permission."""
 
+from sqlite3 import IntegrityError
+
 from local_rules import require
 
 
+STORAGE_ACTIONS = {"guild_deposit", "guild_withdraw"}
+
+
 def initialize(database):
-    """Create guilds and relationship tables for the local world.
+    """Create guild, relationship, and storage tables for the local world.
 
     Args:
         database: SQLite connection used to initialize the local world.
@@ -26,6 +31,10 @@ def initialize(database):
             ON local_guild_relationships (character_id) WHERE accepted = 1;
         CREATE INDEX IF NOT EXISTS local_guild_invitations_by_character
             ON local_guild_relationships (character_id) WHERE accepted = 0;
+        CREATE TABLE IF NOT EXISTS local_guild_storage (
+            guild_id INTEGER PRIMARY KEY REFERENCES local_guilds (id) ON DELETE CASCADE,
+            quantity INTEGER NOT NULL CHECK (quantity >= 0)
+        );
     """)
 
 
@@ -44,6 +53,60 @@ def membership(database, character_id):
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
         WHERE link.character_id = ? AND link.accepted = 1
     """, (character_id,)).fetchone()
+
+
+def storage_quantity(database, guild_id):
+    """Read the number of supplies in one guild's store.
+
+    Args:
+        database: SQLite connection in the caller's transaction.
+        guild_id: Identifier of the guild.
+
+    Returns:
+        Quantity in storage, or zero for a guild without a stock entry.
+    """
+    row = database.execute("SELECT quantity FROM local_guild_storage WHERE guild_id = ?", (guild_id,)).fetchone()
+    return row[0] if row is not None else 0
+
+
+def storage_view(database, character_id, item_id):
+    """Read storage only for a current member of the owning guild.
+
+    Args:
+        database: SQLite connection in the caller's transaction.
+        character_id: Local character accessing storage.
+        item_id: Configured supply item identifier.
+
+    Returns:
+        The character's guild stock and permission to withdraw.
+
+    Raises:
+        local_rules.RuleError: The character has no accepted membership.
+    """
+    current = membership(database, character_id)
+    require(current is not None, "guild_membership_required", 403)
+    guild_id = current["id"]
+    return {"guild_id": guild_id, "item": item_id, "quantity": storage_quantity(database, guild_id),
+            "can_withdraw": current["leader_id"] == character_id}
+
+
+def save_storage(database, guild_id, quantity):
+    """Save stock within the transaction that changes the character's bag.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        guild_id: Guild whose stock is changing.
+        quantity: Remaining number of supplies.
+
+    Raises:
+        IntegrityError: The stock row was not written.
+    """
+    saved = database.execute("""
+        INSERT INTO local_guild_storage (guild_id, quantity) VALUES (?, ?)
+        ON CONFLICT (guild_id) DO UPDATE SET quantity = excluded.quantity
+    """, (guild_id, quantity))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save guild storage")
 
 
 def snapshot(database, character_id):
@@ -152,7 +215,7 @@ def leave(database, current, character_id):
         character_id: Local character leaving the guild.
 
     Raises:
-        local_rules.RuleError: The leader still has other members.
+        local_rules.RuleError: The guild still has other members or stored supplies.
     """
     guild_id = current["id"]
     if character_id == current["leader_id"]:
@@ -160,6 +223,7 @@ def leave(database, current, character_id):
             SELECT 1 FROM local_guild_relationships WHERE guild_id = ? AND accepted = 1 AND character_id <> ?
         """, (guild_id, character_id)).fetchone()
         require(other is None, "guild_has_members")
+        require(storage_quantity(database, guild_id) == 0, "guild_storage_not_empty")
         database.execute("DELETE FROM local_guilds WHERE id = ?", (guild_id,))
     else:
         database.execute("DELETE FROM local_guild_relationships WHERE guild_id = ? AND character_id = ?",

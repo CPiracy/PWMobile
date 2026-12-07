@@ -1,11 +1,12 @@
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 
 from local_world import LocalWorldServer
-from test_local_accounts import OTHER_KEY
+from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
 
 
@@ -16,6 +17,7 @@ ACCOUNTS = {
     "outsider": "outsider-key-for-guild-tests-only",
 }
 ROUTE = "/world/guild"
+STORAGE = "/world/guild/storage"
 EMPTY = {"guild": None, "invitations": []}
 
 
@@ -55,6 +57,102 @@ class LocalGuildTest(unittest.TestCase):
 
     def act(self, account, action, *, status=200, **details):
         return self.call("POST", ROUTE, self.tokens[account], {"action": action, **details}, status=status)
+
+    def storage(self, account, *, status=200):
+        """Return the selected character's current guild storage response."""
+        return self.call("GET", STORAGE, self.tokens[account], status=status)
+
+    def storage_action(self, account, role, action, key, *, status=200):
+        """Perform one guild storage action with a fixed request identifier."""
+        return self.call("POST", "/world/action", self.tokens[account], {
+            "character_id": role["id"], "action": action, "target": "tonic", "request_id": key,
+        }, status=status)
+
+    def test_guild_storage_scopes_supply_and_rechecks_access_before_replaying(self):
+        """Keep supplies within the joined guild and settle one concurrent withdrawal."""
+        with self.serve():
+            roles = {name: self.enter(name) for name in ("leader", "member", "outsider")}
+            first = self.act("leader", "create", name="Workshop")["guild"]
+            second = self.act("outsider", "create", name="Library")["guild"]
+            self.act("leader", "invite", target=roles["member"]["id"])
+            denied = {"error": "guild_membership_required"}
+            self.assertEqual(self.storage("member", status=403), denied)
+            self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=403),
+                             denied)
+
+            self.act("member", "accept", guild_id=first["id"])
+            member_stock = {"guild_id": first["id"], "item": "tonic", "quantity": 0, "can_withdraw": False}
+            other_stock = {"guild_id": second["id"], "item": "tonic", "quantity": 0, "can_withdraw": True}
+            self.assertEqual(self.storage("member"), member_stock)
+            self.act("leader", "set_invite_permission", target=roles["member"]["id"], allowed=True)
+            receipt = self.storage_action("member", roles["member"], "guild_deposit", "deposit")
+            self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit"), receipt)
+            self.assertEqual((receipt["campaign"]["items"], receipt["guild_storage"]),
+                             ({}, member_stock | {"quantity": 1}))
+            self.assertEqual(self.storage_action("member", roles["member"], "guild_withdraw", "withdraw", status=403),
+                             {"error": "guild_leader_required"})
+            self.assertEqual(self.storage("outsider"), other_stock)
+
+            self.act("member", "leave")
+            self.assertEqual(self.storage("member", status=403), denied)
+            self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=403),
+                             denied)
+            self.act("outsider", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=second["id"])
+            self.assertEqual(self.storage("member"), other_stock | {"can_withdraw": False})
+            self.assertEqual(self.storage_action("member", roles["member"], "guild_deposit", "deposit", status=409),
+                             {"error": "request_id_reused"})
+            self.assertEqual(self.act("leader", "leave", status=409), {"error": "guild_storage_not_empty"})
+            leader_stock = member_stock | {"quantity": 1, "can_withdraw": True}
+            self.assertEqual(self.storage("leader"), leader_stock)
+
+        with self.serve():
+            for name, role in roles.items():
+                self.enter(name, role)
+            self.assertEqual(self.storage("leader"), leader_stock)
+            self.assertEqual(self.storage("outsider"), other_stock)
+            responses = together(*(
+                lambda key=key: request(self.port, "POST", "/world/action", self.tokens["leader"], {
+                    "character_id": roles["leader"]["id"], "action": "guild_withdraw",
+                    "target": "tonic", "request_id": key,
+                }) for key in ("first", "second")
+            ))
+            self.assertEqual(sorted(status for status, _ in responses), [200, 409])
+            winner = next(body for status, body in responses if status == 200)
+            refusal = next(body for status, body in responses if status == 409)
+            self.assertEqual(refusal, {"error": "guild_storage_empty"})
+            self.assertEqual(winner["campaign"]["items"], {"tonic": 2})
+            self.assertEqual(self.storage("leader"), leader_stock | {"quantity": 0})
+
+        with self.serve():
+            self.enter("leader", roles["leader"])
+            state = self.call("GET", "/world/state", self.tokens["leader"])
+            self.assertEqual(state["campaign"]["items"], {"tonic": 2})
+            self.assertEqual(self.act("leader", "leave"), EMPTY)
+
+    def test_guild_storage_rolls_back_when_a_required_write_is_skipped(self):
+        """Restore the bag and reserve so the same action can be retried."""
+        with self.serve():
+            role = self.enter("leader")
+            self.act("leader", "create", name="Workshop")
+            for table in ("local_guild_storage", "campaign_state", "campaign_requests"):
+                with self.subTest(table=table):
+                    with closing(sqlite3.connect(self.database)) as database:
+                        database.execute(f"""
+                            CREATE TRIGGER skip_storage_write BEFORE INSERT ON {table}
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    try:
+                        self.assertEqual(self.storage_action("leader", role, "guild_deposit", "retry", status=503),
+                                         {"error": "storage_unavailable"})
+                        self.assertEqual(self.storage("leader")["quantity"], 0)
+                        state = self.call("GET", "/world/state", self.tokens["leader"])
+                        self.assertEqual(state["campaign"]["items"], {"tonic": 1})
+                    finally:
+                        with closing(sqlite3.connect(self.database)) as database:
+                            database.execute("DROP TRIGGER skip_storage_write")
+            result = self.storage_action("leader", role, "guild_deposit", "retry")
+            self.assertEqual((result["campaign"]["items"], result["guild_storage"]["quantity"]), ({}, 1))
 
     def test_guild_chat_checks_current_membership_and_separates_guild_histories(self):
         """Share the chat with accepted members until they leave the guild."""

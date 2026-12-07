@@ -7,6 +7,7 @@ import re
 import secrets
 from sqlite3 import IntegrityError
 
+import local_guild as guild
 from local_party import members as party_members
 from local_rules import RuleError, require
 import local_shared_instance as shared_instance
@@ -24,6 +25,7 @@ DAILY_REWARD = CONTENT["daily_reward"]
 ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
+GUILD_STORAGE_ITEM = CONTENT["guild_storage_item"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
 NPC_REACH = 2
@@ -798,7 +800,7 @@ class Campaign:
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
     "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_achievement",
-    *COMPANION_ACTIONS,
+    *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
 }
 NO_TARGET_ACTIONS = {"wait", "respawn"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
@@ -1019,6 +1021,35 @@ def apply_trade(database, character_id, game, action, target):
     return trade.close_offer(database, offer, "accepted")
 
 
+def transfer_guild_supply(database, campaign, stock, *, deposit):
+    """Move one configured supply between the guild and the selected role.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        campaign: Current role's campaign, saved by the caller.
+        stock: Authorized guild storage snapshot before the action.
+        deposit: Whether to add a unit to the guild's supply.
+
+    Returns:
+        The stock snapshot with the new quantity.
+
+    Raises:
+        RuleError: The source does not contain a unit to move.
+        IntegrityError: The storage write was skipped.
+    """
+    item = stock["item"]
+    bag_quantity = campaign.data["items"].get(item, 0)
+    if deposit:
+        require(bag_quantity > 0, "guild_supply_unavailable")
+    else:
+        require(stock["quantity"] > 0, "guild_storage_empty")
+    change = 1 if deposit else -1
+    quantity = stock["quantity"] + change
+    campaign.change_item(item, -change)
+    guild.save_storage(database, stock["guild_id"], quantity)
+    return stock | {"quantity": quantity}
+
+
 def process(database, character_id, now, body):
     """Apply a campaign action or return its recorded response.
 
@@ -1036,6 +1067,12 @@ def process(database, character_id, now, body):
     """
     key, action, target, skill, expected_version = parse_command(body)
     command = [action, target, skill]
+    stock = None
+    if action in guild.STORAGE_ACTIONS:
+        require(target == GUILD_STORAGE_ITEM, "guild_storage_item_not_found", 404)
+        stock = guild.storage_view(database, character_id, GUILD_STORAGE_ITEM)
+        require(action == "guild_deposit" or stock["can_withdraw"], "guild_leader_required", 403)
+        command.append(stock["guild_id"])
     if expected_version is not None:
         command.append(expected_version)
     command = json.dumps(command)
@@ -1069,6 +1106,8 @@ def process(database, character_id, now, body):
             shared_instance.enter(database, character_id, campaign, target)
         elif action in trade.ACTIONS:
             trade_result = apply_trade(database, character_id, campaign, action, target)
+        elif stock is not None:
+            stock = transfer_guild_supply(database, campaign, stock, deposit=action == "guild_deposit")
         else:
             campaign.apply(action, target, skill)
             if action in ("use_skill", "skill_use"):
@@ -1082,7 +1121,11 @@ def process(database, character_id, now, body):
         response["daily_reward"] = campaign.daily_reward_status()
     if trade_result is not None:
         response["trade"] = trade_result
-    database.execute("""
+    if stock is not None and event == action:
+        response["guild_storage"] = stock
+    recorded = database.execute("""
         INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
     """, (character_id, key, command, json.dumps(response)))
+    if stock is not None and recorded.rowcount != 1:
+        raise IntegrityError("Could not save guild storage receipt")
     return response

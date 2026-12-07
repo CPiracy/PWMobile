@@ -3,6 +3,7 @@
   "daily_reward": {"id": "daily-supplies", "item": "tonic", "quantity": 1},
   "achievement": {"id": "guide-and-field", "quests": ["lab-meet-guide", "field-study"], "item": "tonic", "quantity": 1},
   "companion": {"id": "field-scout", "name": "Field Scout", "requires": "lab-meet-guide"},
+  "guild_storage_item": "tonic",
   "scenes": {
     "lab-entry": {
       "size": [8, 6],

@@ -223,7 +223,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.world_relationships(partners)
         elif self.path == "/world/round":
             self.world_round()
-        elif self.path == "/world/guild":
+        elif self.path in {"/world/guild", "/world/guild/storage"}:
             self.world_guild()
         elif self.path == "/world/guild/chat":
             self.guild_chat()
@@ -746,7 +746,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(201 if publish else 200, result)
 
     def world_guild(self, *, update=False):
-        """Show or change the selected character's local guild state.
+        """Show the selected guild's state or storage, or apply a guild action.
 
         Args:
             update: Whether to read and apply a guild action from JSON.
@@ -767,7 +767,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                     self.owned_character(database, account, character_id)
                     if body is not None:
                         guild.apply(database, character_id, account.id, body)
-                    result = guild.snapshot(database, character_id)
+                    if self.path == "/world/guild/storage":
+                        result = guild.storage_view(database, character_id, campaign.GUILD_STORAGE_ITEM)
+                    else:
+                        result = guild.snapshot(database, character_id)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return

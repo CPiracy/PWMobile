@@ -1644,6 +1644,79 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT role_id, item_id, quantity, claimed FROM global_mail"
                     )], [(seller_id, 2245, 2, 1)])
 
+    def test_world_auction_keeps_stack_and_silver_when_listing_insert_is_skipped(self):
+        """Preserve the seller's stack and fee until a listing is stored."""
+        bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}
+        auction = {
+            "items": [2245], "starting_silver": 100, "max_lots": 1,
+            "base_min": 10, "base_max": 50, "buyout_min": 20, "buyout_max": 100,
+            "fee_rate": 3, "max_fee": 22, "step_percent": 5, "presentation_seconds": 90,
+        }
+
+        def acknowledge(client, role):
+            self.read_scene(client, role, config={587: 0, 485: 1, 2147: 1})
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+
+        def browse(client):
+            client.send(11944, integer(1, 0) + integer(2, 4) + integer(4, 100))
+            return self.take(client, 10892, repeated=True)
+
+        with self.serve(bag=bag, auction=auction) as (web, game):
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, observer_ticket) as observer:
+                self.take(observer, 10003)
+                observer_role = self.create(observer, "AuctionObserver")
+                acknowledge(observer, observer_role)
+                self.assertEqual(self.take(observer, 12432), {1: observer_role, 10: 100, 51: 0})
+                with self.connect(game, seller_ticket) as seller:
+                    self.take(seller, 10003)
+                    seller_role = self.create(seller, "AuctionRetry")
+                    acknowledge(seller, seller_role)
+                    self.assertEqual(self.take(seller, 12432), {1: seller_role, 10: 100, 51: 0})
+                    self.assertTrue(game.grant_item("local", seller_role, 2245, 2))
+                    stack = dict(scalar_fields(self.take(seller, 10408)[3]))
+                    sale = integer(1, stack[2]) + integer(2, 10) + integer(3, 30)
+                    self.flush_commands(seller)
+                    with closing(web.connect()) as database:
+                        database.execute("""
+                            CREATE TRIGGER ignore_auction_listing BEFORE INSERT ON global_auction_lots
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    try:
+                        seller.send(12061, sale)
+                        response = seller.receive()
+                    finally:
+                        with closing(web.connect()) as database:
+                            database.execute("DROP TRIGGER ignore_auction_listing")
+                    self.assertIsNone(response)
+
+                self.assertEqual(dict(browse(observer))[19], 0)
+                _, seller_ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, seller_ticket) as seller:
+                    self.take(seller, 10003)
+                    seller.send(11271, integer(1, seller_role))
+                    self.assertEqual(self.take(seller, 12354), {1: 0, 2: seller_role})
+                    acknowledge(seller, seller_role)
+                    self.assertEqual(dict(scalar_fields(self.take(seller, 10408)[3])), stack)
+                    self.assertEqual(self.take(seller, 12432), {1: seller_role, 10: 100, 51: 0})
+                    seller.send(12164, integer(1, 0))
+                    self.assertEqual(self.take(seller, 12530), {1: 0, 2: 1})
+                    self.assertEqual(self.take(seller, 12276), {})
+
+                    seller.send(12061, sale)
+                    self.assertEqual(dict(scalar_fields(self.take(seller, 10408)[3]))[1], 2**64 - 1)
+                    self.assertEqual(self.take(seller, 12432), {1: seller_role, 10: 78})
+                    self.assertEqual(self.take(seller, 12530), {1: 1, 2: 1})
+                    listed = dict(scalar_fields(self.take(seller, 12276)[1]))
+                    self.assertEqual(dict(scalar_fields(listed[4])), stack)
+                    seller.send(12061, sale)
+                    self.flush_commands(seller)
+                    public = browse(observer)
+                    self.assertEqual(dict(public)[19], 1)
+                    self.assertEqual([dict(scalar_fields(body))[1] for tag, body in public if tag == 18], [listed[1]])
+
     def test_two_accounts_settle_market_purchase_and_claim_offline_payout(self):
         """Keep the lot and balances when delivery is skipped, then settle once."""
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))

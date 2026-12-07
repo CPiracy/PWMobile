@@ -1,6 +1,7 @@
 """Ordinary Global auction quotes, listings, and seller cancellations."""
 
 from dataclasses import dataclass
+from sqlite3 import IntegrityError
 
 from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
 from global_item_data import read_selected_rows, require_rows
@@ -146,7 +147,23 @@ def owned_lots(database, role_id):
 
 
 def list_stack(database, profile, role_id, guid, base, buyout, now):
-    """Reserve the whole stack and charge for the listing in the caller's transaction."""
+    """Reserve the whole stack and charge for the listing in the caller's transaction.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        profile: Configured auction rules and fee.
+        role_id: Character offering the stack.
+        guid: Backpack stack identifier.
+        base: Starting price.
+        buyout: Buyout price.
+        now: Listing time in Unix seconds.
+
+    Returns:
+        The changed backpack slots and balance, or None if the listing is ineligible.
+
+    Raises:
+        IntegrityError: A listing write was skipped.
+    """
     location = eligible_stack(database, profile, role_id, guid)
     if (location is None or len(owned_lots(database, role_id)) >= profile.max_lots
             or not profile.base_min <= base <= profile.base_max
@@ -157,11 +174,13 @@ def list_stack(database, profile, role_id, guid, base, buyout, now):
     if silver < fee:
         return None
     slot, stack = location
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO global_auction_lots
           (owner_id, source_guid, item_id, quantity, base_price, buyout_price, listed_at, presented_until)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """, (role_id, guid, stack.item_id, stack.quantity, base, buyout, now, now + profile.presentation_seconds))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the auction listing")
     changed = consume_item_stack(database, role_id, slot, stack, stack.quantity)
     save_wallet_balance(database, role_id, SILVER_COIN, silver - fee)
     return changed, silver - fee

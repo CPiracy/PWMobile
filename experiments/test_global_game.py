@@ -8722,6 +8722,177 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
 
+    def test_client_accepted_story_copy_restores_the_selected_roles_pending_event(self):
+        """Follow an authored story without an acceptance NPC across scene changes and restarts."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        source = Scene(6081, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        destination = Scene(6082, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                            exit_to=source.class_id, environment_id=1)
+        return_position = (1.25, 2.5, 0.25)
+        predecessor_id, mission_id = 6151, 6152
+        story_id, cutscene_id = 40901, 40902
+        npc = {"data_id": 70001, "position": list(source.spawn), "radius": 0.25}
+        predecessor = {"mission_id": predecessor_id, "scene_class": source.class_id, "npc": npc,
+                       "action": {"complete_on_accept": True}}
+        quest = {"mission_id": mission_id, "scene_class": source.class_id, "npc": None,
+                 "prerequisite_id": predecessor_id, "experience": 5,
+                 "turn_in_npc": dict(npc, position=list(return_position)),
+                 "client_accept": {"logic_id": 40900, "min_level": 1, "profession": 9},
+                 "action": {"copy_scene": {"scene_class": destination.class_id, "min_level": 1, "profession": 9,
+                                          "excluded_missions": [], "return_position": list(return_position),
+                                          "events": [{"story": story_id}, {"cutscene": cutscene_id}]}}}
+        run = partial(self.serve, source, extra_scenes=(destination,), quest=[predecessor, quest],
+                      starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        mission = integer(1, mission_id)
+        previous = integer(1, predecessor_id)
+
+        def acknowledge(client, *, copy_event=None, initial=False):
+            """Acknowledge the current scene and read its published state.
+
+            Args:
+                client: TCP client entering the current scene.
+                copy_event: Expected scripted message and event ID in a copy.
+                initial: Whether to read the mission snapshot on first entry.
+
+            Returns:
+                The mission snapshot on first entry, or None on scene changes.
+            """
+            client.send(10276, integer(1, 1))
+            if copy_event is not None:
+                message, event_id = copy_event
+                self.assertEqual(self.take(client, message), {1: event_id})
+                self.assertEqual(self.take(client, 12908), {1: 1})
+            self.take(client, 12432)
+            return self.take(client, 11306, repeated=True) if initial else None
+
+        def progress(web, role):
+            """Read the selected role's stored mission progress.
+
+            Args:
+                web: Local server owning the test database.
+                role: Character ID to inspect.
+
+            Returns:
+                The stage and pending event index, or None without a mission.
+            """
+            with closing(web.connect()) as database:
+                row = database.execute("""
+                    SELECT stage, copy_event FROM global_missions WHERE character_id = ? AND mission_id = ?
+                """, (role, mission_id)).fetchone()
+            return tuple(row) if row is not None else None
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SignalKeeper", profession=9)
+                self.read_scene(client, role, class_id=source.class_id)
+                acknowledge(client, initial=True)
+                initial_exp = game.role("local", role)["experience"]
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                self.assertIsNone(progress(web, role))
+                client.send(11257, previous)
+                self.assert_mission_entry(self.take(client, 10482)[1], predecessor_id, 1)
+                self.assertEqual(self.take(client, 11827), {1: predecessor_id, 2: 0, 3: 1})
+                self.assertEqual(self.take(client, 11827), {1: predecessor_id, 2: 0, 3: 2})
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                self.assertIsNone(progress(web, role))
+                client.send(12895, previous)
+                self.assertEqual(self.take(client, 12550), {1: predecessor_id, 2: 1})
+
+                client.send(11257, mission)
+                self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+                for stage in (1, 3):
+                    self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: stage})
+                self.assertEqual(self.read_scene(client, role, class_id=destination.class_id, include_config=False),
+                                 destination.spawn)
+                self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 1})
+                client.send(11566, integer(1, story_id))
+                self.flush_commands(client)
+                self.assertEqual(progress(web, role), (1, 0))
+                acknowledge(client, copy_event=(12974, story_id))
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(11841, integer(1, cutscene_id))
+                self.flush_commands(client)
+                self.assertEqual(progress(web, role), (1, 0))
+                client.send(11566, integer(1, story_id))
+                self.assertEqual(self.take(client, 11370), {1: cutscene_id})
+
+                client.send(10449)
+                for _ in range(2):
+                    self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 3})
+                self.assertEqual(self.take(client, 10167), {})
+                self.assertEqual(self.read_scene(client, role, class_id=source.class_id, include_config=False),
+                                 return_position)
+                self.assertEqual(progress(web, role), (1, 1))
+
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                peer = self.create(client, "SignalWitness", profession=9)
+                self.read_scene(client, peer, class_id=source.class_id)
+                acknowledge(client, initial=True)
+                client.send(11385, mission)
+                client.send(11841, integer(1, cutscene_id))
+                self.flush_commands(client)
+                self.assertIsNone(progress(web, peer))
+                self.assertEqual(progress(web, role), (1, 1))
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=source.class_id), return_position)
+                snapshot = acknowledge(client, initial=True)
+                self.assert_mission_entry(snapshot[0][1], mission_id, 3)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 0})
+                client.send(11385, mission)
+                self.assertEqual(self.read_scene(client, role, class_id=destination.class_id, include_config=False),
+                                 destination.spawn)
+                self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 1})
+                self.assertEqual(progress(web, role), (1, 1))
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=destination.class_id), destination.spawn)
+                snapshot = acknowledge(client, copy_event=(11370, cutscene_id), initial=True)
+                self.assert_mission_entry(snapshot[0][1], mission_id, 1)
+                client.send(11841, integer(1, cutscene_id + 1))
+                self.flush_commands(client)
+                self.assertEqual(progress(web, role), (1, 1))
+
+                client.send(11841, integer(1, cutscene_id))
+                self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
+                self.assertEqual(self.take(client, 10167), {})
+                self.assertEqual(self.read_scene(client, role, class_id=source.class_id, include_config=False),
+                                 return_position)
+                acknowledge(client)
+                client.send(11841, integer(1, cutscene_id))
+                self.flush_commands(client)
+                self.assertEqual(progress(web, role), (2, 1))
+                self.assertEqual(game.role("local", role)["experience"], initial_exp)
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+                self.take(client, 12432)
+                self.assertEqual(self.take(client, 11468), {1: 5})
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 0})
+                self.assertEqual(game.role("local", role)["experience"], initial_exp + 5)
+                self.assertEqual(progress(web, role), (3, 1))
+
     def test_copy_scene_trigger_checks_its_type_and_id_before_unlocking_the_reward(self):
         from inspect_poles import PoleGrid
 

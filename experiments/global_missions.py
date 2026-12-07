@@ -206,6 +206,11 @@ class MissionProfile:
     client_accept: MissionClientAccept | None = None
     can_abandon: bool = False
 
+    @property
+    def copy_source_scene_class(self):
+        """Return the copy's source scene from its entrance NPC or mission scene."""
+        return self.npc.scene_class if self.npc is not None else self.scene_class
+
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
             state = WAIT_ENTER_COPY_SCENE
@@ -413,7 +418,9 @@ def parse_mission(profile, previous_mission_id):
     """Validate and parse one mission profile.
 
     Scripted copies need an explicit return position for their final event.
-    A regular copy can also specify a return position for its Leave action.
+    A client-accepted scripted copy also uses this position when the role leaves
+    early, because there is no acceptance NPC. A regular copy can specify a
+    return position for its Leave action.
 
     Args:
         profile: Mission configuration loaded from the server profile.
@@ -475,7 +482,7 @@ def parse_mission(profile, previous_mission_id):
         loot = MissionLoot(**values)
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
-        if (npc is None or not isinstance(values, dict)
+        if (not isinstance(values, dict)
                 or values.keys() - {"defeat_targets", "events", "return_position", "transient_mount"}
                 != {"scene_class", "min_level", "profession", "excluded_missions"}):
             raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
@@ -515,11 +522,14 @@ def parse_mission(profile, previous_mission_id):
     client_accept = None
     if "client_accept" in profile:
         values = profile["client_accept"]
-        if (npc is not None or prerequisite_id is None or not requires_interaction
+        scripted_copy = copy_scene is not None and bool(copy_scene.events)
+        if (npc is not None or prerequisite_id is None or not (requires_interaction or scripted_copy)
                 or not isinstance(values, dict) or values.keys() != {"logic_id", "min_level", "profession"}
                 or not all(map(positive_item_integer, values.values()))):
-            raise ValueError("A client acceptance requires a prerequisite and an explicit interaction action")
+            raise ValueError("A client acceptance requires a prerequisite and an interaction or scripted copy")
         client_accept = MissionClientAccept(**values)
+    elif copy_scene is not None and npc is None:
+        raise ValueError("A mission copy requires an acceptance NPC or client acceptance")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:

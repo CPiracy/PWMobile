@@ -2141,14 +2141,26 @@ class GameHandler(BaseRequestHandler):
                        + integer(4, math.ceil(deadline - now)))
 
     def enter_mission_copy_scene(self, payload):
+        """Enter an accepted copy from its configured source scene.
+
+        Check the NPC radius for NPC routes and the role requirements for
+        client-accepted routes that do not have an entrance NPC.
+
+        Args:
+            payload: Protobuf request containing the accepted mission ID.
+
+        Raises:
+            sqlite3.Error: The role state could not be read or saved.
+        """
         mission_id = requested_mission_id(payload)
         quest = self.server.missions.get(mission_id)
-        if (quest is None or quest.copy_scene is None or self.scene.class_id != quest.npc.scene_class
-                or not quest.npc.area.contains(self.position)):
+        if (quest is None or quest.copy_scene is None or self.scene.class_id != quest.copy_source_scene_class
+                or (quest.npc is not None and not quest.npc.area.contains(self.position))):
             return
         with closing(self.server.world.connect()) as database:
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
             if (role is None or role["scene_class"] != self.scene.class_id
+                    or (quest.client_accept is not None and not quest.client_accept.admits(role))
                     or not quest.copy_scene.admits(database, role) or not quest.prerequisite_met(database, self.role_id)
                     or mission_stage(database, self.role_id, mission_id) != ACCEPTED):
                 return
@@ -2445,7 +2457,7 @@ class GameHandler(BaseRequestHandler):
         copy_missions = [
             mission.mission_id for mission in self.server.missions.values()
             if mission.copy_scene is not None and mission.copy_scene.scene_class == self.scene.class_id
-            and mission.npc.scene_class == destination.class_id
+            and mission.copy_source_scene_class == destination.class_id
         ]
         waiting_missions = ()
         if copy_missions:
@@ -2453,8 +2465,10 @@ class GameHandler(BaseRequestHandler):
                 waiting_missions = tuple(mission_id for mission_id in copy_missions
                                          if mission_stage(database, self.role_id, mission_id) == ACCEPTED)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
-        entry_position = (copy_quest.npc.area.position if copy_quest is not None
-                          else self.server.copy_leave_positions.get(self.scene.class_id))
+        entry_position = self.server.copy_leave_positions.get(self.scene.class_id)
+        if copy_quest is not None:
+            entry_position = (copy_quest.npc.area.position if copy_quest.npc is not None
+                              else copy_quest.copy_scene.return_position)
         self.enter_scene(role, destination=destination, waiting_missions=waiting_missions, entry_position=entry_position)
 
     def board_airbus(self, payload):
@@ -2876,11 +2890,12 @@ class GlobalGameServer(ThreadingTCPServer):
         for quest in self.missions.values():
             if quest.copy_scene is not None:
                 copy = quest.copy_scene
-                source = self.scenes.get(quest.npc.scene_class)
+                source = self.scenes.get(quest.copy_source_scene_class)
                 destination = self.scenes.get(copy.scene_class)
                 if (source is None or destination is None or source is destination
                         or not source.require_ground_contact or not destination.require_ground_contact
-                        or not source.accepts_saved_position(quest.npc.area.position, source.ground_profile)):
+                        or (quest.npc is not None and not source.accepts_saved_position(
+                            quest.npc.area.position, source.ground_profile))):
                     raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
                 if copy.events:
                     npc_ids = {npc.server_id for npc in destination.npcs}
@@ -2917,7 +2932,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if copy is None or not copy.defeat_targets:
                 continue
             targets = (self.combat_targets.get((copy.scene_class, target)) for target in copy.defeat_targets)
-            if (self.scenes[copy.scene_class].exit_to != quest.npc.scene_class
+            if (self.scenes[copy.scene_class].exit_to != quest.copy_source_scene_class
                     or any(target is None or target.requires_mission != quest.mission_id for target in targets)):
                 raise ValueError("A copy scene victory requires registered mission targets and a checked return route")
         if self.activeness is not None and not any(
@@ -3826,6 +3841,21 @@ class GlobalGameServer(ThreadingTCPServer):
         return dict(role, scene_class=scene.class_id, ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
 
     def advance_copy_event(self, account_id, role_id, quest, request):
+        """Commit the next expected event and save the return on completion.
+
+        Args:
+            account_id: Account expected to own the role.
+            role_id: Selected character ID from the game session.
+            quest: Scripted copy mission assigned to the role's scene.
+            request: Pair of message ID and exact event acknowledgement payload.
+
+        Returns:
+            The acknowledged event index and the updated role on completion,
+            or None when the request does not match the saved state.
+
+        Raises:
+            sqlite3.Error: The event or return position could not be committed.
+        """
         copy = quest.copy_scene
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -3837,7 +3867,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if phase + 1 == len(copy.events):
                 quest.advance(database, role_id, ACCEPTED, COMPLETED)
-                returned = self.save_copy_position(database, account_id, role, self.scenes[quest.npc.scene_class],
+                returned = self.save_copy_position(database, account_id, role, self.scenes[quest.copy_source_scene_class],
                                                    position=copy.return_position)
                 return phase, returned
             database.execute("""

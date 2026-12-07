@@ -5420,8 +5420,8 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_quest_experience_automatically_levels_a_fresh_blademaster_and_persists(self):
         scene = Scene(41, (0, 0, 0))
-        quests = [dict(LAB_QUEST, mission_id=mission, experience=experience)
-                  for mission, experience in ((105, 16), (254, 27))]
+        quests = [dict(LAB_QUEST, mission_id=105, experience=16, skill_soul=5000),
+                  dict(LAB_QUEST, mission_id=254, experience=27)]
         options = dict(quest=quests, progression=EARLY_CONQUEST_PROGRESSION,
                        starting_stats=EARLY_CONQUEST_STARTING_STATS)
         with self.serve(scene, **options) as (web, game):
@@ -5445,13 +5445,14 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12895, payload)
                     if mission == 105:
                         self.assertEqual(self.take(client, 12550), {1: 105, 2: 1})
-                        self.assertEqual(self.take(client, 12432)[9], 16)
+                        attributes = self.take(client, 12432)
+                        self.assertEqual((attributes[9], attributes[15]), (16, 5000))
                         self.assertEqual(self.take(client, 11468), {1: 16})
                         client.send(10381, integer(1, 0))
                         self.flush_commands(client)
                     else:
                         self.assertEqual(self.take(client, 12432), {1: role, 2: 369, 3: 355, 5: 369, 6: 355,
-                                                                    8: 59, 9: 2, 79: 79})
+                                                                    8: 59, 9: 2, 15: 5000, 79: 79})
                         self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
                         self.assertEqual(self.take(client, 11468), {1: 27})
                         self.assertEqual(self.take(client, 12550), {1: 254, 2: 1})
@@ -5469,6 +5470,7 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[field] for field in (3, 6, 7, 8, 9, 12, 35, 37, 112)),
                                  (2, 369, 369, 355, 355, 2, 79, 79, 59))
+                self.assertEqual(view[113], 5000)
 
     def test_server_experience_advances_only_supported_professions_and_thresholds(self):
         options = dict(progression=EARLY_CONQUEST_PROGRESSION, starting_stats=EARLY_CONQUEST_STARTING_STATS)
@@ -6576,6 +6578,7 @@ class GlobalGameTest(unittest.TestCase):
     def test_mission_turn_in_commits_reward_and_automatic_follow_up_together(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         first = dict(LAB_QUEST, mission_id=916, auto_accept_next=257, experience=28, silver=40,
+                     skill_soul=20,
                      items=[{"item_id": 20136, "quantity": 1}],
                      action={"complete_on_accept": True})
         turn_in_npc = dict(LAB_QUEST["npc"], data_id=603, position=[3, 0, 0])
@@ -6620,6 +6623,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertIsNone(database.execute("SELECT item_id FROM global_bag").fetchone())
                 database.execute("DROP TRIGGER reject_follow_up")
             self.assertEqual(game.role("local", role)["experience"], 0)
+            self.assertIsNone(game.role("local", role)["skill_soul"])
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
@@ -6638,7 +6642,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assert_mission_entry(self.take(client, 10482)[1], 257, 1)
                 self.assertEqual(self.take(client, 11827), {1: 257, 2: 0, 3: 1})
                 self.assertEqual(self.take(client, 11827), {1: 257, 2: 0, 3: 2})
-                self.assertEqual(self.take(client, 12432), {1: role, 9: 28, 10: 40})
+                self.assertEqual(self.take(client, 12432), {1: role, 9: 28, 10: 40, 15: 20})
                 self.assertEqual(self.take(client, 12550), {1: 916, 2: 1})
                 client.send(12895, first_request)
                 self.assertEqual(self.take(client, 12550), {1: 916, 2: 0})
@@ -6659,7 +6663,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), award)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 40})
-                self.assertEqual(self.take(client, 12432)[9], 28)
+                attributes = self.take(client, 12432)
+                self.assertEqual((attributes[9], attributes[15]), (28, 20))
                 snapshot = self.take(client, 11306, repeated=True)
                 self.assertEqual(snapshot[0][0], 1)
                 self.assert_mission_entry(snapshot[0][1], 257, 2)

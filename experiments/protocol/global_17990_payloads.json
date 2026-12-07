@@ -53,6 +53,18 @@
       }
     }
   },
+  "10404": {
+    "message": "ManualDepotTransfer",
+    "direction": "client_to_server",
+    "cases": {
+      "manual_deposit": {
+        "body_hex": ["08 01"],
+        "fields": {
+          "item_guid": 1
+        }
+      }
+    }
+  },
   "10408": {
     "message": "ItemUpdate",
     "direction": "server_to_client",
@@ -157,6 +169,51 @@
             "guid": 2,
             "bind_flag": 1,
             "stack_count": 1
+          },
+          "pack_dirty": false
+        }
+      },
+      "depot_bag_stack": {
+        "body_hex": ["08 00 10 00 1a 09 08 f0 2e 10 01 18 01 20 04 20 00"],
+        "fields": {
+          "pack_type": 0,
+          "pack_index": 0,
+          "item": {
+            "data_id": 6000,
+            "guid": 1,
+            "bind_flag": 1,
+            "stack_count": 4
+          },
+          "pack_dirty": false
+        }
+      },
+      "depot_stored_stack": {
+        "body_hex": ["08 03 10 00 1a 09 08 f0 2e 10 01 18 01 20 04 20 00"],
+        "fields": {
+          "pack_type": 3,
+          "pack_index": 0,
+          "item": {
+            "data_id": 6000,
+            "guid": 1,
+            "bind_flag": 1,
+            "stack_count": 4
+          },
+          "pack_dirty": false
+        }
+      },
+      "depot_cleared_slot": {
+        "body_hex": [
+          "08 03 10 00 1a 11 08 ff ff ff ff ff ff ff ff ff 01 10 00 18 00 20 00 20",
+          "00"
+        ],
+        "fields": {
+          "pack_type": 3,
+          "pack_index": 0,
+          "item": {
+            "data_id": -1,
+            "guid": 0,
+            "bind_flag": 0,
+            "stack_count": 0
           },
           "pack_dirty": false
         }
@@ -309,6 +366,18 @@
         "fields": {
           "object_id": 1,
           "silver_coin": 0
+        }
+      }
+    }
+  },
+  "12535": {
+    "message": "ManualDepotTransfer",
+    "direction": "client_to_server",
+    "cases": {
+      "manual_withdrawal": {
+        "body_hex": ["08 01"],
+        "fields": {
+          "item_guid": 1
         }
       }
     }

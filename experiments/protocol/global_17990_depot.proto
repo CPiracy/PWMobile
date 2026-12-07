@@ -1,0 +1,9 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Local payload for CG_PUT_ITEM_STORAGEPACK (10404) and
+// CG_TAKE_ITEM_STORAGEPACK (12535), both client to server.
+message ManualDepotTransfer {
+  optional uint64 item_guid = 1;
+}

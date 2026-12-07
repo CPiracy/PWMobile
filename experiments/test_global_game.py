@@ -3405,7 +3405,8 @@ class GlobalGameTest(unittest.TestCase):
         other = Scene(38, (19, 0, 0), npcs=(merchant,))
         bag = {"slots": 1, "items": {"6000": {"max_stack": 5, "bound": True}}}
         factory = partial(GlobalGameServer, depot=DepotProfile(1, frozenset({6000}), {3419: 2, 5683: 2}))
-        empty = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+        deposit = protocol_body(10404, "manual_deposit")
+        withdrawal = protocol_body(12535, "manual_withdrawal")
 
         def acknowledge(client, npc):
             client.send(10276, integer(1, 1))
@@ -3413,10 +3414,14 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 0})
             self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 3})
 
-        def slot(client, pack, item):
-            self.assertEqual(self.take(client, 10408), {
-                1: pack, 2: 0, 3: b"".join(integer(tag, value) for tag, value in item.items()), 4: 0,
-            })
+        def slot(client, case):
+            """Check a slot update from the local Depot exchange.
+
+            Args:
+                client: Game client receiving the update.
+                case: Scenario name in the slot update fixtures.
+            """
+            self.assertEqual(self.take_body(client, 10408), protocol_body(10408, case))
 
         with self.serve(archosaur, bag=bag, game_factory=factory) as (web, game):
             with closing(web.connect()) as database:
@@ -3428,19 +3433,17 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role, class_id=6)
                 acknowledge(client, bank)
                 self.assertTrue(game.grant_item("local", role, 6000, 4))
-                item = dict(scalar_fields(self.take(client, 10408)[3]))
-                self.assertEqual((item[1], item[3], item[4]), (6000, 1, 4))
-                guid = integer(1, item[2])
+                slot(client, "depot_bag_stack")
                 client.send(13032, position(far))
-                client.send(10404, guid)
+                client.send(10404, deposit)
                 self.flush_commands(client)
                 client.send(13032, position(near))
-                client.send(10404, guid + integer(2, 1))
+                client.send(10404, deposit + integer(2, 1))
                 self.flush_commands(client)
-                client.send(10404, guid)
-                slot(client, 0, empty)
-                slot(client, 3, item)
-                client.send(10404, guid)
+                client.send(10404, deposit)
+                slot(client, "empty_first")
+                slot(client, "depot_stored_stack")
+                client.send(10404, deposit)
                 self.flush_commands(client)
 
         with self.serve(archosaur, bag=bag, extra_scenes=(alternate, other), game_factory=factory) as (web, game):
@@ -3451,21 +3454,21 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                 self.read_scene(client, role, class_id=6)
                 acknowledge(client, bank)
-                slot(client, 3, item)
+                slot(client, "depot_stored_stack")
                 self.assertTrue(game.transfer_role("local", role, other.class_id))
                 self.read_scene(client, role, class_id=other.class_id, include_config=False)
                 acknowledge(client, merchant)
-                slot(client, 3, item)
-                client.send(12535, guid)
+                slot(client, "depot_stored_stack")
+                client.send(12535, withdrawal)
                 self.flush_commands(client)
                 self.assertTrue(game.transfer_role("local", role, alternate.class_id))
                 self.read_scene(client, role, class_id=alternate.class_id, include_config=False)
                 acknowledge(client, alternate_bank)
-                slot(client, 3, item)
-                client.send(12535, guid)
-                slot(client, 3, empty)
-                slot(client, 0, item)
-                client.send(12535, guid)
+                slot(client, "depot_stored_stack")
+                client.send(12535, withdrawal)
+                slot(client, "depot_cleared_slot")
+                slot(client, "depot_bag_stack")
+                client.send(12535, withdrawal)
                 self.flush_commands(client)
 
     def test_depot_deposits_clear_only_the_selected_backpack_or_knapsack_slot(self):

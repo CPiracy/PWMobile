@@ -137,6 +137,9 @@ SCENE_NOTICE = 10111
 EXIT_COPY_ENVIRONMENT = 10167
 SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
+QUIT_GAME = 11386
+QUIT_GAME_RESULT = 12737
+QUIT_TO_ROLE_LIST = 2
 GAME_CONFIG = 12035
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
@@ -1033,7 +1036,8 @@ class GameHandler(BaseRequestHandler):
                 self.reply(*response)
             return
         if message not in (
-            CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
+            CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
+            MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, USE_ITEM, PICKUP_ITEM,
             EQUIP_ITEM, UNEQUIP_ITEM,
@@ -1044,6 +1048,8 @@ class GameHandler(BaseRequestHandler):
             self.create_role(payload)
         elif message == SELECT_ROLE:
             self.select_role(dict(scalar_fields(payload)).get(1))
+        elif message == QUIT_GAME and self.role_id is not None and payload == integer(1, QUIT_TO_ROLE_LIST):
+            self.return_to_role_list()
         elif message == ENTER_SCENE_OK and self.role_id is not None:
             first_ack = False
             role = self.server.role(self.account.id, self.role_id)
@@ -2341,6 +2347,22 @@ class GameHandler(BaseRequestHandler):
         self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
         record("game_role_selected", role_id=role_id)
         self.enter_scene(role)
+
+    def return_to_role_list(self):
+        """Detach the active role while retaining the authenticated game connection."""
+        role_id = self.role_id
+        with self.send_lock:
+            self.scene_acknowledged = False
+            self.role_id = None
+            self.world_chat_author = None
+            self.selected_mount_skin = None
+            self.copy_mount = None
+            with self.scene_update_condition:
+                self.visible_scene_players.clear()
+                self.scene_moves.clear()
+        self.set_scene_player(None)
+        self.reply(QUIT_GAME_RESULT, integer(1, QUIT_TO_ROLE_LIST))
+        record("game_role_returned_to_list", role_id=role_id)
 
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.

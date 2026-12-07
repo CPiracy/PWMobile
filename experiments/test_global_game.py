@@ -5562,11 +5562,20 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
             return snapshot(client, role, appearances[index], positions[index], 7 if index == 0 else 0)
 
+        def return_to_roles(client):
+            """Expect the role selection acknowledgement and keep the same session."""
+            client.send(11386, integer(1, 2))
+            client.send(1)
+            self.assertEqual(self.take(client, 12737), {1: 2})
+            self.assertEqual(self.take(client, 2), {})
+
         options = dict(quest=LAB_QUEST, starting_stats=LAB_STARTING_STATS)
         with self.serve(scene, **options) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
+                client.send(11386, integer(1, 2))
+                self.flush_commands(client)
                 roles.append(create(client, "SnapshotOne", appearances[0]))
                 snapshot(client, roles[0], appearances[0], scene.spawn, 0)
                 client.send(11257, mission)
@@ -5605,6 +5614,61 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(login_appearances, [item[3:] for item in appearances])
                 self.assertEqual(select(client, 1), pending)
                 self.assertEqual(select(client, 0), completed)
+
+                for payload in (b"", integer(1, 0), integer(1, 1), integer(1, 3),
+                                integer(1, 2) + integer(1, 2), text(1, "2")):
+                    client.send(11386, payload)
+                    self.flush_commands(client)
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[1], roles[0])
+
+                return_to_roles(client)
+                client.send(11386, integer(1, 2))
+                client.send(10276, integer(1, 1))
+                client.send(12356)
+                self.flush_commands(client)
+                self.assertEqual(select(client, 1), pending)
+                return_to_roles(client)
+                self.assertEqual(select(client, 0), completed)
+
+    def test_return_to_roles_removes_scene_and_world_presence(self):
+        """Stop publishing the old role when it returns to the character list."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        config = {223: 1, 587: 0, 592: 0, 733: 0}
+        world = integer(2, 1)
+        with self.serve(world_chat_cooldown=0, game_factory=factory) as (web, game):
+            with (self.connect(game, self.ticket(web, TEST_KEY)[1]) as player,
+                  self.connect(game, self.ticket(web, OTHER_KEY)[1]) as observer):
+                self.take(player, 10003)
+                self.take(observer, 10003)
+                role = self.create(player, "ReturningRole")
+                peer = self.create(observer, "ObserverRole")
+                for client, role_id in ((player, role), (observer, peer)):
+                    self.read_scene(client, role_id, config=config)
+                    client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(player, 12507)[4], peer)
+                self.assertEqual(self.take(observer, 12507)[4], role)
+                player.send(10879, text(1, "Before return") + world)
+                for client in (player, observer):
+                    actor = dict(scalar_fields(self.take(client, 12560)[5]))
+                    self.assertEqual(actor[1], role)
+                observer.send(11926, integer(1, role))
+                self.assertEqual(self.take(observer, 11820)[1], role)
+
+                player.send(11386, integer(1, 2))
+                player.send(1)
+                self.assertEqual(self.take(player, 12737), {1: 2})
+                self.assertEqual(self.take(player, 2), {})
+                self.assertEqual(self.take(observer, 10528), {1: role})
+                self.assertIsNone(game.active_handler(web.account_for_session("local"), role))
+                player.send(10879, text(1, "From role selection") + world)
+                self.flush_commands(player)
+                observer.send(11926, integer(1, role))
+                self.flush_commands(observer)
+                observer.send(10879, text(1, "While choosing a role") + world)
+                self.assertEqual(self.take(observer, 12560)[1], b"While choosing a role")
+                self.flush_commands(observer)
+                self.flush_commands(player)
 
     def test_stats_reads_the_selected_roles_saved_attributes(self):
         with self.serve() as (web, game):

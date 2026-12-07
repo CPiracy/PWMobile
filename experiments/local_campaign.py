@@ -11,6 +11,7 @@ from local_party import members as party_members
 from local_rules import RuleError, require
 import local_shared_instance as shared_instance
 import local_skill_bar as skill_bar
+import local_trade as trade
 
 
 CONTENT = json.loads(Path(__file__).with_name("lab_campaign.json").read_text(encoding="utf-8"))
@@ -742,12 +743,14 @@ def parse_command(body):
     require(isinstance(key, str) and ID_PATTERN.fullmatch(key), "invalid_request_id", 400)
     if "state_version" in body:
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
-    supported_actions = TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS
+    supported_actions = TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
         target = parse_plot_target(action, target)
     elif action in skill_bar.ACTIONS:
         target = skill_bar.parse_target(action, target)
+    elif action in trade.ACTIONS:
+        target = trade.parse_target(action, target, CONTENT["items"])
     elif action == "move":
         require(isinstance(target, list) and len(target) == 3 and all(type(value) is int for value in target)
                 and target[1] == 0, "invalid_position", 400)
@@ -858,6 +861,54 @@ def share_talk(database, character_id, game, target):
         save(database, peer_id, peer)
 
 
+def require_trade_item(game, item):
+    """Check that one copy is available without removing equipped gear.
+
+    Args:
+        game: Campaign state whose inventory is checked.
+        item: Tutorial item identifier promised by the role.
+    Raises:
+        RuleError: The role has no copy of the item available to trade.
+    """
+    require(game.data["items"].get(item, 0) > (game.data["equipment"] == item), "trade_item_unavailable")
+
+
+def apply_trade(database, character_id, game, action, target):
+    """Commit an offer decision and both item changes in the caller's transaction.
+
+    Args:
+        database: SQLite connection holding the campaign write lock.
+        character_id: Role making the decision.
+        game: Acting role's campaign, saved by the caller.
+        action: Validated trade action name.
+        target: Offer terms or identifier of a stored offer.
+    Returns:
+        The offer with its resulting status.
+    Raises:
+        RuleError: The offer is unavailable or either promised item is missing.
+    """
+    if action == "trade_offer":
+        require_trade_item(game, target[1])
+        return trade.open_offer(database, character_id, target, game.now)
+
+    cancel = action == "trade_cancel"
+    offer = trade.pending_offer(database, character_id, target, game.now, cancel=cancel)
+    if cancel:
+        return trade.close_offer(database, offer, "cancelled")
+
+    sender_id = offer["sender_id"]
+    sender = load(database, sender_id, game.now)
+    offered_item, requested_item = offer["give"], offer["receive"]
+    require_trade_item(sender, offered_item)
+    require_trade_item(game, requested_item)
+    sender.change_item(offered_item, -1)
+    sender.change_item(requested_item, 1)
+    game.change_item(requested_item, -1)
+    game.change_item(offered_item, 1)
+    save(database, sender_id, sender)
+    return trade.close_offer(database, offer, "accepted")
+
+
 def process(database, character_id, now, body):
     """Apply a campaign action or return its recorded response.
 
@@ -892,6 +943,7 @@ def process(database, character_id, now, body):
         if changed or expired:
             save(database, character_id, campaign)
         return json.loads(receipt["response"])
+    trade_result = None
     if expired:
         event = "instance_timeout"
     else:
@@ -904,6 +956,8 @@ def process(database, character_id, now, body):
                     "character_not_found", 404)
         if action == "party_travel":
             shared_instance.enter(database, character_id, campaign, target)
+        elif action in trade.ACTIONS:
+            trade_result = apply_trade(database, character_id, campaign, action, target)
         else:
             campaign.apply(action, target, skill)
             if action in ("use_skill", "skill_use"):
@@ -915,6 +969,8 @@ def process(database, character_id, now, body):
     response = {"event": event, "campaign": campaign.view()}
     if event == "claim_daily_reward":
         response["daily_reward"] = campaign.daily_reward_status()
+    if trade_result is not None:
+        response["trade"] = trade_result
     database.execute("""
         INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
     """, (character_id, key, command, json.dumps(response)))

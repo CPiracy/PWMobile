@@ -22,6 +22,7 @@ import local_friends as friends
 import local_guild as guild
 import local_party as party
 import local_shared_instance as shared_instance
+import local_trade as trade
 from global_wire import close_game_socket
 
 
@@ -175,7 +176,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.world_friends()
         elif self.path == "/world/guild":
             self.world_guild()
-        elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward"}:
+        elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward", "/world/trades"}:
             with self.account_session() as account:
                 if account is None:
                     return
@@ -531,6 +532,10 @@ class WorldHandler(BaseHTTPRequestHandler):
         try:
             if self.path == "/world/party":
                 result = self.party_state(account)
+            elif self.path == "/world/trades":
+                with closing(self.server.connect()) as database:
+                    self.owned_character(database, account, account.character_id)
+                    result = {"trades": trade.snapshot(database, account.character_id, int(self.server.clock()))}
             else:
                 _, game = self.read_campaign(account, account.character_id)
                 result = ({"daily_reward": game.daily_reward_status()} if self.path == "/world/daily-reward"
@@ -752,6 +757,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             guild.initialize(database)
             party.initialize(database)
             shared_instance.initialize(database)
+            trade.initialize(database)
         super().__init__(("127.0.0.1", port), WorldHandler)
 
     def initialize_schema(self, database):

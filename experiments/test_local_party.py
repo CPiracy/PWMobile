@@ -262,7 +262,10 @@ class PartyTest(unittest.TestCase):
             self.act("west", "invite", self.roles["south"])
             invite = self.party("south")["invitations"][0]
             self.now = invite["expires_at"]
+            self.assertEqual(self.party("west")["outgoing_invitations"], [])
             self.assertEqual(self.party("south")["invitations"], [])
+            self.assertEqual(self.act("west", "cancel_invite", invite["id"], status=409),
+                             {"error": "invitation_not_pending"})
             self.act("south", "accept", invite["id"], status=409)
             self.assertIsNone(self.leave("west", party_id)["party"])
             new_party = self.act("west", "invite", self.roles["south"])["party"]
@@ -295,6 +298,75 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(membership["party"], accepted)
             loser = "north" if accepted["leader_id"] == self.roles["south"] else "south"
             self.assertEqual(len(self.party(loser)["party"]["members"]), 1)
+
+    def test_leader_cancels_only_its_invitation_and_retries_cannot_cancel_renewal(self):
+        """Preserve another party's invite and reject stale cancellations after restart."""
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            north = self.act("north", "invite", self.roles["west"])["party"]
+            south = self.act("south", "invite", self.roles["west"])["party"]
+            pending = {invitation["party_id"]: invitation for invitation in self.party("west")["invitations"]}
+            revoked, competing = pending[north["id"]], pending[south["id"]]
+
+            self.assertEqual(self.act("south", "cancel_invite", revoked["id"], status=409),
+                             {"error": "invitation_not_pending"})
+            self.assertEqual(self.act("west", "cancel_invite", revoked["id"], status=409),
+                             {"error": "leader_required"})
+            self.assertEqual(self.party("north")["outgoing_invitations"], [
+                {"id": revoked["id"], "invitee_id": self.roles["west"], "expires_at": revoked["expires_at"]},
+            ])
+            response = self.act("north", "cancel_invite", revoked["id"])
+            self.assertEqual((response["party"], response["outgoing_invitations"]), (north, []))
+            self.assertEqual(self.party("west")["invitations"], [competing])
+
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            self.assertEqual(self.party("west")["invitations"], [competing])
+            self.assertEqual(self.party("north")["outgoing_invitations"], [])
+
+            renewed, = self.act("north", "invite", self.roles["west"])["outgoing_invitations"]
+            self.assertNotEqual(renewed["id"], revoked["id"])
+            self.assertEqual(self.act("north", "cancel_invite", revoked["id"], status=409),
+                             {"error": "invitation_not_pending"})
+            self.assertEqual(self.act("west", "accept", revoked["id"], status=409),
+                             {"error": "invitation_not_pending"})
+            self.assertEqual(self.party("north")["outgoing_invitations"], [renewed])
+            self.assertEqual({invite["id"] for invite in self.party("west")["invitations"]},
+                             {competing["id"], renewed["id"]})
+            joined = self.act("west", "accept", renewed["id"])
+            self.assertEqual(joined["party"]["id"], north["id"])
+            self.assertEqual(self.party("north")["outgoing_invitations"], [])
+            self.assertEqual(self.party("south")["outgoing_invitations"], [])
+
+    def test_cancellation_and_acceptance_settle_only_one_outcome(self):
+        """Allow either the cancellation or the join to commit when they race."""
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            party = self.act("north", "invite", self.roles["west"])["party"]
+            invitation, = self.party("west")["invitations"]
+            cancelled, accepted = together(
+                lambda: request(self.port, "POST", "/world/party", self.tokens["north"], {
+                    "character_id": self.roles["north"], "action": "cancel_invite", "target": invitation["id"],
+                }),
+                lambda: request(self.port, "POST", "/world/party", self.tokens["west"], {
+                    "character_id": self.roles["west"], "action": "accept", "target": invitation["id"],
+                }),
+            )
+            self.assertEqual(sorted([cancelled[0], accepted[0]]), [200, 409])
+            rejected = accepted if cancelled[0] == 200 else cancelled
+            self.assertEqual(rejected[1], {"error": "invitation_not_pending"})
+            self.assertEqual(self.party("north")["outgoing_invitations"], [])
+            recipient = self.party("west")
+            self.assertEqual(recipient["invitations"], [])
+            if cancelled[0] == 200:
+                self.assertIsNone(recipient["party"])
+                self.assertEqual(self.party("north")["party"], party)
+            else:
+                self.assertEqual(recipient["party"]["id"], party["id"])
+                self.assertEqual(self.party("north")["party"], recipient["party"])
 
     def test_last_member_leaves_only_when_the_party_can_be_disbanded(self):
         """Preserve the last member and invitation if the party deletion is skipped.

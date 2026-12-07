@@ -62,6 +62,17 @@ def members(database, party_id):
 
 
 def snapshot(database, character_id, now):
+    """Return membership and active invitations visible to the selected character.
+
+    Args:
+        database: SQLite connection in the caller's transaction.
+        character_id: Character whose party is being viewed.
+        now: Current Unix time in seconds.
+
+    Returns:
+        Party membership and incoming invitations, plus outgoing invitations
+        when the character is the party leader.
+    """
     party = party_for(database, character_id)
     invitations = database.execute("""
         SELECT party_invites.id, party_invites.party_id, parties.leader_id, party_invites.expires_at
@@ -74,6 +85,12 @@ def snapshot(database, character_id, now):
         party = dict(party)
         result["membership_id"] = party.pop("membership_id")
         result["party"] = {**party, "members": [dict(row) for row in members(database, party["id"])]}
+        if party["leader_id"] == character_id:
+            result["outgoing_invitations"] = [dict(row) for row in database.execute("""
+                SELECT id, invitee_id, expires_at FROM party_invites
+                WHERE party_id = ? AND expires_at > ?
+                ORDER BY id
+            """, (party["id"], now))]
     return result
 
 
@@ -196,6 +213,27 @@ def respond(database, player_id, invite_id, now, accept):
         database.execute("DELETE FROM party_invites WHERE id = ?", (invite_id,))
 
 
+def cancel_invite(database, leader_id, invite_id, now):
+    """Revoke one active invitation sent by the leader's current party.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        leader_id: Character requesting cancellation.
+        invite_id: Identifier of the original invitation.
+        now: Current Unix time in seconds.
+
+    Raises:
+        local_rules.RuleError: The character is not a leader or the invitation
+            is no longer available to their party.
+    """
+    party = party_for(database, leader_id)
+    require(party is not None and party["leader_id"] == leader_id, "leader_required")
+    cancelled = database.execute("""
+        DELETE FROM party_invites WHERE id = ? AND party_id = ? AND expires_at > ?
+    """, (invite_id, party["id"], now))
+    require(cancelled.rowcount == 1, "invitation_not_pending")
+
+
 def leave(database, character_id, party_id, membership_id):
     """Leave a party within the caller's transaction.
 
@@ -229,11 +267,25 @@ def leave(database, character_id, party_id, membership_id):
 
 
 def apply(database, character_id, body, now):
+    """Apply a party action submitted through the local HTTP API.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        character_id: Active character taking the action.
+        body: JSON request containing the action and its target.
+        now: Current Unix time in seconds.
+
+    Raises:
+        local_rules.RuleError: The action, target, or party state is invalid.
+    """
     action, target = body.get("action"), body.get("target")
-    require(isinstance(action, str) and action in {"invite", "accept", "decline", "leave"}, "unknown_action", 400)
+    require(isinstance(action, str) and action in {"invite", "accept", "decline", "cancel_invite", "leave"},
+            "unknown_action", 400)
     require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
     if action == "invite":
         invite(database, character_id, target, now)
+    elif action == "cancel_invite":
+        cancel_invite(database, character_id, target, now)
     elif action == "leave":
         leave(database, character_id, target, body.get("membership_id"))
     else:

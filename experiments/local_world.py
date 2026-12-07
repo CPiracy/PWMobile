@@ -259,6 +259,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(200, {"status": "signed_out"})
 
     def do_POST(self):
+        """Route local account and world mutations."""
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/wallet/vouchers", self.path):
+            self.redeem_voucher(int(match[1]))
+            return
         if self.path == "/session":
             self.open_session()
             return
@@ -276,6 +280,29 @@ class WorldHandler(BaseHTTPRequestHandler):
         with self.account_session() as account:
             if account is not None and (body := self.read_body()) is not None:
                 self.apply_request(account, body)
+
+    def redeem_voucher(self, role_id):
+        """Redeem an authored voucher for a role in the authenticated session.
+
+        Args:
+            role_id: Game role to credit.
+        """
+        game = self.server.game
+        if game is None or game.vouchers is None:
+            self.reply(404, {"error": "unknown_route"})
+            return
+        with self.account_session() as account:
+            if account is None or (body := self.read_body()) is None:
+                return
+            try:
+                receipt = game.redeem_voucher(account, role_id, body.get("code"))
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+        self.reply(200, receipt)
 
     def apply_request(self, account, body):
         try:
@@ -554,6 +581,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and crafting recipe")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
     parser.add_argument("--game-recharge-catalog", action="store_true", help="show the built-in recharge catalogue")
+    parser.add_argument("--game-vouchers", type=Path, help="JSON file with one-time test wallet credits")
     parser.add_argument("--game-airbus", type=Path, help="JSON list of AirBus boarding points and their unlock missions")
     parser.add_argument("--game-homestead-map", action="store_true", help="enable the empty Homestead Tribe map")
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
@@ -582,7 +610,7 @@ def main(argv=None, *, game_factory=None):
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
             or args.game_mail or args.game_market or args.game_auction or args.game_mall or args.game_exchange
-            or args.game_token_shop
+            or args.game_token_shop or args.game_vouchers
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or any(option is not None for option in game_options)) and None in game_options:
@@ -671,6 +699,11 @@ def main(argv=None, *, game_factory=None):
                     token_shop = json.loads(args.game_token_shop.read_text(encoding="utf-8"))
                     if not isinstance(token_shop, dict):
                         raise ValueError("--game-token-shop requires a JSON object")
+                vouchers = None
+                if args.game_vouchers is not None:
+                    vouchers = json.loads(args.game_vouchers.read_text(encoding="utf-8"))
+                    if not isinstance(vouchers, dict):
+                        raise ValueError("--game-vouchers requires a JSON object")
                 craft = None
                 if args.game_craft is not None:
                     craft = json.loads(args.game_craft.read_text(encoding="utf-8"))
@@ -732,6 +765,7 @@ def main(argv=None, *, game_factory=None):
                     **({"craft": craft} if craft is not None else {}),
                     **({"activeness": activeness} if activeness is not None else {}),
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
+                    **({"vouchers": vouchers} if vouchers is not None else {}),
                     **({"depot": depot} if depot is not None else {}),
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),

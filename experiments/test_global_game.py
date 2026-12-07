@@ -128,7 +128,7 @@ class GlobalGameTest(unittest.TestCase):
     def serve(self, scene=None, *, extra_scenes=(), progression=None, quest=None, starting_stats=None,
               world_chat_cooldown=None, bag=None, shop=None, level_gate=None, combat=None,
               mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
-              auction=None,
+              auction=None, vouchers=None,
               game_factory=GlobalGameServer, accounts=ACCOUNTS):
         with LocalWorldServer(self.database, port=0, accounts=accounts) as web:
             with game_factory(web, 0, scene or Scene(11, SPAWN), send_mask=SERVER_MASK,
@@ -141,6 +141,7 @@ class GlobalGameTest(unittest.TestCase):
                               **({"market": market} if market is not None else {}),
                               **({"auction": auction} if auction is not None else {}),
                               **({"mall": mall} if mall is not None else {}),
+                              **({"vouchers": vouchers} if vouchers is not None else {}),
                               **({"exchange": exchange} if exchange is not None else {}),
                               **({"token_shop": token_shop} if token_shop is not None else {}),
                               **({"craft": craft} if craft is not None else {}),
@@ -1607,6 +1608,78 @@ class GlobalGameTest(unittest.TestCase):
                         request_mail(recipient, 0)
                         self.assertEqual(self.take(recipient, 12524), {1: guid})
                     self.flush_commands(recipient)
+
+    def test_local_voucher_credits_the_owner_once_and_replays_its_receipt(self):
+        """Credit one wallet and preserve its receipt when the catalog changes.
+
+        A repeated request returns the original receipt without changing or
+        announcing the balance again. Another role cannot reuse the voucher.
+        """
+        code = {"code": "LAB-CREDIT-25"}
+        with self.serve(vouchers={"LAB-CREDIT-25": 25}) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            other_token, other_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as owner, self.connect(game, other_ticket) as other:
+                roles = []
+                for client, name in ((owner, "VoucherOwner"), (other, "VoucherOther")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12432), {1: role, 51: 0})
+                    roles.append(role)
+                owner_id, other_id = roles
+                path = f"/characters/{owner_id}/wallet/vouchers"
+                for bearer, expected in ((None, (401, {"error": "session_required"})),
+                                         (other_token, (404, {"error": "character_not_found"}))):
+                    with self.subTest(bearer=bearer is not None):
+                        self.assertEqual(request(web.server_port, "POST", path, bearer, code), expected)
+
+                receipt = {"character_id": owner_id, "currency": "bound_ingots", "amount": 25, "balance_after": 25}
+                self.assertEqual(request(web.server_port, "POST", path, token, code), (200, receipt))
+                self.assertEqual(self.take(owner, 12432), {1: owner_id, 51: 25})
+                self.assertEqual(request(web.server_port, "POST", path, token, code), (200, receipt))
+                self.flush_commands(owner)
+                self.assertEqual(request(web.server_port, "POST", f"/characters/{other_id}/wallet/vouchers",
+                                         other_token, code), (404, {"error": "voucher_not_available"}))
+                self.flush_commands(other)
+
+        with self.serve(vouchers={}) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.take(owner, 10003)
+                owner.send(11271, integer(1, owner_id))
+                self.assertEqual(self.take(owner, 12354), {1: 0, 2: owner_id})
+                self.read_scene(owner, owner_id)
+                owner.send(10276, integer(1, 1))
+                self.assertEqual(self.take(owner, 12432), {1: owner_id, 51: 25})
+                self.assertEqual(request(web.server_port, "POST", path, token, code), (200, receipt))
+                self.flush_commands(owner)
+
+    def test_local_voucher_does_not_spend_a_code_when_the_wallet_is_full(self):
+        """Keep a voucher available if its credit exceeds the balance limit."""
+        limit = 2**63 - 1
+        with self.serve(vouchers={"LIMIT": limit, "EXTRA": 1}) as (web, game):
+            members = []
+            for key, name in ((TEST_KEY, "AtLimit"), (OTHER_KEY, "BelowLimit")):
+                bearer, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                members.append((bearer, role))
+            (full_token, full_role), (other_token, other_role) = members
+            full_path = f"/characters/{full_role}/wallet/vouchers"
+            self.assertEqual(request(web.server_port, "POST", full_path, full_token, {"code": "LIMIT"})[0], 200)
+            self.assertEqual(request(web.server_port, "POST", full_path, full_token, {"code": "EXTRA"}),
+                             (409, {"error": "wallet_balance_limit"}))
+            code_receipt = {"character_id": other_role, "currency": "bound_ingots", "amount": 1,
+                            "balance_after": 1}
+            other_path = f"/characters/{other_role}/wallet/vouchers"
+            self.assertEqual(request(web.server_port, "POST", other_path, other_token, {"code": "EXTRA"}),
+                             (200, code_receipt))
+            status, replay = request(web.server_port, "POST", full_path, full_token, {"code": "LIMIT"})
+            self.assertEqual((status, replay["balance_after"]), (200, limit))
 
     def test_bound_ingot_delivery_updates_only_the_bound_wallet_and_survives_restart(self):
         with self.serve() as (web, game):

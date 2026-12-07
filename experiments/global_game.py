@@ -17,6 +17,7 @@ from time import monotonic, time, time_ns
 import global_auction
 import global_duels
 import global_party
+import lab_vouchers
 import local_party
 from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE, parse_activeness,
@@ -2696,7 +2697,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
-                 item_combine=None, auction=None, auction_tables=None):
+                 item_combine=None, auction=None, auction_tables=None, vouchers=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -2733,6 +2734,7 @@ class GlobalGameServer(ThreadingTCPServer):
             item_combine: Supported stack combination recipes.
             auction: Auction availability and listing rules.
             auction_tables: Client table directory for auction rules.
+            vouchers: Authored test wallet credits by voucher code.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -2780,6 +2782,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.token_shop = parse_token_shop(token_shop, self.bag)
         self.activeness = parse_activeness(activeness, self.bag)
         self.recharge_catalog = recharge_catalog
+        self.vouchers = lab_vouchers.parse_vouchers(vouchers)
         self.market = parse_market_lab(market, self.bag)
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):
@@ -2807,7 +2810,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.craft is not None and self.craft.rank_up is not None:
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
-        if self.mail is not None:
+        if self.mail is not None or self.vouchers is not None:
             self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
         for item in bag_items.values():
             if item.wallet_credit is not None:
@@ -2976,6 +2979,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 reserve_bag_guids(database)
             if self.wallet_defaults:
                 initialize_wallet(database, self.wallet_defaults)
+            if self.vouchers is not None:
+                database.execute(lab_vouchers.VOUCHER_SCHEMA)
             if self.depot is not None:
                 database.execute(DEPOT_SCHEMA)
             if self.shop is not None and self.shop.buyback:
@@ -3489,6 +3494,33 @@ class GlobalGameServer(ThreadingTCPServer):
             return next((handler for handler in self.connections if handler.account is account
                          and handler.request is account.game_socket and handler.role_id == role_id
                          and handler.scene_acknowledged and self.session_valid(account, handler.token)), None)
+
+    def redeem_voucher(self, account, role_id, code):
+        """Save a voucher receipt and publish a new credit after commit.
+
+        Args:
+            account: Authenticated account with its session lock held by the caller.
+            role_id: Role owned by that account.
+            code: Submitted voucher code.
+
+        Returns:
+            The saved redemption receipt.
+
+        Raises:
+            RuleError: The redemption is ineligible.
+            sqlite3.Error: The balance or receipt could not be saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, changed = lab_vouchers.redeem(
+                database, account.id, role_id, code, self.vouchers, self.wallet_defaults[BOUND_INGOTS],
+            )
+        if changed and (handler := self.active_handler(account, role_id)) is not None:
+            try:
+                handler.publish_wallet({BOUND_INGOTS: receipt["balance_after"]})
+            except OSError:
+                pass
+        return receipt
 
     def transfer_role(self, account_id, role_id, scene_class):
         """Move a confirmed online role to a registered map from server code."""

@@ -19,6 +19,37 @@ from test_local_world import TEST_KEY, request
 OTHER_KEY = "different-local-account-key-only-for-tests"
 ACCOUNTS = {"local": TEST_KEY, "second": OTHER_KEY}
 
+CRASH_SERVER = '''
+import os
+import sys
+
+import local_world
+
+phase = sys.argv.pop(1)
+if phase == "before-write":
+    save_campaign = local_world.campaign.save
+
+    def save(database, character_id, state):
+        """Exit after gathering changes memory and before SQLite writes them."""
+        if state.data["items"].get("reed"):
+            os._exit(73)
+        save_campaign(database, character_id, state)
+
+    local_world.campaign.save = save
+elif phase == "before-reply":
+    send_reply = local_world.WorldHandler.reply
+
+    def reply(handler, status, response):
+        """Exit before sending the committed gather response."""
+        if response.get("event") == "gather":
+            os._exit(73)
+        send_reply(handler, status, response)
+
+    local_world.WorldHandler.reply = reply
+
+local_world.main()
+'''
+
 
 def together(first, second):
     start = Barrier(2, timeout=5)
@@ -61,13 +92,25 @@ class LocalAccountTest(unittest.TestCase):
         return response
 
     @contextmanager
-    def cli(self, credentials):
+    def cli(self, credentials, *, crash_at=None):
+        """Run the loopback CLI, optionally exiting at a gather checkpoint.
+
+        Args:
+            credentials: Path to the test account configuration.
+            crash_at: Optional checkpoint before the write or reply.
+
+        Yields:
+            The child process after the CLI reports its listening address.
+        """
         executable = Path(__file__).with_name("local_world.py")
+        entry = (str(executable),) if crash_at is None else ("-c", CRASH_SERVER, crash_at)
         command = (
-            sys.executable, "-B", str(executable), "--state", str(self.database), "--port", "0",
+            sys.executable, "-B", *entry, "--state", str(self.database), "--port", "0",
             "--accounts-file", str(credentials),
         )
-        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        with subprocess.Popen(
+            command, cwd=executable.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
             ready = Queue()
             reader = Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True)
             reader.start()
@@ -76,7 +119,7 @@ class LocalAccountTest(unittest.TestCase):
                 self.assertEqual(address.hostname, "localhost")
                 self.port = address.port
                 self.assertIsNotNone(self.port)
-                yield
+                yield process
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -297,6 +340,60 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(left, right)
             self.assertEqual(self.enter(active, role)["campaign"]["items"]["reed"], 1)
             self.assertEqual(self.call("GET", "/characters", other), {"characters": []})
+
+    def test_gather_replay_after_process_stops_at_each_write_and_reply_checkpoint(self):
+        """Verify one durable gather result after restarting from each checkpoint."""
+        credentials = self.directory / "accounts.json"
+        credentials.write_text(json.dumps(ACCOUNTS), encoding="utf-8")
+        prepared = self.database
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            role = self.create(token, "Gatherer")
+            self.enter(token, role)
+            for x in range(1, 5):
+                self.action(token, role, f"field-step-{x}", "move", [x, 0, 0])
+            self.action(token, role, "enter-field", "travel", "field-path")
+            before = self.action(token, role, "approach-node", "move", [1, 0, 0])["campaign"]
+
+        for phase in ("before-write", "before-reply", "after-reply"):
+            with self.subTest(phase=phase):
+                self.database = self.directory / f"{phase}.sqlite3"
+                with (closing(sqlite3.connect(prepared.as_uri() + "?mode=ro", uri=True)) as source,
+                      closing(sqlite3.connect(self.database)) as destination):
+                    source.backup(destination)
+
+                crash_at = None if phase == "after-reply" else phase
+                acknowledged = None
+                with self.cli(credentials, crash_at=crash_at) as process:
+                    token = self.login(TEST_KEY, "local")
+                    self.enter(token, role)
+                    if crash_at is not None:
+                        with self.assertRaises(ConnectionResetError):
+                            self.action(token, role, "collect", "gather", "reed-bank")
+                        self.assertEqual(process.wait(timeout=5), 73)
+                    else:
+                        acknowledged = self.action(token, role, "collect", "gather", "reed-bank")
+
+                with closing(sqlite3.connect(self.database)) as database:
+                    row = database.execute("""
+                        SELECT response FROM campaign_requests WHERE character_id = ? AND request_id = 'collect'
+                    """, (role["id"],)).fetchone()
+                receipt = json.loads(row[0]) if row is not None else None
+                self.assertEqual(receipt is None, phase == "before-write")
+
+                with self.cli(credentials):
+                    token = self.login(TEST_KEY, "local")
+                    restored = self.enter(token, role)["campaign"]
+                    self.assertEqual(restored, before if receipt is None else receipt["campaign"])
+                    replayed = self.action(token, role, "collect", "gather", "reed-bank")
+                    if receipt is not None:
+                        self.assertEqual(replayed, receipt)
+                    if acknowledged is not None:
+                        self.assertEqual(replayed, acknowledged)
+                    self.assertEqual(self.action(token, role, "collect", "gather", "reed-bank"), replayed)
+                    self.assertEqual(replayed["campaign"]["state_version"], before["state_version"] + 1)
+                    self.assertEqual(replayed["campaign"]["items"]["reed"], 1)
+                    self.assertEqual(self.enter(token, role)["campaign"], replayed["campaign"])
 
     def test_legacy_roles_belong_to_local_account_only(self):
         with closing(sqlite3.connect(self.database, isolation_level=None)) as database:

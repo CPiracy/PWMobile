@@ -132,6 +132,34 @@
           },
           "pack_dirty": false
         }
+      },
+      "forger_first_purchase": {
+        "body_hex": ["08 00 10 00 1a 0a 08 b8 f2 05 10 01 18 01 20 01 20 00"],
+        "fields": {
+          "pack_type": 0,
+          "pack_index": 0,
+          "item": {
+            "data_id": 96568,
+            "guid": 1,
+            "bind_flag": 1,
+            "stack_count": 1
+          },
+          "pack_dirty": false
+        }
+      },
+      "forger_second_purchase": {
+        "body_hex": ["08 00 10 01 1a 0a 08 b8 f2 05 10 02 18 01 20 01 20 00"],
+        "fields": {
+          "pack_type": 0,
+          "pack_index": 1,
+          "item": {
+            "data_id": 96568,
+            "guid": 2,
+            "bind_flag": 1,
+            "stack_count": 1
+          },
+          "pack_dirty": false
+        }
       }
     }
   },
@@ -247,6 +275,40 @@
         "fields": {
           "mission_id": 2447,
           "result": 0
+        }
+      }
+    }
+  },
+  "12131": {
+    "message": "StaticShopBuy",
+    "direction": "client_to_server",
+    "cases": {
+      "forger_purchase": {
+        "body_hex": ["08 08 10 00 18 01"],
+        "fields": {
+          "shop_id": 8,
+          "offer_index": 0,
+          "quantity": 1
+        }
+      }
+    }
+  },
+  "12432": {
+    "message": "RoleSilverBalance",
+    "direction": "server_to_client",
+    "cases": {
+      "forger_first_purchase": {
+        "body_hex": ["08 01 50 32"],
+        "fields": {
+          "object_id": 1,
+          "silver_coin": 50
+        }
+      },
+      "forger_second_purchase": {
+        "body_hex": ["08 01 50 00"],
+        "fields": {
+          "object_id": 1,
+          "silver_coin": 0
         }
       }
     }

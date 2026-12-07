@@ -2615,17 +2615,16 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 100})
 
-                order = integer(1, 8) + integer(2, 0) + integer(3, 1)
-                self.assertEqual(order, bytes.fromhex("08 08 10 00 18 01"))
+                order = protocol_body(12131, "forger_purchase")
                 purchase_sequence = client.sequence
                 client.send(12131, order)
                 body = self.take_body(client, 10408)
-                self.assertEqual(body, bytes.fromhex("08 00 10 00 1a 0a 08 b8 f2 05 10 01 18 01 20 01 20 00"))
+                self.assertEqual(body, protocol_body(10408, "forger_first_purchase"))
                 slot = dict(scalar_fields(body))
                 self.assertEqual((slot[1], slot[2]), (0, 0))
                 item = dict(scalar_fields(slot[3]))
                 self.assertEqual((item[1], item[3], item[4]), (96568, 1, 1))
-                self.assertEqual(self.take_body(client, 12432), bytes.fromhex("08 01 50 32"))
+                self.assertEqual(self.take_body(client, 12432), protocol_body(12432, "forger_first_purchase"))
 
                 next_sequence = client.sequence
                 client.sequence = purchase_sequence
@@ -2634,10 +2633,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
                 client.send(12131, order)
-                self.assertEqual(self.take_body(client, 10408), bytes.fromhex(
-                    "08 00 10 01 1a 0a 08 b8 f2 05 10 02 18 01 20 01 20 00"
-                ))
-                self.assertEqual(self.take_body(client, 12432), bytes.fromhex("08 01 50 00"))
+                self.assertEqual(self.take_body(client, 10408), protocol_body(10408, "forger_second_purchase"))
+                self.assertEqual(self.take_body(client, 12432), protocol_body(12432, "forger_second_purchase"))
 
             with closing(web.connect()) as database:
                 items = database.execute(

@@ -3938,6 +3938,57 @@ class GlobalGameTest(unittest.TestCase):
         return request(web.server_port, "GET" if body is None else "POST",
                        f"/characters/{role}/account-storage", token, body)
 
+    def test_owned_inventory_filters_existing_restoration_effects_without_moving_stacks(self):
+        """Keep slot addresses and binding when selecting a configured effect."""
+        bag = {"slots": 4, "items": {
+            "78001": {"max_stack": 10, "bound": False},
+            "78002": {"max_stack": 10, "bound": False, "restore_hp": 6,
+                      "cooldown_id": 21, "cooldown_ms": 100},
+            "78003": {"max_stack": 10, "bound": True, "restore_mp": 3,
+                      "cooldown_id": 22, "cooldown_ms": 100},
+            "78004": {"max_stack": 10, "bound": False, "restore_vigor": 2},
+        }}
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, account_storage_slots=1))
+        with serve() as (web, game):
+            role = game.create_role("local", "Inventory Reader", {2: 0, 3: 1}, [])["id"]
+            for item_id in range(78001, 78005):
+                self.assertTrue(game.grant_item("local", role, item_id, 2))
+            owner, _ = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            inventory_path = f"/characters/{role}/inventory"
+            self.assertEqual(request(web.server_port, "GET", inventory_path, other)[0], 404)
+            self.assertEqual(request(web.server_port, "GET", inventory_path)[0], 401)
+            status, state = self.account_storage_request(web, owner, role)
+            self.assertEqual(status, 200)
+            all_items = state["bag"]
+            self.assertEqual(request(web.server_port, "GET", inventory_path, owner), (200, all_items))
+            for effect, slot, bound in (("hp", 1, False), ("mp", 2, True), ("vigor", 3, False)):
+                with self.subTest(effect=effect):
+                    matching = all_items["items"][slot]
+                    self.assertEqual((matching["slot"], matching["bound"], matching["quantity"]), (slot, bound, 2))
+                    self.assertEqual(request(web.server_port, "GET", f"{inventory_path}?restore={effect}", owner),
+                                     (200, {"capacity": 4, "items": [matching]}))
+            self.assertEqual(request(web.server_port, "GET", f"{inventory_path}?restore=other", owner)[0], 400)
+            self.assertEqual(self.account_storage_request(web, owner, role), (200, state))
+
+            health_stack = all_items["items"][1]
+            move = {"action": "deposit", "guid": health_stack["guid"]}
+            self.assertEqual(self.account_storage_request(web, owner, role, move)[0], 200)
+            no_health = {"capacity": 4, "items": []}
+            self.assertEqual(request(web.server_port, "GET", f"{inventory_path}?restore=hp", owner), (200, no_health))
+
+        with serve() as (web, _):
+            owner, _ = self.ticket(web, TEST_KEY)
+            self.assertEqual(request(web.server_port, "GET", f"{inventory_path}?restore=hp", owner), (200, no_health))
+            move["action"] = "withdraw"
+            self.assertEqual(self.account_storage_request(web, owner, role, move)[0], 200)
+            self.assertEqual(request(web.server_port, "GET", inventory_path, owner), (200, all_items))
+
+        with self.serve(bag=bag) as (web, _):
+            owner, _ = self.ticket(web, TEST_KEY)
+            self.assertEqual(self.account_storage_request(web, owner, role)[0], 404)
+            self.assertEqual(request(web.server_port, "GET", inventory_path, owner), (200, all_items))
+
     def test_account_storage_transfers_one_stack_between_owned_roles(self):
         """Share unbound stacks only between roles of the authenticated account."""
         bag = {"slots": 2, "items": {

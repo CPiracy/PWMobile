@@ -2705,6 +2705,19 @@ def save_role_progression(database, role):
         raise sqlite3.IntegrityError("Could not save role progression")
 
 
+def pack_view(capacity, slots):
+    """Describe occupied slots and total capacity for a JSON response.
+
+    Args:
+        capacity: Total number of slots in the pack.
+        slots: Stacks keyed by their stored slot numbers.
+
+    Returns:
+        A JSON-compatible inventory view.
+    """
+    return {"capacity": capacity, "items": [{"slot": slot, **asdict(stack)} for slot, stack in slots.items()]}
+
+
 class GlobalGameServer(ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -3901,6 +3914,34 @@ class GlobalGameServer(ThreadingTCPServer):
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id
 
+    def inventory_snapshot(self, account_id, role_id, restore):
+        """Read an owned role's main bag with an optional restoration filter.
+
+        Args:
+            account_id: Authenticated owner of the role.
+            role_id: ID of the character whose bag is requested.
+            restore: Configured restoration resource, or None to list every stack.
+
+        Returns:
+            Backpack capacity and matching stacks at their saved slots.
+
+        Raises:
+            RuleError: The backpack, role, or filter is unavailable.
+        """
+        if self.bag is None:
+            raise RuleError("inventory_unavailable", 404)
+        if restore not in (None, "hp", "mp", "vigor"):
+            raise RuleError("invalid_inventory_filter", 400)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            slots = load_bag(database, role_id)
+        if restore is not None:
+            slots = {slot: stack for slot, stack in slots.items()
+                     if (item := self.bag.items.get(stack.item_id)) is not None and item.restore_resource == restore}
+        return pack_view(self.bag.slots, slots)
+
     def account_storage_state(self, account, role_id, *, transfer=None):
         """Read or transfer account storage for an owned role.
 
@@ -3918,18 +3959,6 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             RuleError: The feature, role, or stack transfer is unavailable.
         """
-        def pack_view(capacity, slots):
-            """Describe occupied slots and total capacity for a JSON response.
-
-            Args:
-                capacity: Total number of slots in the pack.
-                slots: Stacks keyed by slot.
-
-            Returns:
-                A JSON-compatible inventory view.
-            """
-            return {"capacity": capacity, "items": [{"slot": slot, **asdict(stack)} for slot, stack in slots.items()]}
-
         if self.account_storage_slots is None:
             raise RuleError("account_storage_unavailable", 404)
         with closing(self.world.connect()) as database, database:

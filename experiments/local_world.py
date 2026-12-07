@@ -169,6 +169,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.scene_chat()
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
+        elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory(?:\?restore=([^&]*))?", self.path):
+            self.inventory_snapshot(int(match[1]), match[2])
         elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/titles", self.path):
@@ -256,6 +258,30 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "character_not_found"})
         else:
             self.reply(200, properties)
+
+    def inventory_snapshot(self, role_id, restore):
+        """Send the authenticated role's filtered or complete backpack view.
+
+        Args:
+            role_id: Role from the requested inventory route.
+            restore: Optional restoration resource filter from the request.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "inventory_unavailable"})
+                return
+            try:
+                inventory = game.inventory_snapshot(account.id, role_id, restore)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(200, inventory)
 
     def account_from_password(self):
         body = self.read_body()

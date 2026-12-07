@@ -4,6 +4,7 @@ from collections import Counter, deque
 from contextlib import closing, nullcontext, suppress
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
+from itertools import chain
 import json
 import math
 from pathlib import Path
@@ -1756,6 +1757,7 @@ class GameHandler(BaseRequestHandler):
                 self.mail_expirations.pop(update, None)
 
     def sync_bag(self):
+        """Publish the selected role's inventory and active item cooldowns."""
         buyback = None
         depot = None
         kitbag = None
@@ -1763,6 +1765,7 @@ class GameHandler(BaseRequestHandler):
             database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
             equipment = load_equipment(database, self.role_id)
+            refined = self.refinement_guids(chain(slots.values(), equipment.values()), database=database)
             cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
             drops = load_ground_drops(database, self.role_id, self.scene)
             if self.server.shop is not None and self.server.shop.buyback:
@@ -1778,7 +1781,7 @@ class GameHandler(BaseRequestHandler):
         if kitbag is not None:
             self.reply(RESIZE_BAG, resize_message(KITBAG_SLOTS, pack_type=KITBAG))
         slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
-        self.publish_bag_slots(slots)
+        self.publish_bag_slots(slots, refined=refined)
         if kitbag is not None:
             kitbag.update(dict.fromkeys(self.kitbag_slots - kitbag.keys()))
             self.publish_bag_slots(kitbag, kitbag=True)
@@ -1792,24 +1795,58 @@ class GameHandler(BaseRequestHandler):
             buyback.update(dict.fromkeys(self.buyback_slots - buyback.keys()))
             self.publish_buyback_slots(buyback)
         for slot in sorted(self.equipment_slots | equipment.keys()):
-            self.publish_equipment_slot(slot, equipment.get(slot))
+            stack = equipment.get(slot)
+            self.publish_equipment_slot(slot, stack, refined=stack is not None and stack.guid in refined)
         for cooldown_id, milliseconds in cooldowns:
             self.reply(UPDATE_COOLDOWN, cooldown_message(cooldown_id, milliseconds))
         for drop in drops:
             self.reply(DROP_ITEM_INFO, drop.packet())
 
-    def publish_bag_slots(self, slots, *, kitbag=False):
+    def refinement_guids(self, stacks, *, database=None):
+        """Read saved refinement once for a set of inventory updates.
+
+        Args:
+            stacks: Item stacks being published, including any cleared slots.
+            database: Existing connection when publishing a transactional snapshot.
+
+        Returns:
+            The role's eligible refined item GUIDs, or an empty set.
+        """
+        if self.server.bag is None or (rule := self.server.bag.refinement) is None:
+            return set()
+        if not any(stack is not None and stack.item_id == rule.item_id for stack in stacks):
+            return set()
+        with (nullcontext(database) if database is not None else closing(self.server.world.connect())) as reader:
+            return lab_refinement.refined_guids(reader, self.role_id, rule.item_id)
+
+    def publish_bag_slots(self, slots, *, kitbag=False, refined=None):
+        """Send changed slots from the selected role's backpack or Knapsack.
+
+        Args:
+            slots: Changed stacks keyed by slot, with None for cleared slots.
+            kitbag: Whether these slots belong to Knapsack.
+            refined: Previously read refinement GUIDs for the main backpack.
+        """
         occupied = self.kitbag_slots if kitbag else self.bag_slots
         offset = self.bag_capacity if kitbag else 0
+        if refined is None:
+            refined = set() if kitbag else self.refinement_guids(slots.values())
         for slot, stack in sorted(slots.items()):
-            self.reply(UPDATE_ITEM, item_message(offset + slot, stack))
+            self.reply(UPDATE_ITEM, item_message(offset + slot, stack, refined=stack is not None and stack.guid in refined))
             if stack is None:
                 occupied.discard(slot)
             else:
                 occupied.add(slot)
 
-    def publish_equipment_slot(self, slot, stack):
-        self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=EQUIPMENT_PACK))
+    def publish_equipment_slot(self, slot, stack, *, refined=False):
+        """Send one changed slot from the selected role's equipment pack.
+
+        Args:
+            slot: Zero-based equipment slot index.
+            stack: Equipped item or None to clear the slot.
+            refined: Whether the equipped item has the saved refinement marker.
+        """
+        self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=EQUIPMENT_PACK, refined=refined))
         if stack is None:
             self.equipment_slots.discard(slot)
         else:
@@ -1854,6 +1891,12 @@ class GameHandler(BaseRequestHandler):
                 self.buyback_slots.add(slot)
 
     def change_equipment(self, payload, *, equip):
+        """Move an instance between the backpack and equipment and publish the saved slots.
+
+        Args:
+            payload: Encoded request containing the existing item GUID.
+            equip: Whether to equip rather than unequip the item.
+        """
         if (guid := equipment_guid(payload, equip=equip)) is None:
             return
         with closing(self.server.world.connect()) as database, database:
@@ -1862,6 +1905,8 @@ class GameHandler(BaseRequestHandler):
             if role is None:
                 return
             change = move_equipment(database, self.server.bag, role, guid, equip=equip)
+            if change is not None:
+                refined = self.refinement_guids(change[2:], database=database)
         if change is not None:
             source, destination, stack, replaced = change
             equip_slot = destination if equip else source
@@ -1869,10 +1914,10 @@ class GameHandler(BaseRequestHandler):
                    operation="equip" if equip else "unequip", slot=equip_slot)
             if not equip:
                 self.publish_equipment_slot(source, None)
-                self.publish_bag_slots({destination: stack})
+                self.publish_bag_slots({destination: stack}, refined=refined)
             elif replaced is None:
                 self.publish_bag_slots({source: None})
-                self.publish_equipment_slot(destination, stack)
+                self.publish_equipment_slot(destination, stack, refined=guid in refined)
             if equip_slot == WEAPON_SLOT:
                 visual = weapon_visual_id(self.server.bag, stack.item_id)
                 if visual is not None or replaced is not None:
@@ -1881,8 +1926,8 @@ class GameHandler(BaseRequestHandler):
                         1: self.role_id, BROADCAST_WEAPON_VISUAL: active_visual,
                     }))
             if replaced is not None:
-                self.publish_equipment_slot(destination, stack)
-                self.publish_bag_slots({source: replaced})
+                self.publish_equipment_slot(destination, stack, refined=guid in refined)
+                self.publish_bag_slots({source: replaced}, refined=refined)
 
     def send_role_view(self, role):
         level_fields = None
@@ -4026,10 +4071,17 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
             if role is None:
                 raise RuleError("character_not_found", 404)
-            state, changes = lab_refinement.refinement_state(database, role, guid, self.bag.refinement, improve=improve)
-        if changes and (handler := self.active_handler(account, role_id)) is not None:
+            state, changes, upgraded = lab_refinement.refinement_state(
+                database, role, guid, self.bag.refinement, improve=improve,
+            )
+        if upgraded is not None and (handler := self.active_handler(account, role_id)) is not None:
+            pack, slot, stack = upgraded
             with suppress(OSError):
-                handler.publish_bag_slots(changes)
+                if pack == EQUIPMENT_PACK:
+                    handler.publish_bag_slots(changes)
+                    handler.publish_equipment_slot(slot, stack, refined=True)
+                else:
+                    handler.publish_bag_slots(changes | {slot: stack}, refined={guid})
         return state
 
     def account_storage_state(self, account, role_id, *, transfer=None):

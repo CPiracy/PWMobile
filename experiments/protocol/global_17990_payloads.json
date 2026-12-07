@@ -69,6 +69,21 @@
     "message": "ItemUpdate",
     "direction": "server_to_client",
     "cases": {
+      "refined_equipment": {
+        "body_hex": ["08 01 10 00 1a 0b 08 f0 2e 10 01 18 01 20 01 70 01 20 00"],
+        "fields": {
+          "pack_type": 1,
+          "pack_index": 0,
+          "item": {
+            "data_id": 6000,
+            "guid": 1,
+            "bind_flag": 1,
+            "stack_count": 1,
+            "refinement_level": 1
+          },
+          "pack_dirty": false
+        }
+      },
       "inserted": {
         "body_hex": ["08 00 10 00 1a 09 08 f0 2e 10 01 18 01 20 03 20 00"],
         "fields": {

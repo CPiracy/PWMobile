@@ -1,5 +1,6 @@
 {
   "revision": "lab-3",
+  "daily_reward": {"id": "daily-supplies", "item": "tonic", "quantity": 1},
   "scenes": {
     "lab-entry": {
       "size": [8, 6],

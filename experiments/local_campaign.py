@@ -1,9 +1,11 @@
 """Model and persist the standalone tutorial campaign."""
 
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import re
 import secrets
+from sqlite3 import IntegrityError
 
 from local_party import members as party_members
 from local_rules import RuleError, require
@@ -16,6 +18,7 @@ GUIDE_ID = "lab-guide"
 INTRO_QUEST_ID = "lab-meet-guide"
 ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
+DAILY_REWARD = CONTENT["daily_reward"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
 NPC_REACH = 2
@@ -358,6 +361,37 @@ class Campaign:
         self.change_item(target, -1)
         self.data["coins"] += price
 
+    def daily_reward_status(self):
+        """Report eligibility for the current UTC day.
+
+        Returns:
+            The UTC date, most recent claim date and availability for this role.
+        """
+        day = datetime.fromtimestamp(self.now, UTC).date().isoformat()
+        claimed_on = self.data.get("daily_reward_on")
+        return {
+            "day": day,
+            "claimed_on": claimed_on,
+            "available": (self.guided and self.data["health"] > 0
+                          and (claimed_on is None or claimed_on < day)),
+        }
+
+    def claim_daily_reward(self, target):
+        """Add the configured daily supplies and mark their UTC claim date.
+
+        Args:
+            target: Daily supply identifier from the tutorial catalogue.
+
+        Raises:
+            RuleError: The reward is unknown, locked or already claimed.
+        """
+        require(target == DAILY_REWARD["id"], "daily_reward_not_found", 404)
+        require(self.guided, "daily_reward_locked")
+        status = self.daily_reward_status()
+        require(status["available"], "daily_reward_already_claimed")
+        self.change_item(DAILY_REWARD["item"], DAILY_REWARD["quantity"])
+        self.data["daily_reward_on"] = status["day"]
+
     def apply(self, action, target, skill):
         if action == "respawn":
             self.respawn()
@@ -417,7 +451,7 @@ class Campaign:
 
 TARGET_ACTIONS = {
     "move", "talk", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
-    "equip", "use_item", "buy", "sell",
+    "equip", "use_item", "buy", "sell", "claim_daily_reward",
 }
 NO_TARGET_ACTIONS = {"wait", "respawn"}
 
@@ -467,11 +501,23 @@ def load(database, character_id, now):
 
 
 def save(database, character_id, campaign):
+    """Persist the campaign state together with its new version.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Role that owns the state.
+        campaign: Campaign whose current state is being saved.
+
+    Raises:
+        IntegrityError: The state row was not written.
+    """
     campaign.data["state_version"] = campaign.state_version + 1
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO campaign_state (character_id, state) VALUES (?, ?)
         ON CONFLICT (character_id) DO UPDATE SET state = excluded.state
     """, (character_id, json.dumps(campaign.data)))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save campaign state")
     if campaign.guided:
         database.execute("INSERT OR IGNORE INTO met_guide (character_id) VALUES (?)", (character_id,))
 
@@ -564,6 +610,8 @@ def process(database, character_id, now, body):
         event = action
     save(database, character_id, campaign)
     response = {"event": event, "campaign": campaign.view()}
+    if event == "claim_daily_reward":
+        response["daily_reward"] = campaign.daily_reward_status()
     database.execute("""
         INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
     """, (character_id, key, command, json.dumps(response)))

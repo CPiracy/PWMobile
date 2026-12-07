@@ -170,7 +170,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.account_storage(int(match[1]))
         elif self.path == "/world/friends":
             self.world_friends()
-        elif self.path in {"/characters", "/world/state", "/world/party"}:
+        elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward"}:
             with self.account_session() as account:
                 if account is None:
                     return
@@ -424,6 +424,11 @@ class WorldHandler(BaseHTTPRequestHandler):
         })
 
     def current_world(self, account):
+        """Return the requested state for the account's selected character.
+
+        Args:
+            account: Authenticated account that selected the character.
+        """
         if account.character_id is None:
             self.reply(409, {"error": "enter_world_first"})
             return
@@ -432,7 +437,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                 result = self.party_state(account)
             else:
                 _, game = self.read_campaign(account, account.character_id)
-                result = {"campaign": game.view()}
+                result = ({"daily_reward": game.daily_reward_status()} if self.path == "/world/daily-reward"
+                          else {"campaign": game.view()})
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
             return

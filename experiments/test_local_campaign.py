@@ -1,4 +1,5 @@
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -104,6 +105,76 @@ class CampaignTest(unittest.TestCase):
         self.command("travel", "field-path")
         self.walk(1, 2, 3, 4, 5, 6)
         return self.command("travel", "vault-gate")
+
+    def test_daily_reward_requires_the_intro_and_persists_once_per_utc_day(self):
+        """Claim one daily supply after the intro and carry it across restarts."""
+        def reward_status():
+            """Read the selected role's current daily reward status."""
+            status, state = request(self.port, "GET", "/world/daily-reward", self.token)
+            self.assertEqual(status, 200, state)
+            return state["daily_reward"]
+
+        self.now = int(datetime(2024, 1, 1, 23, 59, 59, tzinfo=UTC).timestamp())
+        with self.serve():
+            status, catalog = request(self.port, "GET", "/world/catalog")
+            self.assertEqual(status, 200)
+            self.assertEqual(catalog["daily_reward"], {"id": "daily-supplies", "item": "tonic", "quantity": 1})
+            avatar = self.create("Daily Explorer")
+            self.enter(avatar)
+            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", status=409),
+                             {"error": "daily_reward_locked"})
+            self.assertEqual(reward_status(),
+                             {"day": "2024-01-01", "claimed_on": None, "available": False})
+            introduced = self.command("talk", "lab-guide")
+            self.assertTrue(reward_status()["available"])
+            self.assertEqual(self.command("claim_daily_reward", "unknown", status=404),
+                             {"error": "daily_reward_not_found"})
+
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_daily_save BEFORE UPDATE OF state ON campaign_state
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", status=503, key="daily-first"),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(avatar), introduced)
+            self.assertTrue(reward_status()["available"])
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_daily_save")
+
+            first = self.command("claim_daily_reward", "daily-supplies", key="daily-first")
+            self.assertEqual(first["items"], {"tonic": 2})
+            first_status = {"day": "2024-01-01", "claimed_on": "2024-01-01", "available": False}
+            self.assertEqual(reward_status(), first_status)
+            status, receipt = request(self.port, "POST", "/world/action", self.token, {
+                "character_id": avatar, "request_id": "daily-first",
+                "action": "claim_daily_reward", "target": "daily-supplies",
+            })
+            self.assertEqual((status, receipt), (200, {
+                "event": "claim_daily_reward", "campaign": first, "daily_reward": first_status,
+            }))
+            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", status=409),
+                             {"error": "daily_reward_already_claimed"})
+            other = self.create("Daily Partner")
+            self.enter(other)
+            self.command("talk", "lab-guide")
+            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", key="daily-first")["items"],
+                             {"tonic": 2})
+            self.assertEqual(self.enter(avatar), first)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), first)
+            self.now += 1
+            self.assertEqual(reward_status(),
+                             {"day": "2024-01-02", "claimed_on": "2024-01-01", "available": True})
+            second = self.command("claim_daily_reward", "daily-supplies", key="daily-second")
+            self.assertEqual(second["items"], {"tonic": 3})
+            self.assertEqual(reward_status(),
+                             {"day": "2024-01-02", "claimed_on": "2024-01-02", "available": False})
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), second)
+            self.assertEqual(self.command("claim_daily_reward", "daily-supplies", key="daily-second"), second)
 
     def test_story_to_vault_and_restart(self):
         with self.serve():

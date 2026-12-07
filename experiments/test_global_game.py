@@ -2897,6 +2897,109 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 36, 11: 1})
                 self.flush_commands(client)
 
+    def test_local_shop_rejects_invalid_daily_limits(self):
+        """Reject a daily limit that cannot be represented as a positive count."""
+        scene = Scene(11, SPAWN, npcs=(SceneNpc(37, 71011, SPAWN, 1, 0),))
+        bag = {"slots": 2, "items": {"71012": {"max_stack": 10, "bound": False}}}
+        offer = {"item_id": 71012, "buy_currency": 0, "buy_price": 5, "sell_currency": 0, "sell_price": 0}
+        shop = {
+            "shop_id": 37, "scene_class": 11, "npc_data_id": 71011, "radius": 4,
+            "starting_balances": {"0": 60}, "offers": {"0": offer},
+        }
+        for value in (0, -1, True, None, 1.5, "3", 2**63):
+            with (self.subTest(value=value), self.assertRaisesRegex(Exception, "daily_limit"),
+                  self.serve(scene, bag=bag, shop=shop | {"offers": {"0": offer | {"daily_limit": value}}})):
+                pass
+
+    def test_local_shop_daily_limit_persists_by_role_and_resets_at_midnight(self):
+        """Settle limited NPC purchases once and restore all rows when settlement fails."""
+        scene = Scene(11, SPAWN, npcs=(SceneNpc(37, 71011, SPAWN, 1, 0),))
+        bag = {"slots": 2, "items": {"71012": {"max_stack": 10, "bound": False}}}
+        shop = {
+            "shop_id": 37, "scene_class": 11, "npc_data_id": 71011, "radius": 4,
+            "starting_balances": {"0": 60},
+            "offers": {"0": {"item_id": 71012, "buy_currency": 0, "buy_price": 5,
+                             "sell_currency": 0, "sell_price": 0, "daily_limit": 3}},
+        }
+        order = integer(1, 37) + integer(2, 0)
+        midnight = 1796601600
+        clock = Mock(return_value=midnight - 1)
+
+        def enter_shop(client, role, balance, quantity=0):
+            """Load the selected role's backpack and wallet after acknowledging the scene.
+
+            Args:
+                client: Connected TCP client.
+                role: Identifier of the active role.
+                balance: Expected silver balance.
+                quantity: Expected units in the backpack, or zero when empty.
+            """
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            self.take(client, 11606)
+            if quantity:
+                stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((stack[1], stack[3], stack[4]), (71012, 0, quantity))
+            self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+            self.flush_commands(client)
+
+        def purchase(client, role, count, quantity, balance):
+            """Buy units and check both the new stack quantity and wallet balance.
+
+            Args:
+                client: Connected TCP client.
+                role: Identifier of the buyer.
+                count: Number of units to buy.
+                quantity: Expected total units in the backpack after buying.
+                balance: Expected silver balance after buying.
+            """
+            client.send(12131, order + integer(3, count))
+            stack = dict(scalar_fields(self.take(client, 10408)[3]))
+            self.assertEqual((stack[1], stack[3], stack[4]), (71012, 0, quantity))
+            self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            web.clock = clock
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "QuotaBuyer")
+                enter_shop(client, role, 60)
+                purchase(client, role, 2, 2, 50)
+                client.send(12131, order + integer(3, 2))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER ignore_daily_purchase BEFORE UPDATE ON global_shop_daily_purchases
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(12131, order + integer(3, 1))
+                self.assertIsNone(client.receive_before_disconnect())
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER ignore_daily_purchase")
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                other_role = self.create(client, "QuotaVisitor")
+                enter_shop(client, other_role, 60)
+                purchase(client, other_role, 3, 3, 45)
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            web.clock = clock
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                enter_shop(client, role, 50, quantity=2)
+                purchase(client, role, 1, 3, 45)
+                client.send(12131, order + integer(3, 1))
+                self.flush_commands(client)
+                clock.return_value = midnight
+                purchase(client, role, 3, 6, 30)
+
     def test_forger_catalog_charges_once_per_purchase_frame(self):
         """Check the Forger order, slot and silver payloads against captured TCP bytes."""
         forger = SceneNpc(2006627, 22505, (247.87, 308.01, 122.97), 1, 0)

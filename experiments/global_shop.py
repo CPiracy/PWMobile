@@ -44,6 +44,16 @@ BUYBACK_SCHEMA = """
         UNIQUE (character_id, slot)
     )
 """
+DAILY_PURCHASE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_shop_daily_purchases (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        shop_id INTEGER NOT NULL,
+        offer_index INTEGER NOT NULL,
+        utc_day INTEGER NOT NULL,
+        purchased INTEGER NOT NULL CHECK (purchased > 0),
+        PRIMARY KEY (character_id, shop_id, offer_index, utc_day)
+    )
+"""
 
 
 def initialize_wallet(database, starting_balances):
@@ -101,6 +111,7 @@ class Offer:
     sell_price: int
     min_level: int = 0
     profession: int = -1
+    daily_limit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -127,8 +138,27 @@ class Shop:
             npc.data_id == self.npc_data_id and dist(npc.position, position) <= self.radius for npc in scene.npcs
         )
 
-    def buy(self, database, role, bag, shop_id, offer_index, count):
-        """Debit the wallet and grant the whole purchase within the caller's transaction."""
+    def buy(self, database, role, bag, shop_id, offer_index, count, *, clock):
+        """Settle an eligible purchase within the caller's write transaction.
+
+        The write transaction serializes purchases competing for the final
+        units of a role's daily quota.
+
+        Args:
+            database: SQLite connection used for the transaction.
+            role: Character record for the buyer.
+            bag: Backpack profile for the purchased items.
+            shop_id: Catalog identifier.
+            offer_index: Index of the requested offer within its catalog.
+            count: Number of units requested.
+            clock: Callable returning Unix time in seconds.
+
+        Returns:
+            The changes to publish after commit, or None if the purchase is ineligible.
+
+        Raises:
+            IntegrityError: A purchase write was skipped.
+        """
         offer = self.catalogs.get(shop_id, {}).get(offer_index)
         if (offer is None or not 1 <= count <= MAX_PURCHASE_QUANTITY or role["level"] < offer.min_level
                 or offer.profession not in (-1, role["profession"])):
@@ -139,10 +169,28 @@ class Shop:
         balance -= offer.buy_price * count
         if balance < 0:
             return None
+        if offer.daily_limit is not None:
+            purchase_key = role_id, shop_id, offer_index, int(clock() // 86400)
+            row = database.execute("""
+                SELECT purchased FROM global_shop_daily_purchases
+                WHERE character_id = ? AND shop_id = ? AND offer_index = ? AND utc_day = ?
+            """, purchase_key).fetchone()
+            purchased = (row[0] if row is not None else 0) + count
+            if purchased > offer.daily_limit:
+                return None
         slots = add_items(database, role_id, bag, offer.item_id, count)
         if slots is None:
             return None
         save_wallet_balance(database, role_id, currency, balance)
+        if offer.daily_limit is not None:
+            saved = database.execute("""
+                INSERT INTO global_shop_daily_purchases (character_id, shop_id, offer_index, utc_day, purchased)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (character_id, shop_id, offer_index, utc_day)
+                DO UPDATE SET purchased = excluded.purchased
+            """, (*purchase_key, purchased))
+            if saved.rowcount != 1:
+                raise IntegrityError("Could not save the daily shop purchase count")
         return Trade(slots, currency, balance)
 
     def sell(self, database, role_id, pack, guid):
@@ -266,6 +314,19 @@ def valid_resale(currency, price, balances):
 
 
 def parse_offers(entries, bag, balances):
+    """Validate and map catalog entries to the client's offer indices.
+
+    Args:
+        entries: Catalog mapping canonical string indices to offer settings.
+        bag: Backpack profile containing the purchasable items.
+        balances: Configured wallet balances by currency.
+
+    Returns:
+        The offers keyed by numeric index.
+
+    Raises:
+        ValueError: The catalog or an offer is invalid.
+    """
     if not isinstance(entries, dict) or not entries:
         raise ValueError("Shop offers must be a nonempty object keyed by offer index")
     offers, item_ids = {}, set()
@@ -274,8 +335,10 @@ def parse_offers(entries, bag, balances):
         if index not in OFFER_INDICES:
             raise ValueError("Invalid shop offer index")
         if (not isinstance(entry, dict) or not required <= entry.keys()
-                or entry.keys() - required - {"min_level", "profession"}):
+                or entry.keys() - required - {"min_level", "profession", "daily_limit"}):
             raise ValueError("Each shop offer requires an item ID, prices and currencies")
+        if "daily_limit" in entry and not positive_item_integer(entry["daily_limit"]):
+            raise ValueError("Shop offer daily_limit must be a positive integer")
         offer = Offer(**entry)
         if (not positive_item_integer(offer.item_id) or offer.item_id not in bag.items or offer.item_id in item_ids
                 or not positive_item_integer(offer.buy_price)

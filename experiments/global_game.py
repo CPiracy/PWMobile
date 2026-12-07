@@ -100,8 +100,8 @@ from global_personal_chat import (
     tell_chat_delivery, tell_chat_request,
 )
 from global_shop import (
-    BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, GLORY_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL,
-    SILVER_COIN,
+    BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN, MAX_BALANCE, SHOP_BUY,
+    SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_titles import (
@@ -1296,6 +1296,12 @@ class GameHandler(BaseRequestHandler):
             self.enter_scene(role, destination=return_scene)
 
     def trade_at_shop(self, message, payload):
+        """Resolve a nearby NPC trade before publishing its committed changes.
+
+        Args:
+            message: Game message identifier selecting the trade operation.
+            payload: Encoded arguments specific to the operation.
+        """
         shop = self.server.shop
         if not shop.nearby(self.scene, self.position):
             return
@@ -1310,7 +1316,7 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
-                result = shop.buy(database, role, self.server.bag, *arguments)
+                result = shop.buy(database, role, self.server.bag, *arguments, clock=self.server.world.clock)
             elif message == SHOP_SELL:
                 result = shop.sell(database, self.role_id, *arguments)
             else:
@@ -2993,8 +2999,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(DEPOT_SCHEMA)
             if self.account_storage_slots is not None:
                 database.execute(ACCOUNT_STORAGE_SCHEMA)
-            if self.shop is not None and self.shop.buyback:
-                database.execute(BUYBACK_SCHEMA)
+            if self.shop is not None:
+                if self.shop.buyback:
+                    database.execute(BUYBACK_SCHEMA)
+                if any(offer.daily_limit is not None for catalog in self.shop.catalogs.values()
+                       for offer in catalog.values()):
+                    database.execute(DAILY_PURCHASE_SCHEMA)
             if self.exchange is not None:
                 database.execute(EXCHANGE_SCHEMA)
             if self.activeness is not None:

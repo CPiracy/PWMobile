@@ -52,6 +52,14 @@ class ResourceHandler(BaseHTTPRequestHandler):
         self.serve_resource(send_body=False)
 
     def serve_resource(self, *, send_body):
+        """Serve the current file, with an optional unconditional byte range.
+
+        A conditional range requires a matching representation validator.
+        This server sends the complete file for requests containing If-Range.
+
+        Args:
+            send_body: Whether to include the file body in the response.
+        """
         if self.headers.get("Host", "").partition(":")[0].lower() != self.server.host:
             self.send_error(421)
             return
@@ -67,7 +75,8 @@ class ResourceHandler(BaseHTTPRequestHandler):
 
         with stream:
             size = os.fstat(stream.fileno()).st_size
-            range_header = self.headers.get("Range", "") if send_body else ""
+            use_range = send_body and "If-Range" not in self.headers
+            range_header = self.headers.get("Range", "") if use_range else ""
             try:
                 interval = byte_interval(range_header, size)
             except ValueError:

@@ -117,6 +117,21 @@ class ResourceServerTest(unittest.TestCase):
         status, headers, body = self.request("GET", VIDEO, headers={"Range": "bytes=10-"})
         self.assertEqual((status, body, headers["Content-Range"]), (416, b"", "bytes */10"))
 
+    def test_if_range_with_unavailable_validator_returns_the_complete_file(self):
+        """Restart a download when its cached validator cannot be matched."""
+        for requested, validator in (
+            ("8-", '"previous-revision"'),
+            ("8-", "Thu, 01 Jan 2026 00:00:00 GMT"),
+            ("10-", '"previous-revision"'),
+        ):
+            with self.subTest(requested=requested, validator=validator):
+                status, headers, body = self.request(
+                    "GET", VIDEO, headers={"Range": f"bytes={requested}", "If-Range": validator},
+                )
+                self.assertEqual((status, body), (200, b"0123456789"))
+                self.assertEqual(headers["Content-Length"], "10")
+                self.assertNotIn("Content-Range", headers)
+
     def test_missing_files_do_not_fall_back_to_other_profiles(self):
         for url in (
             UPDATE.replace("ResVersion.txt", "OnlyInParent.txt"),

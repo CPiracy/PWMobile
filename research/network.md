@@ -113,8 +113,8 @@ python experiments/trace_il2cpp_arm64.py libil2cpp.so dump.cs \
 |---|---|---|
 | `GC_SESSION` 10001 | `0x45FD2D8` | `1 session`, `2 realworldid`, `3 isNostalgicSvr`, `4 ansi_time`, все `varint` |
 | `CG_LOGIN` 10002 | `0x40C0CA0` | `6 accountname` и `7 token` как строки UTF-8. Локальный тестовый идентификатор получен в поле 6 |
-| `CG_CREATE_ROLE` 10004 | `0x40E4614` | `1 name` UTF-8. `2 sex`, `3 profession`, `4 defaulthairvisual`, `5 defaultfacevisual`, `6 defaultbodyvisual` как `varint` |
-| `GC_CREATE_ROLE_RET` 10005 | `0x40E5994` | `1 createresult`, `2 name` UTF-8, `3 sex`, `4 profession`, `5 guid`, `6 hairvisual`, `7 facevisual`, `8 bodyvisual`. Целые как `varint`, GUID типа `uint64` |
+| `CG_CREATE_ROLE` 10004 | `0x40E4614` | `1 name` UTF-8. `2 sex`, `3 profession`, `4 defaulthairvisual`, `5 defaultfacevisual`, `6 defaultbodyvisual` как `int32` varint. `7 NieRenValue` как повторяемый непакованный `uint32` varint |
+| `GC_CREATE_ROLE_RET` 10005 | `0x40E5994` | `2 name` UTF-8. `1 createresult`, `3 sex`, `4 profession`, `6 hairvisual`, `7 facevisual`, `8 bodyvisual` как `int32` varint. `5 guid` как `uint64` varint. `10 NieRenValue` как повторяемый непакованный `uint32` varint |
 | `GC_ENTER_SCENE` 10954 | `0x40EA35C` | `1 sceneclass`, `2 sceneinst`, `3 sceneinstcount`, `4 sceneactivation` (повторяемое непакованное), `5 mainplayerserverid` как `varint`. `6 posX`, `7 posY`, `8 posZ` как `float32` |
 | `GC_CREATE_PLAYER` 12507 | `0x40FAAFC` | `1 charBaseAttr` с префиксом длины. `2 sceneInst`, `3 sceneClass`, `4 guid`, `5 curProfession`, `11 bodyVisual`, `12 weaponVisual`, `13 faceVisual`, `29 hairVisual` как `varint` |
 | `_CHARBASEATTR` | `0x40EF3D4` | `1 serverId` и `2 dataId` как `varint`. `3 posX`, `4 posY`, `5 posZ` как `float32` |
@@ -123,6 +123,10 @@ python experiments/trace_il2cpp_arm64.py libil2cpp.so dump.cs \
 | `GC_UPDATE_POS` 10049 | `0x424CA40` | `1 objId`, `2 pos_x`, `3 pos_y`, `4 pos_z` как `varint`. `5 dir` как `float32`. В обработчике `0x59A14E8` координаты делятся на 100 перед вызовом `ObjManager.ForceSetObjPos` для своего персонажа. |
 
 Таблица описывает сериализацию отдельных полей. Допустимые значения, достаточный набор полей и порядок обмена проверяются при входе APK. [Критерии первого входа](client-entry.md#контроль-первого-входа-в-etherblade).
+
+Если имя занято, локальный сервер возвращает только поле `1 createresult=2` в сообщении `10005`. Тело protobuf состоит из двух байтов `08 02`. Сцена не назначается, TCP-сессия остаётся доступной для команд. [Проверка двух аккаунтов](../experiments/test_global_game.py)
+
+Схема создания роли описывает используемые локальным сервером поля. В дампе AppGallery 17990 `NieRenValue` имеет тип `List<uint>`, ID внешности имеют тип `int`, а GUID ответа имеет тип `ulong`. Нативный сериализатор пишет каждое значение внешности отдельно через `WriteUInt32`. Код отказа издателя за занятое имя остаётся открытым. [Схема](../experiments/protocol/global_17990_role_creation.proto) · [Реестр #138](https://github.com/CPiracy/PWMobile/issues/138)
 
 ### Движение соседней роли
 

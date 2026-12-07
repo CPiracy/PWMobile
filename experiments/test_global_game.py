@@ -179,12 +179,23 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual(self.take(client, 2), {})
 
     def create(self, client, name, *, profession=1):
+        """Create a role with known appearance and return its assigned GUID.
+
+        Args:
+            client: Authenticated game client.
+            name: Name to request for the role.
+            profession: Profession identifier to send.
+
+        Returns:
+            The GUID from the successful creation response.
+        """
         client.send(10004, text(1, name) + integer(2, 0) + integer(3, profession)
                     + integer(4, 17) + integer(5, 23) + integer(6, 31)
                     + integer(7, 42) + integer(7, 131))
-        fields = self.take(client, 10005)
+        result = self.take(client, 10005, repeated=True)
+        fields = dict(result)
         self.assertEqual(fields[1], 0)
-        self.assertEqual(fields.get(10), 131)
+        self.assertEqual([value for tag, value in result if tag == 10], [42, 131])
         return fields[5]
 
     def read_scene(self, client, role, level=1, *, class_id=11, include_config=True, config=None,
@@ -5725,6 +5736,7 @@ class GlobalGameTest(unittest.TestCase):
             load_scene(profile)
 
     def test_tickets_and_role_ownership_are_isolated(self):
+        """Reject foreign roles, reused tickets, and a name held by another account."""
         with self.serve() as (web, game):
             _, first_ticket = self.ticket(web, TEST_KEY)
             _, second_ticket = self.ticket(web, OTHER_KEY)
@@ -5736,7 +5748,8 @@ class GlobalGameTest(unittest.TestCase):
                 second.send(11271, integer(1, first_role))
                 self.assertNotEqual(self.take(second, 12354)[1], 0)
                 second.send(10004, text(1, "FirstRole") + integer(2, 0) + integer(3, 1))
-                self.assertEqual(self.take(second, 10005)[1], 2)
+                self.assertEqual(self.take_body(second, 10005), b"\x08\x02")
+                self.flush_commands(second)
                 second_role = self.create(second, "SecondRole")
                 self.read_scene(second, second_role)
                 self.assertNotEqual(first_role, second_role)

@@ -1,0 +1,30 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Reconstructed from the Global AppGallery 17990 client serializers.
+// Covers the fields used by the local character creation flow.
+// CG_CREATE_ROLE (10004), client to server.
+message CreateRole {
+  optional string name = 1;
+  optional int32 sex = 2;
+  optional int32 profession = 3;
+  optional int32 default_hair_visual = 4;
+  optional int32 default_face_visual = 5;
+  optional int32 default_body_visual = 6;
+  repeated uint32 nie_ren_value = 7 [packed = false];
+}
+
+// GC_CREATE_ROLE_RET (10005), server to client.
+// The local name collision response only includes create_result.
+message CreateRoleResult {
+  optional int32 create_result = 1;
+  optional string name = 2;
+  optional int32 sex = 3;
+  optional int32 profession = 4;
+  optional uint64 guid = 5;
+  optional int32 hair_visual = 6;
+  optional int32 face_visual = 7;
+  optional int32 body_visual = 8;
+  repeated uint32 nie_ren_value = 10 [packed = false];
+}

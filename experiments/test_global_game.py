@@ -9614,6 +9614,80 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(received, {b"Alpha": (role_a, b"CourierA"), b"Bravo": (role_b, b"CourierB")})
                     self.flush_commands(client)
 
+    def test_world_chat_waits_for_scene_ack_after_role_selection(self):
+        """Keep the newly selected role out of World until it confirms the scene."""
+        config = {223: 1, 587: 0, 592: 0, 733: 0}
+        for scene_players in (False, True):
+            with self.subTest(scene_players=scene_players):
+                self.database = self.directory / f"world-role-switch-{scene_players}.sqlite3"
+                factory = partial(GlobalGameServer, scene_players=scene_players)
+                with self.serve(world_chat_cooldown=0, game_factory=factory) as (web, game):
+                    _, sender_ticket = self.ticket(web, TEST_KEY)
+                    _, reader_ticket = self.ticket(web, OTHER_KEY)
+                    with self.connect(game, sender_ticket) as sender, self.connect(game, reader_ticket) as reader:
+                        for client in (sender, reader):
+                            self.take(client, 10003)
+                        author = self.create(sender, "WorldSender")
+                        known = self.create(reader, "OldWorldReader")
+                        self.read_scene(sender, author, config=config)
+                        self.read_scene(reader, known, config=config)
+                        alternate = self.create(reader, "NewWorldReader")
+                        self.read_scene(reader, alternate, config=config)
+                        reader.send(11271, integer(1, known))
+                        self.assertEqual(self.take(reader, 12354), {1: 0, 2: known})
+                        self.read_scene(reader, known, config=config)
+                        sender.send(10276, integer(1, 1))
+                        self.flush_commands(sender)
+                        reader.send(10276, integer(1, 1))
+                        if scene_players:
+                            self.assertEqual(self.take(sender, 12507)[4], known)
+                            self.assertEqual(self.take(reader, 12507)[4], author)
+                        self.flush_commands(reader)
+
+                        for rejected in (0, author):
+                            reader.send(11271, integer(1, rejected))
+                            self.assertEqual(self.take(reader, 12354), {1: 1})
+                        sender.send(10879, text(1, "After rejected selection") + integer(2, 1))
+                        for client in (sender, reader):
+                            self.assertEqual(self.take(client, 12560)[1], b"After rejected selection")
+
+                        handler = game.active_handler(web.account_for_session("second"), known)
+                        entering, resume = Event(), Event()
+                        enter_scene = GameHandler.enter_scene
+
+                        def pause_entry(peer, role, **options):
+                            if peer is handler and role["id"] == alternate:
+                                entering.set()
+                                self.assertTrue(resume.wait(5))
+                            return enter_scene(peer, role, **options)
+
+                        with patch.object(GameHandler, "enter_scene", pause_entry):
+                            try:
+                                reader.send(11271, integer(1, alternate))
+                                self.assertEqual(self.take(reader, 12354), {1: 0, 2: alternate})
+                                self.assertTrue(entering.wait(2))
+                                if scene_players:
+                                    self.assertEqual(self.take(sender, 10528), {1: known})
+                                sender.send(10879, text(1, "During role selection") + integer(2, 1))
+                                self.assertEqual(self.take(sender, 12560)[1], b"During role selection")
+                                self.flush_commands(sender)
+                                handler.reply(2, b"")
+                                self.assertEqual(self.take(reader, 2), {})
+                            finally:
+                                resume.set()
+
+                        if scene_players:
+                            self.assertEqual(self.take(reader, 10528), {1: author})
+                        self.read_scene(reader, alternate, config=config)
+                        reader.send(10276, integer(1, 1))
+                        if scene_players:
+                            self.assertEqual(self.take(sender, 12507)[4], alternate)
+                            self.assertEqual(self.take(reader, 12507)[4], author)
+                        self.flush_commands(reader)
+                        sender.send(10879, text(1, "After scene ack") + integer(2, 1))
+                        for client in (sender, reader):
+                            self.assertEqual(self.take(client, 12560)[1], b"After scene ack")
+
     def test_chat_player_info_requires_ready_sessions_and_a_public_world_author(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
         with self.serve(world_chat_cooldown=0) as (web, game):

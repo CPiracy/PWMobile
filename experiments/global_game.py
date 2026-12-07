@@ -651,6 +651,7 @@ class GameHandler(BaseRequestHandler):
         self.account = None
         self.role_id = None
         self.scene_acknowledged = False
+        self.role_selection_pending = False
         self.scene_player = None
         self.selected_mount_skin = None
         self.scene_move_serial = 0
@@ -712,9 +713,16 @@ class GameHandler(BaseRequestHandler):
                         self.account.game_socket = None
 
     def reply(self, message, body):
+        """Send a message, gating World chat on the selected role's scene.
+
+        Args:
+            message: Native server packet ID.
+            body: Protobuf payload bytes.
+        """
         with self.send_lock:
             if message == RECEIVE_WORLD_CHAT and (
-                not self.scene_acknowledged or self.account.game_socket is not self.request
+                self.role_selection_pending or not self.scene_acknowledged
+                or self.account.game_socket is not self.request
                 or not self.server.session_valid(self.account, self.token)
             ):
                 return
@@ -1057,6 +1065,7 @@ class GameHandler(BaseRequestHandler):
                 with self.send_lock:
                     first_ack = not self.scene_acknowledged
                     self.scene_acknowledged = True
+                    self.role_selection_pending = False
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
                     copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
@@ -2327,6 +2336,8 @@ class GameHandler(BaseRequestHandler):
             tag: value for tag, value in zip((4, 5, 6), visual_ids(role)) if tag in fields
         }
         result = creation_result(role, adjusted_fields, appearance)
+        with self.send_lock:
+            self.role_selection_pending = True
         self.set_scene_player(None)
         self.reply(CREATE_ROLE_RESULT, result)
         record("game_role_created", role_id=role["id"], profession=role["profession"])
@@ -2343,6 +2354,8 @@ class GameHandler(BaseRequestHandler):
         if self.server.shop is not None and self.server.shop.buyback:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
+        with self.send_lock:
+            self.role_selection_pending = True
         self.set_scene_player(None)
         self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
         record("game_role_selected", role_id=role_id)

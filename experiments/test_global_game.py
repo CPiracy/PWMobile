@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from functools import partial
 import json
 from pathlib import Path
@@ -2014,26 +2014,27 @@ class GlobalGameTest(unittest.TestCase):
         accounts = ACCOUNTS | {"third": third_key}
         scene_config = {485: 1, 587: 0, 2147: 1}
 
-        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game):
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game), ExitStack() as connections:
             members = []
             for key, name in zip(keys, ("SellingRole", "BuyerNorth", "BuyerWest")):
                 token, ticket = self.ticket(web, key)
-                with self.connect(game, ticket) as client:
-                    self.take(client, 10003)
-                    role = self.create(client, name)
-                    self.read_scene(client, role, config=scene_config)
-                    if key == TEST_KEY:
-                        client.send(10276, integer(1, 1))
-                        self.take(client, 11606)
-                        self.assertEqual(self.take(client, 12432), {1: role, 10: 100, 12: 75, 51: 0})
-                        self.assertTrue(game.grant_item("local", role, 2245, 2))
-                        guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
-                        client.send(12061, integer(1, guid) + integer(2, 10) + integer(3, 30))
-                        self.take(client, 10408)
-                        self.assertEqual(self.take(client, 12432), {1: role, 10: 78})
-                        self.assertEqual(self.take(client, 12530), {1: 1, 2: 1})
-                        listing = self.take(client, 12276)[1]
-                        lot = dict(scalar_fields(listing))[1]
+                client = connections.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, config=scene_config)
+                if key == TEST_KEY:
+                    seller = client
+                    seller.send(10276, integer(1, 1))
+                    self.take(seller, 11606)
+                    self.assertEqual(self.take(seller, 12432), {1: role, 10: 100, 12: 75, 51: 0})
+                    self.assertTrue(game.grant_item("local", role, 2245, 2))
+                    guid = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+                    seller.send(12061, integer(1, guid) + integer(2, 10) + integer(3, 30))
+                    self.take(seller, 10408)
+                    self.assertEqual(self.take(seller, 12432), {1: role, 10: 78})
+                    self.assertEqual(self.take(seller, 12530), {1: 1, 2: 1})
+                    listing = self.take(seller, 12276)[1]
+                    lot = dict(scalar_fields(listing))[1]
                 members.append((token, role))
 
             body = {"lot_id": lot, "price": 30}
@@ -2062,6 +2063,9 @@ class GlobalGameTest(unittest.TestCase):
             receipt = results[winner - 1][1]
             self.assertEqual((receipt["lot_id"], receipt["character_id"], receipt["price"],
                               receipt["balance_after"]), (lot, members[winner][1], 30, 45))
+            self.assertEqual(self.take(seller, 12432), {1: members[0][1], 12: 105})
+            self.assertEqual(request(web.server_port, "POST", paths[winner], members[winner][0], body), (200, receipt))
+            self.flush_commands(seller)
 
         with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game):
             for index, key in enumerate(keys):

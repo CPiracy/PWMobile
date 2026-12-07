@@ -276,7 +276,8 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
         initial: Default balance for wallets with no recorded credit or debit.
 
     Returns:
-        The receipt and the new item letter, or no letter for a replay.
+        The receipt, new item letter, and seller account, role and final
+        balance. The last two values are absent when replaying a receipt.
 
     Raises:
         RuleError: The role, lot, quote or balance prevents the purchase.
@@ -296,6 +297,7 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
     """, (lot_id,)).fetchone()
     mail_guid = RETURN_MAIL_GUID_BASE + lot_id
     mail = None
+    payout = None
     if previous is not None:
         require(previous["buyer_id"] == role_id, "auction_lot_unavailable", 404)
         require(previous["price"] == price, "auction_price_changed")
@@ -326,8 +328,9 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
         """, (lot_id, role_id, price, balance, now))
         if sale.rowcount != 1:
             raise IntegrityError("Could not save auction purchase receipt")
+        payout = lot["account_id"], seller, proceeds
     return {"lot_id": lot_guid, "character_id": role_id, "price": price, "currency": "yuanbao",
-            "balance_after": balance, "mail_guid": mail_guid}, mail
+            "balance_after": balance, "mail_guid": mail_guid}, mail, payout
 
 
 def lot_message(lot, now):

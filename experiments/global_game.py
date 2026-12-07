@@ -3552,7 +3552,7 @@ class GlobalGameServer(ThreadingTCPServer):
         return receipt
 
     def buy_out_auction(self, account, role_id, lot_id, price):
-        """Commit a local auction buyout and publish the buyer's updates.
+        """Commit a local auction buyout and publish both roles' updates.
 
         Args:
             account: Authenticated buyer whose session lock is held by the caller.
@@ -3569,7 +3569,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            receipt, mail = global_auction.buy_out(
+            receipt, mail, payout = global_auction.buy_out(
                 database, account.id, role_id, lot_id, price, int(self.world.clock()),
                 self.wallet_defaults[YUANBAO],
             )
@@ -3579,6 +3579,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 handler.publish_mail(mail)
             except OSError:
                 pass
+        if payout is not None:
+            seller_account_id, seller_id, seller_balance = payout
+            seller_account = self.world.account_for_session(seller_account_id)
+            if seller_account is not None and (seller := self.active_handler(seller_account, seller_id)) is not None:
+                with suppress(OSError):
+                    seller.publish_wallet({YUANBAO: seller_balance})
         return receipt
 
     def send_mail_attachment(self, account, role_id, body):

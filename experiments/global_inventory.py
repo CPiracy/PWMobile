@@ -81,11 +81,20 @@ class EquipmentRule:
 
 
 @dataclass(frozen=True)
+class RefinementRule:
+    item_id: int
+    material_id: int
+    material_quantity: int
+    min_level: int
+
+
+@dataclass(frozen=True)
 class BagProfile:
     slots: int
     items: dict[int, BagItem]
     equipment: dict[int, EquipmentRule] = field(default_factory=dict)
     mount_skins_enabled: bool = False
+    refinement: RefinementRule | None = None
 
 
 @dataclass(frozen=True)
@@ -104,9 +113,20 @@ def positive_item_integer(value):
 
 
 def parse_bag(config):
+    """Validate a backpack profile and its optional authored upgrade rule.
+
+    Args:
+        config: Backpack settings, a parsed profile, or None to disable the backpack.
+
+    Returns:
+        The parsed profile or None for a disabled backpack.
+
+    Raises:
+        ValueError: A catalog entry or backpack option is invalid.
+    """
     if config is None or isinstance(config, BagProfile):
         return config
-    if not isinstance(config, dict) or config.keys() != {"slots", "items"}:
+    if not isinstance(config, dict) or config.keys() - {"refinement"} != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
         raise ValueError("Invalid backpack capacity or item catalogue")
@@ -149,7 +169,33 @@ def parse_bag(config):
             items[item_id] = BagItem(**properties, restore_resource=resource, restore_amount=entry[field])
         else:
             items[item_id] = BagItem(**entry)
-    return BagProfile(config["slots"], items)
+    refinement = parse_refinement_rule(config["refinement"], items) if "refinement" in config else None
+    return BagProfile(config["slots"], items, refinement=refinement)
+
+
+def parse_refinement_rule(config, items):
+    """Validate one authored upgrade with an eligible target and material.
+
+    Args:
+        config: Item, material, quantity, and minimum level for the upgrade.
+        items: Parsed backpack catalog for the authored profile.
+
+    Returns:
+        The configured rule for the single first upgrade.
+
+    Raises:
+        ValueError: The rule is malformed or its items cannot be used.
+    """
+    fields = {"item_id", "material_id", "material_quantity", "min_level"}
+    if (not isinstance(config, dict) or config.keys() != fields
+            or not all(positive_item_integer(value) for value in config.values())):
+        raise ValueError("Invalid backpack refinement rule")
+    rule = RefinementRule(**config)
+    item = items.get(rule.item_id)
+    if (item is None or not item.bound or item.max_stack != 1
+            or rule.material_id == rule.item_id or rule.material_id not in items):
+        raise ValueError("Refinement requires a bound single item and a different catalog material")
+    return rule
 
 
 def kitbag_items_from_catalog(path):

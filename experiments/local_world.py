@@ -38,6 +38,7 @@ ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_HASH_ITERATIONS = 600_000
 ACCOUNT_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/account-storage")
+REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][0-9]{0,18})")
 
 
 class LocalAccount:
@@ -213,6 +214,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.inventory_snapshot(int(match[1]), match[2])
         elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]))
+        elif match := REFINEMENT_ROUTE.fullmatch(self.path):
+            self.refinement(int(match[1]), int(match[2]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/titles", self.path):
             self.role_titles(int(match[1]))
         elif self.path == "/world/matchmaking":
@@ -436,6 +439,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]), write=True)
             return
+        if match := REFINEMENT_ROUTE.fullmatch(self.path):
+            self.refinement(int(match[1]), int(match[2]), improve=True)
+            return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
             self.reply(404, {"error": "unknown_route"})
             return
@@ -476,6 +482,38 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
+
+    def refinement(self, role_id, guid, *, improve=False):
+        """Serve the authored refinement state or apply its first upgrade.
+
+        Args:
+            role_id: Role identified in the authenticated request.
+            guid: Existing item instance identified in the route.
+            improve: Whether to consume material for the upgrade.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "refinement_unavailable"})
+                return
+            if improve:
+                body = self.read_body()
+                if body is None:
+                    return
+                if body:
+                    self.reply(400, {"error": "invalid_refinement_request"})
+                    return
+            try:
+                state = game.item_refinement(account, role_id, guid, improve=improve)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(200, state)
 
     def role_titles(self, role_id, *, update=False):
         """Serve the role's titles or update its displayed title.

@@ -17,6 +17,7 @@ from time import monotonic, time, time_ns
 import global_auction
 import global_duels
 import global_party
+import lab_refinement
 import lab_vouchers
 import local_friends
 import local_party
@@ -3022,6 +3023,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)
                 database.execute(EQUIPMENT_SCHEMA)
+                if self.bag.refinement is not None:
+                    database.execute(lab_refinement.SCHEMA)
                 if self.bag.mount_skins_enabled:
                     create_mount_skin_schema(database)
             if self.kitbag_items is not None:
@@ -3976,6 +3979,37 @@ class GlobalGameServer(ThreadingTCPServer):
             slots = {slot: stack for slot, stack in slots.items()
                      if (item := self.bag.items.get(stack.item_id)) is not None and item.restore_resource == restore}
         return pack_view(self.bag.slots, slots)
+
+    def item_refinement(self, account, role_id, guid, *, improve=False):
+        """Read or improve one eligible item held by the account's role.
+
+        Persist the material cost before publishing any backpack changes.
+
+        Args:
+            account: Authenticated owner of the role.
+            role_id: Role holding the item and upgrade material.
+            guid: Identifier of the owned item.
+            improve: Whether to apply the authored first upgrade.
+
+        Returns:
+            The item GUID, item ID and current refinement level.
+
+        Raises:
+            RuleError: The profile, role, item or upgrade requirements are unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.bag is None or self.bag.refinement is None:
+            raise RuleError("refinement_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if improve else "BEGIN")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
+            if role is None:
+                raise RuleError("character_not_found", 404)
+            state, changes = lab_refinement.refinement_state(database, role, guid, self.bag.refinement, improve=improve)
+        if changes and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_bag_slots(changes)
+        return state
 
     def account_storage_state(self, account, role_id, *, transfer=None):
         """Read or transfer account storage for an owned role.

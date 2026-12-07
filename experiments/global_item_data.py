@@ -45,9 +45,21 @@ def require_rows(table, rows, wanted):
 
 
 def backpack_from_tables(directory, selection, *, mount_skins=None):
-    """Expand selected IDs and grant binding into a standard backpack profile."""
+    """Expand selected IDs and grant binding into a standard backpack profile.
+
+    Args:
+        directory: Directory containing the selected item tables.
+        selection: Capacity, eligible items, and optional authored refinement.
+        mount_skins: Optional profile for mount appearance definitions.
+
+    Returns:
+        The backpack profile with expanded metadata.
+
+    Raises:
+        ValueError: The selection, item data, or optional profile is invalid.
+    """
     skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
-    if not isinstance(selection, dict) or selection.keys() != {"slots", "items"}:
+    if not isinstance(selection, dict) or selection.keys() - {"refinement"} != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]
     if not isinstance(items, dict) or any(
@@ -141,7 +153,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                     "min_level": minimum, "max_level": maximum,
                 }
         result[key] = item
-    profile = parse_bag({"slots": selection["slots"], "items": result})
+    profile = parse_bag(selection | {"items": result})
     pickup_binding = {"0": False, "1": True}
     bound_items = {
         item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")),

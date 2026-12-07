@@ -5660,6 +5660,107 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                 self.read_scene(client, role, weapon_visual=no_weapon)
 
+    def test_local_refinement_follows_the_instance_and_spends_material_once(self):
+        """Upgrade one authored item and retain its level through equip, restart and unequip."""
+        from dataclasses import replace
+
+        from global_inventory import EquipmentRule, parse_bag
+
+        item, material = 76121, 76122
+        bag = parse_bag({
+            "slots": 6,
+            "items": {str(item): {"max_stack": 1, "bound": True},
+                      str(material): {"max_stack": 1, "bound": True}},
+            "refinement": {"item_id": item, "material_id": material, "material_quantity": 2, "min_level": 2},
+        })
+        bag = replace(bag, equipment={item: EquipmentRule(0, 1, 10, 1)})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        with serve() as (web, game):
+            role = game.create_role("local", "Test Artisan", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            token, ticket = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            self.assertTrue(game.grant_item("local", role, item, 2))
+            self.assertTrue(game.grant_item("local", role, material, 1))
+            inventory_path = f"/characters/{role}/inventory"
+            original = request(web.server_port, "GET", inventory_path, token)[1]
+            first, second = [stack["guid"] for stack in original["items"] if stack["item_id"] == item]
+            path = f"/characters/{role}/refinement/{first}"
+            other_item_path = f"/characters/{role}/refinement/{second}"
+            before = {"guid": first, "item_id": item, "level": 0}
+            after = before | {"level": 1}
+            self.assertEqual(request(web.server_port, "GET", path, other),
+                             (404, {"error": "character_not_found"}))
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, before))
+            self.assertEqual(request(web.server_port, "POST", path, token, {}),
+                             (409, {"error": "refinement_level_required"}))
+            with closing(web.connect()) as database:
+                database.execute("UPDATE global_role_stats SET level = 2 WHERE character_id = ?", (role,))
+            self.assertEqual(request(web.server_port, "POST", path, token, {}),
+                             (409, {"error": "refinement_material_required"}))
+            self.assertEqual(request(web.server_port, "GET", inventory_path, token), (200, original))
+            self.assertTrue(game.grant_item("local", role, material, 1))
+            ready = request(web.server_port, "GET", inventory_path, token)[1]
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_refinement BEFORE INSERT ON lab_item_refinements
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            try:
+                self.assertEqual(request(web.server_port, "POST", path, token, {}),
+                                 (503, {"error": "storage_unavailable"}))
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, before))
+                self.assertEqual(request(web.server_port, "GET", inventory_path, token), (200, ready))
+            finally:
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_refinement")
+
+            for _ in range(2):
+                self.assertEqual(request(web.server_port, "POST", path, token, {}), (200, after))
+            remaining = ready | {"items": [stack for stack in ready["items"] if stack["item_id"] == item]}
+            self.assertEqual(request(web.server_port, "GET", inventory_path, token), (200, remaining))
+            self.assertEqual(request(web.server_port, "GET", other_item_path, token),
+                             (200, {"guid": second, "item_id": item, "level": 0}))
+
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, level=2)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for guid in (first, second):
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[2], guid)
+                self.take(client, 12432)
+                client.send(11816, integer(1, first))
+                self.take(client, 10408)
+                worn = self.take(client, 10408)
+                self.assertEqual((worn[1], dict(scalar_fields(worn[3]))[2]), (1, first))
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, after))
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, after))
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, level=2)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[2], second)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[2], first)
+                self.take(client, 12432)
+                client.send(10657, integer(1, first))
+                self.take(client, 10408)
+                returned = self.take(client, 10408)
+                self.assertEqual((returned[1], dict(scalar_fields(returned[3]))[2]), (0, first))
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, after))
+            bag_after_restart = request(web.server_port, "GET", inventory_path, token)[1]
+            self.assertEqual({stack["guid"] for stack in bag_after_restart["items"]}, {first, second})
+
     def test_equipment_transfer_survives_lost_reply_and_reconnect(self):
         bag = self.equipment_catalog()
 

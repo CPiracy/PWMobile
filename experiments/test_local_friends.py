@@ -115,6 +115,48 @@ class LocalFriendsTest(unittest.TestCase):
             self.assertEqual(partner["role"], winner)
             self.assertEqual(self.partner("sender")["outgoing"], [])
 
+    def test_presence_includes_only_accepted_friends_with_their_role_selected(self):
+        """Track the active role through invitations, selection, logout and restart."""
+        path = "/world/friends/presence"
+        empty = {"online": []}
+        with self.serve():
+            self.assertEqual(self.call("GET", path, status=401), {"error": "session_required"})
+            self.assertEqual(self.call("GET", path, self.tokens["sender"], status=409),
+                             {"error": "enter_world_first"})
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            alternate = self.call("POST", "/characters", self.tokens["sender"], {"name": "Scout"}, status=201)
+            self.act("sender", "invite", recipient["id"])
+            for name in ACCOUNTS:
+                self.assertEqual(self.call("GET", path, self.tokens[name]), empty)
+
+            self.act("recipient", "accept", sender["id"])
+            views = together(
+                lambda: request(self.port, "GET", path, self.tokens["sender"]),
+                lambda: request(self.port, "GET", path, self.tokens["recipient"]),
+            )
+            self.assertEqual(views, ((200, {"online": [recipient]}), (200, {"online": [sender]})))
+            self.assertEqual(self.call("GET", path, self.tokens["outsider"]), empty)
+
+            self.enter("sender", alternate)
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), empty)
+            self.assertEqual(self.call("GET", path, self.tokens["sender"]), empty)
+            self.enter("sender", sender)
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), {"online": [sender]})
+            self.call("DELETE", "/session", self.tokens["recipient"])
+            self.assertEqual(self.call("GET", path, self.tokens["sender"]), empty)
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"], status=401),
+                             {"error": "session_required"})
+
+        with self.serve():
+            self.enter("sender", sender)
+            self.enter("outsider", outsider)
+            self.assertEqual(self.call("GET", path, self.tokens["sender"]), empty)
+            self.enter("recipient", recipient)
+            self.assertEqual(self.call("GET", path, self.tokens["sender"]), {"online": [recipient]})
+            self.act("recipient", "remove", sender["id"])
+            self.assertEqual(self.call("GET", path, self.tokens["sender"]), empty)
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), empty)
+
     def test_requires_recipient_acceptance_and_persists_friendship_until_removal(self):
         """Keep invitations private and preserve only authorized relationship changes."""
         empty = {"friends": [], "incoming": [], "outgoing": [], "blocked": []}

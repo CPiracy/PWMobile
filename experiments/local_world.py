@@ -219,6 +219,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.matchmaking()
         elif self.path == "/world/friends":
             self.world_relationships(friends)
+        elif self.path == "/world/friends/presence":
+            self.friend_presence()
         elif self.path == "/world/partner":
             self.world_relationships(partners)
         elif self.path == "/world/round":
@@ -662,6 +664,32 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         self.reply(200, result)
 
+    def friend_presence(self):
+        """List confirmed friends whose character is active in a local session.
+
+        Release the viewer's account lock before reading other accounts.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            character_id = account.character_id
+            if character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            try:
+                with closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN")
+                    self.owned_character(database, account, character_id)
+                    confirmed = friends.snapshot(database, character_id)["friends"]
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+        online = self.server.online_role_ids() if confirmed else set()
+        self.reply(200, {"online": [friend for friend in confirmed if friend["id"] in online]})
+
     def world_relationships(self, relationships, *, update=False):
         """List or change relationships of the selected local character.
 
@@ -1038,6 +1066,23 @@ class LocalWorldServer(ThreadingHTTPServer):
     def account_for_session(self, account_id):
         with self.accounts_lock:
             return self.accounts.get(account_id)
+
+    def online_role_ids(self):
+        """Read selected roles without holding two account locks at a time.
+
+        Callers must release their account lock before taking this snapshot.
+
+        Returns:
+            Identifiers of roles selected by accounts with active local sessions.
+        """
+        with self.accounts_lock:
+            accounts = tuple(self.accounts.values())
+        online = set()
+        for account in accounts:
+            with account.lock:
+                if account.character_id is not None and account.token and monotonic() < account.deadline:
+                    online.add(account.character_id)
+        return online
 
     @staticmethod
     def store_character(database, account_id, name):

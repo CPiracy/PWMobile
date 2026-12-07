@@ -1,4 +1,4 @@
-"""Ordinary Global auction quotes, listings, and seller cancellations."""
+"""Auction listings, seller cancellations, and local fixed-price purchases."""
 
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
@@ -8,6 +8,7 @@ from global_item_data import read_selected_rows, require_rows
 from global_mail import Mail, deliver
 from global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import blob, integer, scalar_fields
+from local_rules import require
 
 
 SELL_INFO = 11352
@@ -50,6 +51,15 @@ SCHEMA = """
         cancelled_at INTEGER CHECK (cancelled_at >= listed_at)
     )
 """
+BUYOUT_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS lab_auction_sales (
+        lot_id INTEGER PRIMARY KEY REFERENCES global_auction_lots (id),
+        buyer_id INTEGER NOT NULL REFERENCES global_roles (character_id),
+        price INTEGER NOT NULL CHECK (price > 0),
+        balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+        purchased_at INTEGER NOT NULL
+    )
+"""
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,7 @@ class AuctionProfile:
     max_fee: int
     step_percent: int
     presentation_seconds: int
+    buyout_starting_balance: int | None = None
 
     def quote(self, item_id):
         """Return the World Auction price limits and sale preview."""
@@ -76,13 +87,30 @@ class AuctionProfile:
 
 
 def parse_auction(config, bag, *, tables=None):
-    """Validate laboratory price settings and select eligible backpack items."""
+    """Validate a laboratory auction profile and select eligible items.
+
+    Args:
+        config: Listing rules with an optional starting balance for local buyout.
+        bag: Backpack catalog with the eligible items.
+        tables: Optional item metadata directory required by the client profile.
+
+    Returns:
+        The validated profile, or None when the auction is disabled.
+
+    Raises:
+        ValueError: A profile field or item is invalid.
+    """
     if config is None:
         return None
     numeric = {"max_lots", "base_min", "base_max", "buyout_min", "buyout_max", "fee_rate", "max_fee",
                "step_percent", "presentation_seconds"}
-    if not isinstance(config, dict) or config.keys() != numeric | {"items", "starting_silver"}:
+    required = numeric | {"items", "starting_silver"}
+    if not isinstance(config, dict) or config.keys() - {"buyout_starting_balance"} != required:
         raise ValueError("Invalid World Auction profile fields")
+    if "buyout_starting_balance" in config:
+        initial = config["buyout_starting_balance"]
+        if type(initial) is not int or not 0 <= initial <= MAX_BALANCE:
+            raise ValueError("Invalid local auction buyout balance")
     items = config["items"]
     silver = config["starting_silver"]
     if (bag is None or not isinstance(items, list) or not items or not all(positive_item_integer(i) for i in items)
@@ -141,8 +169,19 @@ def eligible_stack(database, profile, role_id, guid):
 
 
 def owned_lots(database, role_id):
+    """List a role's lots still eligible for cancellation.
+
+    Args:
+        database: SQLite connection used to read the listings.
+        role_id: Seller requesting their outstanding lots.
+
+    Returns:
+        The seller's unclosed lots in listing order.
+    """
     return database.execute("""
-        SELECT * FROM global_auction_lots WHERE owner_id = ? AND cancelled_at IS NULL ORDER BY id
+        SELECT * FROM global_auction_lots WHERE owner_id = ? AND cancelled_at IS NULL
+          AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
+        ORDER BY id
     """, (role_id,)).fetchall()
 
 
@@ -207,6 +246,7 @@ def cancel_listing(database, role_id, lot_guid, now):
     lot = database.execute("""
         SELECT * FROM global_auction_lots
         WHERE id = ? AND owner_id = ? AND cancelled_at IS NULL AND listed_at <= ?
+          AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
     """, (lot_guid - LOT_GUID_BASE, role_id, now)).fetchone()
     if lot is None:
         return None
@@ -220,6 +260,76 @@ def cancel_listing(database, role_id, lot_guid, now):
     return mail
 
 
+def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
+    """Settle an authored fixed-price purchase or replay the buyer's receipt.
+
+    The caller wraps the sale, both balances and the buyer's letter in a
+    single write transaction so only one buyer receives the lot.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        account_id: Account in the active local session.
+        role_id: Role making the purchase.
+        lot_guid: Public identifier of the lot.
+        price: Buyout price confirmed by the buyer.
+        now: Current time in Unix seconds.
+        initial: Default balance for wallets with no recorded credit or debit.
+
+    Returns:
+        The receipt and the new item letter, or no letter for a replay.
+
+    Raises:
+        RuleError: The role, lot, quote or balance prevents the purchase.
+        IntegrityError: A required sale or mail write was skipped.
+    """
+    require(type(lot_guid) is int and LOT_GUID_BASE < lot_guid <= MAX_BAG_GUID and positive_item_integer(price),
+            "invalid_auction_quote", 400)
+    owned = database.execute("""
+        SELECT 1 FROM characters JOIN global_roles ON global_roles.character_id = characters.id
+        WHERE characters.id = ? AND account_id = ?
+    """, (role_id, account_id)).fetchone()
+    require(owned is not None, "character_not_found", 404)
+
+    lot_id = lot_guid - LOT_GUID_BASE
+    previous = database.execute("""
+        SELECT buyer_id, price, balance_after FROM lab_auction_sales WHERE lot_id = ?
+    """, (lot_id,)).fetchone()
+    mail_guid = RETURN_MAIL_GUID_BASE + lot_id
+    mail = None
+    if previous is not None:
+        require(previous["buyer_id"] == role_id, "auction_lot_unavailable", 404)
+        require(previous["price"] == price, "auction_price_changed")
+        balance = previous["balance_after"]
+    else:
+        lot = database.execute("""
+            SELECT lots.*, characters.account_id FROM global_auction_lots AS lots
+            JOIN characters ON characters.id = lots.owner_id
+            WHERE lots.id = ? AND cancelled_at IS NULL AND listed_at <= ? AND presented_until > ?
+        """, (lot_id, now, now)).fetchone()
+        require(lot is not None, "auction_lot_unavailable", 404)
+        require(lot["account_id"] != account_id, "own_auction_lot")
+        require(lot["buyout_price"] == price, "auction_price_changed")
+        balance = wallet_balance(database, role_id, YUANBAO, initial) - price
+        require(balance >= 0, "auction_insufficient_funds")
+        seller = lot["owner_id"]
+        proceeds = wallet_balance(database, seller, YUANBAO, initial) + price
+        require(proceeds <= MAX_BALANCE, "wallet_balance_limit")
+        save_wallet_balance(database, role_id, YUANBAO, balance)
+        save_wallet_balance(database, seller, YUANBAO, proceeds)
+        mail = Mail(mail_guid, role_id, "Local auction", "Your purchase is ready to claim.", now,
+                    item_id=lot["item_id"], quantity=lot["quantity"])
+        if not deliver(database, mail):
+            raise IntegrityError("Could not save auction purchase letter")
+        sale = database.execute("""
+            INSERT INTO lab_auction_sales (lot_id, buyer_id, price, balance_after, purchased_at)
+            VALUES (?, ?, ?, ?, ?)
+        """, (lot_id, role_id, price, balance, now))
+        if sale.rowcount != 1:
+            raise IntegrityError("Could not save auction purchase receipt")
+    return {"lot_id": lot_guid, "character_id": role_id, "price": price, "currency": "yuanbao",
+            "balance_after": balance, "mail_guid": mail_guid}, mail
+
+
 def lot_message(lot, now):
     item = Stack(lot["item_id"], lot["source_guid"], False, lot["quantity"])
     return (integer(1, LOT_GUID_BASE + lot["id"]) + integer(2, PRESENTED_STATE) + integer(3, lot["owner_id"])
@@ -228,7 +338,16 @@ def lot_message(lot, now):
 
 
 def look_message(database, filters, now):
-    """Return the ordinary All view and its exact item filter."""
+    """Return the matching active lots from the ordinary All view.
+
+    Args:
+        database: SQLite connection used to read listings.
+        filters: Requested view, item and pagination fields.
+        now: Current time in Unix seconds.
+
+    Returns:
+        The encoded page, with the total number of matching lots.
+    """
     lots = ()
     total = 0
     item = filters.get(12, 0)
@@ -240,6 +359,7 @@ def look_message(database, filters, now):
         matching = """
             FROM global_auction_lots
             WHERE cancelled_at IS NULL AND presented_until > ? AND (? = 0 OR item_id = ?)
+              AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
         """
         total, = database.execute("SELECT COUNT(*) " + matching, (now, item, item)).fetchone()
         lots = database.execute("SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?",

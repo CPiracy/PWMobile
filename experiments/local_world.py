@@ -272,6 +272,9 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Route local account and world mutations."""
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/buyout", self.path):
+            self.buy_out_auction(int(match[1]))
+            return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/wallet/vouchers", self.path):
             self.redeem_voucher(int(match[1]))
             return
@@ -335,6 +338,29 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
+
+    def buy_out_auction(self, role_id):
+        """Purchase an offered lot for the role in the authenticated session.
+
+        Args:
+            role_id: Buyer role identified by the local route.
+        """
+        game = self.server.game
+        if game is None or game.auction is None or game.auction.buyout_starting_balance is None:
+            self.reply(404, {"error": "unknown_route"})
+            return
+        with self.account_session() as account:
+            if account is None or (body := self.read_body()) is None:
+                return
+            try:
+                receipt = game.buy_out_auction(account, role_id, body.get("lot_id"), body.get("price"))
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+        self.reply(200, receipt)
 
     def redeem_voucher(self, role_id):
         """Redeem an authored voucher for a role in the authenticated session.

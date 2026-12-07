@@ -2806,6 +2806,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 initial = yuanbao_shop.starting_yuanbao
                 if self.wallet_defaults.setdefault(YUANBAO, initial) != initial:
                     raise ValueError("Shop profiles disagree on the initial YuanBao balance")
+        if self.auction is not None and self.auction.buyout_starting_balance is not None:
+            initial = self.auction.buyout_starting_balance
+            if self.wallet_defaults.setdefault(YUANBAO, initial) != initial:
+                raise ValueError("Auction and shop profiles disagree on the initial wallet balance")
         if self.exchange is not None:
             initial = self.exchange.starting_glory_coins
             if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:
@@ -3010,6 +3014,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_market(database)
             if self.auction is not None:
                 database.execute(global_auction.SCHEMA)
+                database.execute(global_auction.BUYOUT_SCHEMA)
             if self.craft is not None:
                 if self.craft.source.scene_class not in self.scenes:
                     raise ValueError("Gather source scene is missing from the game profile")
@@ -3524,6 +3529,36 @@ class GlobalGameServer(ThreadingTCPServer):
         if changed and (handler := self.active_handler(account, role_id)) is not None:
             try:
                 handler.publish_wallet({BOUND_INGOTS: receipt["balance_after"]})
+            except OSError:
+                pass
+        return receipt
+
+    def buy_out_auction(self, account, role_id, lot_id, price):
+        """Commit a local auction buyout and publish the buyer's updates.
+
+        Args:
+            account: Authenticated buyer whose session lock is held by the caller.
+            role_id: Buyer role in that account.
+            lot_id: Public identifier of the auction lot.
+            price: Price that the buyer confirmed.
+
+        Returns:
+            A saved receipt for the settled purchase.
+
+        Raises:
+            RuleError: The lot or account is ineligible.
+            sqlite3.Error: The purchase could not be saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, mail = global_auction.buy_out(
+                database, account.id, role_id, lot_id, price, int(self.world.clock()),
+                self.wallet_defaults[YUANBAO],
+            )
+        if mail is not None and (handler := self.active_handler(account, role_id)) is not None:
+            try:
+                handler.publish_wallet({YUANBAO: receipt["balance_after"]})
+                handler.publish_mail(mail)
             except OSError:
                 pass
         return receipt

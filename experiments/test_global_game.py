@@ -1876,6 +1876,98 @@ class GlobalGameTest(unittest.TestCase):
                     with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                         self.assertEqual(reenter(client), {update[1]: update for update in updates})
 
+    def test_local_auction_buyout_settles_one_concurrent_purchase_and_replays_its_receipt(self):
+        """Settle a single fixed-price purchase and restore both owners' state."""
+        bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}
+        auction = {
+            "items": [2245], "starting_silver": 100, "max_lots": 1,
+            "base_min": 10, "base_max": 50, "buyout_min": 20, "buyout_max": 100,
+            "fee_rate": 3, "max_fee": 22, "step_percent": 5, "presentation_seconds": 90,
+            "buyout_starting_balance": 75,
+        }
+        third_key = "auction-third-account-key-used-by-this-test"
+        keys = (TEST_KEY, OTHER_KEY, third_key)
+        accounts = ACCOUNTS | {"third": third_key}
+        scene_config = {485: 1, 587: 0, 2147: 1}
+
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game):
+            members = []
+            for key, name in zip(keys, ("SellingRole", "BuyerNorth", "BuyerWest")):
+                token, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role, config=scene_config)
+                    if key == TEST_KEY:
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        self.assertEqual(self.take(client, 12432), {1: role, 10: 100, 12: 75, 51: 0})
+                        self.assertTrue(game.grant_item("local", role, 2245, 2))
+                        guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                        client.send(12061, integer(1, guid) + integer(2, 10) + integer(3, 30))
+                        self.take(client, 10408)
+                        self.assertEqual(self.take(client, 12432), {1: role, 10: 78})
+                        self.assertEqual(self.take(client, 12530), {1: 1, 2: 1})
+                        listing = self.take(client, 12276)[1]
+                        lot = dict(scalar_fields(listing))[1]
+                members.append((token, role))
+
+            body = {"lot_id": lot, "price": 30}
+            paths = [f"/characters/{role}/auction/buyout" for _, role in members]
+            self.assertEqual(request(web.server_port, "POST", paths[0], members[0][0], body),
+                             (409, {"error": "own_auction_lot"}))
+            self.assertEqual(request(web.server_port, "POST", paths[1], members[1][0], body | {"price": 29}),
+                             (409, {"error": "auction_price_changed"}))
+            clock = web.clock
+            now = clock()
+            web.clock = lambda: now + auction["presentation_seconds"] + 1
+            self.assertEqual(request(web.server_port, "POST", paths[1], members[1][0], body),
+                             (404, {"error": "auction_lot_unavailable"}))
+            web.clock = clock
+            barrier = Barrier(2)
+
+            def buy(index):
+                """Send the quoted purchase from one of the eligible buyers."""
+                barrier.wait(timeout=5)
+                return request(web.server_port, "POST", paths[index], members[index][0], body)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(buy, (1, 2)))
+            self.assertEqual(sorted(status for status, _ in results), [200, 404])
+            winner = 1 if results[0][0] == 200 else 2
+            receipt = results[winner - 1][1]
+            self.assertEqual((receipt["lot_id"], receipt["character_id"], receipt["price"],
+                              receipt["balance_after"]), (lot, members[winner][1], 30, 45))
+
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game):
+            for index, key in enumerate(keys):
+                token, ticket = self.ticket(web, key)
+                _, role = members[index]
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.read_scene(client, role, config=scene_config)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    balances = self.take(client, 12432)
+                    self.assertEqual(balances[12], 105 if index == 0 else (45 if index == winner else 75))
+                    if index == winner:
+                        mail = self.take(client, 10041)
+                        attachment = dict(scalar_fields(mail[16]))
+                        self.assertEqual((mail[1], attachment[1], attachment[4]), (receipt["mail_guid"], 2245, 2))
+                        claim = integer(1, 1) + integer(2, mail[1])
+                        client.send(10210, claim)
+                        stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                        self.assertEqual((stack[1], stack[4]), (2245, 2))
+                        self.assertEqual(self.take(client, 10041)[19], 1)
+                        self.assertEqual(request(web.server_port, "POST", paths[index], token, body), (200, receipt))
+                    elif index == 0:
+                        client.send(10280, integer(1, lot))
+                    self.flush_commands(client)
+                    client.send(11944, integer(1, 0) + integer(2, 4) + integer(4, 100))
+                    self.assertEqual(self.take(client, 10892)[19], 0)
+
     def test_world_auction_escrows_a_stack_and_returns_it_once_to_the_seller(self):
         from global_auction import cancel_listing
 

@@ -5915,6 +5915,39 @@ class GlobalGameTest(unittest.TestCase):
                 roles = self.take(client, 10003)
                 self.assertEqual((roles[11], roles[12], roles[14], roles[13]), (77, 71, 2**64 - 1, 2**64 - 2))
 
+    def test_role_creation_rolls_back_if_its_game_record_is_not_saved(self):
+        """Do not reserve the name when the game role cannot be written.
+
+        A new login after restart can create the same name and enter its scene.
+        """
+        name = "RetryRole"
+        with self.serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003), {1: 0, 38: 1})
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_game_role BEFORE INSERT ON global_roles
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1))
+                self.assertIsNone(client.receive())
+                self.assertEqual(request(web.server_port, "GET", "/characters", token), (200, {"characters": []}))
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_game_role")
+
+        with self.serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(self.take(client, 10003), {1: 0, 38: 1})
+                self.assertEqual(request(web.server_port, "GET", "/characters", token), (200, {"characters": []}))
+                role = self.create(client, name)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "GET", "/characters", token),
+                                 (200, {"characters": [{"id": role, "name": name}]}))
+
     def test_client_properties_matches_the_role_packets(self):
         with self.serve() as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)

@@ -3785,6 +3785,24 @@ class GlobalGameServer(ThreadingTCPServer):
                      if quest.scene_class == self.scene.class_id and profession in quest.start_professions)
 
     def create_role(self, account_id, name, fields, appearance):
+        """Create a character and its playable role in one transaction.
+
+        Save the game role before committing the name and initial state.
+
+        Args:
+            account_id: Account that will own the role.
+            name: Requested character name.
+            fields: Decoded role attributes from the creation request.
+            appearance: Appearance values to save with the role.
+
+        Returns:
+            The saved role with its character and initial state.
+
+        Raises:
+            ValueError: The name or role attributes are invalid.
+            sqlite3.IntegrityError: The name is already in use.
+            sqlite3.OperationalError: The game role was not recorded.
+        """
         if type(fields.get(2)) is not int or type(fields.get(3)) is not int:
             raise ValueError("Missing role attributes")
         attributes = [fields.get(field, 0) for field in range(2, 7)]
@@ -3797,12 +3815,14 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id = character["id"]
             if role_id >= 2**31:
                 raise ValueError("Role ID cannot be represented in the game protocol")
-            database.execute("""
+            saved = database.execute("""
                 INSERT INTO global_roles (character_id, sex, profession, hair, face, body, x, y, z, appearance,
                                           ground_profile, scene_class)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (role_id, *attributes, *self.scene.spawn, struct.pack(f"<{len(appearance)}I", *appearance),
                   self.scene.ground_profile, self.scene.class_id))
+            if saved.rowcount != 1:
+                raise sqlite3.OperationalError("Could not save the game role")
             self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
             for quest in self.starting_missions(attributes[1]):
                 quest.accept(database, role_id, now=self.world.clock())

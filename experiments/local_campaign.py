@@ -22,6 +22,7 @@ DAILY_REWARD = CONTENT["daily_reward"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
 NPC_REACH = 2
+SECONDS_PER_DAY = 86_400
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -118,11 +119,33 @@ class Campaign:
                 if name not in shared or self.is_current_goal(**shared[name])}
 
     def accept(self, target):
+        """Accept a personal quest from its configured NPC.
+
+        A scheduled quest can be accepted once in its current UTC window.
+        Save the deadline of that attempt so restarts keep the same cutoff.
+
+        Args:
+            target: Quest identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The quest is unavailable, out of range, or already taken.
+        """
         quest = self.quest_at_npc(target)
-        require(self.quest_status(target) is None, "quest_already_taken")
+        deadline = None
+        if window := quest.get("window"):
+            started_at = self.now - (self.now - window["start_utc_second"]) % SECONDS_PER_DAY
+            deadline = started_at + window["duration_seconds"]
+            require(self.now < deadline, "quest_window_closed")
+            previous = self.data["quests"].get(target)
+            require(previous is None or previous["deadline"] <= started_at, "quest_already_taken")
+        else:
+            require(self.quest_status(target) is None, "quest_already_taken")
         require(all(self.quest_status(dependency) == "complete" for dependency in quest["requires"]),
                 "prerequisite_missing")
-        self.data["quests"][target] = {"status": "active", "progress": [0] * len(quest["goals"])}
+        state = {"status": "active", "progress": [0] * len(quest["goals"])}
+        if deadline is not None:
+            state["deadline"] = deadline
+        self.data["quests"][target] = state
 
     def quest_at_npc(self, target):
         quest = CONTENT["quests"].get(target)
@@ -254,6 +277,19 @@ class Campaign:
             self.return_from_instance("timeout")
             return True
         return False
+
+    def expire_scheduled_quests(self):
+        """Close active scheduled quests whose saved deadlines have passed.
+
+        Returns:
+            Whether at least one quest changed to expired.
+        """
+        changed = False
+        for state in self.data["quests"].values():
+            if state["status"] == "active" and "deadline" in state and self.now >= state["deadline"]:
+                state["status"] = "expired"
+                changed = True
+        return changed
 
     def change_item(self, item, amount):
         items = self.data["items"]
@@ -504,15 +540,23 @@ class Campaign:
         """Return the campaign state visible to this role.
 
         The same view is used for state queries and saved action replies.
+        Scheduled quests also include their remaining time in seconds.
 
         Returns:
             The role's state, scene objects, and current instance.
         """
         scene = self.scene
+        quests = {}
+        for quest, state in self.data["quests"].items():
+            quests[quest] = state
+            if "deadline" in state:
+                remaining = max(0, state["deadline"] - self.now) if state["status"] == "active" else 0
+                quests[quest] = state | {"remaining": remaining}
         return {
             **{name: self.data[name] for name in (
-                "scene", "health", "energy", "coins", "xp", "items", "equipment", "quests", "last_instance",
+                "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
             )},
+            "quests": quests,
             "state_version": self.state_version,
             "position": world_position(self.data["position"]),
             "level": self.level,
@@ -653,8 +697,21 @@ def save(database, character_id, campaign):
 
 
 def refresh(database, character_id, now):
+    """Load a campaign and persist any elapsed time limits.
+
+    Check quest deadlines before applying shared instance events.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Character whose campaign is being restored.
+        now: Current time in Unix seconds.
+
+    Returns:
+        The campaign state after reconciling its saved timers.
+    """
     game = load(database, character_id, now)
-    changed = shared_instance.synchronize(database, character_id, game)
+    changed = game.expire_scheduled_quests()
+    changed = shared_instance.synchronize(database, character_id, game) or changed
     if game.expire() or changed:
         save(database, character_id, game)
     return game
@@ -718,7 +775,8 @@ def process(database, character_id, now, body):
         require(receipt["command"] == command, "request_id_reused")
 
     campaign = load(database, character_id, now)
-    changed = shared_instance.synchronize(database, character_id, campaign)
+    changed = campaign.expire_scheduled_quests()
+    changed = shared_instance.synchronize(database, character_id, campaign) or changed
     expired = campaign.expire()
     if receipt is not None:
         if changed or expired:

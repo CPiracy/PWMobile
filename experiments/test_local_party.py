@@ -335,6 +335,64 @@ class PartyTest(unittest.TestCase):
                         restored = self.enter(player)["campaign"]
                         self.assertEqual(restored["quests"]["annex-survey"]["progress"], expected)
 
+    def test_scheduled_quest_restores_claimed_and_expired_roles_at_the_boundary(self):
+        """Close a timed quest at the saved deadline and reopen it next day."""
+        day = 86_400
+        opening = 20_000 * day + 33_000
+        closing = opening + 420
+        quest = "station-log"
+        self.now = opening - 1
+        with self.serve():
+            for player in ("north", "west"):
+                self.enter(player)
+                self.command(player, "talk", "lab-guide")
+                self.assertEqual(self.command(player, "accept", quest, status=409),
+                                 {"error": "quest_window_closed"})
+            old_move = self.command("north", "move", [1, 0, 0], request_id="move-before-window")
+            self.now = opening
+            for player in ("north", "west"):
+                accepted = self.command(player, "accept", quest)
+                self.assertEqual(accepted["quests"][quest], {
+                    "status": "active", "progress": [0], "deadline": closing, "remaining": 420,
+                })
+                self.assertEqual(self.command(player, "accept", quest, status=409),
+                                 {"error": "quest_already_taken"})
+                self.command(player, "talk", "lab-guide")
+            self.now = closing - 1
+            for player in ("north", "west"):
+                self.assertEqual(self.world(player)["quests"][quest]["remaining"], 1)
+            claimed = self.command("north", "turn_in", quest, request_id="station-reward")
+            self.assertEqual((claimed["xp"], claimed["coins"]), (4, 6))
+            self.assertEqual(self.command("north", "accept", quest, status=409),
+                             {"error": "quest_already_taken"})
+            self.assertEqual(self.command("north", "turn_in", quest, status=409), {"error": "quest_not_active"})
+
+        self.now = closing
+        with self.serve():
+            self.assertEqual(self.enter("north")["campaign"], claimed)
+            expired = self.enter("west")["campaign"]
+            self.assertEqual(expired["quests"][quest], {
+                "status": "expired", "progress": [1], "deadline": closing, "remaining": 0,
+            })
+            self.assertEqual((expired["xp"], expired["coins"]), (0, 5))
+            self.assertEqual(self.command("west", "turn_in", quest, status=409), {"error": "quest_not_active"})
+            self.assertEqual(self.command("west", "accept", quest, status=409), {"error": "quest_window_closed"})
+            self.assertEqual(self.world("west"), expired)
+            self.assertEqual(self.command("north", "turn_in", quest, request_id="station-reward"), claimed)
+            self.assertEqual(self.command("north", "move", [1, 0, 0], request_id="move-before-window"), old_move)
+            self.assertEqual(self.world("north"), claimed)
+            self.now = opening + day
+            for player in ("north", "west"):
+                reopened = self.command(player, "accept", quest)
+                self.assertEqual(reopened["quests"][quest], {
+                    "status": "active", "progress": [0], "deadline": closing + day, "remaining": 420,
+                })
+                self.assertEqual(self.command(player, "accept", quest, status=409),
+                                 {"error": "quest_already_taken"})
+            self.command("north", "talk", "lab-guide")
+            next_reward = self.command("north", "turn_in", quest, request_id="station-reward-next-day")
+            self.assertEqual((next_reward["xp"], next_reward["coins"]), (8, 7))
+
     def test_party_shares_dungeon_outcome_and_has_independent_return_points_after_restart(self):
         with self.serve():
             self.reach_annex("north", "west", "south")

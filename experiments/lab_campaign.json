@@ -72,6 +72,13 @@
       "requires": ["lab-meet-guide"],
       "goals": [["talk", "annex-surveyor", 1], ["talk", "annex-coordinator", 1]],
       "reward": {"xp": 3, "coins": 2, "items": {}}
+    },
+    "station-log": {
+      "npc": "lab-guide",
+      "requires": ["lab-meet-guide"],
+      "window": {"start_utc_second": 33000, "duration_seconds": 420},
+      "goals": [["talk", "lab-guide", 1]],
+      "reward": {"xp": 4, "coins": 1, "items": {}}
     }
   },
   "items": {

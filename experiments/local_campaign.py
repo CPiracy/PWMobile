@@ -21,6 +21,8 @@ INTRO_QUEST_ID = "lab-meet-guide"
 ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
 DAILY_REWARD = CONTENT["daily_reward"]
+COMPANION = CONTENT["companion"]
+COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
 BASE_HEALTH = 12
 MAX_ENERGY = 6
 NPC_REACH = 2
@@ -529,6 +531,42 @@ class Campaign:
         self.change_item(DAILY_REWARD["item"], DAILY_REWARD["quantity"])
         self.data["daily_reward_on"] = status["day"]
 
+    def companion_view(self):
+        """Report companion ownership and availability for the selected character.
+
+        The missing state identifies a role that has yet to claim the
+        companion, including roles saved before the option was introduced.
+
+        Returns:
+            The configured companion and its claimable, owned, and active states.
+        """
+        active = self.data.get("companion_active")
+        return COMPANION | {
+            "claimable": (active is None and self.data["health"] > 0
+                          and self.quest_status(COMPANION["requires"]) == "complete"),
+            "owned": active is not None,
+            "active": active is True,
+        }
+
+    def change_companion(self, action, target):
+        """Claim, summon, or dismiss the configured companion.
+
+        Args:
+            action: A validated companion action.
+            target: Companion identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The companion is unknown, locked, or lacks the required ownership state.
+        """
+        require(target == COMPANION["id"], "companion_not_found", 404)
+        active = self.data.get("companion_active")
+        if action == "claim_companion":
+            require(self.quest_status(COMPANION["requires"]) == "complete", "companion_locked")
+            require(active is None, "companion_already_claimed")
+        else:
+            require(active is not None, "companion_not_owned")
+        self.data["companion_active"] = action == "summon_companion"
+
     def plot_view(self, owner_id, viewer_id):
         """Return the plot layout for the owner or an allowed role.
 
@@ -628,6 +666,8 @@ class Campaign:
             self.wait()
         elif action in PLOT_BUILD_ACTIONS:
             self.build_plot_object(target, upgrade=action == "plot_upgrade")
+        elif action in COMPANION_ACTIONS:
+            self.change_companion(action, target)
         else:
             getattr(self, action)(target)
 
@@ -666,6 +706,7 @@ class Campaign:
             "quests": quests,
             **({"dialogue": dialogue} if dialogue is not None else {}),
             "state_version": self.state_version,
+            "companion": self.companion_view(),
             "position": world_position(self.data["position"]),
             "level": self.level,
             "max_health": self.max_health,
@@ -690,6 +731,7 @@ class Campaign:
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
     "equip", "use_item", "buy", "sell", "claim_daily_reward",
+    *COMPANION_ACTIONS,
 }
 NO_TARGET_ACTIONS = {"wait", "respawn"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}

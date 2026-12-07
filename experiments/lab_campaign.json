@@ -1,6 +1,7 @@
 {
   "revision": "lab-3",
   "daily_reward": {"id": "daily-supplies", "item": "tonic", "quantity": 1},
+  "companion": {"id": "field-scout", "name": "Field Scout", "requires": "lab-meet-guide"},
   "scenes": {
     "lab-entry": {
       "size": [8, 6],

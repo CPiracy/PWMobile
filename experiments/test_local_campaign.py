@@ -176,6 +176,63 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(avatar), second)
             self.assertEqual(self.command("claim_daily_reward", "daily-supplies", key="daily-second"), second)
 
+    def test_tutorial_companion_ownership_and_activation_survive_role_switch_and_restart(self):
+        """Claim a companion once and preserve each role's own active state."""
+        companion = "field-scout"
+
+        def companion_state():
+            """Read the selected role's companion from its regular world snapshot."""
+            status, state = request(self.port, "GET", "/world/state", self.token)
+            self.assertEqual(status, 200, state)
+            return state["campaign"]["companion"]
+
+        with self.serve():
+            owner, other = (self.create(name) for name in ("Scout Keeper", "Scout Visitor"))
+            self.enter(owner)
+            self.assertEqual(self.command("claim_companion", companion, status=409),
+                             {"error": "companion_locked"})
+            status, catalog = request(self.port, "GET", "/world/catalog")
+            self.assertEqual(status, 200)
+            self.assertEqual(catalog["companion"],
+                             {"id": companion, "name": "Field Scout", "requires": "lab-meet-guide"})
+            locked = companion_state()
+            self.assertEqual((locked["id"], locked["claimable"], locked["owned"], locked["active"]),
+                             (companion, False, False, False))
+
+            self.command("talk", "lab-guide")
+            self.assertEqual(companion_state(), locked | {"claimable": True})
+            self.assertEqual(self.command("summon_companion", companion, status=409),
+                             {"error": "companion_not_owned"})
+            self.assertEqual(self.command("claim_companion", "unknown", status=404),
+                             {"error": "companion_not_found"})
+            claimed = self.command("claim_companion", companion, key="companion-claim")
+            self.assertEqual(self.command("claim_companion", companion, key="companion-claim"), claimed)
+            inactive = locked | {"owned": True}
+            self.assertEqual(claimed["companion"], inactive)
+            self.assertEqual(self.command("claim_companion", companion, status=409),
+                             {"error": "companion_already_claimed"})
+            active = inactive | {"active": True}
+            self.assertEqual(self.command("summon_companion", companion)["companion"], active)
+
+            self.enter(other)
+            self.command("talk", "lab-guide")
+            self.assertEqual(companion_state(), locked | {"claimable": True})
+            self.assertEqual(self.command("dismiss_companion", companion, status=409),
+                             {"error": "companion_not_owned"})
+            self.assertEqual(self.enter(owner)["companion"], active)
+
+        with self.serve():
+            self.enter(owner)
+            self.assertEqual(companion_state(), active)
+            self.assertEqual(self.command("dismiss_companion", companion)["companion"], inactive)
+
+        with self.serve():
+            self.enter(owner)
+            self.assertEqual(companion_state(), inactive)
+            self.assertEqual(self.command("summon_companion", companion)["companion"], active)
+            self.enter(other)
+            self.assertEqual(companion_state(), locked | {"claimable": True})
+
     def test_story_to_vault_and_restart(self):
         with self.serve():
             avatar = self.create("Field Cartographer")

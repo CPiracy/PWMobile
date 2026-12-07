@@ -172,6 +172,42 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.enter("west")["campaign"]["instance"], instance)
             self.assertEqual(self.call("west", "GET", path), chosen)
 
+    def test_matchmaking_rolls_back_if_the_second_membership_write_is_skipped(self):
+        """Restore the first queued role and retry after a failed second membership."""
+        path = "/world/matchmaking"
+        join = {"action": "join"}
+        with self.serve():
+            for name in ("north", "west"):
+                self.enter(name)
+            waiting = self.call("north", "POST", path, join)
+            self.assertEqual(waiting["status"], "waiting")
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute(f"""
+                    CREATE TRIGGER skip_match_membership BEFORE INSERT ON party_members
+                    WHEN NEW.character_id = {self.roles["west"]}
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.call("west", "POST", path, join, status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.call("north", "GET", path), waiting)
+            self.assertEqual(self.call("west", "GET", path), {"status": "idle"})
+            for name in ("north", "west"):
+                self.assertIsNone(self.party(name)["party"])
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_match_membership")
+
+        with self.serve():
+            for name in ("north", "west"):
+                self.enter(name)
+            self.assertEqual(self.call("north", "GET", path), waiting)
+            matched = self.call("west", "POST", path, join)
+            self.assertEqual(matched["status"], "grouped")
+            self.assertEqual(matched["party"]["leader_id"], self.roles["north"])
+            self.assertEqual([member["id"] for member in matched["party"]["members"]],
+                             [self.roles["north"], self.roles["west"]])
+            self.assertEqual(self.call("north", "GET", path), matched)
+
     def test_matchmaking_excludes_cancelled_expired_and_manually_grouped_roles(self):
         path = "/world/matchmaking"
         join = {"action": "join"}

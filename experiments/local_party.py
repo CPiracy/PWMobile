@@ -95,9 +95,21 @@ def snapshot(database, character_id, now):
 
 
 def join(database, character_id, party_id):
-    database.execute("""
+    """Save membership before removing the character's matchmaking entry.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Character becoming a party member.
+        party_id: Party that the character joins.
+
+    Raises:
+        sqlite3.IntegrityError: The membership was not written.
+    """
+    joined = database.execute("""
         INSERT INTO party_members (character_id, party_id, membership_id) VALUES (?, ?, ?)
     """, (character_id, party_id, secrets.token_hex(16)))
+    if joined.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save party membership")
     database.execute("DELETE FROM party_match_queue WHERE character_id = ?", (character_id,))
 
 

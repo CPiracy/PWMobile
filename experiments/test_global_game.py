@@ -104,6 +104,20 @@ class Client:
             body = xor_with_mask(body, SERVER_MASK)
         return message, body
 
+    def receive_before_disconnect(self):
+        """Skip pending heartbeats when checking an expected disconnect.
+
+        The server may already have closed the socket, so queued heartbeats
+        need no response in this check.
+
+        Returns:
+            The first application packet, or None if the server has closed the socket.
+        """
+        packet = self.receive()
+        while packet is not None and packet[0] == 1:
+            packet = self.receive()
+        return packet
+
 
 class GlobalGameTest(unittest.TestCase):
     def setUp(self):
@@ -1722,7 +1736,7 @@ class GlobalGameTest(unittest.TestCase):
                             """)
                         try:
                             client.send(10210, request)
-                            reply = client.receive()
+                            reply = client.receive_before_disconnect()
                             self.assertEqual((reply[0] if reply is not None else None, saved_flags(web)),
                                              (None, before))
                         finally:
@@ -1828,7 +1842,7 @@ class GlobalGameTest(unittest.TestCase):
                     """)
                 try:
                     seller.send(10280, request)
-                    reply = seller.receive()
+                    reply = seller.receive_before_disconnect()
                     with closing(web.connect()) as database:
                         returns = database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0]
                     self.assertEqual((reply[0] if reply is not None else None, returns), (None, 0))
@@ -4159,7 +4173,7 @@ class GlobalGameTest(unittest.TestCase):
                         for _ in before:
                             self.take(client, 10408)
                         client.send(10562, sort_request)
-                        reply = client.receive()
+                        reply = client.receive_before_disconnect()
 
                     with closing(web.connect()) as database:
                         rows = database.execute("""
@@ -5937,7 +5951,7 @@ class GlobalGameTest(unittest.TestCase):
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
                 client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1))
-                self.assertIsNone(client.receive())
+                self.assertIsNone(client.receive_before_disconnect())
                 self.assertEqual(request(web.server_port, "GET", "/characters", token), (200, {"characters": []}))
                 with closing(web.connect()) as database:
                     database.execute("DROP TRIGGER skip_game_role")
@@ -6603,7 +6617,7 @@ class GlobalGameTest(unittest.TestCase):
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
             client.send(10579, integer(1, 3) + integer(2, drakewhirl))
-            response = client.receive()
+            response = client.receive_before_disconnect()
             self.assertEqual((response[0] if response is not None else None, stored(web)), (None, old))
 
         with closing(sqlite3.connect(self.database)) as database:

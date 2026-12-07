@@ -81,12 +81,36 @@ class PartyTest(unittest.TestCase):
         response = self.call(player, "POST", "/world/action", body, status=status)
         return response["campaign"] if status == 200 else response
 
-    def reach_annex(self, *players):
+    def reach_annex(self, *players, quest=None):
+        """Walk each role to the annex entrance.
+
+        Args:
+            players: Test account names.
+            quest: Optional quest to accept at the guide before leaving.
+        """
         for player in players:
             self.enter(player)
             self.command(player, "talk", "lab-guide")
+            if quest is not None:
+                self.command(player, "accept", quest)
             for z in range(1, 5):
                 self.command(player, "move", [0, 0, z])
+
+    def begin_annex_survey(self):
+        """Start the survey and add a second role after the leader's first step.
+
+        Returns:
+            The shared party ID and instance ID.
+        """
+        self.reach_annex("north", "west", quest="annex-survey")
+        party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
+        opened = self.command("north", "party_travel", "annex-gate")["instance"]
+        self.command("north", "talk", "annex-surveyor")
+        invitation = self.party("west")["invitations"][0]
+        self.act("west", "accept", invitation["id"])
+        joined = self.command("west", "party_travel", "annex-gate")["instance"]
+        self.assertEqual(joined["id"], opened["id"])
+        return party_id, opened["id"]
 
     def join_party(self, leader, invitee):
         party_id = self.act(leader, "invite", self.roles[invitee])["party"]["id"]
@@ -239,6 +263,77 @@ class PartyTest(unittest.TestCase):
             }, status=409)
             self.assertEqual(self.party("north"), {"party": None, "invitations": []})
             self.assertEqual(self.party("west"), {"party": None, "invitations": []})
+
+    def test_annex_survey_shares_progress_and_restores_individual_rewards(self):
+        """Record one shared objective and settle each role's own reward once."""
+        with self.serve():
+            self.begin_annex_survey()
+            self.command("west", "talk", "annex-surveyor")
+            report = {"request_id": "annex-report"}
+            leader = self.command("north", "talk", "annex-coordinator", **report)
+            peer = self.world("west")
+            for state in (leader, peer):
+                self.assertEqual(state["quests"]["annex-survey"], {"status": "active", "progress": [1, 1]})
+                self.assertEqual((state["xp"], state["coins"]), (0, 5))
+                self.assertNotIn("annex-coordinator", [npc["id"] for npc in state["npcs"]])
+            self.assertEqual(self.command("north", "talk", "annex-coordinator", **report), leader)
+            self.assertEqual(self.world("west"), peer)
+
+        with self.serve():
+            for player, before in (("north", leader), ("west", peer)):
+                self.assertEqual(self.enter(player)["campaign"], before)
+            for player in ("north", "west"):
+                self.command(player, "travel", "annex-exit")
+                for z in range(4, -1, -1):
+                    self.command(player, "move", [0, 0, z])
+            claimed = self.command("north", "turn_in", "annex-survey", request_id="annex-reward")
+            self.assertEqual((claimed["xp"], claimed["coins"]), (3, 7))
+            self.assertEqual(self.command("north", "turn_in", "annex-survey", request_id="annex-reward"), claimed)
+            peer = self.world("west")
+            self.assertEqual((peer["xp"], peer["coins"]), (0, 5))
+            claimed = self.command("west", "turn_in", "annex-survey", request_id="annex-reward")
+            self.assertEqual((claimed["xp"], claimed["coins"]), (3, 7))
+            self.assertEqual(self.command("west", "turn_in", "annex-survey", request_id="annex-reward"), claimed)
+            self.assertEqual(self.command("west", "turn_in", "annex-survey", status=409),
+                             {"error": "quest_not_active"})
+            self.assertEqual(self.world("west"), claimed)
+
+    def test_annex_survey_does_not_advance_ineligible_group_members(self):
+        """Keep earlier, absent, and distant roles on their own objectives."""
+        for condition, progress in (("earlier", [0, 0]), ("left", [1, 0]),
+                                    ("separate", [1, 0]), ("distant", [1, 0])):
+            with self.subTest(condition=condition):
+                self.database = self.database.with_name(f"party-{condition}.sqlite3")
+                self.roles.clear()
+                with self.serve():
+                    party_id, instance_id = self.begin_annex_survey()
+                    self.assertIn("annex-coordinator", [npc["id"] for npc in self.world("north")["npcs"]])
+                    earlier = self.world("west")
+                    self.assertNotIn("annex-coordinator", [npc["id"] for npc in earlier["npcs"]])
+                    self.assertEqual(self.command("west", "talk", "annex-coordinator", status=404),
+                                     {"error": "npc_not_found"})
+                    self.assertEqual(self.world("west"), earlier)
+                    if condition != "earlier":
+                        self.command("west", "talk", "annex-surveyor")
+                    if condition == "left":
+                        self.leave("west", party_id)
+                    elif condition == "separate":
+                        self.command("west", "travel", "annex-exit")
+                        solo = self.command("west", "travel", "annex-gate")["instance"]
+                        self.assertNotEqual(solo["id"], instance_id)
+                    elif condition == "distant":
+                        self.command("west", "move", [1, 0, 0])
+                    self.command("north", "talk", "annex-coordinator")
+                    self.assertEqual(self.world("west")["quests"]["annex-survey"]["progress"], progress)
+                    if condition == "left":
+                        self.assertEqual(self.join_party("north", "west"), party_id)
+                        rejoined = self.command("west", "party_travel", "annex-gate")
+                        self.assertEqual(rejoined["instance"]["id"], instance_id)
+                        self.assertEqual(rejoined["quests"]["annex-survey"]["progress"], progress)
+                with self.serve():
+                    for player, expected in (("north", [1, 1]), ("west", progress)):
+                        restored = self.enter(player)["campaign"]
+                        self.assertEqual(restored["quests"]["annex-survey"]["progress"], expected)
 
     def test_party_shares_dungeon_outcome_and_has_independent_return_points_after_restart(self):
         with self.serve():

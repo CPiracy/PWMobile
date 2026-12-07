@@ -1,10 +1,11 @@
-"""Model and persist a standalone single-player campaign."""
+"""Model and persist the standalone tutorial campaign."""
 
 import json
 from pathlib import Path
 import re
 import secrets
 
+from local_party import members as party_members
 from local_rules import RuleError, require
 import local_shared_instance as shared_instance
 
@@ -17,6 +18,7 @@ ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
+NPC_REACH = 2
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -79,6 +81,39 @@ class Campaign:
             return "complete" if self.guided else None
         return self.data["quests"].get(quest_id, {}).get("status")
 
+    def is_current_goal(self, quest, goal):
+        """Check whether an ordered quest objective is ready for progress.
+
+        A role has to complete its earlier objectives to reach this phase.
+
+        Args:
+            quest: Quest identifier from the tutorial catalog.
+            goal: Zero-based objective index in the quest.
+
+        Returns:
+            Whether the role has the active quest and is ready for the objective.
+        """
+        state = self.data["quests"].get(quest)
+        if state is None or state["status"] != "active":
+            return False
+        goals = CONTENT["quests"][quest]["goals"]
+        progress = state["progress"]
+        return progress[goal] < goals[goal][2] and all(
+            done >= earlier[2] for done, earlier in zip(progress[:goal], goals)
+        )
+
+    def visible_npcs(self):
+        """Read the scene NPCs available to the current role.
+
+        Shared conversations are visible during their configured quest phase.
+
+        Returns:
+            The visible NPC identifiers and their positions.
+        """
+        shared = self.scene.get("shared_talk", {})
+        return {name: position for name, position in self.scene.get("npcs", {}).items()
+                if name not in shared or self.is_current_goal(**shared[name])}
+
     def accept(self, target):
         quest = self.quest_at_npc(target)
         require(self.quest_status(target) is None, "quest_already_taken")
@@ -121,9 +156,17 @@ class Campaign:
         require(distance(self.data["position"], position) <= radius, error)
 
     def reach_npc(self, target):
-        position = self.scene.get("npcs", {}).get(target)
+        """Require that the role can reach a visible NPC.
+
+        Args:
+            target: NPC identifier in the current scene.
+
+        Raises:
+            RuleError: The NPC is hidden, absent, or out of range.
+        """
+        position = self.visible_npcs().get(target)
         require(position is not None, "npc_not_found", 404)
-        self.reach(position, 2, "npc_out_of_range")
+        self.reach(position, NPC_REACH, "npc_out_of_range")
 
     def talk(self, target):
         self.reach_npc(target)
@@ -339,6 +382,13 @@ class Campaign:
         }
 
     def view(self):
+        """Return the campaign state visible to this role.
+
+        The same view is used for state queries and saved action replies.
+
+        Returns:
+            The role's state, scene objects, and current instance.
+        """
         scene = self.scene
         return {
             **{name: self.data[name] for name in (
@@ -349,7 +399,7 @@ class Campaign:
             "level": self.level,
             "max_health": self.max_health,
             "bounds": {"size": scene["size"], "entry_limit_x": self.entry_limit(), "walls": scene["walls"]},
-            "npcs": [{"id": name, "position": world_position(at)} for name, at in scene.get("npcs", {}).items()],
+            "npcs": [{"id": name, "position": world_position(at)} for name, at in self.visible_npcs().items()],
             "monsters": [
                 {"id": name, "position": world_position(monster["at"]), "health": self.data["monsters"][name]}
                 for name, monster in self.active_monsters().items()
@@ -434,7 +484,52 @@ def refresh(database, character_id, now):
     return game
 
 
+def share_talk(database, character_id, game, target):
+    """Credit a configured talk objective to eligible nearby party members.
+
+    Save the other roles in the same transaction as the speaker. Only their
+    own current objective can advance, so no event is replayed on reentry.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Character who completed the conversation.
+        game: Campaign state of the speaker.
+        target: NPC identifier for the completed conversation.
+    """
+    objective = game.scene.get("shared_talk", {}).get(target)
+    instance = game.data["instance"]
+    if objective is None or instance is None or "party_id" not in instance or instance["status"] != "active":
+        return
+    position = game.scene["npcs"][target]
+    for member in party_members(database, instance["party_id"]):
+        peer_id = member["id"]
+        if peer_id == character_id:
+            continue
+        peer = load(database, peer_id, game.now)
+        peer_instance = peer.data["instance"]
+        if (peer_instance is None or peer_instance["id"] != instance["id"] or peer_instance["status"] != "active"
+                or not peer.data["health"] or distance(peer.data["position"], position) > NPC_REACH
+                or not peer.is_current_goal(**objective)):
+            continue
+        peer.data["quests"][objective["quest"]]["progress"][objective["goal"]] += 1
+        save(database, peer_id, peer)
+
+
 def process(database, character_id, now, body):
+    """Apply a campaign action or return its recorded response.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Character sending the action.
+        now: Current time used for campaign deadlines.
+        body: Action fields, including the request identifier.
+
+    Returns:
+        The resulting event and campaign view.
+
+    Raises:
+        RuleError: The request is invalid or conflicts with the character's state.
+    """
     key, action, target, skill, expected_version = parse_command(body)
     command = [action, target, skill]
     if expected_version is not None:
@@ -464,6 +559,8 @@ def process(database, character_id, now, body):
             campaign.apply(action, target, skill)
             if action == "use_skill":
                 shared_instance.publish_combat(database, campaign)
+            elif action == "talk":
+                share_talk(database, character_id, campaign, target)
         event = action
     save(database, character_id, campaign)
     response = {"event": event, "campaign": campaign.view()}

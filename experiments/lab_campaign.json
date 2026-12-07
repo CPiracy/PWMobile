@@ -40,6 +40,8 @@
     "lab-annex": {
       "size": [5, 4],
       "walls": [],
+      "npcs": {"annex-surveyor": [0, 1], "annex-coordinator": [0, 2]},
+      "shared_talk": {"annex-coordinator": {"quest": "annex-survey", "goal": 1}},
       "monsters": {"annex-guard": {"at": [2, 0], "health": 3, "damage": 1, "xp": 1, "phase": "warden"}},
       "portals": {"annex-exit": {"at": [0, 0], "return_to_entry": true}}
     }
@@ -63,6 +65,12 @@
       "requires": ["field-study"],
       "goals": [["finish", "lab-vault", 1]],
       "reward": {"xp": 12, "coins": 8, "items": {"tonic": 1}}
+    },
+    "annex-survey": {
+      "npc": "lab-guide",
+      "requires": ["lab-meet-guide"],
+      "goals": [["talk", "annex-surveyor", 1], ["talk", "annex-coordinator", 1]],
+      "reward": {"xp": 3, "coins": 2, "items": {}}
     }
   },
   "items": {

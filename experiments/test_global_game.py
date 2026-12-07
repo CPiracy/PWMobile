@@ -8337,6 +8337,50 @@ class GlobalGameTest(unittest.TestCase):
                     finally:
                         resume.set()
 
+    def test_friend_and_tell_keep_routes_separate_and_stop_on_disconnect(self):
+        """Keep both addressed routes isolated to the same pair until TCP disconnect."""
+        third_key = "third-account-key-for-addressed-chat-close"
+        accounts = ACCOUNTS | {"third": third_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(accounts=accounts, game_factory=factory, world_chat_cooldown=0) as (web, game):
+            tickets = [self.ticket(web, key)[1] for key in (TEST_KEY, OTHER_KEY, third_key)]
+            with (self.connect(game, tickets[0]) as a, self.connect(game, tickets[1]) as b,
+                  self.connect(game, tickets[2]) as c):
+                roles = []
+                for client, name in ((a, "ChatSender"), (b, "ChatRecipient"), (c, "ChatObserver")):
+                    self.take(client, 10003)
+                    roles.append(self.create(client, name))
+                    self.read_scene(client, roles[-1], config={223: 1, 587: 0, 592: 0, 733: 0})
+                    client.send(10276, integer(1, 1))
+                for client, role in zip((a, b, c), roles):
+                    self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {role})
+                role_a, role_b, _ = roles
+
+                def send_both(content):
+                    a.send(10371, text(1, content) + integer(2, role_b))
+                    a.send(10879, text(1, content) + integer(2, 9) + integer(5, role_b) + text(6, "ChatRecipient"))
+
+                send_both("Same recipient")
+                for client in (b, a):
+                    self.assertEqual(self.take(client, 10557), {
+                        1: role_a, 2: b"ChatSender", 4: 1, 5: 0,
+                        11: role_b, 12: b"ChatRecipient", 21: b"Same recipient",
+                    })
+                    tell = self.take(client, 12560)
+                    self.assertEqual(set(tell), {1, 2, 5, 6})
+                    self.assertEqual((tell[1], tell[2]), (b"Same recipient", 9))
+                    self.assertEqual(dict(scalar_fields(tell[5])), {1: role_a, 2: b"ChatSender", 3: 1, 4: 0, 5: 1})
+                    self.assertEqual(dict(scalar_fields(tell[6])), {1: role_b, 2: b"ChatRecipient", 3: 1, 4: 0, 5: 1})
+                for client in (a, b, c):
+                    self.flush_commands(client)
+
+                b.socket.shutdown(socket.SHUT_RDWR)
+                for client in (a, c):
+                    self.assertEqual(self.take(client, 10528), {1: role_b})
+                send_both("After disconnect")
+                self.flush_commands(a)
+                self.flush_commands(c)
+
     def test_personal_chat_stays_disabled_without_the_opt_in_writer(self):
         with self.serve() as (web, game):
             _, ticket_a = self.ticket(web, TEST_KEY)

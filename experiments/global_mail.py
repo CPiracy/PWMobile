@@ -163,7 +163,19 @@ def mail_arguments(payload):
 
 
 def deliver(database, mail):
-    """Insert a system delivery once; keep deletion state across repeated imports."""
+    """Insert one system delivery and preserve existing deletion markers.
+
+    Args:
+        database: SQLite connection used by the caller's transaction.
+        mail: Delivery to persist, identified by its GUID.
+
+    Returns:
+        True when inserted, or False when the same delivery already exists.
+
+    Raises:
+        IntegrityError: A new delivery was not inserted.
+        ValueError: The GUID already belongs to a different delivery.
+    """
     delivery = (mail.role_id, mail.writer, mail.content, mail.sent_at, mail.item_id, mail.quantity,
                 mail.silver, mail.bound_ingots)
     previous = database.execute("""
@@ -184,12 +196,14 @@ def deliver(database, mail):
     if count >= MAIL_RETENTION_THRESHOLD:
         retention = 21 if mail.bound_ingots else (10 if mail.has_attachment else 4)
         expires_at = mail.sent_at + retention * DAY
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO global_mail (
             guid, role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, expires_at, bound
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (mail.guid, *delivery, expires_at, mail.bound))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save mail delivery")
     return True
 
 

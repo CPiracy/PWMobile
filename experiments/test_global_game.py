@@ -1521,6 +1521,7 @@ class GlobalGameTest(unittest.TestCase):
                     )], [(seller_id, 2245, 2, 1)])
 
     def test_two_accounts_settle_market_purchase_and_claim_offline_payout(self):
+        """Keep the lot and balances when delivery is skipped, then settle once."""
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
         bag = {"slots": 2, "items": {"2301": {"max_stack": 10, "bound": False}}}
         profile = {
@@ -1579,6 +1580,29 @@ class GlobalGameTest(unittest.TestCase):
                 listing = self.take(buyer, 10486)
                 self.assertEqual((listing[3], listing[11], listing[9]), (seller_id, market_id, market[20]))
                 purchase = integer(1, market_id) + integer(2, lot_guid) + integer(3, 2)
+                wallet_query = "SELECT character_id, currency_type, balance FROM global_wallet ORDER BY 1, 2"
+                with closing(web.connect()) as database:
+                    balances_before = [tuple(row) for row in database.execute(wallet_query)]
+                    database.execute("""
+                        CREATE TRIGGER ignore_purchase_delivery BEFORE INSERT ON global_mail
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                buyer.send(11762, purchase)
+                self.assertIsNone(buyer.receive())
+
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(wallet_query)], balances_before)
+                self.assertEqual(database.execute("SELECT quota FROM global_markets").fetchone()[0], 60)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_market_deals").fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0], 0)
+                database.execute("DROP TRIGGER ignore_purchase_delivery")
+
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, buyer_ticket) as buyer:
+                enter(buyer, role=buyer_id, show_stall=True)
+                self.take(buyer, 12599)
+                buyer.send(11634, integer(1, seller_id))
+                self.assertEqual(self.take(buyer, 10486)[9], market[20])
                 buyer.send(11762, purchase)
                 self.assertEqual(self.take(buyer, 12432), {1: buyer_id, 12: 100})
                 received = self.take(buyer, 10041)
@@ -1591,6 +1615,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual((bought_stack[1], bought_stack[4]), (2301, 2))
                 self.assertEqual(self.take(buyer, 10041), received | {19: 1})
 
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_market_deals").fetchone()[0], 1)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0], 1)
             self.assertTrue(game.approve_market_deal(1))
             self.assertFalse(game.approve_market_deal(1))
 

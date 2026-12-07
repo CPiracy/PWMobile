@@ -2387,6 +2387,34 @@ class GameHandler(BaseRequestHandler):
 
     def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
                     entry_position=None, starting_missions=()):
+        """Persist the scene entry and publish it to the client.
+
+        Args:
+            role: Character entering the scene.
+            destination: Explicit destination, if changing scenes.
+            copy_mission_id: Accepted mission for a copy scene.
+            waiting_missions: Missions returned to waiting on exit.
+            entry_position: Explicit arrival position, if supplied.
+            starting_missions: Missions to publish on entry.
+        """
+        saved_class = role["scene_class"]
+        scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        arrival = entry_position or scene.spawn
+        position = tuple(role[axis] for axis in "xyz")
+        wrong_scene = saved_class is not None and saved_class != scene.class_id
+        already_at_destination = saved_class == scene.class_id and position == tuple(arrival)
+        position_to_save = None
+        previous_position = None
+        if (destination is None and saved_class == scene.class_id and role["ground_profile"] is None
+                and scene.accepts_legacy_saved_position(position)):
+            position_to_save = position
+        elif (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
+              or (destination is not None and not already_at_destination)):
+            position_to_save = arrival
+            previous_position = position
+            position = arrival
+            role = dict(role) | dict(zip("xyz", position))
+        selected_mount_skin = self.server.persist_scene_entry(self.account.id, role, scene, position=position_to_save)
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
@@ -2402,24 +2430,8 @@ class GameHandler(BaseRequestHandler):
                 self.world_chat_author = None
                 self.mail_expirations.clear()
         self.set_scene_player(None)
-        saved_class = role["scene_class"]
-        scene = destination or self.server.scenes.get(saved_class, self.server.scene)
-        arrival = entry_position or scene.spawn
-        position = tuple(role[axis] for axis in "xyz")
-        wrong_scene = saved_class is not None and saved_class != scene.class_id
-        already_at_destination = saved_class == scene.class_id and position == tuple(arrival)
-        if (destination is None and saved_class == scene.class_id and role["ground_profile"] is None
-                and scene.accepts_legacy_saved_position(position)):
-            self.server.save_position(self.account.id, role["id"], position,
-                                      scene=scene, ground_profile=scene.ground_profile)
-        elif (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
-              or (destination is not None and not already_at_destination)):
-            self.server.save_position(self.account.id, role["id"], arrival,
-                                      scene=scene, ground_profile=scene.ground_profile)
-            if destination is None:
-                record("game_position_restored", role_id=role["id"], previous=position, position=arrival)
-            position = arrival
-            role = dict(role) | dict(zip("xyz", position))
+        if destination is None and previous_position is not None:
+            record("game_position_restored", role_id=role["id"], previous=previous_position, position=position)
         if destination is not None:
             record("game_scene_transition", role_id=role["id"], source=self.scene.class_id,
                    destination=scene.class_id, position=arrival)
@@ -2439,7 +2451,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = role["id"]
         self.scene = scene
         self.position = position
-        self.selected_mount_skin = self.server.restore_mount(role, scene)
+        self.selected_mount_skin = selected_mount_skin
         self.airbus_boarded = False
         self.next_mission_deadline = None
         for quest in starting_missions:
@@ -3200,6 +3212,19 @@ class GlobalGameServer(ThreadingTCPServer):
         return min(target.hp, health.get(actor.server_id, target.hp))
 
     def attack(self, account_id, role_id, scene, skill_id, target_id):
+        """Apply an attack and any resulting copy scene victory.
+
+        Args:
+            account_id: Account expected to own the attacker.
+            role_id: Attacking character.
+            scene: Character's active scene.
+            skill_id: Requested attack skill.
+            target_id: Primary target in the scene.
+
+        Returns:
+            Combat impacts and progress with optional return and experience
+            data, or None if the attack was rejected.
+        """
         if ((scene.class_id, target_id) not in self.combat_targets or target_id == role_id
                 or self.scenes.get(scene.class_id) is not scene):
             return None
@@ -3274,22 +3299,60 @@ class GlobalGameServer(ThreadingTCPServer):
                             and all(health.get(actor) == 0 for actor in copy.defeat_targets)
                             and quest.advance(database, role_id, ACCEPTED, COMPLETED)):
                         return_scene = self.scenes[scene.exit_to]
-                        update_role_position(database, account_id, role_id, return_scene.spawn, return_scene,
-                                             return_scene.ground_profile)
+                        arriving_role = award[0] if award is not None else role
+                        self.save_copy_position(database, account_id, arriving_role, return_scene)
                         progress.append((quest.mission_id, None, COMPLETED))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
             return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award
 
-    def restore_mount(self, role, scene):
-        if self.bag is None or not self.bag.mount_skins_enabled:
+    def persist_scene_entry(self, account_id, role, scene, *, position=None):
+        """Save the destination and reconcile the mount before sending scene packets.
+
+        Args:
+            account_id: Account expected to own the character.
+            role: Character and current role stats.
+            scene: Destination profile.
+            position: Position to write, or None to keep the saved position.
+
+        Returns:
+            The selected mount appearance for the destination, if available.
+
+        Raises:
+            sqlite3.Error: The scene or mount update could not be committed.
+        """
+        if position is None and (self.bag is None or not self.bag.mount_skins_enabled):
             return None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            skin = next((skin for skin in load_mount_skins(database, role["id"]) if skin.auto_mount_id), None)
-            if skin is not None and skin.riding and not scene.allows_mount(role):
-                skin = update_mount_riding(database, role["id"], skin.auto_mount_id, False)
-            return skin if scene.mount_min_level is not None else None
+            if position is not None:
+                updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
+                if updated != 1:
+                    raise sqlite3.IntegrityError("Could not save scene position")
+            return self.restore_mount(database, role, scene)
+
+    def restore_mount(self, database, role, scene):
+        """Restore the selected mount and clear riding if the scene disallows it.
+
+        Args:
+            database: Connection in the transaction storing the destination.
+            role: Character and current role stats.
+            scene: Destination profile.
+
+        Returns:
+            The selected mount appearance for the destination, if available.
+
+        Raises:
+            sqlite3.Error: The mount could not be read or updated.
+        """
+        if self.bag is None or not self.bag.mount_skins_enabled:
+            return None
+        skin = next((skin for skin in load_mount_skins(database, role["id"]) if skin.auto_mount_id), None)
+        if skin is not None and skin.riding and not scene.allows_mount(role):
+            skin = update_mount_riding(database, role["id"], skin.auto_mount_id, False)
+            if skin is None:
+                raise sqlite3.IntegrityError("Could not clear riding on scene entry")
+        return skin if scene.mount_min_level is not None else None
 
     def change_mount(self, account_id, role_id, scene, mount_id, *, riding):
         if self.bag is None or not self.bag.mount_skins_enabled:
@@ -3468,8 +3531,26 @@ class GlobalGameServer(ThreadingTCPServer):
         return updated
 
     def save_copy_position(self, database, account_id, role, scene, *, position=None):
+        """Save a quest scene position and reconcile riding in the caller's transaction.
+
+        Args:
+            database: Connection in the transaction recording copy progress.
+            account_id: Account expected to own the character.
+            role: Character and current role stats.
+            scene: Destination profile.
+            position: Explicit arrival position, or None to use the scene spawn.
+
+        Returns:
+            Role data with the saved destination and ground profile.
+
+        Raises:
+            sqlite3.Error: The scene or mount update could not be committed.
+        """
         position = position or scene.spawn
-        update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
+        updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
+        if updated != 1:
+            raise sqlite3.IntegrityError("Could not save scene position")
+        self.restore_mount(database, role, scene)
         return dict(role, scene_class=scene.class_id, ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
 
     def advance_copy_event(self, account_id, role_id, quest, request):

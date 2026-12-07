@@ -5,6 +5,7 @@ import argparse
 from functools import partial
 import json
 from pathlib import Path
+import sqlite3
 import struct
 
 from global_game import GlobalGameServer, load_scene, record, valid_position
@@ -45,6 +46,10 @@ class MapLabServer(GlobalGameServer):
             return position
 
     def service_actions(self):
+        """Process one diagnostic request and report storage or input errors.
+
+        Keep the listener available for subsequent requests after a failure.
+        """
         super().service_actions()
         try:
             self.request_path.replace(self.processing_path)
@@ -77,7 +82,7 @@ class MapLabServer(GlobalGameServer):
                 self.scenes[destination] = scene
             moved = self.transfer_role(account, role, destination)
             record("map_test_result", destination=destination, role_id=role, transferred=moved)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, sqlite3.Error) as error:
             record("map_test_error", reason=type(error).__name__)
         finally:
             self.processing_path.unlink(missing_ok=True)

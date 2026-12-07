@@ -5144,6 +5144,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_map_lab_loads_a_profile_and_transfers_the_owned_role(self):
+        """Retry a diagnostic transfer on the same connection after a database failure."""
         from run_global_map_lab import MapLabServer
 
         target = self.directory / "43.json"
@@ -5161,8 +5162,29 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.flush_commands(client)
                 pending = control.with_suffix(".pending")
-                pending.write_text(json.dumps({"account_id": "local", "role_id": role, "scene_class": 43}),
-                                   encoding="utf-8")
+                request = json.dumps({"account_id": "local", "role_id": role, "scene_class": 43})
+                rejected = Event()
+
+                def record_error(event, **_fields):
+                    if event == "map_test_error":
+                        rejected.set()
+
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_transfer BEFORE UPDATE OF scene_class ON global_roles
+                        WHEN NEW.scene_class = 43
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                with patch("run_global_map_lab.record", side_effect=record_error):
+                    pending.write_text(request, encoding="utf-8")
+                    pending.replace(control)
+                    self.assertTrue(rejected.wait(3))
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["scene_class"], 11)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER skip_transfer")
+
+                pending.write_text(request, encoding="utf-8")
                 pending.replace(control)
                 self.assertEqual(self.read_scene(client, role, class_id=43, include_config=False), (39, 300, 30))
                 self.assertFalse(control.exists())
@@ -7375,6 +7397,114 @@ class GlobalGameTest(unittest.TestCase):
                 acknowledge(client)
                 self.take(client, 11306)
                 self.flush_commands(client)
+
+    def test_interrupted_practice_entry_saves_position_and_riding_together(self):
+        """Keep the saved mount consistent with the new scene if its first reply is lost."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True, mount_min_level=3)
+        quest = {"mission_id": 713, "scene_class": 11,
+                 "npc": {"data_id": 5657, "position": list(source.spawn), "radius": 2},
+                 "action": {"copy_scene": {"scene_class": 185, "min_level": 1, "profession": 4,
+                                          "excluded_missions": []}}}
+        bag = self.mount_skin_items_from_tables(mount_profile={
+            "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
+        })
+        config = {587: 0, 801: 1}
+        no_mount = 2**64 - 1
+        entry, ride = integer(1, 713), integer(1, 14)
+
+        def acknowledge(client, current, *, owned):
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            wardrobe = self.take(client, 10431)
+            if owned:
+                self.assertEqual(dict(scalar_fields(wardrobe[1]))[1], 91)
+            self.assertEqual(self.take(client, 12336), {1: 14 if owned else 0, 2: current})
+            if owned:
+                self.assertEqual(self.take(client, 12366), {1: 14, 2: 0})
+            self.take(client, 12432)
+            return self.take(client, 11306, repeated=True)
+
+        def saved(web, role):
+            with closing(web.connect()) as database:
+                return tuple(database.execute("""
+                    SELECT r.scene_class, r.x, r.y, r.z, q.stage, s.auto_mount_id, s.riding
+                    FROM global_roles r JOIN global_missions q USING (character_id)
+                    JOIN global_mount_skins s USING (character_id)
+                    WHERE r.character_id = ? AND q.mission_id = 713 AND s.fashion_id = 91
+                """, (role,)).fetchone())
+
+        cases = ((False, None), (True, None), (False, "scene_class"), (False, "riding"))
+        for allows_mount, ignored_field in cases:
+            with self.subTest(allows_mount=allows_mount, ignored_field=ignored_field):
+                self.database = self.directory / f"mounted-practice-{allows_mount}-{ignored_field}.sqlite3"
+                destination = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11,
+                                    mount_min_level=3 if allows_mount else None)
+                serve = partial(self.serve, source, extra_scenes=(destination,), quest=quest,
+                                bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS)
+                expected_scene = source if ignored_field else destination
+                expected_riding = allows_mount or ignored_field is not None
+                expected = (expected_scene.class_id, *expected_scene.spawn, 1, 14, int(expected_riding))
+                before_reply = []
+                original_reply = GameHandler.reply
+
+                def drop_first_entry_frame(handler, message, body):
+                    if message == 11827 and dict(scalar_fields(body)) == {1: 713, 2: 0, 3: 1}:
+                        before_reply.append(saved(web, role))
+                        raise BrokenPipeError("copy entry reply lost")
+                    original_reply(handler, message, body)
+
+                with serve() as (web, game):
+                    ticket = self.ticket(web, TEST_KEY)[1]
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "MountedPractice", profession=4)
+                        self.read_scene(client, role, config=config)
+                        with closing(web.connect()) as database, database:
+                            database.execute("UPDATE global_role_stats SET level = 3 WHERE character_id = ?", (role,))
+                        acknowledge(client, no_mount, owned=False)
+                        self.assertTrue(game.grant_item("local", role, 20136, 1))
+                        stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                        client.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                        for message in (12299, 12336, 13062, 12366, 10408):
+                            self.take(client, message)
+                        client.send(12826, ride)
+                        self.assertEqual(self.take(client, 12299), {1: role, 2: 14, 3: 91, 4: 100000022})
+                        client.send(11257, entry)
+                        self.assert_mission_entry(self.take(client, 10482)[1], 713, 3)
+                        self.assertEqual(saved(web, role), (11, *source.spawn, 1, 14, 1))
+                        if ignored_field:
+                            table = "global_roles" if ignored_field == "scene_class" else "global_mount_skins"
+                            with closing(web.connect()) as database, database:
+                                database.execute(f"""
+                                    CREATE TRIGGER skip_scene_update BEFORE UPDATE OF {ignored_field} ON {table}
+                                    BEGIN SELECT RAISE(IGNORE); END
+                                """)
+                            client.send(11385, entry)
+                            self.assertIsNone(client.receive())
+                        else:
+                            with patch.object(GameHandler, "reply", drop_first_entry_frame):
+                                client.send(11385, entry)
+                                self.assertIsNone(client.receive())
+                            self.assertEqual(before_reply, [expected])
+                        self.assertEqual(saved(web, role), expected)
+
+                with serve() as (web, game):
+                    ticket = self.ticket(web, TEST_KEY)[1]
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        self.assertEqual(self.take(client, 12035), config)
+                        assigned = self.take(client, 10954)
+                        self.assertEqual((assigned[1], assigned[2], assigned[5]), (expected_scene.class_id, 1, role))
+                        self.assertEqual(self.take(client, 12507).get(7), 14 if expected_riding else None)
+                        snapshot = acknowledge(client, 14 if expected_riding else no_mount, owned=True)
+                        self.assert_mission_entry(snapshot[0][1], 713, 3 if ignored_field else 1)
+                        self.assertEqual(saved(web, role), expected)
 
     def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
         from inspect_poles import PoleGrid

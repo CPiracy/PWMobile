@@ -701,6 +701,20 @@ class Campaign:
         require(owner_id == viewer_id or viewer_id in plot.get("guests", ()), "plot_not_found", 404)
         return {"owner_id": owner_id, "size": CONTENT["plot"]["size"], "objects": plot.get("objects", [])}
 
+    @staticmethod
+    def require_plot_cell(cell):
+        """Check a parsed cell against the tutorial plot's dimensions.
+
+        Args:
+            cell: Two-dimensional plot coordinate.
+
+        Raises:
+            RuleError: The cell lies outside the plot.
+        """
+        x, z = cell
+        width, depth = CONTENT["plot"]["size"]
+        require(0 <= x < width and 0 <= z < depth, "plot_cell_out_of_bounds")
+
     def build_plot_object(self, target, *, upgrade):
         """Place or upgrade an object at the configured coin cost.
 
@@ -714,10 +728,8 @@ class Campaign:
             RuleError: The cell, object, upgrade level, or balance is ineligible.
         """
         kind, cell = target
-        x, z = cell
+        self.require_plot_cell(cell)
         profile = CONTENT["plot"]
-        width, depth = profile["size"]
-        require(0 <= x < width and 0 <= z < depth, "plot_cell_out_of_bounds")
         rules = profile["objects"].get(kind)
         require(rules is not None, "plot_object_not_found", 404)
         objects = self.data.get("plot", {}).get("objects", [])
@@ -737,6 +749,28 @@ class Campaign:
             self.data.setdefault("plot", {})["objects"] = [*objects, {"kind": kind, "cell": cell, "level": 1}]
         else:
             current["level"] += 1
+
+    def plot_move(self, target):
+        """Move an existing object to an empty cell on the owner's plot.
+
+        Update its position in place to preserve the saved level, kind, and
+        any other object state in the same campaign transaction.
+
+        Args:
+            target: Source and destination cells in receipt order.
+
+        Raises:
+            RuleError: A cell is outside the plot, empty at the source, or
+                occupied at the destination.
+        """
+        source, destination = target
+        self.require_plot_cell(source)
+        self.require_plot_cell(destination)
+        objects = self.data.get("plot", {}).get("objects", [])
+        current = next((item for item in objects if item["cell"] == source), None)
+        require(current is not None, "plot_cell_empty")
+        require(not any(item["cell"] == destination for item in objects), "plot_cell_occupied")
+        current["cell"] = destination
 
     def plot_guest(self, target):
         """Set a selected character's permission to read this plot.
@@ -881,7 +915,7 @@ TARGET_ACTIONS = {
 }
 NO_TARGET_ACTIONS = {"wait", "respawn", "brace"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
-PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest"}
+PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move"}
 
 
 def parse_plot_target(action, target):
@@ -895,7 +929,7 @@ def parse_plot_target(action, target):
         target: JSON object with the action's arguments.
 
     Returns:
-        Object kind and cell, or guest character ID and access flag.
+        Object kind and cell, selected guest and access, or source and destination.
 
     Raises:
         RuleError: An action argument is missing or invalid.
@@ -907,6 +941,12 @@ def parse_plot_target(action, target):
                 and isinstance(cell, list) and len(cell) == 2 and all(type(value) is int for value in cell),
                 "invalid_target", 400)
         return kind, cell
+    if action == "plot_move":
+        source, destination = target.get("from"), target.get("to")
+        require(target.keys() == {"from", "to"}
+                and all(isinstance(cell, list) and len(cell) == 2 and all(type(value) is int for value in cell)
+                        for cell in (source, destination)), "invalid_target", 400)
+        return source, destination
     role_id, allowed = target.get("role_id"), target.get("allowed")
     require(target.keys() == {"role_id", "allowed"} and type(role_id) is int and 0 < role_id < 2**63
             and type(allowed) is bool, "invalid_target", 400)

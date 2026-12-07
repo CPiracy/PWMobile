@@ -455,6 +455,45 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.enter(token, owner)["campaign"], upgraded["campaign"])
             self.assertEqual(self.call("GET", path, token), level_two)
 
+    def test_plot_move_preserves_the_building_and_reaches_the_guest_after_restart(self):
+        """Move one owned building without spending coins or overwriting another."""
+        with self.serve():
+            first, second = self.sign_in_both()
+            owner = self.create(first, "Moving Host")
+            guest = self.create(second, "Moving Guest")
+            self.enter(first, owner)
+            self.enter(second, guest)
+            path = f"/world/plots/{owner['id']}"
+            self.action(first, owner, "build-a", "plot_place", {"kind": "waypost", "cell": [1, 0]})
+            self.action(first, owner, "build-b", "plot_place", {"kind": "waypost", "cell": [2, 0]})
+            self.action(first, owner, "invite", "plot_guest", {"role_id": guest["id"], "allowed": True})
+            before = self.call("GET", path, first)
+            funds = self.call("GET", "/world/state", first)["campaign"]["coins"]
+            movement = {"from": [1, 0], "to": [1, 1]}
+            self.assertEqual(self.action(second, owner, "guest-move", "plot_move", movement, status=409),
+                             {"error": "enter_world_first"})
+            for name, target, reason in (
+                ("occupied", movement | {"to": [2, 0]}, "plot_cell_occupied"),
+                ("outside", movement | {"to": [3, 0]}, "plot_cell_out_of_bounds"),
+                ("missing", movement | {"from": [0, 0]}, "plot_cell_empty"),
+            ):
+                with self.subTest(name=name):
+                    self.assertEqual(self.action(first, owner, name, "plot_move", target, status=409),
+                                     {"error": reason})
+                    self.assertEqual(self.call("GET", path, first), before)
+            moved = self.action(first, owner, "move", "plot_move", movement)
+            after = self.call("GET", path, first)
+            self.assertEqual(after["objects"], [before["objects"][0] | {"cell": [1, 1]}, before["objects"][1]])
+            self.assertEqual(moved["campaign"]["coins"], funds)
+            self.assertEqual(self.call("GET", path, second), after)
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.enter(first, owner)
+            self.enter(second, guest)
+            self.assertEqual(self.action(first, owner, "move", "plot_move", movement), moved)
+            self.assertEqual(self.call("GET", path, second), after)
+
     def test_plot_guest_access_is_role_specific_and_can_be_revoked(self):
         """Share a live layout with one selected guest and keep writes private."""
         denied = {"error": "plot_not_found"}

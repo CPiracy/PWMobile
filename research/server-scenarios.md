@@ -183,6 +183,12 @@ python3 -B -m unittest discover -s experiments -p test_local_party.py -v
 строительства в Global остаётся в приёмке `PW-HOME`.
 [HTTP-тесты](../experiments/test_local_accounts.py) · [#24](https://github.com/CPiracy/PWMobile/issues/24)
 
+### Перемещение постройки
+
+Владелец может вызвать `plot_move` с координатами `from` и `to` из двух целых чисел. Действие сохраняет вид и уровень постройки. Место назначения должно быть свободным и входить в пределы участка. Гость видит новое размещение через уже выданное разрешение.
+
+HTTP-тест проверяет занятую клетку, выход за границу, пустой источник, гостевой отказ и повтор того же `request_id` после перезапуска. [Тесты площадки](../experiments/test_local_accounts.py) · [#24](https://github.com/CPiracy/PWMobile/issues/24).
+
 ## Календарное задание учебного профиля
 
 `station-log` доступно у `lab-guide` ежедневно с 09:10:00 до 09:17:00

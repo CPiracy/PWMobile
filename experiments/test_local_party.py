@@ -715,3 +715,16 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.call("west", "GET", route), {"messages": [private]})
             self.leave("west", party_id)
             self.assertEqual(self.call("west", "GET", route), {"messages": [public]})
+
+    def test_casting_from_skill_bar_updates_the_shared_instance(self):
+        """Publish the same shared victory when the actor casts from a slot."""
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            self.command("north", "party_travel", "annex-gate")
+            self.command("west", "party_travel", "annex-gate")
+            self.command("north", "skill_assign", {"slot": 1, "skill": "strike"})
+            self.command("north", "move", [1, 0, 0])
+            won = self.command("north", "skill_use", {"slot": 1, "monster": "annex-guard"})
+            self.assertEqual(won["instance"]["status"], "cleared")
+            self.assertEqual(self.world("west")["instance"]["status"], "cleared")

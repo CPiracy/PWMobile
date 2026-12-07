@@ -10,6 +10,7 @@ from sqlite3 import IntegrityError
 from local_party import members as party_members
 from local_rules import RuleError, require
 import local_shared_instance as shared_instance
+import local_skill_bar as skill_bar
 
 
 CONTENT = json.loads(Path(__file__).with_name("lab_campaign.json").read_text(encoding="utf-8"))
@@ -518,6 +519,11 @@ class Campaign:
         require(self.data["health"] > 0, "character_defeated")
         if action == "use_skill":
             self.use_skill(target, skill)
+        elif action == "skill_use":
+            slot, monster = target
+            self.use_skill(monster, skill_bar.bound_skill(self.data, slot))
+        elif action in skill_bar.EDIT_ACTIONS:
+            skill_bar.edit(self.data, CONTENT["skills"], action, target)
         elif action == "wait":
             self.wait()
         elif action in PLOT_BUILD_ACTIONS:
@@ -575,6 +581,7 @@ class Campaign:
                 {"id": name, "position": world_position(portal["at"])} for name, portal in scene["portals"].items()
             ],
             "instance": self.instance_view(),
+            "skill_bar": skill_bar.view(self.data),
         }
 
 
@@ -634,10 +641,12 @@ def parse_command(body):
     require(isinstance(key, str) and ID_PATTERN.fullmatch(key), "invalid_request_id", 400)
     if "state_version" in body:
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
-    require(isinstance(action, str) and action in TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS,
-            "unknown_action", 400)
+    supported_actions = TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS
+    require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
         target = parse_plot_target(action, target)
+    elif action in skill_bar.ACTIONS:
+        target = skill_bar.parse_target(action, target)
     elif action == "move":
         require(isinstance(target, list) and len(target) == 3 and all(type(value) is int for value in target)
                 and target[1] == 0, "invalid_position", 400)
@@ -796,7 +805,7 @@ def process(database, character_id, now, body):
             shared_instance.enter(database, character_id, campaign, target)
         else:
             campaign.apply(action, target, skill)
-            if action == "use_skill":
+            if action in ("use_skill", "skill_use"):
                 shared_instance.publish_combat(database, campaign)
             elif action == "talk":
                 share_talk(database, character_id, campaign, target)

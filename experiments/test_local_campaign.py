@@ -545,3 +545,53 @@ class CampaignTest(unittest.TestCase):
             returned = self.command("travel", "vault-exit")
             self.assertEqual(returned["state_version"], 1)
             self.assertEqual((returned["scene"], returned["position"]), ("lab-field", [6, 0, 0]))
+
+    def test_skill_bar_moves_only_to_empty_slots_and_persists_removal(self):
+        """Store role-specific bindings and cast through a moved slot after restart."""
+        with self.serve():
+            avatar = self.create("Panel Owner")
+            spare = self.create("Other Panel")
+            self.assertEqual(self.enter(avatar).get("skill_bar"), [None, None, None, None])
+            self.assertEqual(self.command("skill_assign", {"slot": 1, "skill": "strike"})["skill_bar"],
+                             ["strike", None, None, None])
+            before = self.command("skill_assign", {"slot": 2, "skill": "spark"})
+            for slot in (False, 0, 5):
+                with self.subTest(slot=slot):
+                    result = self.command("skill_assign", {"slot": slot, "skill": "strike"}, status=400)
+                    self.assertEqual(result, {"error": "invalid_skill_slot"})
+            self.assertEqual(self.command("skill_assign", {"slot": 4, "skill": "unknown"}, status=404),
+                             {"error": "skill_not_found"})
+            for target, error in (
+                ({"slot": 2, "destination": 1}, "skill_slot_occupied"),
+                ({"slot": 3, "destination": 4}, "skill_slot_empty"),
+            ):
+                with self.subTest(target=target):
+                    self.assertEqual(self.command("skill_move", target, status=409), {"error": error})
+            self.assertEqual(self.command("skill_assign", {"slot": 4, "skill": "spark"}, status=409),
+                             {"error": "skill_already_bound"})
+            self.assertEqual(request(self.port, "GET", "/world/state", self.token), (200, {"campaign": before}))
+            moved = self.command("skill_move", {"slot": 2, "destination": 3}, key="move-spark")
+            self.assertEqual(moved["skill_bar"], ["strike", None, "spark", None])
+            self.assertEqual(self.command("skill_move", {"destination": 3, "slot": 2}, key="move-spark"), moved)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar)["skill_bar"], ["strike", None, "spark", None])
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.walk(1, 2)
+            cast = self.command("skill_use", {"slot": 3, "monster": "field-mote"}, key="cast-from-panel")
+            self.assertEqual(cast["energy"], 4)
+            self.assertEqual(cast["monsters"][0]["health"], 2)
+            self.assertEqual(self.command("skill_use", {"slot": 3, "monster": "field-mote"}, status=409),
+                             {"error": "skill_on_cooldown"})
+            removed = self.command("skill_remove", {"slot": 3})
+            self.assertEqual(removed["skill_bar"], ["strike", None, None, None])
+            self.assertEqual(self.command("skill_use", {"slot": 3, "monster": "field-mote"}, status=409),
+                             {"error": "skill_slot_empty"})
+            retry = self.command("skill_use", {"monster": "field-mote", "slot": 3}, key="cast-from-panel")
+            self.assertEqual(retry, cast)
+            self.assertEqual(request(self.port, "GET", "/world/state", self.token), (200, {"campaign": removed}))
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar)["skill_bar"], ["strike", None, None, None])
+            self.assertEqual(self.enter(spare)["skill_bar"], [None, None, None, None])

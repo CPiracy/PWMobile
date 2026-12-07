@@ -2562,12 +2562,23 @@ def grow_role(role, rule, *, restore=False):
 
 
 def save_role_progression(database, role):
-    database.execute("""
+    """Persist the level and base attributes of an existing role.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role: The updated role fields, including its identifier.
+
+    Raises:
+        sqlite3.IntegrityError: The role's progression row was not updated.
+    """
+    saved = database.execute("""
         UPDATE global_role_stats SET level = :level, experience = :experience, hp = :hp, mp = :mp,
             max_hp = :max_hp, max_mp = :max_mp, strength = :strength, dexterity = :dexterity,
             vitality = :vitality, magic = :magic
         WHERE character_id = :id
     """, role)
+    if saved.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save role progression")
 
 
 class GlobalGameServer(ThreadingTCPServer):
@@ -3422,6 +3433,20 @@ class GlobalGameServer(ThreadingTCPServer):
         return automatic.rules.get(role["profession"], {}).get(role["level"])
 
     def credit_experience(self, database, role, amount):
+        """Credit experience and apply any automatic level increases.
+
+        Args:
+            database: SQLite connection in the caller's write transaction.
+            role: Stored role with initialized progression attributes.
+            amount: The experience granted by the current action.
+
+        Returns:
+            The role fields after the award and any resulting increases.
+
+        Raises:
+            sqlite3.IntegrityError: The role's progression row was not updated.
+            ValueError: The award exceeds the experience limit.
+        """
         experience = role["experience"] + amount
         if experience > MAX_EXPERIENCE:
             raise ValueError("Experience would exceed the storage limit")
@@ -3434,8 +3459,12 @@ class GlobalGameServer(ThreadingTCPServer):
         if updated["level"] != role["level"]:
             save_role_progression(database, updated)
         else:
-            database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
-                             (experience, role["id"]))
+            saved = database.execute(
+                "UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
+                (experience, role["id"]),
+            )
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save role experience")
         return updated
 
     def save_copy_position(self, database, account_id, role, scene, *, position=None):

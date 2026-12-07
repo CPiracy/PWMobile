@@ -7756,6 +7756,83 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(list(database.execute("SELECT item_id FROM global_bag WHERE character_id = ?", (role,))), [])
                 self.assertEqual(list(database.execute("SELECT balance FROM global_wallet WHERE character_id = ?", (role,))), [])
 
+    def test_mission_rewards_roll_back_if_experience_write_is_skipped(self):
+        """Rollback one reward when either experience update leaves SQLite unchanged."""
+        scene = Scene(41, (0, 0, 0))
+        quest = dict(LAB_QUEST, experience=43, silver=47, skill_soul=20,
+                     items=[{"item_id": 6000, "quantity": 1}])
+        mission_id = quest["mission_id"]
+        mission = integer(1, mission_id)
+        options = dict(quest=quest, bag=HEALING_BAG, progression=EARLY_CONQUEST_PROGRESSION,
+                       starting_stats=EARLY_CONQUEST_STARTING_STATS)
+
+        for profession, expected_level, expected_exp in ((1, 1, 43), (4, 2, 2)):
+            with self.subTest(profession=profession):
+                self.database = self.directory / f"game-{profession}.sqlite3"
+                with self.serve(scene, **options) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "ExperienceRollback", profession=profession)
+                        self.read_scene(client, role, class_id=scene.class_id)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                        self.assertEqual(self.take(client, 12432)[9], 0)
+                        self.take(client, 11306)
+                        client.send(11257, mission)
+                        self.assertEqual(self.take(client, 10482)[2], 1)
+                        client.send(13032, position((3, 0, 0)))
+                        self.assertEqual(self.take(client, 11827)[3], 2)
+                        client.send(13032, position(scene.spawn))
+                        with closing(web.connect()) as database:
+                            database.execute("""
+                                CREATE TRIGGER skip_experience BEFORE UPDATE OF experience ON global_role_stats
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        client.send(12895, mission)
+                        response = client.receive()
+
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute("SELECT stage FROM global_missions").fetchone()[0], 2)
+                        self.assertEqual(tuple(database.execute(
+                            "SELECT level, experience FROM global_role_stats"
+                        ).fetchone()), (1, 0))
+                        self.assertIsNone(database.execute("SELECT skill_soul FROM global_roles").fetchone()[0])
+                        for table in ("global_bag", "global_wallet"):
+                            self.assertIsNone(database.execute(f"SELECT 1 FROM {table}").fetchone())
+                        database.execute("DROP TRIGGER skip_experience")
+                    self.assertIsNone(response)
+
+                with self.serve(scene, **options) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        self.read_scene(client, role, class_id=scene.class_id)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        self.take(client, 12432)
+                        self.assertEqual(self.take(client, 12432)[9], 0)
+                        self.assert_mission_entry(self.take(client, 11306)[1], mission_id, 2)
+                        client.send(12895, mission)
+                        if expected_level == 2:
+                            attributes = self.take(client, 12432)
+                            self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                            self.assertEqual(self.take(client, 11468), {1: 43})
+                        self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+                        if expected_level == 1:
+                            attributes = self.take(client, 12432)
+                            self.assertEqual(self.take(client, 11468), {1: 43})
+                        self.assertEqual((attributes[9], attributes[15]), (expected_exp, 20))
+                        item = dict(scalar_fields(self.take(client, 10408)[3]))
+                        self.assertEqual((item[1], item[4]), (6000, 1))
+                        self.assertEqual(self.take(client, 12432), {1: role, 10: 47})
+                        client.send(12895, mission)
+                        self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 0})
+                        self.flush_commands(client)
+
     def test_native_mission_item_award_rolls_back_and_survives_restart(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         quest = dict(LAB_QUEST, mission_id=8189, items=[

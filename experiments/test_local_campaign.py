@@ -106,6 +106,50 @@ class CampaignTest(unittest.TestCase):
         self.walk(1, 2, 3, 4, 5, 6)
         return self.command("travel", "vault-gate")
 
+    def test_brace_reduces_counterattacks_until_the_saved_deadline(self):
+        with self.serve():
+            avatar = self.create("Brace Explorer")
+            observer = self.create("Brace Observer")
+            for role in (avatar, observer):
+                self.enter(role)
+                self.command("talk", "lab-guide")
+                self.walk(1, 2, 3)
+                self.command("travel", "field-path")
+                self.walk(1, 2, 3)
+
+            self.enter(avatar)
+            self.assertEqual(self.command("wait")["health"], 10)
+            guarded = self.command("brace", key="hold-brace")
+            effect = {"id": "brace", "expires_at": self.now + 5, "remaining": 5, "damage_reduction": 1}
+            self.assertEqual(guarded["energy"], 5)
+            self.assertEqual(guarded["temporary_effects"], [effect])
+            self.assertEqual(self.command("brace", status=409), {"error": "brace_already_active"})
+
+            other = self.enter(observer)
+            self.assertEqual(other["temporary_effects"], [])
+            self.assertEqual(self.command("use_skill", "field-mote", skill="strike")["health"], 10)
+
+        with self.serve():
+            self.now += 4
+            restored = self.enter(avatar)
+            self.assertEqual(restored["temporary_effects"], [{**effect, "remaining": 1}])
+            self.assertEqual(self.command("brace", key="hold-brace"), guarded)
+            counter = self.command("use_skill", "field-mote", skill="strike")
+            self.assertEqual(counter["health"], 9)
+            self.assertEqual(counter["monsters"][0]["health"], 3)
+            self.assertEqual(counter["energy"], 5)
+            self.assertEqual(counter["temporary_effects"], restored["temporary_effects"])
+
+            self.now = effect["expires_at"]
+            self.assertEqual(self.command("brace", key="hold-brace"), guarded)
+            status, state = request(self.port, "GET", "/world/state", self.token)
+            self.assertEqual(status, 200, state)
+            self.assertEqual(state["campaign"]["temporary_effects"], [])
+            post_expiry = self.command("wait")
+            self.assertEqual(post_expiry["health"], 7)
+            self.assertEqual(post_expiry["energy"], 5)
+            self.assertEqual(post_expiry["temporary_effects"], [])
+
     def test_field_monster_respawns_at_the_saved_deadline(self):
         """Restore the same target without replaying progress or another role's battle."""
         with self.serve():

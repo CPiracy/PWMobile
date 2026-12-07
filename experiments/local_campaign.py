@@ -28,6 +28,9 @@ COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
 GUILD_STORAGE_ITEM = CONTENT["guild_storage_item"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
+BRACE_SECONDS = 5
+BRACE_ENERGY = 1
+BRACE_DAMAGE_REDUCTION = 1
 NPC_REACH = 2
 SECONDS_PER_DAY = 86_400
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -522,7 +525,20 @@ class Campaign:
             self.finish_instance("cleared")
             self.record("finish", scene)
 
+    @property
+    def brace_deadline(self):
+        deadline = self.data.get("brace_until", 0)
+        return deadline if deadline > self.now else 0
+
+    def brace(self):
+        require(not self.brace_deadline, "brace_already_active")
+        require(self.data["energy"] >= BRACE_ENERGY, "insufficient_energy")
+        self.data["energy"] -= BRACE_ENERGY
+        self.data["brace_until"] = self.now + BRACE_SECONDS
+
     def hit(self, damage):
+        if self.brace_deadline:
+            damage = max(0, damage - BRACE_DAMAGE_REDUCTION)
         self.data["health"] = max(0, self.data["health"] - damage)
         if self.data["health"] == 0 and self.data["instance"]:
             self.finish_instance("defeated")
@@ -763,6 +779,8 @@ class Campaign:
             skill_bar.edit(self.data, CONTENT["skills"], action, target)
         elif action == "wait":
             self.wait()
+        elif action == "brace":
+            self.brace()
         elif action in PLOT_BUILD_ACTIONS:
             self.build_plot_object(target, upgrade=action == "plot_upgrade")
         elif action in COMPANION_ACTIONS:
@@ -821,6 +839,7 @@ class Campaign:
                 remaining = max(0, state["deadline"] - self.now) if state["status"] == "active" else 0
                 quests[quest] = state | {"remaining": remaining}
         dialogue = self.dialogue_view()
+        brace_deadline = self.brace_deadline
         return {
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
@@ -832,6 +851,10 @@ class Campaign:
             "position": world_position(self.data["position"]),
             "level": self.level,
             "max_health": self.max_health,
+            "temporary_effects": [{
+                "id": "brace", "expires_at": brace_deadline, "remaining": brace_deadline - self.now,
+                "damage_reduction": BRACE_DAMAGE_REDUCTION,
+            }] if brace_deadline else [],
             "bounds": {"size": scene["size"], "entry_limit_x": self.entry_limit(), "walls": scene["walls"]},
             "npcs": [{"id": name, "position": world_position(at)} for name, at in self.visible_npcs().items()],
             "monsters": [
@@ -856,7 +879,7 @@ TARGET_ACTIONS = {
     "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
 }
-NO_TARGET_ACTIONS = {"wait", "respawn"}
+NO_TARGET_ACTIONS = {"wait", "respawn", "brace"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
 PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest"}
 

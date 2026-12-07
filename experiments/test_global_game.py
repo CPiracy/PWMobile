@@ -9989,7 +9989,7 @@ class GlobalGameTest(unittest.TestCase):
                     ).fetchone()[0], 0)
 
     def test_party_presence_refreshes_when_a_member_disconnects_and_reconnects(self):
-        """Keep both roles in their party while updating their online status."""
+        """Refresh party presence after closing a scene or reconnecting."""
         factory = partial(GlobalGameServer, scene_players=True)
         with self.serve(game_factory=factory) as (web, game):
             _, leader_ticket = self.ticket(web, TEST_KEY)
@@ -10011,6 +10011,20 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual([value for tag, value in roster if tag == 5], [leader_id, member_id])
                     self.assertEqual([value for tag, value in roster if tag == 16], states)
 
+                def select_member(client):
+                    """Reenter the member's scene and verify the restored party.
+
+                    Args:
+                        client: The connection selecting the party member.
+                    """
+                    client.send(11271, integer(1, member_id))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: member_id})
+                    self.read_scene(client, member_id)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12507)[4], leader_id)
+                    check_roster(self.take(client, 11665, repeated=True), [0, 0])
+                    check_roster(self.take_team_and_scene_update(leader, 12507, member_id), [0, 0])
+
                 with self.connect(game, member_ticket) as member:
                     self.take(member, 10003)
                     member_id = self.create(member, "PresenceMember")
@@ -10028,17 +10042,16 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(member, 11665, repeated=True), roster)
                     self.assertEqual(self.take(member, 10936), {1: member_id, 2: party_id})
 
+                    member.send(11386, integer(1, 2))
+                    self.assertEqual(self.take(member, 12737), {1: 2})
+                    check_roster(self.take_team_and_scene_update(leader, 10528, member_id), [0, 2])
+                    select_member(member)
+
                 check_roster(self.take_team_and_scene_update(leader, 10528, member_id), [0, 2])
                 _, renewed_ticket = self.ticket(web, OTHER_KEY)
                 with self.connect(game, renewed_ticket) as member:
                     self.take(member, 10003)
-                    member.send(11271, integer(1, member_id))
-                    self.assertEqual(self.take(member, 12354)[1], 0)
-                    self.read_scene(member, member_id)
-                    member.send(10276, integer(1, 1))
-                    self.assertEqual(self.take(member, 12507)[4], leader_id)
-                    check_roster(self.take(member, 11665, repeated=True), [0, 0])
-                    check_roster(self.take_team_and_scene_update(leader, 12507, member_id), [0, 0])
+                    select_member(member)
 
     def test_leader_leave_rolls_back_if_successor_write_is_skipped(self):
         """Preserve the roster and pending invite until leadership can be transferred.

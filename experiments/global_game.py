@@ -2385,8 +2385,13 @@ class GameHandler(BaseRequestHandler):
         self.enter_scene(role)
 
     def return_to_role_list(self):
-        """Detach the active role while retaining the authenticated game connection."""
+        """Return to the list and update the departing role's party presence.
+
+        Keep the game connection and detach the role before refreshing the
+        party roster for the remaining members.
+        """
         role_id = self.role_id
+        had_scene_player = self.scene_player is not None
         with self.send_lock:
             self.scene_acknowledged = False
             self.role_id = None
@@ -2398,6 +2403,8 @@ class GameHandler(BaseRequestHandler):
                 self.scene_moves.clear()
         self.set_scene_player(None)
         self.reply(QUIT_GAME_RESULT, integer(1, QUIT_TO_ROLE_LIST))
+        if had_scene_player:
+            self.server.refresh_team(role_id)
         record("game_role_returned_to_list", role_id=role_id)
 
     def leave_scene(self):

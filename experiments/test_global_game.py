@@ -2513,6 +2513,74 @@ class GlobalGameTest(unittest.TestCase):
                     SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0
                 """, (role,)).fetchone()[0], 50)
 
+    def test_forger_purchase_rolls_back_when_wallet_write_is_skipped(self):
+        """Keep the Bag and balance when either wallet UPSERT branch is skipped."""
+        forger = SceneNpc(2006627, 22505, (247.87, 308.01, 122.97), 1, 0)
+        scene = Scene(592, (245.87, 308.19, 122.97), npcs=(forger,))
+        bag = {"slots": 1, "items": {"96568": {"max_stack": 1, "bound": True}}}
+        shop = {
+            "shop_id": 8, "scene_class": 592, "npc_data_id": 22505, "radius": 5,
+            "starting_balances": {"0": 50},
+            "offers": {"0": {"item_id": 96568, "profession": 9, "buy_currency": 0,
+                             "buy_price": 50, "sell_currency": 0, "sell_price": 0}},
+        }
+        order = integer(1, 8) + integer(2, 0) + integer(3, 1)
+
+        def enter_store(client, role):
+            self.read_scene(client, role, class_id=592)
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 50})
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            for operation, key in (("INSERT", TEST_KEY), ("UPDATE", OTHER_KEY)):
+                with self.subTest(operation=operation):
+                    _, ticket = self.ticket(web, key)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, f"Wallet{operation}", profession=9)
+                        with closing(web.connect()) as database:
+                            if operation == "UPDATE":
+                                database.execute("INSERT INTO global_wallet VALUES (?, 0, 50)", (role,))
+                            database.execute(f"""
+                                CREATE TRIGGER ignore_wallet_write BEFORE {operation} ON global_wallet
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        try:
+                            enter_store(client, role)
+                            client.send(12131, order)
+                            self.assertIsNone(client.receive())
+                        finally:
+                            with closing(web.connect()) as database:
+                                database.execute("DROP TRIGGER ignore_wallet_write")
+                    with closing(web.connect()) as database:
+                        self.assertIsNone(database.execute(
+                            "SELECT 1 FROM global_bag WHERE character_id = ?", (role,)
+                        ).fetchone())
+                        self.assertEqual([row[0] for row in database.execute(
+                            "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
+                        )], [50] if operation == "UPDATE" else [])
+
+                    _, ticket = self.ticket(web, key)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        enter_store(client, role)
+                        client.send(12131, order)
+                        item = dict(scalar_fields(self.take(client, 10408)[3]))
+                        self.assertEqual((item[1], item[3], item[4]), (96568, 1, 1))
+                        self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                        self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        self.assertEqual([tuple(row) for row in database.execute(
+                            "SELECT guid, item_id, bound, quantity FROM global_bag WHERE character_id = ?", (role,)
+                        )], [(item[2], 96568, 1, 1)])
+                        self.assertEqual(database.execute(
+                            "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
+                        ).fetchone()[0], 0)
+
     def test_ged_coin_wallet_rejects_amounts_outside_int32(self):
         maximum = 2**31 - 1
         shop = {

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import dist
+from sqlite3 import IntegrityError
 
 from global_inventory import BACKPACK, Stack, add_items, load_bag, positive_item_integer
 from global_wire import scalar_fields
@@ -64,10 +65,23 @@ def wallet_balance(database, role_id, currency, default):
 
 
 def save_wallet_balance(database, role_id, currency, balance):
-    database.execute("""
+    """Store a balance as part of the caller's write transaction.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        role_id: Character whose wallet is changing.
+        currency: Wallet currency type.
+        balance: Balance to store after the transaction.
+
+    Raises:
+        IntegrityError: The wallet row was not written.
+    """
+    saved = database.execute("""
         INSERT INTO global_wallet (character_id, currency_type, balance) VALUES (?, ?, ?)
         ON CONFLICT (character_id, currency_type) DO UPDATE SET balance = excluded.balance
     """, (role_id, currency, balance))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save wallet balance")
 
 
 def load_buyback(database, role_id):

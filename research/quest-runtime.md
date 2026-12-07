@@ -514,6 +514,20 @@ TCP проверяет отказ до подтверждения сцены, б
 [Активная цель](screenshots/quest-runtime/guide-713/active-goal.png) ·
 [Приёмка #165](https://github.com/CPiracy/PWMobile/issues/165)
 
+#### Штатный Leave с точкой возврата
+
+7 декабря Global AppGallery 17990 / ASTC 3715 использовал отдельную копию LabTracker78. Предшественник 945 сохранён как сданный, 713 как принятый. Вход открылся у Guide по `Speak → Continue`, без боя. Тот же APK проверил выход и повторный вход.
+
+| UTC | Действие | Результат |
+| --- | --- | --- |
+| 09:16:52 | Вход в Etherblade | Отображается [Dedicated Practice 0/1](screenshots/batch-2026-12-07/practice-outside.png). |
+| 09:18:13 | `Speak → Continue` | Сервер назначил класс 185, дальнейшая [область и кнопка Leave](screenshots/batch-2026-12-07/practice-inside.png) появились. |
+| 09:18:41 | `Leave → Confirm` | Два `11827` передали ожидание `3`. Сервер и SQLite зафиксировали сцену 11 и `(120.25, 299.4800109863281, 72.33999633789062)`. Сохранённая стадия задания 1, цель 0/1. [Диалог](screenshots/batch-2026-12-07/practice-confirm.png) · [После выхода](screenshots/batch-2026-12-07/practice-after-leave.png) |
+| 09:19:18 | Повторный `Speak → Continue` | APK подтвердил повторный вход в 185 и [цель 0/1](screenshots/batch-2026-12-07/practice-reentry.png). |
+
+Конфигурация использует оригинальный POLE Etherblade. Автоматический контроль подтвердил точку и отклонил значения на 2 м ниже и выше. На кадрах SwiftShader грунт отображается чёрным. Отрисовку поверхности и визуальный контроль этих двух высот следует проверить на рендерере с рабочим ASTC. Таймер и выход по победе относятся к отдельным сценариям.
+
+
 #### Зачёт Dedicated Practice (713) в исходном Global
 
 6 декабря 2026 года гостевой Blademaster уровня 2 прошёл испытание в штатном Global AppGallery 17990 / ASTC 3715 на Conquest. Выход через Leave до боя вернул роль в Etherblade 11. Повторный Continue в Guide’s Secrets открыл класс 185 с целью **Dedicated Practice 0/1**. Времена в таблице указаны в UTC.

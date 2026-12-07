@@ -7354,6 +7354,69 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
                         self.flush_commands(client)
 
+    def test_failed_mission_timer_tick_leaves_game_listener_running(self):
+        """Close the affected role's session while keeping the listener available."""
+        scene = Scene(592, (91.5, 298.209991, 92.830002))
+        quest = {
+            "scene_class": 592, "mission_id": 5603,
+            "npc": {"data_id": 22502, "position": list(scene.spawn), "radius": 2},
+            "action": {"countdown_seconds": 5}, "experience": 43, "silver": 69,
+        }
+        mission = integer(1, 5603)
+        clock = Mock(return_value=1000)
+
+        def enter(client, role):
+            """Load the selected role and read its first mission list."""
+            self.read_scene(client, role, class_id=scene.class_id)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+            self.assertEqual(self.take(client, 12432)[9], 0)
+            return self.take(client, 11306)
+
+        with self.serve(scene, quest=quest, starting_stats=LAB_STARTING_STATS) as (web, game):
+            web.clock = clock
+            game.next_heartbeat = float("inf")
+            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as observer:
+                self.take(observer, 10003)
+                self.assertNotIn(1, enter(observer, self.create(observer, "WatchingClock")))
+                with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "FailedClock")
+                    self.assertNotIn(1, enter(client, role))
+                    client.send(11257, mission)
+                    self.assert_mission_entry(self.take(client, 10482)[1], 5603, 1)
+                    self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 1})
+                    self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 5})
+                    with closing(web.connect()) as database:
+                        database.execute(f"""
+                            CREATE TRIGGER skip_timer_tick BEFORE UPDATE OF stage ON global_missions
+                            WHEN OLD.character_id = {role}
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    clock.return_value = 1006
+                    self.assertIsNone(client.receive())
+                self.flush_commands(observer)
+                with closing(web.connect()) as database:
+                    row = database.execute("""
+                        SELECT stage, timer_deadline FROM global_missions WHERE character_id = ? AND mission_id = 5603
+                    """, (role,)).fetchone()
+                    self.assertEqual(tuple(row), (1, 1005))
+                    database.execute("DROP TRIGGER skip_timer_tick")
+
+                with self.connect(game, self.ticket(web, TEST_KEY)[1]) as retry:
+                    self.take(retry, 10003)
+                    retry.send(11271, integer(1, role))
+                    self.assertEqual(self.take(retry, 12354), {1: 0, 2: role})
+                    self.assert_mission_entry(enter(retry, role)[1], 5603, 2)
+                    self.assertEqual(self.take(retry, 11525), {1: 5603, 2: 0, 3: 0, 4: 0})
+                    self.assertEqual(self.take(retry, 11827), {1: 5603, 2: 0, 3: 2})
+                    retry.send(12895, mission)
+                    self.assertEqual(self.take(retry, 12550), {1: 5603, 2: 1})
+                    self.assertEqual(self.take(retry, 12432)[9], 43)
+                    self.assertEqual(self.take(retry, 11468), {1: 43})
+                    self.assertEqual(self.take(retry, 12432), {1: role, 10: 69})
+                self.flush_commands(observer)
+
     def test_role_creation_starts_authored_mission_once_before_scene_assignment(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         starter = dict(LAB_QUEST, mission_id=110, npc=None, turn_in_npc=LAB_QUEST["npc"],

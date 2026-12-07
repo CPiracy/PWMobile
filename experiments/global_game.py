@@ -3167,6 +3167,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 pass
 
     def service_actions(self):
+        """Advance each live session's timers and heartbeat independently."""
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
         if not heartbeat_due and not self.has_mission_timers:
@@ -3184,6 +3185,9 @@ class GlobalGameServer(ThreadingTCPServer):
             else:
                 try:
                     handler.periodic_update()
+                except sqlite3.Error as error:
+                    record("game_session_closed", reason=type(error).__name__, role_id=handler.role_id)
+                    handler.stop_scene_updates()
                 except OSError:
                     pass
 

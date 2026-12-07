@@ -181,6 +181,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.world_round()
         elif self.path == "/world/guild":
             self.world_guild()
+        elif self.path == "/world/guild/chat":
+            self.guild_chat()
         elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward", "/world/trades"}:
             with self.account_session() as account:
                 if account is None:
@@ -345,6 +347,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/world/round":
             self.world_round(update=True)
+            return
+        if self.path == "/world/guild/chat":
+            self.guild_chat(publish=True)
             return
         if self.path == "/game/tickets" and self.server.game is not None:
             with self.account_session() as account:
@@ -617,6 +622,54 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(200, result)
 
+    def guild_chat(self, *, publish=False):
+        """Read or publish messages for the selected character's current guild.
+
+        Check accepted membership on every request before reading the buffer.
+        Serialize reads and publications so each history has a stable order.
+
+        Args:
+            publish: Whether to read a message from the request and publish it.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            character_id = account.character_id
+            if character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            if publish:
+                body = self.read_body()
+                if body is None:
+                    return
+                raw = body.get("text")
+                text = raw.strip() if isinstance(raw, str) else ""
+                if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
+                    self.reply(400, {"error": "invalid_chat_text"})
+                    return
+            try:
+                with self.server.guild_chat_lock, closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN")
+                    character = self.owned_character(database, account, character_id)
+                    membership = guild.membership(database, character_id)
+                    if membership is None:
+                        raise campaign.RuleError("guild_membership_required", 403)
+                    guild_id = membership["id"]
+                    history = self.server.guild_chat_history
+                    if publish:
+                        message = {"author": dict(character), "text": text}
+                        history.append((guild_id, message))
+                        result = {"message": message}
+                    else:
+                        result = {"messages": [message for owner, message in history if owner == guild_id]}
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(201 if publish else 200, result)
+
     def world_guild(self, *, update=False):
         """Show or change the selected character's local guild state.
 
@@ -804,6 +857,19 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 class LocalWorldServer(ThreadingHTTPServer):
     def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False):
+        """Configure the local HTTP world and its state.
+
+        Args:
+            state: Path to the SQLite state file.
+            access_key: Access key for a single configured account.
+            port: Port for the loopback listener.
+            tls: Optional TLS context for accepted connections.
+            accounts: Configured account identifiers and access keys.
+            allow_registration: Whether clients can register additional accounts.
+
+        Raises:
+            ValueError: The configured account setup is invalid.
+        """
         self.state = state
         self.allow_registration = allow_registration
         self.configured_accounts = (
@@ -813,6 +879,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.accounts_lock = Lock()
         self.scene_chat_lock = Lock()
         self.scene_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
+        self.guild_chat_lock = Lock()
+        self.guild_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.tls = tls
         self.clock = time
         self.game = None

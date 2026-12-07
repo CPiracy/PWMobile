@@ -56,6 +56,54 @@ class LocalGuildTest(unittest.TestCase):
     def act(self, account, action, *, status=200, **details):
         return self.call("POST", ROUTE, self.tokens[account], {"action": action, **details}, status=status)
 
+    def test_guild_chat_checks_current_membership_and_separates_guild_histories(self):
+        """Share the chat with accepted members until they leave the guild."""
+        path = "/world/guild/chat"
+        denied = {"error": "guild_membership_required"}
+        with self.serve():
+            self.assertEqual(self.call("GET", path, status=401), {"error": "session_required"})
+            self.assertEqual(self.call("GET", path, self.tokens["member"], status=409),
+                             {"error": "enter_world_first"})
+            roles = {account: self.enter(account) for account in ("leader", "member", "outsider")}
+            leader_token, member_token, other_token = (self.tokens[name] for name in roles)
+            first = self.act("leader", "create", name="Workshop")["guild"]
+            second = self.act("outsider", "create", name="Library")["guild"]
+            self.act("leader", "invite", target=roles["member"]["id"])
+
+            first_message = {"author": roles["leader"], "text": "Meet at the workshop"}
+            self.assertEqual(self.call("POST", path, leader_token, {"text": " Meet at the workshop "}, status=201),
+                             {"message": first_message})
+            self.assertEqual(self.call("GET", path, member_token, status=403), denied)
+            self.assertEqual(self.call("POST", path, member_token, {"text": "Waiting"}, status=403), denied)
+            self.assertEqual(self.call("GET", path, other_token), {"messages": []})
+            second_message = {"author": roles["outsider"], "text": "Meet at the library"}
+            self.assertEqual(self.call("POST", path, other_token, {"text": second_message["text"]}, status=201),
+                             {"message": second_message})
+
+            self.act("member", "accept", guild_id=first["id"])
+            self.assertEqual(self.call("GET", path, member_token), {"messages": [first_message]})
+            for value in (None, " ", "one\ntwo", "x" * 257):
+                with self.subTest(value=value):
+                    self.assertEqual(self.call("POST", path, member_token, {"text": value}, status=400),
+                                     {"error": "invalid_chat_text"})
+            reply = {"author": roles["member"], "text": "On my way"}
+            self.assertEqual(self.call("POST", path, member_token, {"text": reply["text"]}, status=201),
+                             {"message": reply})
+            self.assertEqual(self.call("GET", path, leader_token), {"messages": [first_message, reply]})
+
+            self.act("member", "leave")
+            self.assertEqual(self.call("GET", path, member_token, status=403), denied)
+            self.assertEqual(self.call("POST", path, member_token, {"text": "I left"}, status=403), denied)
+            self.act("outsider", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=second["id"])
+            self.assertEqual(self.call("GET", path, member_token), {"messages": [second_message]})
+            self.assertEqual(self.call("GET", path, leader_token), {"messages": [first_message, reply]})
+
+        with self.serve():
+            for account in roles:
+                self.enter(account, roles[account])
+                self.assertEqual(self.call("GET", path, self.tokens[account]), {"messages": []})
+
     def test_invite_right_can_be_granted_revoked_and_lost_on_leaving(self):
         """Authorize invitations and roster access through current guild membership."""
         with self.serve():

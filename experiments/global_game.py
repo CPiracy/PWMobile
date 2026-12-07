@@ -1,8 +1,8 @@
 """Persistent loopback game sessions for the isolated Global 1.799.0 client."""
 
 from collections import Counter, deque
-from contextlib import closing, nullcontext
-from dataclasses import dataclass, field
+from contextlib import closing, nullcontext, suppress
+from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
 import math
@@ -37,8 +37,8 @@ from global_craft import (
     source_available,
 )
 from global_depot import (
-    DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
-    depot_item_guid, load_depot, move_depot,
+    ACCOUNT_STORAGE_SCHEMA, DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
+    depot_item_guid, load_account_storage, load_depot, move_account_storage, move_depot,
 )
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
@@ -2697,7 +2697,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
-                 item_combine=None, auction=None, auction_tables=None, vouchers=None):
+                 item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -2735,6 +2735,7 @@ class GlobalGameServer(ThreadingTCPServer):
             auction: Auction availability and listing rules.
             auction_tables: Client table directory for auction rules.
             vouchers: Authored test wallet credits by voucher code.
+            account_storage_slots: Optional capacity for the account storage API.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -2763,6 +2764,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        if account_storage_slots is not None and (self.bag is None or not positive_item_integer(account_storage_slots)):
+            raise ValueError("Account storage needs a backpack and a positive capacity")
+        self.account_storage_slots = account_storage_slots
         self.item_combine = parse_item_combine(item_combine, self.bag)
         self.kitbag_items = kitbag_items
         if kitbag_items is not None and (self.bag is None or not (
@@ -2983,6 +2987,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(lab_vouchers.VOUCHER_SCHEMA)
             if self.depot is not None:
                 database.execute(DEPOT_SCHEMA)
+            if self.account_storage_slots is not None:
+                database.execute(ACCOUNT_STORAGE_SCHEMA)
             if self.shop is not None and self.shop.buyback:
                 database.execute(BUYBACK_SCHEMA)
             if self.exchange is not None:
@@ -3776,6 +3782,62 @@ class GlobalGameServer(ThreadingTCPServer):
                     pass
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id
+
+    def account_storage_state(self, account, role_id, *, transfer=None):
+        """Read or transfer account storage for an owned role.
+
+        Hold the authenticated account lock across this call. Store the move
+        atomically before notifying a connected character of its bag changes.
+
+        Args:
+            account: Authenticated account owning the storage and the role.
+            role_id: ID of the character whose bag is involved.
+            transfer: Pair of deposit flag and stack GUID, or None to read.
+
+        Returns:
+            Backpack and account storage capacity and occupied slots.
+
+        Raises:
+            RuleError: The feature, role, or stack transfer is unavailable.
+        """
+        def pack_view(capacity, slots):
+            """Describe occupied slots and total capacity for a JSON response.
+
+            Args:
+                capacity: Total number of slots in the pack.
+                slots: Stacks keyed by slot.
+
+            Returns:
+                A JSON-compatible inventory view.
+            """
+            return {"capacity": capacity, "items": [{"slot": slot, **asdict(stack)} for slot, stack in slots.items()]}
+
+        if self.account_storage_slots is None:
+            raise RuleError("account_storage_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN" if transfer is None else "BEGIN IMMEDIATE")
+            owned_role = database.execute("""
+                SELECT 1 FROM global_roles JOIN characters ON characters.id = global_roles.character_id
+                WHERE characters.id = ? AND account_id = ?
+            """, (role_id, account.id)).fetchone()
+            if owned_role is None:
+                raise RuleError("character_not_found", 404)
+            if transfer is not None:
+                deposit, guid = transfer
+                moved = move_account_storage(
+                    database, account.id, role_id, self.bag, self.account_storage_slots, guid, deposit=deposit,
+                )
+                if moved is None:
+                    raise RuleError("storage_transfer_unavailable", 409)
+            state = {
+                "bag": pack_view(self.bag.slots, load_bag(database, role_id)),
+                "storage": pack_view(self.account_storage_slots, load_account_storage(database, account.id)),
+            }
+        if transfer is not None and (handler := self.active_handler(account, role_id)) is not None:
+            source, destination, stack = moved
+            with suppress(OSError):
+                handler.publish_bag_slots({source: None} if deposit else {destination: stack})
+        return state
 
     def grant_item(self, account_id, role_id, item_id, quantity):
         """Grant a configured item from server code and publish only committed slot changes."""

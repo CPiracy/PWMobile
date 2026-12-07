@@ -3600,6 +3600,131 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12535, withdrawal)
                 self.flush_commands(client)
 
+    def account_storage_request(self, web, token, role, body=None):
+        """Query or update the account storage using the role's JSON route.
+
+        Args:
+            web: The local HTTP server.
+            token: Session token for the caller.
+            role: Character ID in the route.
+            body: Transfer request, or None to read the current packs.
+
+        Returns:
+            HTTP status and decoded JSON response.
+        """
+        return request(web.server_port, "GET" if body is None else "POST",
+                       f"/characters/{role}/account-storage", token, body)
+
+    def test_account_storage_transfers_one_stack_between_owned_roles(self):
+        """Share unbound stacks only between roles of the authenticated account."""
+        bag = {"slots": 2, "items": {
+            "71001": {"max_stack": 10, "bound": False},
+            "71002": {"max_stack": 10, "bound": True},
+        }}
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, account_storage_slots=1))
+        storage = self.account_storage_request
+        with serve() as (web, game):
+            first = game.create_role("local", "First Keeper", {2: 0, 3: 1}, [])["id"]
+            second = game.create_role("local", "Second Keeper", {2: 0, 3: 1}, [])["id"]
+            foreign = game.create_role("second", "Other Keeper", {2: 0, 3: 1}, [])["id"]
+            self.assertTrue(game.grant_item("local", first, 71001, 4))
+            self.assertTrue(game.grant_item("local", second, 71002, 2))
+            owner, _ = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            status, state = storage(web, owner, first)
+            self.assertEqual(status, 200)
+            stack, = state["bag"]["items"]
+            self.assertEqual((stack["slot"], stack["item_id"], stack["bound"], stack["quantity"]),
+                             (0, 71001, False, 4))
+            self.assertEqual(state["storage"], {"capacity": 1, "items": []})
+            deposit = {"action": "deposit", "guid": stack["guid"]}
+            withdraw = deposit | {"action": "withdraw"}
+
+            _, second_state = storage(web, owner, second)
+            bound, = second_state["bag"]["items"]
+            self.assertEqual(storage(web, owner, second, deposit | {"guid": bound["guid"]})[0], 409)
+            self.assertEqual(storage(web, owner, first, deposit), (200, {
+                "bag": {"capacity": 2, "items": []},
+                "storage": {"capacity": 1, "items": [stack]},
+            }))
+            self.assertEqual(storage(web, owner, second)[1], second_state | {
+                "storage": {"capacity": 1, "items": [stack]},
+            })
+            self.assertEqual(storage(web, owner, first, deposit)[0], 409)
+            self.assertEqual(storage(web, other, foreign)[1]["storage"]["items"], [])
+            self.assertEqual(storage(web, other, foreign, withdraw)[0], 409)
+            self.assertEqual(storage(web, other, first, withdraw)[0], 404)
+
+        with serve() as (web, _):
+            owner, _ = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            self.assertEqual(storage(web, owner, second)[1]["storage"]["items"], [stack])
+            self.assertEqual(storage(web, other, foreign)[1]["storage"]["items"], [])
+
+            gate = Barrier(2)
+
+            def withdraw_together(role):
+                """Request the same stored stack after both callers are ready.
+
+                Args:
+                    role: Owned role that requests the stack.
+
+                Returns:
+                    HTTP status for the attempted withdrawal.
+                """
+                gate.wait(timeout=5)
+                return storage(web, owner, role, withdraw)[0]
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                statuses = list(workers.map(withdraw_together, (first, second)))
+            self.assertEqual(sorted(statuses), [200, 409])
+            bags = [storage(web, owner, role)[1] for role in (first, second)]
+            self.assertTrue(all(not state["storage"]["items"] for state in bags))
+            expected_items = [[], [bound]]
+            winner = expected_items[statuses.index(200)]
+            winner.append(stack | {"slot": len(winner)})
+            self.assertEqual([state["bag"]["items"] for state in bags], expected_items)
+
+        with serve() as (web, _):
+            owner, _ = self.ticket(web, TEST_KEY)
+            self.assertEqual([storage(web, owner, role)[1] for role in (first, second)], bags)
+
+    def test_account_storage_failed_transfers_keep_their_source_stacks(self):
+        """Keep both packs intact when full or when a storage write is skipped."""
+        bag = {"slots": 1, "items": {"71001": {"max_stack": 10, "bound": False}}}
+        factory = partial(GlobalGameServer, account_storage_slots=1)
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            owner, _ = self.ticket(web, TEST_KEY)
+            first = game.create_role("local", "Storage Owner", {2: 0, 3: 1}, [])["id"]
+            second = game.create_role("local", "Storage Partner", {2: 0, 3: 1}, [])["id"]
+            self.assertTrue(game.grant_item("local", first, 71001, 4))
+            self.assertTrue(game.grant_item("local", second, 71001, 6))
+            storage = partial(self.account_storage_request, web, owner)
+            first_before = storage(first)
+            stack, = first_before[1]["bag"]["items"]
+            deposit = {"action": "deposit", "guid": stack["guid"]}
+            withdraw = deposit | {"action": "withdraw"}
+
+            self.assertEqual(self.account_storage_request(web, None, first)[0], 401)
+            self.assertEqual(storage(first, deposit | {"quantity": 1})[0], 400)
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_account_storage BEFORE INSERT ON global_account_storage
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(storage(first, deposit)[0], 503)
+            self.assertEqual(storage(first), first_before)
+            with closing(web.connect()) as database:
+                database.execute("DROP TRIGGER skip_account_storage")
+
+            self.assertEqual(storage(first, deposit)[0], 200)
+            second_before = storage(second)
+            second_stack, = second_before[1]["bag"]["items"]
+            self.assertEqual(storage(second, deposit | {"guid": second_stack["guid"]})[0], 409)
+            self.assertEqual(storage(second, withdraw)[0], 409)
+            self.assertEqual(storage(second), second_before)
+            self.assertEqual(storage(first, withdraw), first_before)
+
     def test_depot_deposits_clear_only_the_selected_backpack_or_knapsack_slot(self):
         from global_depot import depot_from_tables, load_depot
         from global_inventory import add_items, load_bag, parse_bag

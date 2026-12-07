@@ -33,6 +33,7 @@ DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_HASH_ITERATIONS = 600_000
+ACCOUNT_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/account-storage")
 
 
 class LocalAccount:
@@ -154,6 +155,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         return body
 
     def do_GET(self):
+        """Serve a read request on the local world API."""
         if self.path == "/bootstrap":
             self.reply(200, {
                 "api_version": 1, "locales": LOCALES, "world": "lab", "resource_revision": campaign.REVISION,
@@ -164,6 +166,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.scene_chat()
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
+        elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
+            self.account_storage(int(match[1]))
         elif self.path == "/world/friends":
             self.world_friends()
         elif self.path in {"/characters", "/world/state", "/world/party"}:
@@ -288,12 +292,49 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path == "/world/chat":
             self.scene_chat(publish=True)
             return
+        if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
+            self.account_storage(int(match[1]), write=True)
+            return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
             self.reply(404, {"error": "unknown_route"})
             return
         with self.account_session() as account:
             if account is not None and (body := self.read_body()) is not None:
                 self.apply_request(account, body)
+
+    def account_storage(self, role_id, *, write=False):
+        """Serve an authenticated storage snapshot or stack transfer.
+
+        Args:
+            role_id: Role whose bag is involved in the request.
+            write: Whether the request contains a transfer.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if getattr(game, "account_storage_slots", None) is None:
+                self.reply(404, {"error": "account_storage_unavailable"})
+                return
+            transfer = None
+            if write:
+                body = self.read_body()
+                if body is None:
+                    return
+                action, guid = body.get("action"), body.get("guid")
+                if (body.keys() != {"action", "guid"} or action not in ("deposit", "withdraw")
+                        or type(guid) is not int or not 0 < guid < 2**63):
+                    self.reply(400, {"error": "invalid_account_storage_request"})
+                    return
+                transfer = (action == "deposit", guid)
+            try:
+                state = game.account_storage_state(account, role_id, transfer=transfer)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+            else:
+                self.reply(200, state)
 
     def redeem_voucher(self, role_id):
         """Redeem an authored voucher for a role in the authenticated session.
@@ -666,6 +707,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-knapsack-catalog", type=Path,
                         help="APK row-identifiers.tsv.gz for displaying prepared personal Knapsack stacks")
     parser.add_argument("--game-depot-slots", type=int, help="enable a personal Depot at NPCs with a Depot dialogue")
+    parser.add_argument("--game-account-storage-slots", type=int, help="enable account storage over the local JSON API")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
     parser.add_argument("--game-exchange", type=Path, help="JSON file with the Hero's Order exchange")
@@ -696,6 +738,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-knapsack-catalog requires --game-bag with backpack capacity and item selection")
     if args.game_depot_slots is not None and args.game_bag_data is None:
         parser.error("--game-depot-slots requires --game-bag-data for item eligibility")
+    if args.game_account_storage_slots is not None and args.game_bag is None:
+        parser.error("--game-account-storage-slots requires --game-bag")
     if args.game_auction is not None and args.game_bag_data is None:
         parser.error("--game-auction requires --game-bag-data for item eligibility")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
@@ -859,6 +903,8 @@ def main(argv=None, *, game_factory=None):
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
                     **({"vouchers": vouchers} if vouchers is not None else {}),
                     **({"depot": depot} if depot is not None else {}),
+                    **({"account_storage_slots": args.game_account_storage_slots}
+                       if args.game_account_storage_slots is not None else {}),
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
                     **({"homestead_map": True} if args.game_homestead_map else {}),

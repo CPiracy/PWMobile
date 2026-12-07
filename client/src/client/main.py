@@ -1,5 +1,8 @@
 """Expose the CLI for preparing Perfect World Mobile clients."""
 
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -30,11 +33,36 @@ app.add_typer(download_app, name="download")
 app.add_typer(patch_app, name="patch")
 
 
+@contextmanager
+def _show_file_progress(
+    filename: str, size: int | None
+) -> Iterator[Callable[[int], None] | None]:
+    """Show download activity on standard error.
+
+    Report the filename even when the source has no length. Keeping progress
+    on standard error leaves standard output available for the bundle paths.
+
+    Args:
+        filename: Original filename to display.
+        size: Total expected bytes when known.
+
+    Yields:
+        The byte progress updater when the source reports a size.
+    """
+    label = f"Downloading {filename}"
+    if not size:
+        typer.echo(label, err=True)
+        yield None
+        return
+    with typer.progressbar(length=size, label=label, file=sys.stderr) as bar:
+        yield bar.update
+
+
 @download_app.command(
     "apk",
-    help="Download an original APK or copy it from Android.",
-    epilog=(
-        "Install Android SDK Platform-Tools and add adb to PATH. On the "
+    help=(
+        "Download an original APK or copy it from Android.\n\n"
+        "Install Android SDK Platform-Tools if ADB is unavailable. On the "
         "phone, open Settings and About phone, then tap Build number seven "
         "times. In Developer options, enable USB debugging. Connect the "
         "phone, approve the computer and install the app from its store."
@@ -51,10 +79,6 @@ def download_apk(
     use_adb: Annotated[
         bool, typer.Option("--adb", help="Copy from Android using ADB.")
     ] = False,
-    device: Annotated[
-        str | None,
-        typer.Option(help="ADB device serial. Selects the ADB source."),
-    ] = None,
 ) -> None:
     """Obtain the original APK bundle for the chosen region.
 
@@ -65,17 +89,16 @@ def download_apk(
         destination: New or empty directory for the APK and OBB files.
         region: Region used to choose the distribution channel.
         use_adb: Copy from an Android device.
-        device: Optional serial of the Android device to use.
 
     Raises:
-        typer.Exit: If a download prerequisite is missing.
-        adbutils.AdbError: If ADB fails to select or read a device.
+        typer.Exit: If a download fails with actionable source guidance.
         OSError: If a publisher request or file operation fails.
         zipfile.BadZipFile: If the publisher sends an invalid APK archive.
     """
+    typer.echo("Preparing APK download...", err=True)
     try:
-        files = ApkDownloader().download(
-            region.value, destination, use_adb=use_adb, serial=device
+        files = ApkDownloader(_show_file_progress).download(
+            region.value, destination, use_adb=use_adb
         )
     except ApkDownloadError as error:
         typer.echo(str(error), err=True)

@@ -14,6 +14,21 @@
 
 [Запуск из клона и проверка карт](experiments/README.md#локальный-сервер-global).
 
+## Региональные издания Android
+
+| Издание | Имя пакета | Google Play | Официальный сайт | APKCube |
+|---|---|---|---|---|
+| Global · Perfect World Mobile | `com.pwrd.pwm` | [Google Play](https://play.google.com/store/apps/details?id=com.pwrd.pwm) | [Perfect World Mobile](https://www.playperfectworld.com/) | [APKCube](https://apkcube.com/apk-downloader?url=com.pwrd.pwm) |
+| Россия · Perfect World Mobile: Gods War | `com.pwrd.pwmru` | [Google Play](https://play.google.com/store/apps/details?id=com.pwrd.pwmru) | [INFIPLAY](https://pwm.infiplay.com/) | [APKCube](https://apkcube.com/apk-downloader?url=com.pwrd.pwmru) |
+| Тайвань · 完美世界M | `tw.com.iwplay.pwm` | [Google Play](https://play.google.com/store/apps/details?id=tw.com.iwplay.pwm) | [IWPLAY WORLD](https://pwmcdn.iwplay.com.tw/pc/index.html) | [APKCube](https://apkcube.com/apk-downloader?url=tw.com.iwplay.pwm) |
+| Япония · パーフェクトワールド M | `com.zlongame.jp.wmsj` | [Google Play](https://play.google.com/store/apps/details?id=com.zlongame.jp.wmsj) | [ZlongGames](https://perfectworld.zlongame.co.jp/newhome/) | [APKCube](https://apkcube.com/apk-downloader?url=com.zlongame.jp.wmsj) |
+| Издание VNG · Perfect World VNG: Fly with me | `com.gs5.pw` | [Google Play](https://play.google.com/store/apps/details?id=com.gs5.pw) | [VNGGames](https://pwsea.vnggames.net/) | [APKCube](https://apkcube.com/apk-downloader?url=com.gs5.pw) |
+| Материковый Китай · 完美世界 | `com.tencent.wmsj` | — | [Tencent MyApp](https://sj.qq.com/appdetail/com.tencent.wmsj) | [APKCube](https://apkcube.com/apk-downloader?url=com.tencent.wmsj) |
+
+В проверенном Global 1.799.0 доступны упрощённый китайский (`简体中文`, набор `CN`) и корейский (`한국어`, набор `KR`). Для проверки упрощённого китайского перевода подходят ресурсы Global. [Языки Global](research/global-locales.md)
+
+Материковое издание распространяется через Tencent MyApp. По ручной проверке 7 декабря 2026 года пакет `com.tencent.wmsj` недоступен для загрузки через APKCube.
+
 ## Исследования
 
 - [Архитектурный контекст будущего выпуска](research/server-architecture.md)

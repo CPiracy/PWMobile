@@ -1,33 +1,48 @@
 """Copy original APK and OBB files from an Android device."""
 
-import shutil
+from contextlib import closing
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import adbutils
 
 from .apk_download_error import ApkDownloadError
+from .file_transfer import FileTransfer
 from .region import PACKAGES
 
 
 class AdbApkDownloader:
     """Copy the installed APK files and OBB expansion files from Android."""
 
-    def __init__(self) -> None:
+    def __init__(self, transfer: FileTransfer | None = None) -> None:
         """Prepare a client for the local ADB service.
 
-        The standard ADB service handles USB discovery and device
-        authorization. Its executable must be available on PATH.
+        Use the same executable lookup as the ADB client so a stale shell
+        PATH does not conceal the packaged ADB executable.
+
+        Args:
+            transfer: Optional file writer with CLI progress reporting.
 
         Raises:
-            ApkDownloadError: If adb is missing from PATH.
+            ApkDownloadError: If the ADB client finds no executable.
         """
-        if shutil.which("adb") is None:
-            raise ApkDownloadError("ADB was not found on PATH.")
+        try:
+            adbutils.adb_path()
+        except adbutils.AdbError as error:
+            raise ApkDownloadError(
+                "ADB executable was not found. Install it for your system.\n\n"
+                "Windows (WinGet)\n"
+                "  winget install --id Google.PlatformTools --exact\n"
+                "Ubuntu / Debian\n"
+                "  sudo apt install adb\n"
+                "macOS (Homebrew)\n"
+                "  brew install --cask android-platform-tools\n\n"
+                "On Windows, reopen PowerShell after installation and "
+                "check adb version."
+            ) from error
         self._client = adbutils.AdbClient(socket_timeout=10)
+        self._transfer = transfer or FileTransfer()
 
-    def download(
-        self, region: str, destination: Path, serial: str | None = None
-    ) -> None:
+    def download(self, region: str, destination: Path) -> None:
         """Copy the installed APK and available OBB files.
 
         Package-manager paths include every split APK. Check basenames before
@@ -36,33 +51,90 @@ class AdbApkDownloader:
         Args:
             region: Distribution region, one of global, ru, or cn.
             destination: Existing staging directory for the files.
-            serial: Optional serial of the Android device to use.
 
         Raises:
-            ApkDownloadError: If the package is missing or its file list
-                cannot be used for a complete transfer.
-            adbutils.AdbError: If ADB cannot select a device or read a file.
+            ApkDownloadError: If the device, package, or files are unavailable
+                or the ADB connection fails.
             OSError: If a file cannot be written to the staging directory.
         """
         package, store = PACKAGES[region]
-        device = self._client.device(serial=serial)
-        files = self._apk_paths(device, package, store) + self._obb_paths(
-            device, package
-        )
-        names = [path.name for path in files]
-        if any(not self._is_basename(name) for name in names) or len(
-            {name.casefold() for name in names}
-        ) != len(names):
-            raise ApkDownloadError(
-                "ADB returned invalid or duplicate artifact names."
+        device = self._select_device()
+        try:
+            files = self._apk_paths(device, package, store) + self._obb_paths(
+                device, package
             )
-        for remote in files:
-            if not device.sync.pull_file(
-                remote.as_posix(), destination / remote.name
-            ):
+            names = [path.name for path in files]
+            if any(not self._is_basename(name) for name in names) or len(
+                {name.casefold() for name in names}
+            ) != len(names):
                 raise ApkDownloadError(
-                    f"ADB produced an empty file for {remote.name}."
+                    "ADB returned invalid or duplicate artifact names."
                 )
+            sync = device.sync
+            for remote in files:
+                source = remote.as_posix()
+                size = sync.stat(source).size or None
+                with closing(sync.iter_content(source)) as chunks:
+                    written = self._transfer.write(
+                        destination / remote.name, chunks, size
+                    )
+                if not written:
+                    raise ApkDownloadError(
+                        f"ADB produced an empty file for {remote.name}."
+                    )
+        except (adbutils.AdbError, ConnectionError, TimeoutError) as error:
+            raise ApkDownloadError(
+                f"ADB could not copy the APK bundle. {error}\n"
+                "Check the connection with adb devices -l and rerun."
+            ) from error
+
+    def _select_device(self) -> adbutils.AdbDevice:
+        """Select the sole device ready to copy files.
+
+        Ask ADB for all device states so the CLI can distinguish a phone that
+        needs authorization from a missing phone or an ambiguous selection.
+
+        Returns:
+            The single connected, authorized Android device.
+
+        Raises:
+            ApkDownloadError: If the ADB server is unreachable or there is
+                no single ready device.
+        """
+        try:
+            devices = self._client.list()
+        except (adbutils.AdbError, OSError) as error:
+            raise ApkDownloadError(
+                "Could not reach the ADB server. Run adb start-server, then "
+                "check adb devices -l and rerun."
+            ) from error
+
+        ready = [device for device in devices if device.state == "device"]
+        if len(ready) == 1:
+            return self._client.device(serial=ready[0].serial)
+        if len(ready) > 1:
+            raise ApkDownloadError(
+                "Multiple Android devices are ready via ADB. Disconnect the "
+                "extra devices or stop their emulators, then rerun."
+            )
+
+        states = {device.state for device in devices}
+        if "unauthorized" in states:
+            raise ApkDownloadError(
+                "ADB has no authorized device. Unlock the phone and accept "
+                "the USB debugging prompt, then rerun."
+            )
+        if "offline" in states:
+            raise ApkDownloadError(
+                "The Android device is offline. Reconnect the device and "
+                "check adb devices -l."
+            )
+        raise ApkDownloadError(
+            "No Android device available via ADB. Connect the phone with "
+            "USB debugging enabled and check adb devices -l.\n"
+            "For USB, run the downloader on the host OS outside WSL or a "
+            "virtual machine."
+        )
 
     @staticmethod
     def _apk_paths(

@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -44,10 +45,12 @@ def connected_phone(*responses: SimpleNamespace) -> tuple[Mock, Mock]:
         The mocked ADB client and its device.
     """
     client = Mock()
+    client.list.return_value = [SimpleNamespace(serial="phone", state="device")]
     device = client.device.return_value
     device.shell2.side_effect = responses
-    device.sync.pull_file.side_effect = lambda remote, output: (
-        output.write_text(remote)
+    device.sync.stat.return_value.size = 0
+    device.sync.iter_content.side_effect = lambda remote: (
+        chunk for chunk in (remote.encode(),)
     )
     return client, device
 
@@ -89,34 +92,73 @@ class ApkDownloadTest(unittest.TestCase):
         )
 
     @patch("shutil.which", return_value=None)
-    def test_missing_adb_is_a_short_cli_error(self, _which):
-        """Show the missing local prerequisite without opening a device."""
-        result = self.run_download()
+    @patch("adbutils.adb_path", return_value="bundled-adb")
+    def test_available_adb_reports_missing_phone_on_stale_path(
+        self, _adb_path, _which
+    ):
+        """Report the device state when ADB is usable outside the shell PATH."""
+        client, _ = connected_phone()
+        client.list.return_value = []
+        with patch("adbutils.AdbClient", return_value=client):
+            result = self.run_download()
         self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("ADB was not found", result.output)
+        self.assertIn("No Android device available via ADB", result.output)
+        self.assertNotIn("winget install", result.output)
         self.assertFalse(self.destination.exists())
 
-    @patch("shutil.which", return_value="adb")
-    def test_device_selection_failure_leaves_no_output(self, _which):
-        """Stop the operation if ADB cannot select a device."""
-        for message in (
-            "Can't find any android device/emulator",
-            "more than one device/emulator, please specify the serial number",
+    @patch("adbutils.adb_path", side_effect=adbutils.AdbError("No ADB"))
+    def test_missing_adb_shows_install_commands(self, _adb_path):
+        """Show copyable install commands before opening a device."""
+        result = self.run_download()
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn("ADB executable was not found", result.output)
+        self.assertIn("reopen PowerShell after installation", result.output)
+        for command in (
+            "winget install --id Google.PlatformTools --exact",
+            "sudo apt install adb",
+            "brew install --cask android-platform-tools",
         ):
-            with self.subTest(message=message):
-                with patch("adbutils.AdbClient") as factory:
-                    factory.return_value.device.side_effect = adbutils.AdbError(
-                        message
-                    )
+            self.assertIn(command, result.output)
+        self.assertFalse(self.destination.exists())
+
+    @patch("adbutils.adb_path", return_value="adb")
+    def test_unavailable_devices_report_an_action(self, _adb_path):
+        """Explain how to get a single ready device before downloading."""
+        for states, expected in (
+            ([], ("adb devices -l", "host OS", "WSL", "virtual machine")),
+            (["unauthorized"], ("accept the USB debugging prompt",)),
+            (["offline"], ("Reconnect the device",)),
+            (["device", "device"], ("Disconnect the extra devices",)),
+        ):
+            with self.subTest(states=states):
+                client, _ = connected_phone()
+                client.list.return_value = [
+                    SimpleNamespace(serial=f"device-{index}", state=state)
+                    for index, state in enumerate(states)
+                ]
+                with patch("adbutils.AdbClient", return_value=client):
                     result = self.run_download()
-                    factory.return_value.device.assert_called_once_with(
-                        serial=None
-                    )
                 self.assertNotEqual(result.exit_code, 0)
+                for message in expected:
+                    self.assertIn(message, result.output)
+                client.device.assert_not_called()
                 self.assertFalse(self.destination.exists())
 
-    @patch("shutil.which", return_value="adb")
-    def test_missing_app_or_wrong_global_store_fails_before_copy(self, _which):
+    @patch("adbutils.adb_path", return_value="adb")
+    def test_unreachable_adb_server_reports_a_command(self, _adb_path):
+        """Give a recovery command if the ADB server cannot be reached."""
+        client, _ = connected_phone()
+        client.list.side_effect = ConnectionRefusedError("ADB server refused")
+        with patch("adbutils.AdbClient", return_value=client):
+            result = self.run_download()
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn("adb start-server", result.output)
+        self.assertFalse(self.destination.exists())
+
+    @patch("adbutils.adb_path", return_value="adb")
+    def test_missing_app_or_wrong_global_store_fails_before_copy(
+        self, _adb_path
+    ):
         """Reject a missing package and a Global APK from another store."""
         for responses, expected in (
             ((shell_result("", returncode=1),), "is not installed"),
@@ -139,11 +181,45 @@ class ApkDownloadTest(unittest.TestCase):
                     result = self.run_download()
                 self.assertNotEqual(result.exit_code, 0)
                 self.assertIn(expected, result.output)
-                device.sync.pull_file.assert_not_called()
+                device.sync.iter_content.assert_not_called()
                 self.assertFalse(self.destination.exists())
 
-    @patch("shutil.which", return_value="adb")
-    def test_collects_all_apks_and_obb_files(self, _which):
+    @patch("adbutils.adb_path", return_value="adb")
+    def test_apk_command_tracks_bytes_and_keeps_paths_on_stdout(
+        self, _adb_path
+    ):
+        """Track bytes while preserving the original APK name."""
+        client, device = connected_phone(
+            shell_result("package:/data/app/game/base.apk\n"),
+            shell_result(
+                "package:com.pwrd.pwm installer=com.android.vending\n"
+            ),
+            shell_result(""),
+        )
+        device.sync.stat.return_value.size = 4
+        device.sync.iter_content.side_effect = lambda _: (
+            part for part in (b"abc", b"d")
+        )
+        with (
+            patch("adbutils.AdbClient", return_value=client),
+            patch("typer.progressbar") as render,
+        ):
+            result = self.run_download()
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(
+            Path(result.stdout.strip()), self.destination / "base.apk"
+        )
+        render.assert_called_once()
+        self.assertIn("base.apk", render.call_args.kwargs["label"])
+        self.assertEqual(render.call_args.kwargs["length"], 4)
+        progress = render.return_value.__enter__.return_value
+        self.assertEqual(
+            [call.args for call in progress.update.call_args_list], [(3,), (1,)]
+        )
+        self.assertEqual((self.destination / "base.apk").read_bytes(), b"abcd")
+
+    @patch("adbutils.adb_path", return_value="adb")
+    def test_collects_all_apks_and_obb_files(self, _adb_path):
         """Preserve split APKs and OBB files in the published bundle."""
         client, device = connected_phone(
             shell_result(
@@ -168,40 +244,32 @@ class ApkDownloadTest(unittest.TestCase):
                 "split_config.arm64_v8a.apk",
             ],
         )
-        self.assertEqual(device.sync.pull_file.call_count, 4)
+        self.assertEqual(device.sync.iter_content.call_count, 4)
         self.assertEqual(
             (self.destination / "base.apk").read_text(),
             "/data/app/game/base.apk",
         )
 
-    @patch("shutil.which", return_value="adb")
-    def test_device_option_uses_adb_for_cn_and_allows_missing_obb_directory(
-        self, _which
-    ):
-        """Allow copying CN from a selected device when OBB is absent."""
+    @patch("adbutils.adb_path", return_value="adb")
+    def test_adb_uses_the_only_ready_device_for_cn_without_obb(self, _adb_path):
+        """Copy CN from the ready device even if it has no OBB files."""
         client, _ = connected_phone(
             shell_result("package:/data/app/game/base.apk\n"),
             shell_result("ls: No such file or directory", returncode=1),
         )
-        options = [
-            "download",
-            "apk",
-            str(self.destination),
-            "--region",
-            "cn",
-            "--device",
-            "phone",
-        ]
+        client.list.return_value.insert(
+            0, SimpleNamespace(serial="other-phone", state="offline")
+        )
         with patch("adbutils.AdbClient", return_value=client):
-            result = CliRunner().invoke(app, options)
+            result = self.run_download("--region", "cn", "--adb")
         self.assertEqual(result.exit_code, 0, result.output)
         client.device.assert_called_once_with(serial="phone")
         self.assertEqual(
             [file.name for file in self.destination.iterdir()], ["base.apk"]
         )
 
-    @patch("shutil.which", return_value="adb")
-    def test_failed_pull_leaves_no_partial_bundle(self, _which):
+    @patch("adbutils.adb_path", return_value="adb")
+    def test_failed_pull_leaves_no_partial_bundle(self, _adb_path):
         """Clean up previously copied files after a transfer failure."""
         client, device = connected_phone(
             shell_result(
@@ -215,28 +283,30 @@ class ApkDownloadTest(unittest.TestCase):
         )
         error = adbutils.AdbError("device disconnected")
 
-        def pull(remote: str, output: Path) -> int:
+        def chunks(remote: str) -> Iterator[bytes]:
             """Copy the first file before simulating a device disconnect.
 
             Args:
                 remote: Android source path.
-                output: Local staging file.
 
-            Returns:
-                Number of bytes written for the first file.
+            Yields:
+                Simulated contents of the first file.
 
             Raises:
                 adbutils.AdbError: When the next transfer starts.
             """
             if remote.endswith("/base.apk"):
-                return output.write_bytes(b"partial bundle")
+                yield b"partial bundle"
+                return
             raise error
 
-        device.sync.pull_file.side_effect = pull
+        device.sync.iter_content.side_effect = chunks
         with patch("adbutils.AdbClient", return_value=client):
             result = self.run_download()
         self.assertNotEqual(result.exit_code, 0)
-        self.assertEqual(device.sync.pull_file.call_count, 2)
+        self.assertIn("device disconnected", result.output)
+        self.assertIn("adb devices -l", result.output)
+        self.assertEqual(device.sync.iter_content.call_count, 2)
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_uses_official_https_by_default_for_ru_and_cn(self):
@@ -314,6 +384,7 @@ class ApkDownloadTest(unittest.TestCase):
             result = self.run_download("--region", "ru")
             self.assertEqual(fetch.call_count, 2)
         self.assertNotEqual(result.exit_code, 0)
+        self.assertIn("Downloading pwm.apk", result.stderr)
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_existing_bundle_is_preserved(self):
@@ -327,14 +398,20 @@ class ApkDownloadTest(unittest.TestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertEqual(existing.read_bytes(), b"original")
 
-    def test_help_contains_adb_setup_and_omits_version_selection(self):
-        """Keep setup instructions in the APK command help."""
+    def test_help_contains_adb_setup_in_the_main_description(self):
+        """List setup before the options and omit manual source selection."""
         runner = CliRunner()
         result = runner.invoke(app, ["download", "apk", "--help"])
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("USB debugging", result.output)
+        self.assertRegex(
+            result.output, r"Android\.[ \t]*\n[ \t]*\n[ \t]*Install"
+        )
+        self.assertLess(
+            result.output.index("USB debugging"), result.output.index("Options")
+        )
         self.assertIn("--adb", result.output)
-        self.assertNotIn("--version", result.output)
+        for option in ("--device", "--serial", "--version"):
+            self.assertNotIn(option, result.output)
         self.assertEqual(runner.invoke(app, ["versions"]).exit_code, 2)
 
     def test_root_help_focuses_on_commands(self):

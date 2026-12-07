@@ -79,6 +79,16 @@ Android 8.1 ARM64 на том же x86_64-хосте загрузился при
 
 Первичные выгрузки RU и Global лежат в `work/mobile-caches`. Каждый набор включает снятые через `adb pull` каталоги `ResData` и `VersionData` из `/sdcard/Android/data/<package>/files`, а также копии публичных манифестов. Снимок CN сохранён рядом с соответствующим APK вместе с файлами Dolphin CDN и служебным EIFS. При повторении сверять пакет, версию APK и профиль текстур. [Состав клиентских CDN-снимков](cdn-resources.md).
 
+### Другие издания в Google Play
+
+У Global (`com.pwrd.pwm`) и INFIPLAY RU (`com.pwrd.pwmru`) в Google Play указана доступность на Windows. Обе загрузки найдены в обычном клиенте Google Play Games. Локальный порт ADB на Windows появился со статусом устройства `offline`. Выгрузка и совпадение версии, подписи, ABI и состава комплекта с Android пока не подтверждены. Google документирует ADB для отдельного Developer Emulator. [Global](https://play.google.com/store/apps/details?id=com.pwrd.pwm) · [INFIPLAY RU](https://play.google.com/store/apps/details?id=com.pwrd.pwmru) · [Developer Emulator](https://developer.android.com/games/playgames/pg-emulator)
+
+Официальная HTTPS-ссылка Huawei AppGallery вернула 206 и тип APK при проверке первых 48 байт. Это отдельный Global-пакет по каналу AppGallery. [APK Huawei](https://appgallery.cloud.huawei.com/appdl/C102114333)
+
+Китайская локаль Global доступна в меню и опубликована на CDN Global. Tencent `com.tencent.wmsj` имеет собственный канал ресурсов и вход QQ/WeChat. Тайваньский `完美世界M` выпускает IWPLAY WORLD под пакетом `tw.com.iwplay.pwm`. Поддержка этих изданий нужна для совместимости с соответствующим клиентом, а китайский интерфейс можно проверять на Global. [Языки Global](global-locales.md) · [Tencent](cn-startup.md) · [完美世界M](https://play.google.com/store/apps/details?id=tw.com.iwplay.pwm)
+
+`Perfect World: Ascend` выпускает PILI STARSHIP под пакетом `com.ps.perfectworlda.global`. Карточка позиционирует игру как переосмысление классической Perfect World. Сравнение протокола и совместимость с сервером этого проекта остаются за пределами сверки карточек. [Perfect World: Ascend](https://play.google.com/pc-store/games/details?id=com.ps.perfectworlda.global)
+
 ## Windows / Steam
 
 | Атрибут | Значение |

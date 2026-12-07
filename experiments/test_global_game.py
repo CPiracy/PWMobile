@@ -3073,7 +3073,21 @@ class GlobalGameTest(unittest.TestCase):
     def test_knapsack_pickup_rolls_back_if_claim_write_fails(self):
         self.check_pickup_rollback(5000, kitbag_items={5000})
 
-    def check_pickup_rollback(self, item_id, *, kitbag_items=None):
+    def test_knapsack_pickup_rolls_back_if_claim_delete_is_ignored(self):
+        """Keep the drop and reject the transfer when SQLite leaves the source in place."""
+        self.check_pickup_rollback(5000, kitbag_items={5000}, claim_ignored=True)
+
+    def check_pickup_rollback(self, item_id, *, kitbag_items=None, claim_ignored=False):
+        """Check that a failed source removal rolls back a pickup.
+
+        Inject the failure after the destination write so the test observes
+        whether both containers and the source drop stay consistent.
+
+        Args:
+            item_id: Catalog item ID of the test drop.
+            kitbag_items: Optional set of IDs eligible for Knapsack.
+            claim_ignored: Simulate an ignored deletion instead of a SQL error.
+        """
         bag = (self.pickup_bag_from_tables() if kitbag_items is None else
                self.pickup_bag_from_tables(slots=60, crimson_stack=999, crimson_bind=1))
         target = "global_bag" if kitbag_items is None else "global_kitbag"
@@ -3095,11 +3109,12 @@ class GlobalGameTest(unittest.TestCase):
 
                 obj_id = game.spawn_bag_drop("local", role, item_id, 2)
                 self.assertEqual(self.take(client, 11292)[1], obj_id)
+                action = "IGNORE" if claim_ignored else "FAIL, 'test claim write failure'"
                 with closing(web.connect()) as database:
                     database.execute(f"""
                         CREATE TRIGGER reject_pickup BEFORE DELETE ON global_ground_drops
                         WHEN EXISTS (SELECT 1 FROM {target} WHERE item_id = OLD.item_id)
-                        BEGIN SELECT RAISE(FAIL, 'test claim write failure'); END
+                        BEGIN SELECT RAISE({action}); END
                     """)
                 client.send(10483, integer(1, obj_id))
                 try:

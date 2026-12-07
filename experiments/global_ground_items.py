@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import dist
+from sqlite3 import IntegrityError
 
 from global_inventory import add_items, positive_item_integer
 from global_wire import integer, real, scalar_fields
@@ -84,7 +85,27 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
 
 
 def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, kitbag_items=None):
-    """Move a nearby drop wholly into one of its owner's containers in the caller's transaction."""
+    """Move a nearby drop into one of its owner's containers.
+
+    Assign a complete drop to Knapsack when it fits, then try the Bag.
+    Require removal of the source row before the caller commits the transfer.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Character that requested the pickup.
+        scene: Scene and instance currently assigned to the character.
+        position: Character position used to check pickup distance.
+        profile: Bag capacity and item data for the current client profile.
+        obj_id: Scene object identifier of the drop.
+        kitbag_items: Optional set of item IDs eligible for Knapsack.
+
+    Returns:
+        The changed slots and whether they belong to Knapsack, or None when
+        the drop cannot be picked up.
+
+    Raises:
+        IntegrityError: The transfer could not delete the source drop row.
+    """
     drops = load_ground_drops(database, role_id, scene, obj_id=obj_id)
     if not drops:
         return None
@@ -99,5 +120,7 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
         slots = add_items(database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound)
     if slots is None:
         return None
-    database.execute("DELETE FROM global_ground_drops WHERE obj_id = ?", (obj_id,))
+    removed = database.execute("DELETE FROM global_ground_drops WHERE obj_id = ?", (obj_id,))
+    if removed.rowcount != 1:
+        raise IntegrityError("Could not remove the picked-up ground item")
     return slots, in_kitbag

@@ -31,6 +31,8 @@ TCP-тесты подтверждают `10408/0` на индексе 60 для 
 
 [Дроп](screenshots/inventory/labpotion-knapsack-world-drop.png) · [Сумка после подбора](screenshots/inventory/labpotion-knapsack-picked-up.png) · [Подсказка](screenshots/inventory/labpotion-knapsack-picked-up-tooltip.png)
 
+7 декабря лабораторный TCP-тест на отдельной SQLite-базе воспроизвёл неявный отказ удаления дропа. До исправления клиент получил `10408` за Crimson Stone ×2, хотя исходная запись осталась на земле. Теперь операция требует удаления ровно одной записи. При пропуске `DELETE` существующая транзакция откатывает содержимое Knapsack и счётчик GUID вместе, а дроп сохраняется. [Регрессия](../experiments/test_global_game.py) · [Тикет #95](https://github.com/CPiracy/PWMobile/issues/95).
+
 ## Discard
 
 `Item.CanThrow` (`0x4E069B0`) читает `CommonItem.CanThrow = 1`, а стандартная подсказка использует этот результат при добавлении операции 2 (`0x36B4FEC`). Из сохранённых таблиц значение 1 имеют Tear Crystal 80 (`BindType=1`) и R2 Divine Seal Chest 300120 (`BindType=0`). Healing Pill 6000 имеет `CanThrow=0`. Текст `StrDictionary[10603]` предупреждает о невосстановимости выброшенного предмета. Нативный обработчик подтверждения (`0x36C1518`) пишет GUID и отправляет 10310. Реакция оригинального сервера и наличие связанного объекта на карте остаются открытыми.

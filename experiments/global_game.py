@@ -3782,6 +3782,22 @@ class GlobalGameServer(ThreadingTCPServer):
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
     def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):
+        """Store a position before publishing it and advance any reached objectives.
+
+        Args:
+            account_id: Account expected to own the character.
+            role_id: Character whose position is being saved.
+            position: Validated world coordinates.
+            scene: Character's current scene, or None to use the default.
+            ground_profile: Identifier for the ground used to validate the position.
+            mission_progress: Whether to advance objectives reached by this move.
+
+        Returns:
+            Mission identifiers completed in the position transaction.
+
+        Raises:
+            sqlite3.IntegrityError: The position update did not affect exactly one row.
+        """
         scene = scene or self.scene
         quests = ()
         if mission_progress:
@@ -3793,7 +3809,7 @@ class GlobalGameServer(ThreadingTCPServer):
         with closing(self.world.connect()) as database, database:
             if quests:
                 database.execute("BEGIN IMMEDIATE")
-            moved = update_role_position(database, account_id, role_id, position, scene, ground_profile)
-            if not moved:
-                return ()
+            updated = update_role_position(database, account_id, role_id, position, scene, ground_profile)
+            if updated != 1:
+                raise sqlite3.IntegrityError("Could not save role position")
             return tuple(quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED))

@@ -382,6 +382,77 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(runner, 12354), {1: 0, 2: runner_role})
                 self.assertEqual(self.read_scene(runner, runner_role), points[-1])
 
+    def test_move_keeps_saved_and_visible_position_if_position_write_is_ignored(self):
+        """Publish only saved ground movement and restore the last saved position on reconnect."""
+        from inspect_poles import PoleGrid
+
+        start, saved, attempted = (0.25, 2.5, 0.25), (0.75, 2.5, 0.25), (1.25, 2.5, 0.25)
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 0.0, 3, 1) + cell * 3)
+        scene = Scene(11, start, ground=ground, require_ground_contact=True)
+        factory = partial(GlobalGameServer, scene_players=True)
+
+        def verify_move(client, role, point):
+            self.assertEqual(self.take(client, 11542), {
+                1: role, 2: 1, 3: 1,
+                **{tag: struct.pack("<f", axis) for tag, axis in enumerate(point, 4)},
+            })
+
+        with self.serve(scene, game_factory=factory) as (web, game):
+            _, runner_ticket = self.ticket(web, TEST_KEY)
+            _, peer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, runner_ticket) as runner, self.connect(game, peer_ticket) as peer:
+                self.take(runner, 10003)
+                self.take(peer, 10003)
+                runner_role = self.create(runner, "GroundRunner")
+                peer_role = self.create(peer, "GroundWitness")
+                self.assertEqual(self.read_scene(runner, runner_role), start)
+                self.read_scene(peer, peer_role)
+                runner.send(10276, integer(1, 1))
+                self.flush_commands(runner)
+                peer.send(10276, integer(1, 1))
+                self.assertEqual(self.take(runner, 12507)[4], peer_role)
+                self.assertEqual(self.take(peer, 12507)[4], runner_role)
+
+                runner.send(13032, position(saved))
+                verify_move(peer, runner_role, saved)
+                account = web.account_for_session("local")
+                with account.lock:
+                    handler = game.active_handler(account, runner_role)
+                self.assertEqual(handler.position, saved)
+                with closing(web.connect()) as database, database:
+                    database.execute(f"""
+                        CREATE TRIGGER skip_walk BEFORE UPDATE OF x ON global_roles
+                        WHEN OLD.character_id = {runner_role}
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+
+                runner.send(13032, position(attempted))
+                message, body = peer.receive()
+                row = game.role("local", runner_role)
+                self.assertEqual((handler.position, tuple(row[axis] for axis in "xyz"), message),
+                                 (saved, saved, 10528))
+                self.assertEqual(dict(scalar_fields(body)), {1: runner_role})
+                self.assertIsNone(runner.receive())
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER skip_walk")
+
+                _, renewed_ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, renewed_ticket) as resumed:
+                    self.take(resumed, 10003)
+                    resumed.send(11271, integer(1, runner_role))
+                    self.take(resumed, 12354)
+                    self.assertEqual(self.read_scene(resumed, runner_role), saved)
+                    resumed.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(resumed, 12507)[4], peer_role)
+                    spawned = dict(scalar_fields(self.take(peer, 12507)[1]))
+                    self.assertEqual(spawned[1], runner_role)
+                    self.assertEqual(b"".join(spawned[tag] for tag in (3, 4, 5)), struct.pack("<fff", *saved))
+                    resumed.send(13032, position(attempted))
+                    verify_move(peer, runner_role, attempted)
+                    row = game.role("local", runner_role)
+                    self.assertEqual(tuple(row[axis] for axis in "xyz"), attempted)
+
     def test_slow_scene_peer_does_not_delay_other_peers_or_keep_a_stale_move(self):
         scene = Scene(11, SPAWN)
         destination = Scene(12, (218, 353, 265))

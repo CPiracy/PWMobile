@@ -20,7 +20,21 @@ COPY_SCENE_TABLES = (
 
 
 def fixed_rewards(bonus_id, bonus):
-    """Convert supported reward fields without resolving conditional item awards."""
+    """Convert fixed rewards from a Global MisBonus row.
+
+    Import positive Spirit values alongside silver and experience. Require
+    paired item IDs and quantities to avoid importing incomplete rewards.
+
+    Args:
+        bonus_id: MisBonus ID used in validation messages.
+        bonus: Decoded row with the reward fields.
+
+    Returns:
+        Fixed rewards in the server's mission profile format.
+
+    Raises:
+        ValueError: The row has conditional or inconsistent item rewards.
+    """
     label = f"MisBonus[{bonus_id}]"
     if (bonus["m_ChoosedID"] > 0 or bonus["m_GoldIssueRandomId"] > 0
             or any(item > 0 for item in bonus["m_ProItemID"])
@@ -36,11 +50,30 @@ def fixed_rewards(bonus_id, bonus):
                 raise ValueError(f"{label} has an incomplete {ids}/{counts} pair")
             if item > 0:
                 items.append({"item_id": item, "quantity": quantity})
-    return {"experience": bonus["m_Exp"], "silver": bonus["m_Money"], "items": items}
+    rewards = {"experience": bonus["m_Exp"], "silver": bonus["m_Money"], "items": items}
+    if (skill_soul := bonus.get("m_SkillSoul", 0)) > 0:
+        rewards["skill_soul"] = skill_soul
+    return rewards
 
 
 def quest_profile_with_rewards(profile, missions, bonuses, *, system_titles=None):
-    """Fill rewards from MisBase.BonusID while retaining the authored quest route."""
+    """Populate fixed rewards in an authored mission route.
+
+    Use MisBase.BonusID to resolve the reward row and validate the resulting
+    profile so the generator and runtime enforce the same limits.
+
+    Args:
+        profile: A mission object or a list of linked mission objects.
+        missions: Decoded MisBase rows by mission ID.
+        bonuses: Decoded MisBonus rows by reward ID.
+        system_titles: Optional TitleData rows for permanent system titles.
+
+    Returns:
+        The mission object or list with its fixed rewards populated.
+
+    Raises:
+        ValueError: The route or referenced reward data is inconsistent.
+    """
     if profile is None:
         raise ValueError("A quest profile requires a mission object or array")
     parse_missions(profile)
@@ -48,7 +81,7 @@ def quest_profile_with_rewards(profile, missions, bonuses, *, system_titles=None
     generated = []
     for entry in entries:
         mission_id = entry["mission_id"]
-        if entry.keys() & {"experience", "silver", "items", "title_id"}:
+        if entry.keys() & {"experience", "silver", "skill_soul", "items", "title_id"}:
             raise ValueError(f"Remove authored rewards from mission {mission_id} before importing")
         mission = missions.get(mission_id)
         if mission is None:

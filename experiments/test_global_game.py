@@ -7589,8 +7589,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 15})
 
     def test_native_mission_silver_rolls_back_if_wallet_write_fails(self):
+        """Keep the mission and all rewards unchanged when its wallet write fails."""
         scene = Scene(41, (0, 0, 0))
-        quest = dict(LAB_QUEST, silver=47, items=[{"item_id": 6000, "quantity": 1}])
+        quest = dict(LAB_QUEST, silver=47, skill_soul=20, items=[{"item_id": 6000, "quantity": 1}])
         mission = integer(1, quest["mission_id"])
         with self.serve(scene, quest=quest, bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -7617,6 +7618,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertIsNone(client.receive())
 
             self.assertEqual(game.role("local", role)["experience"], 0)
+            self.assertIsNone(game.role("local", role)["skill_soul"])
             with closing(web.connect()) as database:
                 self.assertEqual(database.execute(
                     "SELECT stage FROM global_missions WHERE character_id = ?", (role,)
@@ -7780,6 +7782,80 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(13032, position(scene.spawn))
                 client.send(12895, mission)
                 self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+                self.flush_commands(client)
+
+    def test_guard_clues_turn_in_credits_skill_soul_and_restores_it_after_restart(self):
+        """Use the Guard route to collect Clues and restore the imported reward."""
+        from build_global_quest_reward_profile import quest_profile_with_rewards
+
+        guard = {"data_id": 5658, "position": [80.29, 323.63, 168.15], "radius": 2}
+        track = {"position": [71.79, 321.86, 160.45], "radius": 2}
+        clues = quest_profile_with_rewards(
+            {"mission_id": 224, "scene_class": 11, "npc": guard, "turn_in_npc": track,
+             "action": track | {"requires_interaction": True}},
+            {224: {"m_BonusID": 224}},
+            {224: {"m_Exp": 0, "m_Money": 75, "m_SkillSoul": 20, "m_ChoosedID": -1, "m_GoldIssueRandomId": 0,
+                   "m_ProItemID": [-1], "m_ProNum": [-1], "m_ItemID": [-1], "m_ItemNum": [-1],
+                   "m_ToolID": [-1], "m_ToolNum": [-1]}},
+        )
+        quests = [
+            {"mission_id": 916, "scene_class": 11, "auto_accept_next": 257,
+             "npc": {"data_id": 5657, "position": [120.64, 299.48, 72.14], "radius": 2},
+             "turn_in_npc": {"data_id": 5841, "position": [87.26, 300.42, 83.02], "radius": 2},
+             "action": {"complete_on_accept": True}},
+            {"mission_id": 257, "scene_class": 11, "npc": None, "turn_in_npc": guard,
+             "action": {"complete_on_accept": True}, "experience": 42, "silver": 60},
+            clues | {"prerequisite_id": 257},
+        ]
+        serve = partial(self.serve, Scene(11, tuple(guard["position"])), quest=quests,
+                        starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        commit_guard, accept_clues = integer(1, 257), integer(1, 224)
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LabGuardClues", profession=4)
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.executemany("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)",
+                                         [(role, 916, 3), (role, 257, 2)])
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 12432)
+                self.assert_mission_entry(self.take(client, 11306)[1], 257, 2)
+                client.send(11257, accept_clues)
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                client.send(12895, commit_guard)
+                self.assertEqual(self.take(client, 12550), {1: 257, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 42)
+                self.assertEqual(self.take(client, 11468), {1: 42})
+                self.assertEqual(self.take(client, 12432)[10], 60)
+                client.send(11257, accept_clues)
+                self.assert_mission_entry(self.take(client, 10482)[1], 224, 1)
+                client.send(13032, position(track["position"]))
+                client.send(12040, accept_clues + integer(2, 0) + integer(3, 2))
+                self.assertEqual(self.take(client, 11827), {1: 224, 2: 0, 3: 2})
+                client.send(12895, accept_clues)
+                self.assertEqual(self.take(client, 12550), {1: 224, 2: 1})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 135, 15: 20})
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[10], 135)
+                self.assertEqual(self.take(client, 12432)[15], 20)
+                done = [value for tag, value in self.take(client, 11306, repeated=True) if tag == 2]
+                self.assertTrue(done[224 // 32] & (1 << (224 % 32)))
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[113], 20)
+                client.send(12895, accept_clues)
+                self.assertEqual(self.take(client, 12550), {1: 224, 2: 0})
                 self.flush_commands(client)
 
     def test_lost_sword_follow_up_and_mirage_stone_survive_restart(self):

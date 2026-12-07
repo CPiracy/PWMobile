@@ -194,6 +194,7 @@ class MissionProfile:
     items: tuple[tuple[int, int], ...] = ()
     requires_interaction: bool = False
     silver: int = 0
+    skill_soul: int = 0
     loot: MissionLoot | None = None
     copy_scene: MissionCopyScene | None = None
     complete_on_accept: bool = False
@@ -409,7 +410,7 @@ def parse_mission(profile, previous_mission_id):
         ValueError: The profile is inconsistent or uses unsupported settings.
     """
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
-                "start_professions", "title_id", "client_accept", "can_abandon"}
+                "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -507,6 +508,9 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
         raise ValueError("Invalid mission silver award")
+    skill_soul = profile.get("skill_soul", 0)
+    if type(skill_soul) is not int or not 0 <= skill_soul < 2**31:
+        raise ValueError("Invalid mission SkillSoul award")
     title_id = profile.get("title_id")
     if title_id is not None and not positive_item_integer(title_id):
         raise ValueError("Invalid mission title award")
@@ -518,7 +522,8 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Mission items require positive item_id and quantity")
     return MissionProfile(scene_class, mission_id, npc, turn_in_npc, area, experience, prerequisite_id,
                           items=tuple((item["item_id"], item["quantity"]) for item in items),
-                          requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene,
+                          requires_interaction=requires_interaction, silver=silver, skill_soul=skill_soul,
+                          loot=loot, copy_scene=copy_scene,
                           complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
                           start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
                           title_id=title_id, client_accept=client_accept, can_abandon=can_abandon)

@@ -181,14 +181,16 @@ PROFESSION_BODY_VISUAL = -1
 NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
 NO_TEAM_BIND_PARENT = -1
+SKILL_SOUL_FIELD = 15
 ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
     (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"), (104, "luck"),
-    (160, "mount_charm_value"),
+    (113, "skill_soul"), (160, "mount_charm_value"),
 )
 LIVE_ATTRIBUTES = (
     (1, "id"), (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
+    (SKILL_SOUL_FIELD, "skill_soul"),
 )
 PROGRESSION_STATS = ("max_hp", "max_mp", "strength", "dexterity", "vitality", "magic")
 MAX_STAT = 2**31 - 1
@@ -576,7 +578,22 @@ def role_view_message(role, level_fields=None):
 
 
 def live_attributes(role):
-    return attribute_values(role, LIVE_ATTRIBUTES) if role["hp"] is not None else None
+    """Return the attributes available for a role's immediate update.
+
+    Roles without a progression profile can still have earned Spirit.
+    Include only that value when the role does not have configured stats.
+
+    Args:
+        role: Saved role attributes read from the world database.
+
+    Returns:
+        The wire-tag mapping, or None when no live attributes are available.
+    """
+    if role["hp"] is not None:
+        return attribute_values(role, LIVE_ATTRIBUTES)
+    if role["skill_soul"] is not None:
+        return {1: role["id"], SKILL_SOUL_FIELD: role["skill_soul"]}
+    return None
 
 
 def describe_attributes(fields, mappings, values):
@@ -1922,6 +1939,15 @@ class GameHandler(BaseRequestHandler):
             self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
 
     def mission_request(self, message, payload):
+        """Apply a mission action and publish its result to the client.
+
+        Preserve the ordering of the turn-in result, reward updates, and any
+        automatic follow-up. Include Spirit in the existing attribute packet.
+
+        Args:
+            message: Native request ID for acceptance or turn-in.
+            payload: Protobuf request containing the mission ID.
+        """
         if (mission_id := requested_mission_id(payload)) is None:
             return
         quest = self.server.missions.get(mission_id)
@@ -1960,13 +1986,17 @@ class GameHandler(BaseRequestHandler):
         if advanced:
             self.publish_experience(role, quest.experience, advanced=True)
         experience_only = quest.experience and not advanced
+        attributes = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
+        sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
+        if quest.skill_soul and not sends_full_attributes:
+            attributes[SKILL_SOUL_FIELD] = role["skill_soul"]
         if quest.auto_accept_next is None:
             self.reply(MISSION_COMMIT_RESULT, response)
             if experience_only:
                 self.publish_experience(role, quest.experience)
             self.publish_bag_slots(slots)
-            if balances:
-                self.publish_wallet(balances)
+            if attributes:
+                self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
             return
         if experience_only:
             self.reply(GET_EXPERIENCE, integer(1, quest.experience))
@@ -1975,8 +2005,8 @@ class GameHandler(BaseRequestHandler):
             record("game_mission_accepted", role_id=self.role_id, mission_id=follow_up.mission_id,
                    predecessor_mission_id=mission_id)
             self.publish_mission_acceptance(follow_up)
-        attributes = {9: role["experience"]} if experience_only else {}
-        attributes.update({WALLET_FIELDS[currency]: balance for currency, balance in balances.items()})
+        if experience_only:
+            attributes = {9: role["experience"]} | attributes
         if attributes:
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
         self.reply(MISSION_COMMIT_RESULT, response)
@@ -2476,7 +2506,7 @@ class GameHandler(BaseRequestHandler):
 
 ROLE_COLUMNS = """
 SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
-       g.ground_profile, g.scene_class,
+       g.ground_profile, g.scene_class, g.skill_soul,
        COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
        s.strength, s.dexterity, s.vitality, s.magic, s.luck
 FROM characters c JOIN global_roles g ON c.id = g.character_id
@@ -2735,7 +2765,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     z REAL NOT NULL,
                     appearance BLOB NOT NULL DEFAULT X'',
                     ground_profile TEXT,
-                    scene_class INTEGER
+                    scene_class INTEGER,
+                    skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
                 )
             """)
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
@@ -2745,6 +2776,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute("ALTER TABLE global_roles ADD COLUMN ground_profile TEXT")
             if "scene_class" not in columns:
                 database.execute("ALTER TABLE global_roles ADD COLUMN scene_class INTEGER")
+            if "skill_soul" not in columns:
+                database.execute("""
+                    ALTER TABLE global_roles ADD COLUMN
+                    skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
+                """)
             database.execute("""
                 CREATE TABLE IF NOT EXISTS global_role_stats (
                     character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -3274,6 +3310,24 @@ class GlobalGameServer(ThreadingTCPServer):
         return True
 
     def change_mission(self, account_id, role_id, quest, *, commit):
+        """Accept a mission or commit one turn-in and its rewards.
+
+        Advance the mission and record its rewards in the same write
+        transaction so a failed reward never leaves the mission turned in.
+
+        Args:
+            account_id: Account expected to own the role.
+            role_id: Character accepting or turning in the mission.
+            quest: Validated profile for the requested mission.
+            commit: Whether to turn in a completed mission instead of accepting it.
+
+        Returns:
+            Acceptance status, a tuple of committed rewards and follow-up
+            data, or None when the action cannot be applied.
+
+        Raises:
+            sqlite3.Error: A database operation in the transaction failed.
+        """
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
@@ -3294,6 +3348,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.experience and (role["experience"] is None
                                      or role["experience"] > MAX_EXPERIENCE - quest.experience):
                 return None
+            skill_soul = (role["skill_soul"] or 0) + quest.skill_soul
+            if skill_soul > MAX_STAT:
+                return None
             balances = {}
             if quest.silver:
                 balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
@@ -3312,6 +3369,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 slots.update(updated)
             if quest.experience:
                 role = self.credit_experience(database, role, quest.experience)
+            if quest.skill_soul:
+                if database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
+                                    (skill_soul, role_id)).rowcount != 1:
+                    database.rollback()
+                    return None
+                role = dict(role, skill_soul=skill_soul)
             if balances:
                 save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
             title_acquired_at = None

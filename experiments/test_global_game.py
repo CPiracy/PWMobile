@@ -5323,6 +5323,89 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(preview["messages"]["10333"]["fields"]["104"]["value"], 0)
                 self.assertEqual(preview["messages"]["12432"]["fields"]["55"]["value"], 0)
 
+    def test_role_switch_restores_each_owned_role_snapshot(self):
+        """Keep position, appearance, and mission state distinct when switching roles."""
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        mission_id = LAB_QUEST["mission_id"]
+        mission = integer(1, mission_id)
+        appearances = ((17, 23, 31, 42, 131), (18, 24, 32, 43, 132))
+        positions = ((1.0, 0.0, 0.25), (0.0, 0.0, 1.5))
+        roles = []
+
+        def create(client, name, appearance):
+            client.send(
+                10004,
+                text(1, name) + integer(2, 0) + integer(3, 1)
+                + b"".join(integer(field, value) for field, value in zip((4, 5, 6, 7, 7), appearance)),
+            )
+            result = self.take(client, 10005)
+            self.assertEqual(result[1], 0)
+            return result[5]
+
+        def snapshot(client, role, appearance, location, experience):
+            self.assertEqual(self.take(client, 12035), {587: 0})
+            assignment = self.take(client, 10954)
+            self.assertEqual((assignment[1], assignment[5]), (scene.class_id, role))
+            self.assertEqual(tuple(struct.unpack("<f", assignment[tag])[0] for tag in (6, 7, 8)), location)
+            player = self.take(client, 12507, repeated=True)
+            fields = dict(player)
+            self.assertEqual((fields[4], fields[29], fields[13], fields[11]), (role, *appearance[:3]))
+            self.assertEqual([value for tag, value in player if tag == 44], list(appearance[3:]))
+            client.send(10276, integer(1, 1))
+            attributes = self.take(client, 12432)
+            self.assertEqual((attributes[1], attributes[9]), (role, experience))
+            return self.take(client, 11306, repeated=True)
+
+        def select(client, index):
+            role = roles[index]
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            return snapshot(client, role, appearances[index], positions[index], 7 if index == 0 else 0)
+
+        options = dict(quest=LAB_QUEST, starting_stats=LAB_STARTING_STATS)
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                roles.append(create(client, "SnapshotOne", appearances[0]))
+                snapshot(client, roles[0], appearances[0], scene.spawn, 0)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482)[2], 1)
+                client.send(13032, position((3.0, 0.0, 0.0)))
+                self.assertEqual(self.take(client, 11827)[3], 2)
+                client.send(13032, position(scene.spawn))
+                client.send(12895, mission)
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                client.send(13032, position(positions[0]))
+                self.flush_commands(client)
+
+                roles.append(create(client, "SnapshotTwo", appearances[1]))
+                snapshot(client, roles[1], appearances[1], scene.spawn, 0)
+                client.send(11257, mission)
+                self.assertEqual(self.take(client, 10482)[2], 1)
+                client.send(13032, position(positions[1]))
+                self.flush_commands(client)
+                completed = select(client, 0)
+                pending = select(client, 1)
+                self.assertFalse(any(tag == 1 for tag, _ in completed))
+                self.assertTrue(any(value for tag, value in completed if tag == 2))
+                self.assertEqual(pending[0][0], 1)
+                self.assert_mission_entry(pending[0][1], mission_id, 1)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                login = self.take(client, 10003, repeated=True)
+                self.assertEqual([value for tag, value in login if tag == 6], roles)
+                login_appearances = [
+                    tuple(value for _, value in scalar_fields(body)) for tag, body in login if tag == 21
+                ]
+                self.assertEqual(login_appearances, [item[3:] for item in appearances])
+                self.assertEqual(select(client, 1), pending)
+                self.assertEqual(select(client, 0), completed)
+
     def test_stats_reads_the_selected_roles_saved_attributes(self):
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

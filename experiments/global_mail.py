@@ -1,6 +1,7 @@
 """Global mailbox messages and transactional system attachment delivery."""
 
 from dataclasses import dataclass, replace
+from sqlite3 import IntegrityError
 
 from global_inventory import Stack, add_items, positive_item_integer
 from global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
@@ -229,7 +230,26 @@ def delete(database, role_id, guid, now):
 
 
 def claim(database, role_id, guid, now, bag, wallet_defaults):
-    """Grant an eligible attachment inside the caller's write transaction."""
+    """Grant the attachment from one active letter.
+
+    Validate capacity and balances before recording the claim. Treat a
+    skipped claim update as a write failure so the caller rolls back both
+    the inventory and the wallet changes.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Recipient requesting the attachment.
+        guid: Identifier of the active letter.
+        now: Current time in Unix seconds for the expiration check.
+        bag: Backpack profile, if item attachments are enabled.
+        wallet_defaults: Initial balances by currency type.
+
+    Returns:
+        Updated letter, slots, and balances, or None when the claim is unavailable.
+
+    Raises:
+        IntegrityError: The claim could not be recorded for the letter.
+    """
     mail = find_mail(database, role_id, guid, now)
     if mail is None or mail.claimed or not mail.has_attachment:
         return None
@@ -249,5 +269,7 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
             return None
     for currency, balance in balances.items():
         save_wallet_balance(database, role_id, currency, balance)
-    database.execute("UPDATE global_mail SET claimed = 1 WHERE guid = ?", (guid,))
+    updated = database.execute("UPDATE global_mail SET claimed = 1 WHERE guid = ? AND claimed = 0", (guid,))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not record the mail attachment claim")
     return MailClaim(replace(mail, claimed=True), slots, balances)

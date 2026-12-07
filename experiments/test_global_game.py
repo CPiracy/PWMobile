@@ -1291,6 +1291,24 @@ class GlobalGameTest(unittest.TestCase):
                 pending = database.execute("SELECT claimed, deleted FROM global_mail WHERE guid = ?", (guid,))
                 self.assertEqual(tuple(pending.fetchone()), (0, 0))
                 database.execute("DELETE FROM global_bag WHERE character_id = ?", (role,))
+                database.execute("""
+                    CREATE TRIGGER ignore_mail_claim BEFORE UPDATE OF claimed ON global_mail
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as recipient:
+                select(recipient, role)
+                self.assertEqual(self.take(recipient, 10041), read_letter)
+                request_mail(recipient, 1)
+                self.assertIsNone(recipient.receive())
+            with closing(web.connect()) as database, database:
+                self.assertIsNone(database.execute("SELECT 1 FROM global_bag WHERE character_id = ?",
+                                                   (role,)).fetchone())
+                self.assertIsNone(database.execute("SELECT 1 FROM global_wallet WHERE character_id = ?",
+                                                   (role,)).fetchone())
+                self.assertEqual(database.execute("SELECT claimed FROM global_mail WHERE guid = ?",
+                                                  (guid,)).fetchone()[0], 0)
+                database.execute("DROP TRIGGER ignore_mail_claim")
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as recipient:
                 select(recipient, role)

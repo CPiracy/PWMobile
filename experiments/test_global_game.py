@@ -5667,7 +5667,6 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(observer)
                 observer.send(10879, text(1, "While choosing a role") + world)
                 self.assertEqual(self.take(observer, 12560)[1], b"While choosing a role")
-                self.flush_commands(observer)
                 self.flush_commands(player)
 
     def test_stats_reads_the_selected_roles_saved_attributes(self):
@@ -9254,6 +9253,98 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(database.execute(
                         "SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?", (invitee_id,)
                     ).fetchone()[0], 0)
+
+    def test_leader_leave_rolls_back_if_successor_write_is_skipped(self):
+        """Preserve the roster and pending invite until leadership can be transferred."""
+        accounts = ACCOUNTS | {"candidate": "third-account-test-key-for-leader-transfer"}
+        serve = partial(self.serve, accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True))
+
+        def invite(leader, candidate, candidate_id):
+            """Send a native invitation and return its correlation fields."""
+            leader.send(11649, integer(1, candidate_id) + integer(2, 2**64 - 1))
+            return self.take(candidate, 11422)
+
+        def roster(client):
+            """Read the party and its ordered member IDs from the roster."""
+            fields = self.take(client, 11665, repeated=True)
+            return dict(fields)[1], [value for tag, value in fields if tag == 5]
+
+        def saved(web, party_id):
+            """Read the party, members and pending invites from SQLite."""
+            with closing(web.connect()) as database:
+                leader_id = database.execute("SELECT leader_id FROM parties WHERE id = ?", (party_id,)).fetchone()[0]
+                member_ids = [row[0] for row in database.execute("""
+                    SELECT character_id FROM party_members WHERE party_id = ? ORDER BY character_id
+                """, (party_id,))]
+                invites = [tuple(row) for row in database.execute("""
+                    SELECT id, invitee_id, expires_at FROM party_invites WHERE party_id = ? ORDER BY id
+                """, (party_id,))]
+                return leader_id, member_ids, invites
+
+        def select(client, role):
+            """Enter the scene with a saved role."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+
+        with serve() as (web, game):
+            web.clock = lambda: 1000
+            with (self.connect(game, self.ticket(web, TEST_KEY)[1]) as leader,
+                  self.connect(game, self.ticket(web, OTHER_KEY)[1]) as member,
+                  self.connect(game, self.ticket(web, accounts["candidate"])[1]) as candidate):
+                participants = (leader, member, candidate)
+                roles = []
+                for index, (client, name) in enumerate(zip(participants, ("Captain", "Wing", "Candidate"))):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    for peer, peer_id in zip(participants[:index], roles):
+                        self.assertEqual(self.take(client, 12507)[4], peer_id)
+                        self.assertEqual(self.take(peer, 12507)[4], role)
+                    roles.append(role)
+                    self.flush_commands(client)
+                leader_id, member_id, candidate_id = roles
+                offered = invite(leader, member, member_id)
+                member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, offered[3]))
+                party_id, members = roster(member)
+                self.assertEqual(members, [leader_id, member_id])
+                self.assertEqual(roster(leader), (party_id, members))
+                self.assertEqual(self.take(member, 10936), {1: member_id, 2: party_id})
+                pending = invite(leader, candidate, candidate_id)
+                original = (leader_id, members, [(pending[3], candidate_id, 1030)])
+                self.assertEqual(saved(web, party_id), original)
+
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_party_leader BEFORE UPDATE OF leader_id ON parties
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                leader.send(10775)
+                response = leader.receive()
+                self.assertEqual((response[0] if response is not None else None, saved(web, party_id)),
+                                 (None, original))
+                self.assertEqual(self.take(member, 10528), {1: leader_id})
+                self.flush_commands(member)
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_party_leader")
+
+        with serve() as (web, game):
+            web.clock = lambda: 1000
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as leader:
+                select(leader, leader_id)
+                self.assertEqual(roster(leader), (party_id, [leader_id, member_id]))
+                self.assertEqual(saved(web, party_id), original)
+                leader.send(10775)
+                self.assertEqual(roster(leader), (2**64 - 1, []))
+                leader.send(10775)
+                self.flush_commands(leader)
+            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as member:
+                select(member, member_id)
+                self.assertEqual(roster(member), (party_id, [member_id]))
+            self.assertEqual(saved(web, party_id), (member_id, [member_id], []))
 
     def test_competing_team_invitations_settle_once_and_preserve_the_surviving_team(self):
         accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}

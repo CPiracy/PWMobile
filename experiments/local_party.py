@@ -2,6 +2,7 @@
 
 import re
 import secrets
+import sqlite3
 
 from local_rules import require
 
@@ -116,6 +117,18 @@ def respond(database, player_id, invite_id, now, accept):
 
 
 def leave(database, character_id, party_id, membership_id):
+    """Leave the party and transfer leadership within the caller's transaction.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Character leaving the party.
+        party_id: Party the character intends to leave.
+        membership_id: Token identifying the current membership.
+
+    Raises:
+        local_rules.RuleError: The membership is invalid or has changed.
+        sqlite3.IntegrityError: The leadership change was not recorded.
+    """
     require(isinstance(membership_id, str) and re.fullmatch(r"[a-f0-9]{32}", membership_id),
             "invalid_membership_id", 400)
     party = party_for(database, character_id)
@@ -125,7 +138,9 @@ def leave(database, character_id, party_id, membership_id):
     if party["leader_id"] == character_id:
         remaining = members(database, party_id)
         if remaining:
-            database.execute("UPDATE parties SET leader_id = ? WHERE id = ?", (remaining[0]["id"], party_id))
+            if database.execute("UPDATE parties SET leader_id = ? WHERE id = ?",
+                                (remaining[0]["id"], party_id)).rowcount != 1:
+                raise sqlite3.IntegrityError("Party leadership transfer did not update its party row")
             database.execute("DELETE FROM party_invites WHERE party_id = ?", (party_id,))
         else:
             database.execute("DELETE FROM parties WHERE id = ?", (party_id,))

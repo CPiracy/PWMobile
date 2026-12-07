@@ -4,6 +4,7 @@ import http.client
 from io import BytesIO
 import json
 from pathlib import Path
+from select import select
 import shutil
 import sqlite3
 import ssl
@@ -63,6 +64,43 @@ class LocalWorldTest(unittest.TestCase):
         token = response["token"]
         self.assertNotEqual(token, TEST_KEY)
         return token
+
+    def test_unauthorized_json_post_waits_for_the_body_before_replying(self):
+        """Receive a complete 401 when JSON follows the headers in a later write."""
+        body = b'{"name":"Local role"}'
+        with self.serve() as port, closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+            connection.putrequest("POST", "/characters")
+            connection.putheader("Authorization", "Bearer False")
+            connection.putheader("Content-Type", "application/json")
+            connection.putheader("Content-Length", str(len(body)))
+            connection.endheaders()
+            readable, _, _ = select([connection.sock], [], [], 0.25)
+            self.assertFalse(readable, "The server replied or closed before the request body was sent")
+            connection.send(body)
+            response = connection.getresponse()
+            self.assertEqual((response.status, json.loads(response.read())), (401, {"error": "session_required"}))
+
+    def test_denied_post_does_not_read_an_unsupported_body(self):
+        """Leave the input untouched when a denied POST cannot be safely drained."""
+        cases = (
+            (),
+            (("Content-Length", "invalid"),),
+            (("Content-Length", "2"), ("Content-Length", "2")),
+            (("Content-Length", "4097"),),
+            (("Content-Length", "2"), ("Transfer-Encoding", "chunked")),
+            (("Content-Length", "2"), ("Expect", "100-continue")),
+        )
+        for headers in cases:
+            with self.subTest(headers=headers):
+                handler = object.__new__(WorldHandler)
+                handler.command = "POST"
+                handler.headers = Message()
+                handler.headers["Content-Type"] = "application/json"
+                for name, value in headers:
+                    handler.headers[name] = value
+                handler.rfile = BytesIO(b"{}")
+                handler.discard_denied_body()
+                self.assertEqual(handler.rfile.tell(), 0)
 
     def test_enters_world_and_retains_character_and_quest_after_restart(self):
         with self.serve() as port:

@@ -121,6 +121,11 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     @contextmanager
     def account_session(self):
+        """Check the current session and hold its account lock for the request.
+
+        Yields:
+            The authenticated account, or None after sending a 401 response.
+        """
         token = self.bearer()
         account_id, separator, _ = token.partition(".")
         account = self.server.account_for_session(account_id) if separator else None
@@ -129,15 +134,49 @@ class WorldHandler(BaseHTTPRequestHandler):
                 if account.token and monotonic() < account.deadline and secrets.compare_digest(token, account.token):
                     yield account
                     return
+        self.discard_denied_body()
         self.reply(401, {"error": "session_required"})
         yield None
 
-    def read_body(self):
+    def declared_body_size(self):
+        """Read a single decimal Content-Length header.
+
+        Returns:
+            The declared size in bytes, or None when the header is absent or invalid.
+        """
         lengths = self.headers.get_all("Content-Length", [])
-        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0]):
+        if len(lengths) == 1 and re.fullmatch(r"[0-9]{1,10}", lengths[0]):
+            return int(lengths[0])
+        return None
+
+    def discard_denied_body(self):
+        """Consume a bounded JSON POST before closing with an authorization denial.
+
+        A connection may reset during close when the client is still sending
+        a valid body. Use the existing socket timeout and skip bodies whose
+        length is invalid or whose sender expects a response before sending.
+        """
+        if (self.command != "POST" or self.headers.get_all("Expect") or self.headers.get_all("Transfer-Encoding")
+                or len(self.headers.get_all("Content-Type", [])) != 1
+                or self.headers.get_content_type() != "application/json"):
+            return
+        size = self.declared_body_size()
+        if size is not None and 0 < size <= BODY_LIMIT:
+            try:
+                self.rfile.read(size)
+            except TimeoutError:
+                pass
+
+    def read_body(self):
+        """Read a bounded JSON object for a local world action.
+
+        Returns:
+            The request object, or None after replying with a validation error.
+        """
+        size = self.declared_body_size()
+        if size is None:
             self.reply(400, {"error": "invalid_length"})
             return None
-        size = int(lengths[0])
         if size > BODY_LIMIT:
             self.reply(413, {"error": "request_too_large"})
             return None

@@ -9101,10 +9101,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 10167), {})
                 self.assertEqual(self.read_scene(client, role, include_config=False), return_position)
                 with closing(web.connect()) as database:
-                    stage, = database.execute("""
-                        SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
+                    stage, deadline = database.execute("""
+                        SELECT stage, timer_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?
                     """, (role, 713)).fetchone()
-                self.assertEqual(stage, 1)
+                self.assertEqual((stage, deadline), (1, None))
 
                 client.send(11385, request)
                 self.flush_commands(client)
@@ -9129,6 +9129,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role, class_id=185), destination.spawn)
                 self.assertEqual(snapshot(client, waiting=1), done)
+                with closing(web.connect()) as database:
+                    self.assertEqual(tuple(database.execute("""
+                        SELECT stage, timer_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?
+                    """, (role, 713)).fetchone()), (1, None))
                 self.flush_commands(client)
 
         route = quest["action"]["copy_scene"]

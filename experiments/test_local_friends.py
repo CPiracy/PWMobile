@@ -51,6 +51,42 @@ class LocalFriendsTest(unittest.TestCase):
         body = {"action": action, "target": target}
         return self.call("POST", ROUTE, self.tokens[account], body, status=status)
 
+    def test_friend_inbox_delivers_one_saved_message_after_restart(self):
+        """Recover one private message for the intended role after an offline send."""
+        path = "/world/friends/inbox"
+        with self.serve():
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            alternate = self.call("POST", "/characters", self.tokens["recipient"], {"name": "Scout"}, status=201)
+            self.act("sender", "invite", recipient["id"])
+            body = {"recipient_id": recipient["id"], "text": "Meet at the bridge", "request_id": "first"}
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], body, status=403),
+                             {"error": "friend_message_unavailable"})
+            self.act("recipient", "accept", sender["id"])
+            self.call("DELETE", "/session", self.tokens["recipient"])
+            receipt = self.call("POST", path, self.tokens["sender"], body)
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], body), receipt)
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], body | {"text": "Different"}, status=409),
+                             {"error": "request_id_reused"})
+            self.assertEqual(self.call("GET", path, self.tokens["sender"]), {"messages": []})
+
+        with self.serve():
+            for account, role in (("recipient", alternate), ("outsider", outsider)):
+                self.enter(account, role)
+                self.assertEqual(self.call("GET", path, self.tokens[account]), {"messages": []})
+            self.enter("recipient", recipient)
+            expected = {"messages": [{"id": receipt["id"], "author": sender, "text": body["text"]}]}
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), expected)
+            self.enter("recipient", recipient)
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), expected)
+            self.enter("sender", sender)
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], body), receipt)
+            self.act("recipient", "block", sender["id"])
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], body | {"request_id": "blocked"},
+                                       status=403), {"error": "friend_message_unavailable"})
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), {"messages": []})
+            self.act("recipient", "unblock", sender["id"])
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), expected)
+
     def partner(self, account, action=None, target=None, *, status=200):
         """Read or act on a partnership using the account's selected role."""
         method = "GET" if action is None else "POST"

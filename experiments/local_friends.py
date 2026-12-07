@@ -1,10 +1,13 @@
-"""Persist friendships and private chat blocks for the local world."""
+"""Persist friendships, private chat blocks, and local inbox messages."""
+
+import re
+from sqlite3 import IntegrityError
 
 from local_rules import require
 
 
 def initialize(database):
-    """Create the friendship and private chat block tables.
+    """Create the friendship, private chat block, and inbox tables.
 
     Args:
         database: SQLite connection used to initialize the local world.
@@ -25,6 +28,15 @@ def initialize(database):
             PRIMARY KEY (recipient_id, sender_id),
             CHECK (recipient_id <> sender_id)
         );
+        CREATE TABLE IF NOT EXISTS local_friend_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+            recipient_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+            request_id TEXT NOT NULL,
+            text TEXT NOT NULL,
+            UNIQUE (sender_id, request_id)
+        );
+        CREATE INDEX IF NOT EXISTS friend_inbox_by_role ON local_friend_messages (recipient_id, id);
     """)
 
 
@@ -74,6 +86,71 @@ def blocks_private_chat(database, recipient_id, sender_id):
     return database.execute("""
         SELECT 1 FROM local_chat_blocks WHERE recipient_id = ? AND sender_id = ?
     """, (recipient_id, sender_id)).fetchone() is not None
+
+
+def inbox(database, character_id):
+    """Return up to 64 recent messages addressed to the selected character.
+
+    Args:
+        database: SQLite connection in the caller's read transaction.
+        character_id: Local recipient whose inbox is being read.
+
+    Returns:
+        Messages from unblocked senders, in delivery order.
+    """
+    rows = database.execute("""
+        SELECT message.id, sender.id AS sender_id, sender.name, message.text
+        FROM local_friend_messages AS message JOIN characters AS sender ON sender.id = message.sender_id
+        WHERE message.recipient_id = ? AND NOT EXISTS (
+            SELECT 1 FROM local_chat_blocks
+            WHERE recipient_id = message.recipient_id AND sender_id = message.sender_id
+        )
+        ORDER BY message.id DESC LIMIT 64
+    """, (character_id,)).fetchall()
+    return [{"id": row["id"], "author": {"id": row["sender_id"], "name": row["name"]}, "text": row["text"]}
+            for row in reversed(rows)]
+
+
+def send_message(database, character_id, body):
+    """Save one addressed message or return its existing receipt.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Authenticated sender's selected character.
+        body: JSON object with the recipient ID, text, and request ID.
+
+    Returns:
+        The stored message identifier.
+
+    Raises:
+        local_rules.RuleError: The request, friendship or recipient prevents sending.
+        IntegrityError: A new message was not written.
+    """
+    recipient_id, raw, request_id = body.get("recipient_id"), body.get("text"), body.get("request_id")
+    text = raw.strip() if isinstance(raw, str) else ""
+    require(body.keys() == {"recipient_id", "text", "request_id"}
+            and type(recipient_id) is int and 0 < recipient_id < 2**63 and recipient_id != character_id
+            and 1 <= len(text) <= 256 and text.isprintable()
+            and isinstance(request_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request_id),
+            "invalid_friend_message", 400)
+    first, second = sorted((character_id, recipient_id))
+    confirmed = database.execute("""
+        SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
+    """, (first, second)).fetchone()
+    require(confirmed is not None and not blocks_private_chat(database, recipient_id, character_id),
+            "friend_message_unavailable", 403)
+    previous = database.execute("""
+        SELECT id, recipient_id, text FROM local_friend_messages WHERE sender_id = ? AND request_id = ?
+    """, (character_id, request_id)).fetchone()
+    if previous is not None:
+        require((previous["recipient_id"], previous["text"]) == (recipient_id, text), "request_id_reused")
+        return {"id": previous["id"]}
+    saved = database.execute("""
+        INSERT INTO local_friend_messages (sender_id, recipient_id, request_id, text) VALUES (?, ?, ?, ?)
+    """, (character_id, recipient_id, request_id, text))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save friend message")
+    return {"id": saved.lastrowid}
 
 
 def apply(database, character_id, account_id, body):

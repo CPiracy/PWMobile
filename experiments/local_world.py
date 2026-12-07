@@ -217,7 +217,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.role_titles(int(match[1]))
         elif self.path == "/world/matchmaking":
             self.matchmaking()
-        elif self.path == "/world/friends":
+        elif self.path in {"/world/friends", "/world/friends/inbox"}:
             self.world_relationships(friends)
         elif self.path == "/world/friends/presence":
             self.friend_presence()
@@ -410,7 +410,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path == "/world/matchmaking":
             self.matchmaking(update=True)
             return
-        if self.path == "/world/friends":
+        if self.path in {"/world/friends", "/world/friends/inbox"}:
             self.world_relationships(friends, update=True)
             return
         if self.path == "/world/partner":
@@ -696,7 +696,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         self.reply(200, {"online": [friend for friend in confirmed if friend["id"] in online]})
 
     def world_relationships(self, relationships, *, update=False):
-        """List or change relationships of the selected local character.
+        """Serve relationships or the inbox for the selected local character.
 
         Share the authentication and transaction for relationship actions
         that mutate the same world database.
@@ -719,9 +719,13 @@ class WorldHandler(BaseHTTPRequestHandler):
                 with closing(self.server.connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
                     self.owned_character(database, account, character_id)
-                    if body is not None:
-                        relationships.apply(database, character_id, account.id, body)
-                    result = relationships.snapshot(database, character_id)
+                    if self.path == "/world/friends/inbox":
+                        result = ({"messages": friends.inbox(database, character_id)} if body is None
+                                  else friends.send_message(database, character_id, body))
+                    else:
+                        if body is not None:
+                            relationships.apply(database, character_id, account.id, body)
+                        result = relationships.snapshot(database, character_id)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return

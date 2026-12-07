@@ -193,6 +193,38 @@ class PartyTest(unittest.TestCase):
             loser = "north" if accepted["leader_id"] == self.roles["south"] else "south"
             self.assertEqual(len(self.party(loser)["party"]["members"]), 1)
 
+    def test_last_member_leaves_only_when_the_party_can_be_disbanded(self):
+        """Preserve the last member and invitation if the party deletion is skipped.
+
+        A normal retry after restart must remove the old party and its pending
+        invitation together.
+        """
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
+            before = {player: self.party(player) for player in ("north", "west")}
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_party_disband BEFORE DELETE ON parties
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.leave("north", party_id, status=503), {"error": "storage_unavailable"})
+            self.assertEqual({player: self.party(player) for player in before}, before)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_party_disband")
+
+        with self.serve():
+            for player in before:
+                self.enter(player)
+                self.assertEqual(self.party(player), before[player])
+            self.assertEqual(self.leave("north", party_id), {"party": None, "invitations": []})
+            self.assertEqual(self.party("west"), {"party": None, "invitations": []})
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertIsNone(database.execute("SELECT id FROM parties WHERE id = ?", (party_id,)).fetchone())
+            invited = self.act("north", "invite", self.roles["west"])
+            self.assertNotEqual(invited["party"]["id"], party_id)
+
     def test_invalid_or_unowned_party_commands_leave_state_unchanged(self):
         with self.serve():
             self.enter("north")

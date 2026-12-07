@@ -117,7 +117,9 @@ def respond(database, player_id, invite_id, now, accept):
 
 
 def leave(database, character_id, party_id, membership_id):
-    """Leave the party and transfer leadership within the caller's transaction.
+    """Leave a party within the caller's transaction.
+
+    Transfer leadership to the next member or disband the empty party.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -127,7 +129,7 @@ def leave(database, character_id, party_id, membership_id):
 
     Raises:
         local_rules.RuleError: The membership is invalid or has changed.
-        sqlite3.IntegrityError: The leadership change was not recorded.
+        sqlite3.IntegrityError: The leadership change or party deletion was not recorded.
     """
     require(isinstance(membership_id, str) and re.fullmatch(r"[a-f0-9]{32}", membership_id),
             "invalid_membership_id", 400)
@@ -142,8 +144,8 @@ def leave(database, character_id, party_id, membership_id):
                                 (remaining[0]["id"], party_id)).rowcount != 1:
                 raise sqlite3.IntegrityError("Party leadership transfer did not update its party row")
             database.execute("DELETE FROM party_invites WHERE party_id = ?", (party_id,))
-        else:
-            database.execute("DELETE FROM parties WHERE id = ?", (party_id,))
+        elif database.execute("DELETE FROM parties WHERE id = ?", (party_id,)).rowcount != 1:
+            raise sqlite3.IntegrityError("Could not disband the empty party")
 
 
 def apply(database, character_id, body, now):

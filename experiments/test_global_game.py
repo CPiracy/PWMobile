@@ -6289,6 +6289,68 @@ class GlobalGameTest(unittest.TestCase):
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
                 self.assertEqual(tuple(view[tag] for tag in (3, 12, 13)), (2, 2, 9))
 
+    def test_native_mission_abandon_respects_profile_and_restores_other_active_missions(self):
+        """Keep unrelated missions active after cancelling a permitted quest."""
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        primary = dict(LAB_QUEST, mission_id=105, can_abandon=True)
+        side = dict(LAB_QUEST, mission_id=2447, prerequisite_id=None, can_abandon=True,
+                    action={"position": [-3, 0, 0], "radius": 0.5}, silver=4)
+        protected = dict(LAB_QUEST, mission_id=110, prerequisite_id=None)
+        quests = [primary, side, protected]
+        with self.serve(scene, quest=quests, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "QuestAbandon")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[10], 0)
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                self.take(client, 11306)
+                for mission_id in (105, 2447, 110):
+                    client.send(11257, integer(1, mission_id))
+                    self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+                for mission_id, result in ((110, 0), (2447, 1), (2447, 0)):
+                    client.send(12918, integer(1, mission_id))
+                    self.assertEqual(self.take(client, 11347), {1: mission_id, 2: result})
+
+        with self.serve(scene, quest=quests, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[10], 0)
+                self.assertEqual(self.take(client, 12432)[9], 0)
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assertEqual([field for field, _ in snapshot[:2]], [1, 1])
+                for (_, entry), mission_id in zip(snapshot[:2], (105, 110), strict=True):
+                    self.assert_mission_entry(entry, mission_id, 1)
+                self.assertEqual(snapshot[2:], [(2, 0)] * 256)
+                client.send(11257, integer(1, 2447))
+                self.assert_mission_entry(self.take(client, 10482)[1], 2447, 1)
+                client.send(13032, position((-3.0, 0.0, 0.0)))
+                self.assertEqual(self.take(client, 11827), {1: 2447, 2: 0, 3: 2})
+                client.send(13032, position(scene.spawn))
+                client.send(12895, integer(1, 2447))
+                self.assertEqual(self.take(client, 12550), {1: 2447, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                self.assertEqual(self.take(client, 12432)[10], 4)
+                client.send(12918, integer(1, 2447))
+                self.assertEqual(self.take(client, 11347), {1: 2447, 2: 0})
+
+            self.assertEqual(game.role("local", role)["experience"], 7)
+            with closing(web.connect()) as database:
+                self.assertEqual(dict(database.execute(
+                    "SELECT mission_id, stage FROM global_missions WHERE character_id = ?", (role,)
+                )), {105: 1, 110: 1, 2447: 3})
+                self.assertEqual(database.execute(
+                    "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,)
+                ).fetchone()[0], 4)
+
     def test_timed_mission_reconciles_deadline_during_tick_turn_in_and_reentry(self):
         aya_position = (91.5, 298.209991, 92.830002)
         scene = Scene(592, aya_position)

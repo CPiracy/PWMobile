@@ -81,9 +81,9 @@ from global_market_wire import (
     closed_market_message, market_arguments, own_market_message, public_market_message,
 )
 from global_missions import (
-    ACCEPTED, COMPLETED, COPY_SCENE_EVENT_REQUESTS, MAX_EXPERIENCE, MISSION_ACCEPT, MISSION_ACCEPT_RESULT,
-    MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM, MISSION_SPECIAL_OPERATE,
-    MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE,
+    ACCEPTED, COMPLETED, COPY_SCENE_EVENT_REQUESTS, MAX_EXPERIENCE, MISSION_ABANDON, MISSION_ABANDON_RESULT,
+    MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM,
+    MISSION_SPECIAL_OPERATE, MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE,
     current_copy_event, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot,
     mission_stage, mission_timers, parse_missions,
     requested_mission_id,
@@ -992,7 +992,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW, MOVE, MANUAL_LEVEL_UP,
-            MISSION_ACCEPT, MISSION_COMMIT, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
+            MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, USE_ITEM, PICKUP_ITEM,
             EQUIP_ITEM, UNEQUIP_ITEM,
         ):
@@ -1093,6 +1093,8 @@ class GameHandler(BaseRequestHandler):
             self.move(payload)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
             self.mission_request(message, payload)
+        elif message == MISSION_ABANDON and self.server.missions:
+            self.abandon_mission(payload)
         elif message == MISSION_SPECIAL_OPERATE and self.scene_acknowledged:
             self.enter_mission_copy_scene(payload)
         elif message == MISSION_STATE_REQUEST and self.scene_acknowledged and self.role_id is not None:
@@ -1960,6 +1962,31 @@ class GameHandler(BaseRequestHandler):
         if attributes:
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
         self.reply(MISSION_COMMIT_RESULT, response)
+
+    def abandon_mission(self, payload):
+        """Reply to a native request to abandon a quest.
+
+        The client removes the entry only on success, so send the result
+        after the removal has been committed.
+
+        Args:
+            payload: Protobuf body of the abandonment request.
+
+        Raises:
+            sqlite3.Error: The mission change could not be committed.
+        """
+        if (mission_id := requested_mission_id(payload)) is None:
+            return
+        quest = self.server.missions.get(mission_id)
+        abandoned = False
+        if quest is not None and self.scene_acknowledged and self.role_id is not None:
+            with closing(self.server.world.connect()) as database, database:
+                abandoned = quest.abandon(database, self.account.id, self.role_id)
+        self.reply(MISSION_ABANDON_RESULT, integer(1, mission_id) + integer(2, abandoned))
+        if abandoned:
+            record("game_mission_abandoned", role_id=self.role_id, mission_id=mission_id)
+            if quest.countdown_seconds is not None:
+                self.sync_missions()
 
     def publish_mission_acceptance(self, quest, *, include_state=False, entering_copy=False):
         scene_class = quest.copy_scene.scene_class if entering_copy else self.scene.class_id

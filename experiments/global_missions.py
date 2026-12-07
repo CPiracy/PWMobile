@@ -16,6 +16,8 @@ MISSION_STATE_REQUEST = 12040
 MISSION_SPECIAL_OPERATE = 11385
 MISSION_COMMIT = 12895
 MISSION_COMMIT_RESULT = 12550
+MISSION_ABANDON = 12918
+MISSION_ABANDON_RESULT = 11347
 MISSION_LIST = 11306
 MISSION_PARAM = 11525
 COPY_SCENE_EVENTS = {
@@ -30,6 +32,7 @@ TURNED_IN = 3
 WAIT_ENTER_COPY_SCENE = 3
 DONE_FLAG_WORDS = 256
 MAX_MISSION_ID = 32 * DONE_FLAG_WORDS - 1
+MIN_ABANDONABLE_MISSION_ID = 10
 MAX_EXPERIENCE = 2**63 - 1
 MISSION_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_missions (
@@ -76,7 +79,16 @@ def mission_is_turned_in(database, role_id, mission_id):
 
 
 def requested_mission_id(payload):
-    """Read the single mission ID shared by accept, commit and special operate."""
+    """Read the mission ID from a single-field quest request.
+
+    Accept, commit, abandon and special operate all use the same varint field.
+
+    Args:
+        payload: Protobuf body carrying the requested mission ID.
+
+    Returns:
+        The positive mission ID or None if the body is malformed.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0}))
     except (IndexError, ValueError):
@@ -190,6 +202,7 @@ class MissionProfile:
     countdown_seconds: int | None = None
     title_id: int | None = None
     client_accept: MissionClientAccept | None = None
+    can_abandon: bool = False
 
     def entry(self, state, loot_count=0, *, scene_class=None):
         if self.copy_scene is not None and state == ACCEPTED and self.copy_scene.scene_class != scene_class:
@@ -212,6 +225,35 @@ class MissionProfile:
             INSERT INTO global_missions (character_id, mission_id, stage, timer_deadline) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, mission_id) DO NOTHING
         """, (role_id, self.mission_id, stage, deadline)).rowcount == 1
+
+    def abandon(self, database, account_id, role_id):
+        """Remove an unclaimed quest owned by the account.
+
+        Global hides abandonment below its minimum quest ID and consults
+        IsCanAbandon for other entries. A copied scene has a separate lifecycle
+        and must retain its mission record.
+
+        Args:
+            database: Connection in the transaction for the request.
+            account_id: Account that owns the selected role.
+            role_id: Selected character ID from the game session.
+
+        Returns:
+            Whether the active mission was removed.
+
+        Raises:
+            sqlite3.Error: The mission could not be updated.
+        """
+        if not self.can_abandon or self.mission_id < MIN_ABANDONABLE_MISSION_ID or self.copy_scene is not None:
+            return False
+        return database.execute("""
+            DELETE FROM global_missions
+            WHERE character_id = ? AND mission_id = ? AND stage IN (?, ?)
+              AND EXISTS (
+                  SELECT 1 FROM characters
+                  WHERE id = global_missions.character_id AND account_id = ?
+              )
+        """, (role_id, self.mission_id, ACCEPTED, COMPLETED, account_id)).rowcount == 1
 
     def advance(self, database, role_id, previous, stage):
         return database.execute("""
@@ -352,7 +394,7 @@ def parse_copy_mount(config):
 
 def parse_mission(profile, previous_mission_id):
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
-                "start_professions", "title_id", "client_accept"}
+                "start_professions", "title_id", "client_accept", "can_abandon"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -361,6 +403,9 @@ def parse_mission(profile, previous_mission_id):
         type(prerequisite_id) is not int or not 1 <= prerequisite_id <= MAX_MISSION_ID
     ):
         raise ValueError("Invalid mission prerequisite ID")
+    can_abandon = profile.get("can_abandon", False)
+    if type(can_abandon) is not bool:
+        raise ValueError("Mission can_abandon must be a boolean")
     action = profile["action"]
     experience = profile.get("experience", 0)
     silver = profile.get("silver", 0)
@@ -461,4 +506,4 @@ def parse_mission(profile, previous_mission_id):
                           requires_interaction=requires_interaction, silver=silver, loot=loot, copy_scene=copy_scene,
                           complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
                           start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
-                          title_id=title_id, client_accept=client_accept)
+                          title_id=title_id, client_accept=client_accept, can_abandon=can_abandon)

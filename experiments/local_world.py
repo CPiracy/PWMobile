@@ -21,6 +21,7 @@ import local_campaign as campaign
 import local_friends as friends
 import local_guild as guild
 import local_party as party
+import local_round as rounds
 import local_shared_instance as shared_instance
 import local_trade as trade
 from global_wire import close_game_socket
@@ -176,6 +177,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.matchmaking()
         elif self.path == "/world/friends":
             self.world_friends()
+        elif self.path == "/world/round":
+            self.world_round()
         elif self.path == "/world/guild":
             self.world_guild()
         elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward", "/world/trades"}:
@@ -339,6 +342,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/world/guild":
             self.world_guild(update=True)
+            return
+        if self.path == "/world/round":
+            self.world_round(update=True)
             return
         if self.path == "/game/tickets" and self.server.game is not None:
             with self.account_session() as account:
@@ -677,6 +683,39 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(200, result)
 
+    def world_round(self, *, update=False):
+        """Read or change the current character's tutorial rounds.
+
+        Args:
+            update: Whether to read and apply an action from JSON.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            character_id = account.character_id
+            if character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            body = self.read_body() if update else None
+            if update and body is None:
+                return
+            try:
+                with closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    self.owned_character(database, account, character_id)
+                    now = int(self.server.clock())
+                    if body is None:
+                        status, result = 200, rounds.snapshot(database, character_id, now)
+                    else:
+                        status, result = rounds.apply(database, character_id, account.id, now, body)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(status, result)
+
     def party_state(self, account, body=None):
         character_id = account.character_id
         with closing(self.server.connect()) as database, database:
@@ -788,6 +827,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             friends.initialize(database)
             guild.initialize(database)
             party.initialize(database)
+            rounds.initialize(database)
             shared_instance.initialize(database)
             trade.initialize(database)
         super().__init__(("127.0.0.1", port), WorldHandler)

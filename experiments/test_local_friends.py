@@ -53,7 +53,7 @@ class LocalFriendsTest(unittest.TestCase):
 
     def test_requires_recipient_acceptance_and_persists_friendship_until_removal(self):
         """Keep invitations private and preserve only authorized relationship changes."""
-        empty = {"friends": [], "incoming": [], "outgoing": []}
+        empty = {"friends": [], "incoming": [], "outgoing": [], "blocked": []}
         with self.serve():
             self.assertEqual(self.call("GET", ROUTE, status=401), {"error": "session_required"})
             self.assertEqual(self.call("GET", ROUTE, self.tokens["sender"], status=409),
@@ -128,8 +128,9 @@ class LocalFriendsTest(unittest.TestCase):
             else:
                 inviter, invited = "recipient", "sender"
                 inviter_role, invited_role = recipient, sender
-            self.assertEqual(self.friends(inviter), {"friends": [], "incoming": [], "outgoing": [invited_role]})
-            self.assertEqual(self.friends(invited), {"friends": [], "incoming": [inviter_role], "outgoing": []})
+            empty = {"friends": [], "incoming": [], "outgoing": [], "blocked": []}
+            self.assertEqual(self.friends(inviter), {**empty, "outgoing": [invited_role]})
+            self.assertEqual(self.friends(invited), {**empty, "incoming": [inviter_role]})
             self.assertEqual(self.act(inviter, "remove", invited_role["id"]),
-                             {"friends": [], "incoming": [], "outgoing": []})
-            self.assertEqual(self.friends(invited), {"friends": [], "incoming": [], "outgoing": []})
+                             empty)
+            self.assertEqual(self.friends(invited), empty)

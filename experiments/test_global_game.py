@@ -10077,6 +10077,97 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(a)
                 self.flush_commands(c)
 
+    def test_private_chat_block_persists_and_preserves_friendship(self):
+        """Filter both private chat routes while keeping friendship and third-party chat."""
+        third_key = "third-account-key-for-blocked-chat"
+        accounts = ACCOUNTS | {"third": third_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+        route = "/world/friends"
+        names = ("ChatOwner", "BlockedContact", "OtherContact")
+        roles = []
+
+        def send_both(client, recipient, name, content):
+            """Send a synthetic message through FriendChat and Tell.
+
+            Args:
+                client: Connected TCP client of the sender.
+                recipient: Identifier of the addressed role.
+                name: Name of the addressed role.
+                content: Text to deliver through both channels.
+            """
+            client.send(10371, text(1, content) + integer(2, recipient))
+            client.send(10879, text(1, content) + integer(2, 9) + integer(5, recipient) + text(6, name))
+
+        def receive_both(client, sender, recipient, content):
+            """Check identity and content for both addressed messages.
+
+            Args:
+                client: Connected TCP client expecting both messages.
+                sender: Expected ID of the sending role.
+                recipient: Expected ID of the addressed role.
+                content: Expected text in each delivered message.
+            """
+            friend_chat = self.take(client, 10557)
+            self.assertEqual((friend_chat[1], friend_chat[11], friend_chat[21]),
+                             (sender, recipient, content.encode()))
+            tell = self.take(client, 12560)
+            self.assertEqual((dict(scalar_fields(tell[5]))[1], dict(scalar_fields(tell[6]))[1], tell[1]),
+                             (sender, recipient, content.encode()))
+
+        for restart in (False, True):
+            with self.serve(accounts=accounts, game_factory=factory, world_chat_cooldown=0) as (web, game):
+                (token_a, ticket_a), (token_b, ticket_b), (token_c, ticket_c) = (
+                    self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY, third_key)
+                )
+                with (self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b,
+                      self.connect(game, ticket_c) as c):
+                    for index, (client, token, name) in enumerate(zip((a, b, c), (token_a, token_b, token_c), names)):
+                        self.take(client, 10003)
+                        if restart:
+                            client.send(11271, integer(1, roles[index]))
+                            self.assertEqual(self.take(client, 12354), {1: 0, 2: roles[index]})
+                        else:
+                            roles.append(self.create(client, name))
+                        self.read_scene(client, roles[index], config={223: 1, 587: 0, 592: 0, 733: 0})
+                        status, _ = request(web.server_port, "POST", "/world/enter", token,
+                                            {"character_id": roles[index], "locale": "EN"})
+                        self.assertEqual(status, 200)
+                        client.send(10276, integer(1, 1))
+                    for client, role in zip((a, b, c), roles):
+                        self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {role})
+
+                    role_a, role_b, role_c = roles
+                    owner, contact = {"id": role_a, "name": names[0]}, {"id": role_b, "name": names[1]}
+                    if not restart:
+                        for token, action, target in ((token_a, "invite", role_b), (token_b, "accept", role_a),
+                                                      (token_a, "block", role_b), (token_a, "block", role_b)):
+                            status, result = request(web.server_port, "POST", route, token,
+                                                     {"action": action, "target": target})
+                            self.assertEqual(status, 200, result)
+                    for token, friend, blocked in ((token_a, contact, [contact]), (token_b, owner, [])):
+                        status, result = request(web.server_port, "GET", route, token)
+                        self.assertEqual(status, 200)
+                        self.assertEqual((result["friends"], result["blocked"]), ([friend], blocked))
+
+                    send_both(b, role_a, names[0], "Filtered")
+                    self.flush_commands(b)
+                    send_both(c, role_a, names[0], "Allowed to owner")
+                    receive_both(a, role_c, role_a, "Allowed to owner")
+                    receive_both(c, role_c, role_a, "Allowed to owner")
+                    send_both(c, role_b, names[1], "Allowed to contact")
+                    receive_both(b, role_c, role_b, "Allowed to contact")
+                    receive_both(c, role_c, role_b, "Allowed to contact")
+
+                    if restart:
+                        for _ in range(2):
+                            status, result = request(web.server_port, "POST", route, token_a,
+                                                     {"action": "unblock", "target": role_b})
+                            self.assertEqual(status, 200)
+                            self.assertEqual((result["friends"], result["blocked"]), ([contact], []))
+                        send_both(b, role_a, names[0], "Restored")
+                        receive_both(a, role_b, role_a, "Restored")
+                        receive_both(b, role_b, role_a, "Restored")
+
     def test_personal_chat_stays_disabled_without_the_opt_in_writer(self):
         with self.serve() as (web, game):
             _, ticket_a = self.ticket(web, TEST_KEY)

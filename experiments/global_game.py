@@ -18,6 +18,7 @@ import global_auction
 import global_duels
 import global_party
 import lab_vouchers
+import local_friends
 import local_party
 from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE, parse_activeness,
@@ -833,6 +834,7 @@ class GameHandler(BaseRequestHandler):
             self.scene_update_condition.notify()
 
     def send_scene_updates(self):
+        """Publish scene updates and validate queued private chat before delivery."""
         try:
             while True:
                 with self.scene_update_condition:
@@ -869,11 +871,17 @@ class GameHandler(BaseRequestHandler):
                     if (visible_player is not None
                             and self.visible_scene_players.get(visible_player.role["id"]) is not visible_player):
                         continue
-                    if echo is not None and not echo[0].owns_scene_player(echo[1]):
-                        continue
-                    self.write_wire_frame(*frame)
                     if echo is not None:
                         sender, sender_player = echo
+                        if not sender.owns_scene_player(sender_player):
+                            continue
+                        recipient_id = expected_player.role["id"]
+                        sender_id = sender_player.role["id"]
+                        with closing(self.server.world.connect()) as database:
+                            if local_friends.blocks_private_chat(database, recipient_id, sender_id):
+                                continue
+                    self.write_wire_frame(*frame)
+                    if echo is not None:
                         sender.write_reply(*frame, expected_player=sender_player)
         except (OSError, sqlite3.Error):
             pass

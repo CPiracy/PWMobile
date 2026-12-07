@@ -766,6 +766,42 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(returned["state_version"], 1)
             self.assertEqual((returned["scene"], returned["position"]), ("lab-field", [6, 0, 0]))
 
+    def test_learning_a_tutorial_skill_unlocks_casting_and_binding_after_restart(self):
+        """Keep the new skill locked until this role buys it after meeting the guide."""
+        with self.serve():
+            avatar = self.create("New Apprentice")
+            self.enter(avatar)
+            binding = {"slot": 1, "skill": "pulse"}
+            use = {"slot": 1, "monster": "field-mote"}
+            self.assertEqual(self.command("skill_learn", "pulse", status=409), {"error": "skill_learning_locked"})
+            self.assertEqual(self.command("skill_assign", binding, status=409), {"error": "skill_not_learned"})
+            self.assertEqual(self.command("skill_assign", {"slot": 2, "skill": "strike"})["skill_bar"][1], "strike")
+            self.walk(1, 2, 3)
+            self.command("travel", "field-path")
+            self.walk(1, 2)
+            self.assertEqual(self.command("use_skill", "field-mote", skill="pulse", status=409),
+                             {"error": "skill_not_learned"})
+            self.walk(1, 0)
+            self.command("travel", "entry-path")
+            self.walk(3)
+            self.command("talk", "lab-guide")
+            learned = self.command("skill_learn", "pulse", key="learn-pulse")
+            self.assertEqual((learned["learned_skills"], learned["coins"]), (["pulse"], 3))
+            self.assertEqual(self.command("skill_learn", "pulse", status=409), {"error": "skill_already_learned"})
+            self.command("skill_assign", binding)
+            self.command("travel", "field-path")
+            self.walk(1, 2)
+            cast = self.command("skill_use", use)
+            self.assertEqual((cast["monsters"][0]["health"], cast["energy"]), (4, 5))
+
+        with self.serve():
+            restored = self.enter(avatar)
+            self.assertEqual(restored["learned_skills"], ["pulse"])
+            self.assertEqual(restored["skill_bar"][:2], ["pulse", "strike"])
+            self.assertEqual(restored["coins"], 3)
+            self.assertEqual(self.command("skill_learn", "pulse", key="learn-pulse"), learned)
+            self.assertEqual(self.enter(avatar), restored)
+
     def test_skill_bar_moves_only_to_empty_slots_and_persists_removal(self):
         """Store role-specific bindings and cast through a moved slot after restart."""
         with self.serve():

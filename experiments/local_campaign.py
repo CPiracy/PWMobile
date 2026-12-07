@@ -493,9 +493,52 @@ class Campaign:
             and (active_party or not monster.get("party_only"))
         }
 
-    def use_skill(self, target, skill):
+    def available_skill(self, skill):
+        """Return a skill this character can bind or use.
+
+        Args:
+            skill: Tutorial skill identifier.
+
+        Returns:
+            The configured skill parameters.
+
+        Raises:
+            RuleError: The skill is unknown or has not been learned.
+        """
         ability = CONTENT["skills"].get(skill)
         require(ability is not None, "skill_not_found", 404)
+        require("learning_cost" not in ability or skill in self.data.get("learned_skills", ()), "skill_not_learned")
+        return ability
+
+    def skill_learn(self, target):
+        """Learn one configured skill after meeting the tutorial guide.
+
+        Args:
+            target: Identifier of the skill to learn.
+
+        Raises:
+            RuleError: The skill cannot be learned or the character lacks a prerequisite or coins.
+        """
+        cost = CONTENT["skills"].get(target, {}).get("learning_cost")
+        require(cost is not None, "skill_not_teachable", 404)
+        require(self.guided, "skill_learning_locked")
+        learned = self.data.get("learned_skills", [])
+        require(target not in learned, "skill_already_learned")
+        require(self.data["coins"] >= cost, "insufficient_coins")
+        self.data["coins"] -= cost
+        self.data["learned_skills"] = [*learned, target]
+
+    def use_skill(self, target, skill):
+        """Apply an available skill to a target within its configured range.
+
+        Args:
+            target: Identifier of the monster to attack.
+            skill: Identifier of the skill to apply.
+
+        Raises:
+            RuleError: The skill, target, range, cooldown or energy is ineligible.
+        """
+        ability = self.available_skill(skill)
         monster = self.active_monsters().get(target)
         require(monster is not None, "monster_not_found", 404)
         self.reach(monster["at"], ability["range"], "target_out_of_range")
@@ -834,6 +877,8 @@ class Campaign:
             slot, monster = target
             self.use_skill(monster, skill_bar.bound_skill(self.data, slot))
         elif action in skill_bar.EDIT_ACTIONS:
+            if action == "skill_assign":
+                self.available_skill(target[1])
             skill_bar.edit(self.data, CONTENT["skills"], action, target)
         elif action == "wait":
             self.wait()
@@ -905,6 +950,7 @@ class Campaign:
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
             )},
             "quests": quests,
+            **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
@@ -938,7 +984,7 @@ class Campaign:
 
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
-    "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_achievement",
+    "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
 }
 NO_TARGET_ACTIONS = {"wait", "respawn", "brace"}

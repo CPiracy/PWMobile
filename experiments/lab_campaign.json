@@ -122,7 +122,8 @@
   },
   "skills": {
     "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},
-    "spark": {"damage": 4, "range": 2, "energy": 2, "cooldown": 3}
+    "spark": {"damage": 4, "range": 2, "energy": 2, "cooldown": 3},
+    "pulse": {"damage": 2, "range": 2, "energy": 1, "cooldown": 2, "learning_cost": 2}
   },
   "plot": {
     "size": [3, 2],

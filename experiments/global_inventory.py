@@ -213,7 +213,23 @@ def merge_item_guid(payload):
 
 
 def merge_stacks(database, role_id, profile, guid):
-    """Merge a fitting pair into its bound stack inside the caller's write transaction."""
+    """Merge a fitting pair into its bound stack.
+
+    Both slot writes must succeed in the caller's transaction before the
+    result can be sent to the client.
+
+    Args:
+        database: Connection in the transaction recording the merge.
+        role_id: Character who owns both stacks.
+        profile: Backpack catalogue with the stack limit.
+        guid: Selected stack's GUID.
+
+    Returns:
+        Changed slots, or None if the selected stack cannot be merged.
+
+    Raises:
+        IntegrityError: A validated slot write did not affect exactly one row.
+    """
     occupied = load_bag(database, role_id)
     selected = next((stack for stack in occupied.values() if stack.guid == guid), None)
     if selected is None or (item := profile.items.get(selected.item_id)) is None:
@@ -232,9 +248,13 @@ def merge_stacks(database, role_id, profile, guid):
     if quantity > item.max_stack:
         return None
 
-    database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
-                     (quantity, role_id, bound.guid))
-    database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, unbound.guid))
+    updated = database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
+                               (quantity, role_id, bound.guid))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not update the merge recipient stack")
+    removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, unbound.guid))
+    if removed.rowcount != 1:
+        raise IntegrityError("Could not remove the merge donor stack")
     return {bound_slot: Stack(bound.item_id, bound.guid, True, quantity), unbound_slot: None}
 
 

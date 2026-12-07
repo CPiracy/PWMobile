@@ -3548,40 +3548,70 @@ class GlobalGameTest(unittest.TestCase):
                 stacks = database.execute("SELECT guid, bound, quantity FROM global_bag")
                 self.assertEqual(list(map(tuple, stacks)), [(6, 1, 4)])
 
-    def test_bag_merge_rolls_back_if_donor_removal_fails(self):
-        bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
-        before = ((0, 6000, 61, 0, 2), (1, 6000, 62, 1, 2))
-        with self.serve(bag=bag) as (web, game):
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                role = self.create(client, "MergeRollback")
-                self.read_scene(client, role)
-                with closing(web.connect()) as database, database:
-                    database.executemany("""
-                        INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, ((role, *stack) for stack in before))
-                    database.execute("""
-                        CREATE TRIGGER reject_merge BEFORE DELETE ON global_bag WHEN OLD.guid = 61
-                        BEGIN SELECT RAISE(FAIL, 'test merge write failure'); END
-                    """)
-                client.send(10276, integer(1, 1))
-                self.take(client, 11606)
-                for _ in before:
-                    self.take(client, 10408)
-                client.send(12172, integer(1, 62))
-                try:
-                    self.assertIsNone(client.receive())
-                except TimeoutError:
-                    self.fail("Merge did not reach the rejected donor write")
+    def test_bag_merge_rolls_back_if_either_stack_write_fails(self):
+        """Preserve both stacks after a failed merge and allow a retry after reconnect."""
+        from global_inventory import Stack, load_bag
 
-            with closing(web.connect()) as database:
-                rows = database.execute("""
-                    SELECT slot, item_id, guid, bound, quantity FROM global_bag
-                    WHERE character_id = ? ORDER BY slot
-                """, (role,))
-                self.assertEqual(tuple(map(tuple, rows)), before)
+        bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
+        before = {0: Stack(6000, 61, False, 2), 1: Stack(6000, 62, True, 2)}
+        merged = Stack(6000, 62, True, 4)
+        request = integer(1, merged.guid)
+        failures = (
+            ("DELETE", 61, "RAISE(FAIL, 'test merge write failure')"),
+            ("DELETE", 61, "RAISE(IGNORE)"),
+            ("UPDATE OF quantity", 62, "RAISE(IGNORE)"),
+        )
+
+        def slot(client, index, stack):
+            self.assertEqual(self.take(client, 10408), {1: 0, 2: index, 3: stack.packet(), 4: 0})
+
+        for index, (operation, guid, failure) in enumerate(failures):
+            with self.subTest(operation=operation, failure=failure):
+                self.database = self.directory / f"merge-rollback-{index}.sqlite3"
+                with self.serve(bag=bag) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "MergeRollback")
+                        self.read_scene(client, role)
+                        with closing(web.connect()) as database, database:
+                            database.executemany("""
+                                INSERT INTO global_bag (character_id, slot, item_id, guid, bound, quantity)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                            """, ((role, index, stack.item_id, stack.guid, stack.bound, stack.quantity)
+                                  for index, stack in before.items()))
+                            database.execute(f"""
+                                CREATE TRIGGER reject_merge BEFORE {operation} ON global_bag WHEN OLD.guid = {guid}
+                                BEGIN SELECT {failure}; END
+                            """)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        for index, stack in before.items():
+                            slot(client, index, stack)
+                        client.send(12172, request)
+                        reply = client.receive()
+
+                    with closing(web.connect()) as database, database:
+                        self.assertEqual((reply, load_bag(database, role)), (None, before))
+                        database.execute("DROP TRIGGER reject_merge")
+
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        for index, stack in before.items():
+                            slot(client, index, stack)
+                        client.send(12172, request)
+                        slot(client, 0, Stack(-1, 0, False, 0))
+                        slot(client, 1, merged)
+                        client.send(12172, request)
+                        self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(load_bag(database, role), {1: merged})
 
     def test_bag_sort_compacts_whole_stacks_and_survives_restart(self):
         bag = {"slots": 5, "items": {}}

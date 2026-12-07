@@ -2566,7 +2566,34 @@ class GameHandler(BaseRequestHandler):
         record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
                position=self.position)
 
+    def send_position_correction(self):
+        """Send the current position when the client has confirmed its scene.
+
+        Returns:
+            The authoritative position sent, or None before scene confirmation.
+        """
+        if not self.scene_acknowledged:
+            return None
+        correction = self.position
+        body = integer(1, self.role_id) + b"".join(
+            integer(field, round(coordinate * 100))
+            for field, coordinate in enumerate(correction, 2)
+        )
+        self.reply(UPDATE_POSITION, body)
+        return correction
+
     def move(self, payload):
+        """Save valid movement before updating the player and notifying peers.
+
+        A busy database leaves the position unchanged and allows the client to
+        send another move on the same connection.
+
+        Args:
+            payload: Unmasked movement request containing the proposed coordinates.
+
+        Raises:
+            sqlite3.Error: The move could not be saved for a reason other than contention.
+        """
         fields = dict(scalar_fields(payload))
         encoded = tuple(fields.get(field) for field in (1, 2, 3))
         if not all(isinstance(value, bytes) and len(value) == 4 for value in encoded):
@@ -2576,21 +2603,23 @@ class GameHandler(BaseRequestHandler):
             return
         scene = self.scene
         if not scene.accepts_move(self.position, position):
-            correction = self.position if self.scene_acknowledged else None
-            if correction is not None:
-                body = integer(1, self.role_id) + b"".join(
-                    integer(field, round(coordinate * 100))
-                    for field, coordinate in enumerate(correction, 2)
-                )
-                self.reply(UPDATE_POSITION, body)
+            correction = self.send_position_correction()
             record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
                    position=position, corrected_to=correction)
             return
         moved = position != self.position
-        completed = self.server.save_position(
-            self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
-            mission_progress=self.scene_acknowledged and moved,
-        )
+        try:
+            completed = self.server.save_position(
+                self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
+                mission_progress=self.scene_acknowledged and moved,
+            )
+        except sqlite3.OperationalError as error:
+            if (getattr(error, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_BUSY:
+                raise
+            correction = self.send_position_correction()
+            record("game_position_storage_busy", role_id=self.role_id, scene=scene.class_id,
+                   position=position, corrected_to=correction, sqlite_error=error.sqlite_errorname)
+            return
         self.position = position
         if moved and fields.get(5, 0) == 0:
             self.publish_scene_movement()

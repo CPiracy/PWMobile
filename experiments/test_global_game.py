@@ -526,6 +526,48 @@ class GlobalGameTest(unittest.TestCase):
                     row = game.role("local", runner_role)
                     self.assertEqual(tuple(row[axis] for axis in "xyz"), attempted)
 
+    def test_move_corrects_the_client_and_allows_retry_if_sqlite_is_busy(self):
+        """Correct the blocked move without closing the sender or updating peers.
+
+        A normal repeat on the same connection can move once the writer lock
+        is released.
+        """
+        start, attempted = (0.25, 0.0, 0.25), (0.75, 0.0, 0.25)
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(Scene(11, start), game_factory=factory) as (web, game):
+            _, runner_ticket = self.ticket(web, TEST_KEY)
+            _, peer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, runner_ticket) as runner, self.connect(game, peer_ticket) as peer:
+                roles = []
+                for client, name in ((runner, "BusyRunner"), (peer, "BusyPeer")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.assertEqual(self.read_scene(client, role), start)
+                    client.send(10276, integer(1, 1))
+                    roles.append(role)
+                runner_id, peer_id = roles
+                self.assertEqual(self.take(runner, 12507)[4], peer_id)
+                self.assertEqual(self.take(peer, 12507)[4], runner_id)
+                self.flush_commands(runner)
+                self.flush_commands(peer)
+
+                with closing(web.connect()) as writer, writer:
+                    writer.execute("BEGIN IMMEDIATE")
+                    runner.send(13032, position(attempted))
+                    self.assertEqual(self.take(runner, 10049), {1: runner_id, 2: 25, 3: 0, 4: 25})
+                    self.flush_commands(runner)
+                    self.flush_commands(peer)
+                    row = game.role("local", runner_id)
+                    self.assertEqual(tuple(row[axis] for axis in "xyz"), start)
+
+                runner.send(13032, position(attempted))
+                self.flush_commands(runner)
+                update = self.take(peer, 11542)
+                self.assertEqual(update[1], runner_id)
+                self.assertEqual(tuple(struct.unpack("<f", update[field])[0] for field in (4, 5, 6)), attempted)
+                row = game.role("local", runner_id)
+                self.assertEqual(tuple(row[axis] for axis in "xyz"), attempted)
+
     def test_slow_scene_peer_does_not_delay_other_peers_or_keep_a_stale_move(self):
         scene = Scene(11, SPAWN)
         destination = Scene(12, (218, 353, 265))

@@ -26,6 +26,7 @@ ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
 GUILD_STORAGE_ITEM = CONTENT["guild_storage_item"]
+GUILD_TRAINING_COST = CONTENT["guild_training_cost"]
 BASE_HEALTH = 12
 MAX_ENERGY = 6
 BRACE_SECONDS = 5
@@ -78,6 +79,16 @@ class Campaign:
     @property
     def max_health(self):
         return BASE_HEALTH + 2 * (self.level - 1)
+
+    @property
+    def guild_training_rank(self):
+        """Return the role's saved training rank or zero for an older save."""
+        return self.data.get("guild_training_rank", 0)
+
+    @property
+    def max_energy(self):
+        """Return the personal energy capacity after guild training."""
+        return MAX_ENERGY + self.guild_training_rank
 
     @property
     def state_version(self):
@@ -544,20 +555,33 @@ class Campaign:
             self.finish_instance("defeated")
 
     def wait(self):
+        """Resolve an adjacent attack or recover one point of energy."""
         attacker = next((monster for monster in self.active_monsters().values()
                          if distance(self.data["position"], monster["at"]) <= 1), None)
         if attacker:
             self.hit(attacker["damage"])
         else:
-            self.data["energy"] = min(MAX_ENERGY, self.data["energy"] + 1)
+            self.data["energy"] = min(self.max_energy, self.data["energy"] + 1)
 
     def respawn(self):
+        """Return a defeated role to the starting scene with full resources."""
         require(not self.data["health"], "character_alive")
         if self.data["instance"]:
             self.leave_instance("defeated")
         self.arrive(ENTRY_SCENE, [0, 0])
         self.data["health"] = self.max_health
-        self.data["energy"] = MAX_ENERGY
+        self.data["energy"] = self.max_energy
+
+    def train_at_guild(self):
+        """Buy this role's single training rank with campaign coins.
+
+        Raises:
+            RuleError: The role is already trained or cannot afford the cost.
+        """
+        require(self.guild_training_rank == 0, "guild_training_cap")
+        require(self.data["coins"] >= GUILD_TRAINING_COST, "insufficient_coins")
+        self.data["coins"] -= GUILD_TRAINING_COST
+        self.data["guild_training_rank"] = 1
 
     def equip(self, target):
         require(self.data["items"].get(target) and "power" in CONTENT["items"][target], "item_not_equippable")
@@ -819,6 +843,8 @@ class Campaign:
             self.build_plot_object(target, upgrade=action == "plot_upgrade")
         elif action in COMPANION_ACTIONS:
             self.change_companion(action, target)
+        elif action == "guild_train":
+            self.train_at_guild()
         else:
             getattr(self, action)(target)
 
@@ -885,6 +911,8 @@ class Campaign:
             "position": world_position(self.data["position"]),
             "level": self.level,
             "max_health": self.max_health,
+            "max_energy": self.max_energy,
+            "guild_training_rank": self.guild_training_rank,
             "temporary_effects": [{
                 "id": "brace", "expires_at": brace_deadline, "remaining": brace_deadline - self.now,
                 "damage_reduction": BRACE_DAMAGE_REDUCTION,
@@ -971,7 +999,9 @@ def parse_command(body):
     require(isinstance(key, str) and ID_PATTERN.fullmatch(key), "invalid_request_id", 400)
     if "state_version" in body:
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
-    supported_actions = TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS
+    supported_actions = (
+        TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS | {"guild_train"}
+    )
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
         target = parse_plot_target(action, target)
@@ -1219,6 +1249,8 @@ def process(database, character_id, now, body):
             require(guest_id != character_id, "plot_guest_is_owner")
             require(database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone() is not None,
                     "character_not_found", 404)
+        elif action == "guild_train":
+            require(guild.membership(database, character_id) is not None, "guild_membership_required", 403)
         if action == "party_travel":
             shared_instance.enter(database, character_id, campaign, target)
         elif action in trade.ACTIONS:
@@ -1244,6 +1276,6 @@ def process(database, character_id, now, body):
     recorded = database.execute("""
         INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
     """, (character_id, key, command, json.dumps(response)))
-    if stock is not None and recorded.rowcount != 1:
-        raise IntegrityError("Could not save guild storage receipt")
+    if recorded.rowcount != 1 and (stock is not None or action == "guild_train"):
+        raise IntegrityError("Could not save guild action receipt")
     return response

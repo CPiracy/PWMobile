@@ -1,4 +1,5 @@
 from contextlib import closing, contextmanager
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -67,6 +68,81 @@ class LocalGuildTest(unittest.TestCase):
         return self.call("POST", "/world/action", self.tokens[account], {
             "character_id": role["id"], "action": action, "target": "tonic", "request_id": key,
         }, status=status)
+
+    def test_guild_training_buys_one_personal_energy_rank(self):
+        """Use campaign coins once and keep the rank with the character."""
+        def action(account, name, key, target=None, *, status=200):
+            """Send a campaign action with a fixed receipt identifier."""
+            return self.call("POST", "/world/action", self.tokens[account], {
+                "character_id": roles[account]["id"], "request_id": key, "action": name, "target": target,
+            }, status=status)
+
+        def world(account):
+            """Read the selected role's current campaign."""
+            return self.call("GET", "/world/state", self.tokens[account])["campaign"]
+
+        with self.serve():
+            roles = {name: self.enter(name) for name in ("leader", "member", "outsider")}
+            first = self.act("leader", "create", name="Workshop")["guild"]
+            second = self.act("outsider", "create", name="Library")["guild"]
+            self.act("leader", "invite", target=roles["member"]["id"])
+            self.assertEqual(action("member", "guild_train", "train", status=403),
+                             {"error": "guild_membership_required"})
+            self.act("member", "accept", guild_id=first["id"])
+            initial = action("member", "wait", "save-before-training")["campaign"]
+            with closing(sqlite3.connect(self.database)) as database:
+                previous = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
+                                            (roles["member"]["id"],)).fetchone()
+            self.assertNotIn("guild_training_rank", json.loads(previous[0]))
+            self.assertEqual((initial["guild_training_rank"], initial["max_energy"]), (0, 6))
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_training_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'train'
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(action("member", "guild_train", "train", status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(world("member"), initial)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_training_receipt")
+            trained = action("member", "guild_train", "train")
+            self.assertEqual(action("member", "guild_train", "train"), trained)
+            campaign = trained["campaign"]
+            self.assertEqual((campaign["guild_training_rank"], campaign["coins"]), (1, initial["coins"] - 4))
+            self.assertEqual((campaign["energy"], campaign["max_energy"]), (6, 7))
+            self.assertEqual((campaign["health"], campaign["max_health"]), (initial["health"], initial["max_health"]))
+            self.assertEqual(action("member", "guild_train", "over-cap", status=409),
+                             {"error": "guild_training_cap"})
+            self.assertEqual(world("member"), campaign)
+            self.assertEqual(action("member", "wait", "recover")["campaign"]["energy"], 7)
+            self.assertEqual(action("member", "wait", "still-capped")["campaign"]["energy"], 7)
+            self.assertEqual(action("leader", "wait", "untrained")["campaign"]["energy"], 6)
+
+            for x in range(1, 4):
+                action("leader", "move", f"lead-{x}", [x, 0, 0])
+            action("leader", "travel", "lead-field", "field-path")
+            spent = action("leader", "buy", "lead-potion", "tonic")["campaign"]
+            self.assertEqual(spent["coins"], 2)
+            self.assertEqual(action("leader", "guild_train", "cant-afford", status=409),
+                             {"error": "insufficient_coins"})
+            self.assertEqual(world("leader"), spent)
+
+            self.act("member", "leave")
+            self.assertEqual(action("member", "guild_train", "after-leave", status=403),
+                             {"error": "guild_membership_required"})
+            self.assertEqual(action("member", "guild_train", "train"), trained)
+            self.act("outsider", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=second["id"])
+            before_restart = world("member")
+
+        with self.serve():
+            self.enter("member", roles["member"])
+            self.assertEqual(world("member"), before_restart)
+            self.assertEqual(action("member", "guild_train", "train"), trained)
+            self.assertEqual(world("member"), before_restart)
+            self.assertEqual(action("member", "guild_train", "new-guild-cap", status=409),
+                             {"error": "guild_training_cap"})
 
     def test_guild_storage_scopes_supply_and_rechecks_access_before_replaying(self):
         """Keep supplies within the joined guild and settle one concurrent withdrawal."""

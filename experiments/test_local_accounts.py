@@ -155,6 +155,78 @@ class LocalAccountTest(unittest.TestCase):
             self.action(token, character, f"step-{z}", "move", [0, 0, z])
         return self.action(token, character, "gate", "travel", "annex-gate")["campaign"]
 
+    def access_trail_keeper(self, token, character):
+        """Walk the selected role from its starting point to the trail keeper.
+
+        Args:
+            token: Test session owning the role.
+            character: Role record from the character endpoint.
+        """
+        self.enter(token, character)
+        for x in range(1, 5):
+            self.action(token, character, f"trail-step-{x}", "move", [x, 0, 0])
+        self.action(token, character, "trail-field-path", "travel", "field-path")
+
+    def test_dialogue_choices_follow_the_current_node_and_close_on_leaving(self):
+        """Only offer the current choices and close the conversation on departure."""
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            role = self.create(token, "Visitor")
+            self.access_trail_keeper(token, role)
+            opened = self.action(token, role, "first-talk", "talk", "trail-keeper")["campaign"]
+            self.assertEqual(opened.get("dialogue"), {
+                "npc": "trail-keeper",
+                "node": "welcome",
+                "text": "The marker posts lead through the meadow.",
+                "choices": [{"id": "route", "label": "Ask about the route"}, {"id": "leave", "label": "Leave"}],
+            })
+            denied = self.action(token, role, "wrong-branch", "dialogue_choose", "take-note", status=409)
+            self.assertEqual(denied, {"error": "dialogue_choice_unavailable"})
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"], opened)
+            closed = self.action(token, role, "explicit-leave", "dialogue_choose", "leave")["campaign"]
+            self.assertNotIn("dialogue", closed)
+            self.action(token, role, "second-talk", "talk", "trail-keeper")
+            route = self.action(token, role, "ask-route", "dialogue_choose", "route")["campaign"]
+            self.assertEqual(route["dialogue"]["node"], "route")
+            self.assertEqual([choice["id"] for choice in route["dialogue"]["choices"]], ["take-note", "leave"])
+            for x in range(1, 4):
+                departed = self.action(token, role, f"leave-step-{x}", "move", [x, 0, 0])["campaign"]
+                if x < 3:
+                    self.assertEqual(departed["dialogue"], route["dialogue"])
+            self.assertNotIn("dialogue", departed)
+            denied = self.action(token, role, "after-departure", "dialogue_choose", "take-note", status=409)
+            self.assertEqual(denied, {"error": "dialogue_not_open"})
+            self.assertNotIn("trail-note", self.call("GET", "/world/state", token)["campaign"]["items"])
+
+    def test_dialogue_reward_and_available_choices_persist_per_role(self):
+        """Restore the note and show the grant only to the role that needs it."""
+        with self.serve():
+            first, second = self.sign_in_both()
+            reader = self.create(first, "Reader")
+            visitor = self.create(second, "Independent Visitor")
+            for token, role in ((first, reader), (second, visitor)):
+                self.access_trail_keeper(token, role)
+                self.action(token, role, "welcome", "talk", "trail-keeper")
+                self.action(token, role, "route", "dialogue_choose", "route")
+            received = self.action(first, reader, "claim-note", "dialogue_choose", "take-note")
+            self.assertEqual(received["campaign"]["items"]["trail-note"], 1)
+            self.assertNotIn("dialogue", received["campaign"])
+            self.assertEqual(self.action(first, reader, "claim-note", "dialogue_choose", "take-note"), received)
+            pending = self.call("GET", "/world/state", second)["campaign"]
+            self.assertNotIn("trail-note", pending["items"])
+            self.assertEqual([choice["id"] for choice in pending["dialogue"]["choices"]], ["take-note", "leave"])
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.assertEqual(self.enter(first, reader)["campaign"], received["campaign"])
+            self.assertEqual(self.enter(second, visitor)["campaign"], pending)
+            self.action(first, reader, "welcome-again", "talk", "trail-keeper")
+            reopened = self.action(first, reader, "route-again", "dialogue_choose", "route")["campaign"]
+            self.assertEqual([choice["id"] for choice in reopened["dialogue"]["choices"]], ["leave"])
+            denied = self.action(first, reader, "new-claim", "dialogue_choose", "take-note", status=409)
+            self.assertEqual(denied, {"error": "dialogue_choice_unavailable"})
+            self.assertEqual(self.call("GET", "/world/state", first)["campaign"], reopened)
+
     def test_registered_accounts_can_create_roles_and_return_after_restart(self):
         first = {"account_id": "explorer", "password": "winter-at-the-harbor"}
         second = {"account_id": "cartographer", "password": "winter-at-the-harbor"}

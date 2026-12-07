@@ -74,8 +74,15 @@ class Campaign:
         return self.data.get("state_version", 0)
 
     def arrive(self, scene, position):
+        """Enter a scene at the given position and close the previous dialogue.
+
+        Args:
+            scene: Tutorial scene identifier.
+            position: Two-dimensional arrival coordinates.
+        """
         self.data["scene"] = scene
         self.data["position"] = position
+        self.data.pop("dialogue", None)
         self.data["gathered"] = []
         self.data["monsters"] = {
             name: monster["health"] for name, monster in self.scene.get("monsters", {}).items()
@@ -196,10 +203,81 @@ class Campaign:
         self.reach(position, NPC_REACH, "npc_out_of_range")
 
     def talk(self, target):
+        """Record a conversation with a reachable NPC.
+
+        A configured dialogue opens at its initial node.
+
+        Args:
+            target: NPC identifier in the current scene.
+
+        Raises:
+            RuleError: The role cannot speak to this NPC.
+        """
         self.reach_npc(target)
         if target == GUIDE_ID:
             self.guided = True
         self.record("talk", target)
+        self.data.pop("dialogue", None)
+        if dialogue := self.scene.get("dialogues", {}).get(target):
+            self.data["dialogue"] = {"npc": target, "node": dialogue["start"]}
+
+    def dialogue_node(self):
+        """Resolve the current dialogue node and its displayed choices.
+
+        An item grant is available only while the role lacks that item.
+
+        Returns:
+            The configured node or None, followed by its available choices.
+        """
+        state = self.data.get("dialogue")
+        if state is None:
+            return None, {}
+        dialogue = self.scene.get("dialogues", {}).get(state["npc"])
+        node = dialogue["nodes"].get(state["node"]) if dialogue is not None else None
+        if node is None:
+            return None, {}
+        choices = {choice["id"]: choice for choice in node["choices"]
+                   if not self.data["items"].get(choice.get("item"))}
+        return node, choices
+
+    def dialogue_view(self):
+        """Return the current dialogue text and selectable labels.
+
+        Returns:
+            The dialogue view, or None when no conversation is open.
+        """
+        node, choices = self.dialogue_node()
+        if node is None:
+            return None
+        return self.data["dialogue"] | {
+            "text": node["text"],
+            "choices": [{"id": choice["id"], "label": choice["label"]} for choice in choices.values()],
+        }
+
+    def dialogue_choose(self, target):
+        """Apply an offered choice in a conversation with a reachable NPC.
+
+        A branch changes the current node. Terminal choices close the
+        dialogue and can grant the item configured for that choice.
+
+        Args:
+            target: Choice identifier in the current node.
+
+        Raises:
+            RuleError: The conversation or choice is no longer available.
+        """
+        node, choices = self.dialogue_node()
+        require(node is not None, "dialogue_not_open")
+        state = self.data["dialogue"]
+        self.reach_npc(state["npc"])
+        choice = choices.get(target)
+        require(choice is not None, "dialogue_choice_unavailable")
+        if following := choice.get("next"):
+            state["node"] = following
+            return
+        if item := choice.get("item"):
+            self.change_item(item, 1)
+        self.data.pop("dialogue")
 
     def entry_limit(self):
         limit = self.scene["size"][0] - 1
@@ -209,13 +287,33 @@ class Campaign:
         return limit
 
     def move(self, target):
+        """Move the role and end a conversation when it leaves NPC range.
+
+        Args:
+            target: Three-dimensional position on the scene's ground plane.
+
+        Raises:
+            RuleError: The destination is blocked or too far away.
+        """
         x, _, z = target
         position = [x, z]
         require_position(self.scene, position, self.entry_limit())
         self.reach(position, 1, "step_too_far")
         self.data["position"] = position
+        if dialogue := self.data.get("dialogue"):
+            npc = self.visible_npcs().get(dialogue["npc"])
+            if npc is None or distance(position, npc) > NPC_REACH:
+                self.data.pop("dialogue")
 
     def travel(self, target):
+        """Use an available portal and close the current conversation.
+
+        Args:
+            target: Portal identifier in the current scene.
+
+        Raises:
+            RuleError: The portal, destination or role state is ineligible.
+        """
         portal = self.scene["portals"].get(target)
         require(portal is not None, "portal_not_found", 404)
         self.reach(portal["at"], 1, "portal_out_of_range")
@@ -231,6 +329,7 @@ class Campaign:
         if destination == self.data["scene"]:
             require_position(self.scene, position, self.entry_limit())
             self.data["position"] = position
+            self.data.pop("dialogue", None)
             return
 
         require(self.data["instance"] is None, "use_instance_exit")
@@ -558,11 +657,13 @@ class Campaign:
             if "deadline" in state:
                 remaining = max(0, state["deadline"] - self.now) if state["status"] == "active" else 0
                 quests[quest] = state | {"remaining": remaining}
+        dialogue = self.dialogue_view()
         return {
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
             )},
             "quests": quests,
+            **({"dialogue": dialogue} if dialogue is not None else {}),
             "state_version": self.state_version,
             "position": world_position(self.data["position"]),
             "level": self.level,
@@ -586,7 +687,7 @@ class Campaign:
 
 
 TARGET_ACTIONS = {
-    "move", "talk", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
+    "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
     "equip", "use_item", "buy", "sell", "claim_daily_reward",
 }
 NO_TARGET_ACTIONS = {"wait", "respawn"}

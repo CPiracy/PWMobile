@@ -15,7 +15,28 @@
     "lab-field": {
       "size": [9, 6],
       "walls": [[3, 1]],
-      "npcs": {"field-merchant": [0, 1]},
+      "npcs": {"field-merchant": [0, 1], "trail-keeper": [0, 0]},
+      "dialogues": {
+        "trail-keeper": {
+          "start": "welcome",
+          "nodes": {
+            "welcome": {
+              "text": "The marker posts lead through the meadow.",
+              "choices": [
+                {"id": "route", "label": "Ask about the route", "next": "route"},
+                {"id": "leave", "label": "Leave"}
+              ]
+            },
+            "route": {
+              "text": "I have a note with the quiet route back.",
+              "choices": [
+                {"id": "take-note", "label": "Take the route note", "item": "trail-note"},
+                {"id": "leave", "label": "Leave"}
+              ]
+            }
+          }
+        }
+      },
       "nodes": {"reed-bank": {"at": [2, 0], "item": "reed"}},
       "monsters": {"field-mote": {"at": [4, 0], "health": 6, "damage": 2, "xp": 3, "item": "fiber"}},
       "portals": {
@@ -86,7 +107,8 @@
     "copper-tool": {"power": 2},
     "reed": {"sell": 1},
     "fiber": {"sell": 2},
-    "vault-shard": {"sell": 3}
+    "vault-shard": {"sell": 3},
+    "trail-note": {}
   },
   "skills": {
     "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},

@@ -2264,6 +2264,8 @@ class GameHandler(BaseRequestHandler):
     def available_world_author(self, role_id):
         """Return the published World author while this session owns the role.
 
+        Require a confirmed scene and no role selection in progress.
+
         Args:
             role_id: Requested author role GUID.
 
@@ -2272,7 +2274,8 @@ class GameHandler(BaseRequestHandler):
         """
         author = self.world_chat_author
         if (author is not None and author[0] == role_id and self.role_id == role_id
-                and self.scene_acknowledged and self.account.game_socket is self.request
+                and not self.role_selection_pending and self.scene_acknowledged
+                and self.account.game_socket is self.request
                 and self.server.session_valid(self.account, self.token)):
             return author
         return None

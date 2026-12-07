@@ -5978,6 +5978,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(observer)
                 observer.send(10879, text(1, "While choosing a role") + world)
                 self.assertEqual(self.take(observer, 12560)[1], b"While choosing a role")
+                self.flush_commands(observer)
                 self.flush_commands(player)
 
     def test_stats_reads_the_selected_roles_saved_attributes(self):
@@ -10077,10 +10078,15 @@ class GlobalGameTest(unittest.TestCase):
                             self.assertEqual(self.take(sender, 12507)[4], known)
                             self.assertEqual(self.take(reader, 12507)[4], author)
                         self.flush_commands(reader)
+                        reader.send(10879, text(1, "Known World author") + integer(2, 1))
+                        for client in (sender, reader):
+                            self.assertEqual(self.take(client, 12560)[1], b"Known World author")
 
                         for rejected in (0, author):
                             reader.send(11271, integer(1, rejected))
                             self.assertEqual(self.take(reader, 12354), {1: 1})
+                        sender.send(11926, integer(1, known))
+                        self.assertEqual(self.take(sender, 11820)[1], known)
                         sender.send(10879, text(1, "After rejected selection") + integer(2, 1))
                         for client in (sender, reader):
                             self.assertEqual(self.take(client, 12560)[1], b"After rejected selection")
@@ -10102,6 +10108,8 @@ class GlobalGameTest(unittest.TestCase):
                                 self.assertTrue(entering.wait(2))
                                 if scene_players:
                                     self.assertEqual(self.take(sender, 10528), {1: known})
+                                sender.send(11926, integer(1, known))
+                                self.flush_commands(sender)
                                 sender.send(10879, text(1, "During role selection") + integer(2, 1))
                                 self.assertEqual(self.take(sender, 12560)[1], b"During role selection")
                                 self.flush_commands(sender)
@@ -10118,9 +10126,16 @@ class GlobalGameTest(unittest.TestCase):
                             self.assertEqual(self.take(sender, 12507)[4], alternate)
                             self.assertEqual(self.take(reader, 12507)[4], author)
                         self.flush_commands(reader)
+                        sender.send(11926, integer(1, alternate))
+                        self.flush_commands(sender)
                         sender.send(10879, text(1, "After scene ack") + integer(2, 1))
                         for client in (sender, reader):
                             self.assertEqual(self.take(client, 12560)[1], b"After scene ack")
+                        reader.send(10879, text(1, "New World author") + integer(2, 1))
+                        for client in (sender, reader):
+                            self.assertEqual(self.take(client, 12560)[1], b"New World author")
+                        sender.send(11926, integer(1, alternate))
+                        self.assertEqual(self.take(sender, 11820)[1], alternate)
 
     def test_chat_player_info_requires_ready_sessions_and_a_public_world_author(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}

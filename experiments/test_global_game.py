@@ -6363,6 +6363,7 @@ class GlobalGameTest(unittest.TestCase):
                 acknowledge(client, tiger_maw)
 
     def test_skill_bar_reuses_only_hidden_conflicts_after_a_profile_restart(self):
+        """Restore the hidden entry if moving it to a visible slot fails."""
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
         basic, tiger_maw, higher_tiger_maw, drakewhirl = 42001, 41101, 41102, 40402
         combat = {
@@ -6422,6 +6423,20 @@ class GlobalGameTest(unittest.TestCase):
         with enter(None, None) as (web, client):
             assign(client, 1, higher_tiger_maw)
             self.assertEqual(stored(web), old)
+
+        with enter(after, {}) as (web, client):
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_skill_bar_assignment BEFORE INSERT ON global_skill_bar
+                    WHEN NEW.slot = 3
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            client.send(10579, integer(1, 3) + integer(2, drakewhirl))
+            response = client.receive()
+            self.assertEqual((response[0] if response is not None else None, stored(web)), (None, old))
+
+        with closing(sqlite3.connect(self.database)) as database:
+            database.execute("DROP TRIGGER skip_skill_bar_assignment")
 
         new = {1: higher_tiger_maw, 3: drakewhirl}
         with enter(after, {}) as (web, client):

@@ -1204,6 +1204,17 @@ class GameHandler(BaseRequestHandler):
         self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 
     def assign_skill_bar(self, payload):
+        """Assign a known skill to an empty editable slot.
+
+        Replace hidden saved assignments in the same transaction so the
+        previous configuration can be restored if the new assignment fails.
+
+        Args:
+            payload: Protobuf body containing the requested slot and skill.
+
+        Raises:
+            sqlite3.IntegrityError: The new assignment was not saved.
+        """
         arguments = skill_bar_arguments(payload)
         if arguments is None:
             return
@@ -1229,8 +1240,10 @@ class GameHandler(BaseRequestHandler):
             if conflicts:
                 database.executemany("DELETE FROM global_skill_bar WHERE character_id = ? AND slot = ?",
                                      ((self.role_id, old_slot) for old_slot, _ in conflicts))
-            database.execute("INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
-                             (self.role_id, slot, skill_id))
+            saved = database.execute("INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
+                                     (self.role_id, slot, skill_id))
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save the skill bar assignment")
             bar[slot] = skill_id
         self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 

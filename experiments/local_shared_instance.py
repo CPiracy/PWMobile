@@ -1,6 +1,7 @@
 """Keep a group's dungeon state in one durable instance."""
 
 import json
+from sqlite3 import IntegrityError
 
 from local_party import party_for
 from local_rules import require
@@ -23,6 +24,21 @@ def initialize(database):
 
 
 def enter(database, character_id, game, portal):
+    """Open or join a group instance through the requested portal.
+
+    The instance must be saved before the caller can save the character's
+    position and record a successful entry.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Party member entering the instance.
+        game: Campaign state of the entering character.
+        portal: Identifier of the entrance used by the character.
+
+    Raises:
+        local_rules.RuleError: The character or portal does not meet the entry rules.
+        IntegrityError: The shared instance was not recorded.
+    """
     party = party_for(database, character_id)
     require(party is not None, "party_required")
     require(game.data["instance"] is None, "use_instance_exit")
@@ -46,11 +62,13 @@ def enter(database, character_id, game, portal):
             instance[field] = active[field]
         game.data["monsters"] = json.loads(active["monsters"])
         return
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO party_instances (id, party_id, scene, deadline, status, phase, monsters)
         VALUES (?, ?, ?, ?, 'active', ?, ?)
     """, (instance["id"], party_id, game.data["scene"], instance["deadline"], instance["phase"],
           json.dumps(game.data["monsters"])))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the party instance")
 
 
 def publish_combat(database, game):

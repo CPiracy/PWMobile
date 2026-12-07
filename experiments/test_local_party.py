@@ -255,6 +255,42 @@ class PartyTest(unittest.TestCase):
             self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
             self.assertEqual(returned["last_instance"], leaving["last_instance"])
 
+    def test_party_travel_rolls_back_if_the_shared_instance_write_is_skipped(self):
+        """Keep both roles at the entrance until their common instance is saved.
+
+        Retry the same request after restart and restore its resulting instance
+        when both roles reconnect again.
+        """
+        with self.serve():
+            self.reach_annex("north", "west")
+            party_id = self.join_party("north", "west")
+            before = {player: self.world(player) for player in ("north", "west")}
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_shared_instance BEFORE INSERT ON party_instances
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command("north", "party_travel", "annex-gate", request_id="open-annex", status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual({player: self.world(player) for player in before}, before)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_shared_instance")
+
+        with self.serve():
+            for player in before:
+                self.assertEqual(self.enter(player)["campaign"], before[player])
+            opened = self.command("north", "party_travel", "annex-gate", request_id="open-annex")
+            self.assertEqual(self.command("north", "party_travel", "annex-gate", request_id="open-annex"), opened)
+            joined = self.command("west", "party_travel", "annex-gate")
+            self.assertEqual(joined["instance"], opened["instance"])
+            with closing(sqlite3.connect(self.database)) as database:
+                rows = database.execute("SELECT id FROM party_instances WHERE party_id = ?", (party_id,)).fetchall()
+                self.assertEqual(rows, [(opened["instance"]["id"],)])
+
+        with self.serve():
+            for player in before:
+                self.assertEqual(self.enter(player)["campaign"]["instance"], opened["instance"])
+
     def test_party_timeout_moves_each_role_back_without_reusing_the_instance(self):
         with self.serve():
             self.reach_annex("north", "west")

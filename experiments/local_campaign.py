@@ -392,7 +392,90 @@ class Campaign:
         self.change_item(DAILY_REWARD["item"], DAILY_REWARD["quantity"])
         self.data["daily_reward_on"] = status["day"]
 
+    def plot_view(self, owner_id, viewer_id):
+        """Return the plot layout for the owner or an allowed role.
+
+        A saved role without plot data starts with an empty layout.
+
+        Args:
+            owner_id: Character who owns the plot.
+            viewer_id: Selected character requesting the view.
+
+        Returns:
+            The plot owner, dimensions, and placed objects.
+
+        Raises:
+            RuleError: The viewer has no access to the plot.
+        """
+        plot = self.data.get("plot", {})
+        require(owner_id == viewer_id or viewer_id in plot.get("guests", ()), "plot_not_found", 404)
+        return {"owner_id": owner_id, "size": CONTENT["plot"]["size"], "objects": plot.get("objects", [])}
+
+    def build_plot_object(self, target, *, upgrade):
+        """Place or upgrade an object at the configured coin cost.
+
+        Check the cell, current level and balance before changing the layout.
+
+        Args:
+            target: Object kind and its two-dimensional cell.
+            upgrade: Whether an existing object must be upgraded.
+
+        Raises:
+            RuleError: The cell, object, upgrade level, or balance is ineligible.
+        """
+        kind, cell = target
+        x, z = cell
+        profile = CONTENT["plot"]
+        width, depth = profile["size"]
+        require(0 <= x < width and 0 <= z < depth, "plot_cell_out_of_bounds")
+        rules = profile["objects"].get(kind)
+        require(rules is not None, "plot_object_not_found", 404)
+        objects = self.data.get("plot", {}).get("objects", [])
+        current = next((item for item in objects if item["cell"] == cell), None)
+        if upgrade:
+            require(current is not None, "plot_cell_empty")
+            require(current["kind"] == kind, "plot_object_changed")
+            level = current["level"]
+        else:
+            require(current is None, "plot_cell_occupied")
+            level = 0
+        require(level < len(rules["costs"]), "plot_level_max")
+        cost = rules["costs"][level]
+        require(self.data["coins"] >= cost, "insufficient_coins")
+        self.data["coins"] -= cost
+        if current is None:
+            self.data.setdefault("plot", {})["objects"] = [*objects, {"kind": kind, "cell": cell, "level": 1}]
+        else:
+            current["level"] += 1
+
+    def plot_guest(self, target):
+        """Set a selected character's permission to read this plot.
+
+        Args:
+            target: Existing guest character ID and whether to allow access.
+        """
+        role_id, allowed = target
+        plot = self.data.setdefault("plot", {})
+        guests = set(plot.get("guests", ()))
+        if allowed:
+            guests.add(role_id)
+        else:
+            guests.discard(role_id)
+        plot["guests"] = sorted(guests)
+
     def apply(self, action, target, skill):
+        """Apply an action to this character's campaign.
+
+        Character actions require a living role, apart from respawn.
+
+        Args:
+            action: Validated action name.
+            target: Action-specific argument.
+            skill: Skill identifier for a combat request.
+
+        Raises:
+            RuleError: The character or target does not meet the action rules.
+        """
         if action == "respawn":
             self.respawn()
             return
@@ -401,6 +484,8 @@ class Campaign:
             self.use_skill(target, skill)
         elif action == "wait":
             self.wait()
+        elif action in PLOT_BUILD_ACTIONS:
+            self.build_plot_object(target, upgrade=action == "plot_upgrade")
         else:
             getattr(self, action)(target)
 
@@ -454,17 +539,62 @@ TARGET_ACTIONS = {
     "equip", "use_item", "buy", "sell", "claim_daily_reward",
 }
 NO_TARGET_ACTIONS = {"wait", "respawn"}
+PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
+PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest"}
+
+
+def parse_plot_target(action, target):
+    """Validate a plot action's arguments and return them in receipt order.
+
+    Named input fields can arrive in either order. The returned arguments
+    identify the same action when clients retry with reordered fields.
+
+    Args:
+        action: Validated plot action name.
+        target: JSON object with the action's arguments.
+
+    Returns:
+        Object kind and cell, or guest character ID and access flag.
+
+    Raises:
+        RuleError: An action argument is missing or invalid.
+    """
+    require(isinstance(target, dict), "invalid_target", 400)
+    if action in PLOT_BUILD_ACTIONS:
+        kind, cell = target.get("kind"), target.get("cell")
+        require(target.keys() == {"kind", "cell"} and isinstance(kind, str) and ID_PATTERN.fullmatch(kind)
+                and isinstance(cell, list) and len(cell) == 2 and all(type(value) is int for value in cell),
+                "invalid_target", 400)
+        return kind, cell
+    role_id, allowed = target.get("role_id"), target.get("allowed")
+    require(target.keys() == {"role_id", "allowed"} and type(role_id) is int and 0 < role_id < 2**63
+            and type(allowed) is bool, "invalid_target", 400)
+    return role_id, allowed
 
 
 def parse_command(body):
+    """Validate the request and normalize its action arguments.
+
+    Args:
+        body: JSON object describing a campaign action.
+
+    Returns:
+        Request identifier, action, target, optional skill, and expected version.
+
+    Raises:
+        RuleError: The request fails input validation.
+    """
     action, target, skill = body.get("action"), body.get("target"), body.get("skill")
     key = body.get("request_id")
     expected_version = body.get("state_version")
     require(isinstance(key, str) and ID_PATTERN.fullmatch(key), "invalid_request_id", 400)
     if "state_version" in body:
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
-    require(isinstance(action, str) and action in TARGET_ACTIONS | NO_TARGET_ACTIONS, "unknown_action", 400)
-    if action == "move":
+    require(isinstance(action, str) and action in TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS,
+            "unknown_action", 400)
+    if action in PLOT_ACTIONS:
+        target = parse_plot_target(action, target)
+    elif action == "move":
         require(isinstance(target, list) and len(target) == 3 and all(type(value) is int for value in target)
                 and target[1] == 0, "invalid_position", 400)
     elif action in TARGET_ACTIONS:
@@ -599,6 +729,11 @@ def process(database, character_id, now, body):
     else:
         current_version = campaign.state_version + int(changed)
         require(expected_version is None or expected_version == current_version, "stale_world_state")
+        if action == "plot_guest":
+            guest_id, _ = target
+            require(guest_id != character_id, "plot_guest_is_owner")
+            require(database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone() is not None,
+                    "character_not_found", 404)
         if action == "party_travel":
             shared_instance.enter(database, character_id, campaign, target)
         else:

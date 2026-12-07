@@ -178,6 +178,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                     self.list_characters(account)
                 else:
                     self.current_world(account)
+        elif match := re.fullmatch(r"/world/plots/([1-9][0-9]{0,18})", self.path):
+            self.plot_snapshot(int(match[1]))
         else:
             self.reply(404, {"error": "unknown_route"})
 
@@ -192,6 +194,37 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "storage_unavailable"})
             return
         self.reply(200, {"characters": characters})
+
+    def plot_snapshot(self, owner_id):
+        """Return a layout to a selected owner or allowed guest role.
+
+        Read the saved campaign without advancing it.
+
+        Args:
+            owner_id: Character ID in the plot's URL.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            if account.character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            if owner_id >= 2**63:
+                self.reply(404, {"error": "plot_not_found"})
+                return
+            try:
+                with closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN")
+                    self.owned_character(database, account, account.character_id)
+                    game = campaign.load(database, owner_id, int(self.server.clock()))
+                    result = game.plot_view(owner_id, account.character_id)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(200, result)
 
     def client_properties(self, role_id):
         with self.account_session() as account:

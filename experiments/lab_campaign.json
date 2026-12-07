@@ -85,6 +85,10 @@
     "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},
     "spark": {"damage": 4, "range": 2, "energy": 2, "cooldown": 3}
   },
+  "plot": {
+    "size": [3, 2],
+    "objects": {"waypost": {"costs": [2, 3]}}
+  },
   "instances": {
     "lab-vault": {
       "seconds": 60,

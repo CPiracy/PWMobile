@@ -333,6 +333,108 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(first_scene["campaign"], cleared)
             self.assertEqual(second_scene["campaign"], right_state)
 
+    def test_plot_placement_and_upgrade_spend_coins_once_and_restore(self):
+        """Build and upgrade on a saved role's plot using its existing coins."""
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            owner = self.create(token, "Plot Builder")
+            self.enter(token, owner)
+            self.action(token, owner, "walk-before-plot", "move", [1, 0, 0])
+            path = f"/world/plots/{owner['id']}"
+            empty = {"owner_id": owner["id"], "size": [3, 2], "objects": []}
+            target = {"kind": "waypost", "cell": [1, 1]}
+            outside = {"kind": "waypost", "cell": [3, 1]}
+            self.assertEqual(self.action(token, owner, "outside", "plot_place", outside, status=409),
+                             {"error": "plot_cell_out_of_bounds"})
+            with closing(sqlite3.connect(self.database)) as database:
+                state_query = "SELECT state FROM campaign_state WHERE character_id = ?"
+                before, = database.execute(state_query, (owner["id"],)).fetchone()
+                self.assertNotIn("plot", json.loads(before))
+                self.assertEqual(self.call("GET", path, token), empty)
+                self.assertEqual(database.execute(state_query, (owner["id"],)).fetchone(), (before,))
+
+            placed = self.action(token, owner, "install", "plot_place", target)
+            self.assertEqual(placed["campaign"]["coins"], 3)
+            replay = {"cell": [1, 1], "kind": "waypost"}
+            self.assertEqual(self.action(token, owner, "install", "plot_place", replay), placed)
+            level_one = empty | {"objects": [target | {"level": 1}]}
+            self.assertEqual(self.call("GET", path, token), level_one)
+            self.assertEqual(self.action(token, owner, "occupied", "plot_place", target, status=409),
+                             {"error": "plot_cell_occupied"})
+            free = {"kind": "waypost", "cell": [0, 1]}
+            self.assertEqual(self.action(token, owner, "empty-upgrade", "plot_upgrade", free, status=409),
+                             {"error": "plot_cell_empty"})
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"], placed["campaign"])
+            self.assertEqual(self.call("GET", path, token), level_one)
+
+            upgraded = self.action(token, owner, "upgrade", "plot_upgrade", target)
+            self.assertEqual(upgraded["campaign"]["coins"], 0)
+            self.assertEqual(self.action(token, owner, "upgrade", "plot_upgrade", target), upgraded)
+            self.assertEqual(self.action(token, owner, "max-level", "plot_upgrade", target, status=409),
+                             {"error": "plot_level_max"})
+            self.assertEqual(self.action(token, owner, "low-funds", "plot_place", free, status=409),
+                             {"error": "insufficient_coins"})
+            level_two = empty | {"objects": [target | {"level": 2}]}
+            self.assertEqual(self.call("GET", path, token), level_two)
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"], upgraded["campaign"])
+
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            self.assertEqual(self.enter(token, owner)["campaign"], upgraded["campaign"])
+            self.assertEqual(self.call("GET", path, token), level_two)
+
+    def test_plot_guest_access_is_role_specific_and_can_be_revoked(self):
+        """Share a live layout with one selected guest and keep writes private."""
+        denied = {"error": "plot_not_found"}
+        with self.serve():
+            first, second = self.sign_in_both()
+            owner = self.create(first, "Host")
+            guest = self.create(second, "Invited Guest")
+            alternate = self.create(second, "Other Role")
+            path = f"/world/plots/{owner['id']}"
+            self.assertEqual(self.call("GET", path, second, status=409), {"error": "enter_world_first"})
+            self.enter(first, owner)
+            self.enter(second, guest)
+            self.assertEqual(self.call("GET", path, second, status=404), denied)
+            target = {"kind": "waypost", "cell": [1, 0]}
+            self.action(first, owner, "install", "plot_place", target)
+            invalid = {"role_id": 1_000_000, "allowed": True}
+            self.assertEqual(self.action(first, owner, "unknown-guest", "plot_guest", invalid, status=404),
+                             {"error": "character_not_found"})
+            grant = {"role_id": guest["id"], "allowed": True}
+            self.action(first, owner, "allow-guest", "plot_guest", grant)
+            layout = self.call("GET", path, first)
+            self.assertEqual(set(layout), {"owner_id", "size", "objects"})
+            self.assertEqual(self.call("GET", path, second), layout)
+            host_state = self.call("GET", "/world/state", first)
+            for action, attempted in (("plot_place", target), ("plot_upgrade", target), ("plot_guest", grant)):
+                self.assertEqual(self.action(second, owner, action, action, attempted, status=409),
+                                 {"error": "enter_world_first"})
+            self.assertEqual(self.call("GET", path, first), layout)
+            self.assertEqual(self.call("GET", "/world/state", first), host_state)
+            self.enter(second, alternate)
+            self.assertEqual(self.call("GET", path, second, status=404), denied)
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.enter(first, owner)
+            self.enter(second, guest)
+            self.assertEqual(self.call("GET", path, second), layout)
+            self.action(first, owner, "upgrade", "plot_upgrade", target)
+            upgraded = self.call("GET", path, first)
+            self.assertEqual(upgraded["objects"], [target | {"level": 2}])
+            self.assertEqual(self.call("GET", path, second), upgraded)
+            self.action(first, owner, "revoke-guest", "plot_guest", grant | {"allowed": False})
+            self.assertEqual(self.call("GET", path, second, status=404), denied)
+            self.assertEqual(self.call("GET", path, first), upgraded)
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.assertEqual(self.enter(first, owner)["campaign"]["coins"], 0)
+            self.assertEqual(self.enter(second, guest)["campaign"]["coins"], 5)
+            self.assertEqual(self.call("GET", path, first), upgraded)
+            self.assertEqual(self.call("GET", path, second, status=404), denied)
+
     def test_parallel_creation_reserves_a_normalized_name_once(self):
         with self.serve():
             first, second = self.sign_in_both()

@@ -166,6 +166,7 @@ class MissionCopyScene:
     events: tuple[MissionCopyEvent, ...] = ()
     return_position: tuple[float, float, float] | None = None
     transient_mount: MissionCopyMount | None = None
+    announce_first_event_on_assignment: bool = False
 
     def admits(self, database, role):
         return (role["level"] >= self.min_level and role["profession"] == self.profession
@@ -420,7 +421,8 @@ def parse_mission(profile, previous_mission_id):
     Scripted copies need an explicit return position for their final event.
     A client-accepted scripted copy also uses this position when the role leaves
     early, because there is no acceptance NPC. A regular copy can specify a
-    return position for its Leave action.
+    return position for its Leave action. A scripted copy can announce a first
+    event that has a start message as soon as the server assigns the scene.
 
     Args:
         profile: Mission configuration loaded from the server profile.
@@ -482,9 +484,11 @@ def parse_mission(profile, previous_mission_id):
         loot = MissionLoot(**values)
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
+        optional_copy_fields = {"defeat_targets", "events", "return_position", "transient_mount",
+                                "announce_first_event_on_assignment"}
         if (not isinstance(values, dict)
-                or values.keys() - {"defeat_targets", "events", "return_position", "transient_mount"}
-                != {"scene_class", "min_level", "profession", "excluded_missions"}):
+                or values.keys() - optional_copy_fields != {"scene_class", "min_level", "profession",
+                                                             "excluded_missions"}):
             raise ValueError("A mission copy scene requires scene_class, min_level, profession and excluded_missions")
         destination, level, profession, excluded = (values[key] for key in
                                                     ("scene_class", "min_level", "profession", "excluded_missions"))
@@ -500,12 +504,16 @@ def parse_mission(profile, previous_mission_id):
         events = parse_copy_events(values["events"]) if "events" in values else ()
         if events and ("return_position" not in values or defeat_targets):
             raise ValueError("Scripted mission copies require a return position and cannot use defeat targets")
+        announce_first = values.get("announce_first_event_on_assignment", False)
+        if type(announce_first) is not bool or (announce_first and (not events or events[0].start is None)):
+            raise ValueError("Early announcement requires a boolean setting and a first event with a start message")
         return_position = parse_area(values["return_position"], 1).position if "return_position" in values else None
         transient_mount = parse_copy_mount(values["transient_mount"]) if "transient_mount" in values else None
         if transient_mount is not None and not events:
             raise ValueError("A transient mount requires scripted mission copy events")
         copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets),
-                                      events, return_position, transient_mount)
+                                      events, return_position, transient_mount,
+                                      announce_first_event_on_assignment=announce_first)
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
     elif action.keys() == {"countdown_seconds"}:

@@ -1094,9 +1094,10 @@ class GameHandler(BaseRequestHandler):
                     if copy_quest is not None:
                         with closing(self.server.world.connect()) as database:
                             phase = current_copy_event(database, self.role_id, copy_quest.mission_id)
-                        events = copy_quest.copy_scene.events
-                        if phase is not None and phase < len(events):
-                            self.publish_copy_event(events[phase])
+                        copy = copy_quest.copy_scene
+                        if phase is not None and phase < len(copy.events):
+                            early_announcement = phase == 0 and copy.announce_first_event_on_assignment
+                            self.publish_copy_event(copy.events[phase], include_start=not early_announcement)
                     environment_id = self.scene.environment_id
                     if environment_id is not None:
                         self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
@@ -2167,14 +2168,24 @@ class GameHandler(BaseRequestHandler):
                 return
         self.enter_scene(role, destination=self.server.scenes[quest.copy_scene.scene_class], copy_mission_id=mission_id)
 
-    def publish_copy_event(self, event, previous_npc_ids=()):
+    def publish_copy_event(self, event, previous_npc_ids=(), *, include_start=True):
+        """Publish the scripted actor changes and, when needed, the event start.
+
+        Args:
+            event: The scripted event now pending for the selected role.
+            previous_npc_ids: Actor IDs already visible in the previous event.
+            include_start: Whether to send the start message with the actor changes.
+
+        Raises:
+            OSError: An update could not be sent to the client.
+        """
         for npc in self.scene.npcs:
             if npc.server_id in event.npc_ids and npc.server_id not in previous_npc_ids:
                 self.reply(CREATE_NPC, npc_message(npc))
         for npc_id in previous_npc_ids:
             if npc_id not in event.npc_ids:
                 self.reply(DELETE_OBJECT, integer(1, npc_id))
-        if event.start is not None:
+        if include_start and event.start is not None:
             self.reply(*event.start)
 
     def advance_copy_event(self, message, payload):
@@ -2492,6 +2503,10 @@ class GameHandler(BaseRequestHandler):
                     entry_position=None, starting_missions=()):
         """Persist the scene entry and publish it to the client.
 
+        A copy that announces its first event during assignment sends the
+        pending start after the scene and role. Actor updates wait for the
+        scene acknowledgement.
+
         Args:
             role: Character entering the scene.
             destination: Explicit destination, if changing scenes.
@@ -2560,10 +2575,15 @@ class GameHandler(BaseRequestHandler):
         for quest in starting_missions:
             record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
             self.publish_mission_acceptance(quest, include_state=True)
+        copy_quest = self.server.copy_event_quests.get(scene.class_id)
+        early_event = None
         with closing(self.server.world.connect()) as database:
             titles = load_titles(database, role["id"])
             title_id = selected_title(database, role["id"], titles)
             membership = local_party.party_for(database, role["id"])
+            if copy_quest is not None and copy_quest.copy_scene.announce_first_event_on_assignment:
+                if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
+                    early_event = copy_quest.copy_scene.events[0].start
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
             if self.server.bag is not None and self.server.bag.mount_skins_enabled:
@@ -2602,7 +2622,8 @@ class GameHandler(BaseRequestHandler):
             scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
             mount_skin=self.selected_mount_skin,
         ))
-        copy_quest = self.server.copy_event_quests.get(scene.class_id)
+        if early_event is not None:
+            self.reply(*early_event)
         if copy_quest is not None:
             if (mount := copy_quest.copy_scene.transient_mount) is not None:
                 self.begin_copy_mount(copy_quest, mount)

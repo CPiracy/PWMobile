@@ -140,7 +140,16 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10002, text(6, ticket))
                 yield client
 
-    def take(self, client, message, *, repeated=False):
+    def take_body(self, client, message):
+        """Read the expected packet body while answering intervening heartbeats.
+
+        Args:
+            client: Connected TCP test client.
+            message: Expected packet ID.
+
+        Returns:
+            The protobuf payload bytes.
+        """
         packet = client.receive()
         while packet is not None and packet[0] == 1 and message != 1:
             client.send(2)
@@ -148,7 +157,20 @@ class GlobalGameTest(unittest.TestCase):
         self.assertIsNotNone(packet)
         actual, body = packet
         self.assertEqual(actual, message)
-        fields = scalar_fields(body)
+        return body
+
+    def take(self, client, message, *, repeated=False):
+        """Decode the expected packet into a mapping or ordered list of fields.
+
+        Args:
+            client: Connected TCP test client.
+            message: Expected packet ID.
+            repeated: Keep field order and duplicate tags in a list.
+
+        Returns:
+            The decoded fields in the requested representation.
+        """
+        fields = scalar_fields(self.take_body(client, message))
         return list(fields) if repeated else dict(fields)
 
     def flush_commands(self, client):
@@ -6332,6 +6354,13 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_mission_abandon_respects_profile_and_restores_other_active_missions(self):
         """Keep unrelated missions active after cancelling a permitted quest."""
+        done_flags = bytes.fromhex("10 00") * 256
+        parameters = bytes.fromhex("10 00") * 5
+        active_target = bytes.fromhex("1a 0c 08 01") + parameters
+        unused_target = bytes.fromhex("1a 0c 08 00") + parameters
+        targets = active_target + unused_target * 2
+        primary_entry = bytes.fromhex("0a 2e 08 69 10 01") + targets
+        protected_entry = bytes.fromhex("0a 2e 08 6e 10 01") + targets
         scene = Scene(41, (0.0, 0.0, 0.0))
         primary = dict(LAB_QUEST, mission_id=105, can_abandon=True)
         side = dict(LAB_QUEST, mission_id=2447, prerequisite_id=None, can_abandon=True,
@@ -6347,13 +6376,21 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.assertEqual(self.take(client, 12432)[10], 0)
                 self.assertEqual(self.take(client, 12432)[9], 0)
-                self.take(client, 11306)
+                self.assertEqual(self.take_body(client, 11306), done_flags)
                 for mission_id in (105, 2447, 110):
                     client.send(11257, integer(1, mission_id))
                     self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
-                for mission_id, result in ((110, 0), (2447, 1), (2447, 0)):
-                    client.send(12918, integer(1, mission_id))
-                    self.assertEqual(self.take(client, 11347), {1: mission_id, 2: result})
+                for malformed in ("", "08 8f", "0a 02 8f 13", "08 8f 13 08 8f 13", "08 8f 13 18 00"):
+                    with self.subTest(malformed=malformed):
+                        client.send(12918, bytes.fromhex(malformed))
+                        self.flush_commands(client)
+                for command, response in (
+                    ("08 6e", "08 6e 10 00"),
+                    ("08 8f 13", "08 8f 13 10 01"),
+                    ("08 8f 13", "08 8f 13 10 00"),
+                ):
+                    client.send(12918, bytes.fromhex(command))
+                    self.assertEqual(self.take_body(client, 11347), bytes.fromhex(response))
 
         with self.serve(scene, quest=quests, starting_stats=LAB_STARTING_STATS) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -6365,7 +6402,9 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.assertEqual(self.take(client, 12432)[10], 0)
                 self.assertEqual(self.take(client, 12432)[9], 0)
-                snapshot = self.take(client, 11306, repeated=True)
+                snapshot_body = self.take_body(client, 11306)
+                self.assertEqual(snapshot_body, primary_entry + protected_entry + done_flags)
+                snapshot = list(scalar_fields(snapshot_body))
                 self.assertEqual([field for field, _ in snapshot[:2]], [1, 1])
                 for (_, entry), mission_id in zip(snapshot[:2], (105, 110), strict=True):
                     self.assert_mission_entry(entry, mission_id, 1)

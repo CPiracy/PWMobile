@@ -1,0 +1,37 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Reconstructed from the Global AppGallery 17990 client serializers.
+// GC_MISSION_SYNC_LIST (11306), server to client.
+message MissionSyncList {
+  repeated Mission missions = 1;
+  repeated uint32 done_flag = 2 [packed = false];
+}
+
+// ProtobufPacket._MISSION.
+message Mission {
+  optional int32 mission_id = 1;
+  optional int32 target_count = 2;
+  repeated MissionTarget targets = 3;
+  optional int32 flag = 4;
+  optional uint64 accept_time = 5;
+  optional uint64 player_guid = 6;
+}
+
+// ProtobufPacket._MISSION_TARGET.
+message MissionTarget {
+  optional int32 state = 1;
+  repeated int32 parameters = 2 [packed = false];
+}
+
+// CG_MISSION_ABANDON (12918), client to server.
+message MissionAbandon {
+  optional int32 mission_id = 1;
+}
+
+// GC_MISSION_ABANDON_RET (11347), server to client.
+message MissionAbandonResult {
+  optional int32 mission_id = 1;
+  optional int32 result = 2;
+}

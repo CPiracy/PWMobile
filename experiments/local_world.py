@@ -19,6 +19,7 @@ from unicodedata import normalize
 
 import local_campaign as campaign
 import local_friends as friends
+import local_guild as guild
 import local_party as party
 import local_shared_instance as shared_instance
 from global_wire import close_game_socket
@@ -170,6 +171,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.account_storage(int(match[1]))
         elif self.path == "/world/friends":
             self.world_friends()
+        elif self.path == "/world/guild":
+            self.world_guild()
         elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward"}:
             with self.account_session() as account:
                 if account is None:
@@ -319,6 +322,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/world/friends":
             self.world_friends(update=True)
+            return
+        if self.path == "/world/guild":
+            self.world_guild(update=True)
             return
         if self.path == "/game/tickets" and self.server.game is not None:
             with self.account_session() as account:
@@ -537,6 +543,37 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(200, result)
 
+    def world_guild(self, *, update=False):
+        """Show or change the selected character's local guild state.
+
+        Args:
+            update: Whether to read and apply a guild action from JSON.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            character_id = account.character_id
+            if character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            body = self.read_body() if update else None
+            if update and body is None:
+                return
+            try:
+                with closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
+                    self.owned_character(database, account, character_id)
+                    if body is not None:
+                        guild.apply(database, character_id, account.id, body)
+                    result = guild.snapshot(database, character_id)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(200, result)
+
     def party_state(self, account, body=None):
         character_id = account.character_id
         with closing(self.server.connect()) as database, database:
@@ -646,6 +683,7 @@ class LocalWorldServer(ThreadingHTTPServer):
                 raise ValueError("Set PWM_LAB_ACCESS_KEY, --accounts-file, or --allow-registration")
             campaign.initialize(database)
             friends.initialize(database)
+            guild.initialize(database)
             party.initialize(database)
             shared_instance.initialize(database)
         super().__init__(("127.0.0.1", port), WorldHandler)

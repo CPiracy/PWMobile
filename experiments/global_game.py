@@ -2210,6 +2210,11 @@ class GameHandler(BaseRequestHandler):
         peer.write_reply(message, body, expected_player=player, echo=(self, sender))
 
     def send_chat_player_info(self, payload):
+        """Report an online World chat author's current party in their menu data.
+
+        Args:
+            payload: Protobuf request containing the author's role GUID.
+        """
         if not self.scene_acknowledged:
             return
         try:
@@ -2229,8 +2234,14 @@ class GameHandler(BaseRequestHandler):
             if (author is not None and author[0] == target and peer.role_id == target
                     and peer.scene_acknowledged and peer.account.game_socket is peer.request
                     and self.server.session_valid(peer.account, peer.token)):
+                team_id = global_party.NO_TEAM
+                if self.server.scene_players:
+                    with closing(self.server.world.connect()) as database:
+                        membership = local_party.party_for(database, target)
+                    if membership is not None:
+                        team_id = membership["id"]
                 self.reply(CHAT_PLAYER_INFO, encode_attributes({
-                    1: target, 2: -1, 3: -1, 4: author[1], 13: -1, 16: 1, 17: 1, 18: 1,
+                    1: target, 2: team_id, 3: -1, 4: author[1], 13: -1, 16: 1, 17: 1, 18: 1,
                 }))
                 return
 

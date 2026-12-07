@@ -8809,6 +8809,53 @@ class GlobalGameTest(unittest.TestCase):
                 b.send(11926, integer(1, author))
                 self.flush_commands(b)
 
+    def test_world_chat_author_menu_reports_current_team_membership(self):
+        """Use the author's current team when opening an earlier World message."""
+        config = {223: 1, 587: 0, 592: 0, 733: 0}
+        factory = partial(GlobalGameServer, scene_players=True)
+        no_team = 2**64 - 1
+        with self.serve(world_chat_cooldown=0, game_factory=factory) as (web, game):
+            _, author_ticket = self.ticket(web, TEST_KEY)
+            _, reader_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, author_ticket) as author, self.connect(game, reader_ticket) as reader:
+                self.take(author, 10003)
+                self.take(reader, 10003)
+                author_id = self.create(author, "PartyAuthor")
+                reader_id = self.create(reader, "PartyReader")
+                for client, role_id in ((author, author_id), (reader, reader_id)):
+                    self.read_scene(client, role_id, config=config)
+                author.send(10276, integer(1, 1))
+                self.flush_commands(author)
+                reader.send(10276, integer(1, 1))
+                self.assertEqual(self.take(author, 12507)[4], reader_id)
+                self.assertEqual(self.take(reader, 12507)[4], author_id)
+
+                author.send(10879, text(1, "World message") + integer(2, 1))
+                for client in (author, reader):
+                    self.assertEqual(self.take(client, 12560)[1], b"World message")
+                reader.send(11926, integer(1, author_id))
+                self.assertEqual(self.take(reader, 11820)[2], no_team)
+
+                reader.send(11649, integer(1, author_id) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+                invitation = self.take(author, 11422)
+                self.assertEqual(invitation[1], reader_id)
+                author.send(12720, integer(1, 1) + integer(3, reader_id) + integer(5, invitation[3]))
+                roster = self.take(author, 11665, repeated=True)
+                team_id = dict(roster)[1]
+                self.assertGreater(team_id, 0)
+                self.assertEqual([value for field, value in roster if field == 5], [reader_id, author_id])
+                self.assertEqual(self.take(author, 10936), {1: author_id, 2: team_id})
+                self.assertEqual(self.take(reader, 11665)[1], team_id)
+
+                reader.send(11926, integer(1, author_id))
+                self.assertEqual(self.take(reader, 11820)[2], team_id)
+
+                author.send(10775)
+                self.assertEqual(self.take(author, 11665)[1], no_team)
+                self.assertEqual(self.take(reader, 11665)[1], team_id)
+                reader.send(11926, integer(1, author_id))
+                self.assertEqual(self.take(reader, 11820)[2], no_team)
+
     def test_world_chat_rejects_malformed_input_and_keeps_cooldown_on_reconnect(self):
         config = {223: 1, 587: 0, 592: 0, 733: 10}
         world = integer(2, 1)

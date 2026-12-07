@@ -104,6 +104,29 @@ class Campaign:
             return "complete" if self.guided else None
         return self.data["quests"].get(quest_id, {}).get("status")
 
+    def quest_prerequisites_met(self, quest):
+        """Check the same role prerequisites for event visibility and acceptance.
+
+        Args:
+            quest: Definition from the authored campaign catalog.
+
+        Returns:
+            Whether the role has completed every prerequisite.
+        """
+        return all(self.quest_status(dependency) == "complete" for dependency in quest["requires"])
+
+    def event_window(self, window):
+        """Resolve the latest opening and deadline of a daily UTC window.
+
+        Args:
+            window: Catalog settings for daily start time and duration.
+
+        Returns:
+            The latest start and its matching deadline in epoch seconds.
+        """
+        started_at = self.now - (self.now - window["start_utc_second"]) % SECONDS_PER_DAY
+        return started_at, started_at + window["duration_seconds"]
+
     def is_current_goal(self, quest, goal):
         """Check whether an ordered quest objective is ready for progress.
 
@@ -152,15 +175,13 @@ class Campaign:
         quest = self.quest_at_npc(target)
         deadline = None
         if window := quest.get("window"):
-            started_at = self.now - (self.now - window["start_utc_second"]) % SECONDS_PER_DAY
-            deadline = started_at + window["duration_seconds"]
+            started_at, deadline = self.event_window(window)
             require(self.now < deadline, "quest_window_closed")
             previous = self.data["quests"].get(target)
             require(previous is None or previous["deadline"] <= started_at, "quest_already_taken")
         else:
             require(self.quest_status(target) is None, "quest_already_taken")
-        require(all(self.quest_status(dependency) == "complete" for dependency in quest["requires"]),
-                "prerequisite_missing")
+        require(self.quest_prerequisites_met(quest), "prerequisite_missing")
         state = {"status": "active", "progress": [0] * len(quest["goals"])}
         if deadline is not None:
             state["deadline"] = deadline
@@ -749,6 +770,29 @@ class Campaign:
             "return_to": {"scene": point["scene"], "position": world_position(point["position"])},
             "remaining": max(0, instance["deadline"] - self.now),
         }
+
+    def events_view(self):
+        """List scheduled events visible to this role with their UTC windows.
+
+        Unlock through the same prerequisites used when accepting a
+        quest. During a closed window, show the next occurrence so the
+        client can display the upcoming start time.
+
+        Returns:
+            Visible events with an open flag and start and end times.
+        """
+        events = []
+        for event_id, quest in CONTENT["quests"].items():
+            window = quest.get("window")
+            if window is None or not self.quest_prerequisites_met(quest):
+                continue
+            start, end = self.event_window(window)
+            is_open = self.now < end
+            if not is_open:
+                start += SECONDS_PER_DAY
+                end += SECONDS_PER_DAY
+            events.append({"id": event_id, "open": is_open, "starts_at": start, "ends_at": end})
+        return events
 
     def view(self):
         """Return the campaign state visible to this role.

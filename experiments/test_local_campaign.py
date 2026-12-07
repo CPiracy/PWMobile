@@ -190,6 +190,41 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("travel", "field-path")["monsters"],
                              [{"id": "field-mote", "position": [4, 0, 0], "health": 6}])
 
+    def test_tutorial_event_appears_after_the_prerequisite_and_keeps_its_utc_window(self):
+        """Publish the event only for the eligible role and show its next UTC window."""
+        self.now = 33_000
+        open_event = {"id": "station-log", "open": True, "starts_at": 33_000, "ends_at": 33_420}
+
+        def events():
+            """Read the selected role's live event list."""
+            status, state = request(self.port, "GET", "/world/events", self.token)
+            self.assertEqual(status, 200, state)
+            return state["events"]
+
+        with self.serve():
+            guide = self.create("EventGuide")
+            visitor = self.create("EventVisitor")
+            self.enter(guide)
+            self.assertEqual(events(), [])
+            self.assertEqual(self.command("accept", "station-log", status=409),
+                             {"error": "prerequisite_missing"})
+            self.command("talk", "lab-guide")
+            self.assertEqual(events(), [open_event])
+            self.assertEqual(self.command("accept", "station-log")["quests"]["station-log"]["deadline"], 33_420)
+            self.enter(visitor)
+            self.assertEqual(events(), [])
+
+        with self.serve():
+            self.enter(guide)
+            self.assertEqual(events(), [open_event])
+            self.now = 33_420
+            self.assertEqual(events(), [
+                {"id": "station-log", "open": False, "starts_at": 119_400, "ends_at": 119_820},
+            ])
+            self.assertEqual(self.enter(guide)["quests"]["station-log"]["status"], "expired")
+            self.enter(visitor)
+            self.assertEqual(events(), [])
+
     def test_daily_reward_requires_the_intro_and_persists_once_per_utc_day(self):
         """Claim one daily supply after the intro and carry it across restarts."""
         def reward_status():

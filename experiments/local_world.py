@@ -229,7 +229,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.world_guild()
         elif self.path == "/world/guild/chat":
             self.guild_chat()
-        elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward", "/world/trades"}:
+        elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward", "/world/trades",
+                           "/world/events"}:
             with self.account_session() as account:
                 if account is None:
                     return
@@ -654,8 +655,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                     result = {"trades": trade.snapshot(database, account.character_id, int(self.server.clock()))}
             else:
                 _, game = self.read_campaign(account, account.character_id)
-                result = ({"daily_reward": game.daily_reward_status()} if self.path == "/world/daily-reward"
-                          else {"campaign": game.view()})
+                if self.path == "/world/daily-reward":
+                    result = {"daily_reward": game.daily_reward_status()}
+                elif self.path == "/world/events":
+                    result = {"events": game.events_view()}
+                else:
+                    result = {"campaign": game.view()}
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
             return

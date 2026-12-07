@@ -7035,7 +7035,6 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
             self.assertEqual(self.take(client, 12432)[9], 0)
-            return self.take(client, 11306)
 
         for trigger in ("tick", "turn-in", "reentry"):
             with self.subTest(trigger=trigger):
@@ -7047,7 +7046,8 @@ class GlobalGameTest(unittest.TestCase):
                     with self.connect(game, ticket) as client:
                         self.take(client, 10003)
                         role = self.create(client, "TimedMission")
-                        self.assertNotIn(1, acknowledge(client, role))
+                        acknowledge(client, role)
+                        self.assertNotIn(1, self.take(client, 11306))
                         client.send(11257, mission)
                         self.assert_mission_entry(self.take(client, 10482)[1], 5603, 1)
                         self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 1})
@@ -7060,13 +7060,41 @@ class GlobalGameTest(unittest.TestCase):
                     clock.return_value = 1006
                 with serve() as (web, game):
                     web.clock = clock
+                    if trigger == "reentry":
+                        with closing(web.connect()) as database:
+                            database.execute("""
+                                CREATE TRIGGER skip_timer_completion BEFORE UPDATE OF stage ON global_missions
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                            self.take(client, 10003)
+                            client.send(11271, integer(1, role))
+                            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                            acknowledge(client, role)
+                            packet = client.receive()
+                            remaining = None
+                            if packet is not None:
+                                self.assertEqual(packet[0], 11306)
+                                self.assert_mission_entry(dict(scalar_fields(packet[1]))[1], 5603, 1)
+                                remaining = self.take(client, 11525)[4]
+                                if remaining >= 2**63:
+                                    remaining -= 2**64
+                            self.assertEqual((packet is None, remaining), (True, None))
+                        with closing(web.connect()) as database:
+                            saved = database.execute("""
+                                SELECT stage, timer_deadline FROM global_missions
+                                WHERE character_id = ? AND mission_id = 5603
+                            """, (role,)).fetchone()
+                            self.assertEqual(tuple(saved), (1, 1005))
+                            database.execute("DROP TRIGGER skip_timer_completion")
                     _, ticket = self.ticket(web, TEST_KEY)
                     tick = patch.object(game, "service_actions") if trigger == "turn-in" else nullcontext()
                     with tick, self.connect(game, ticket) as client:
                         self.take(client, 10003)
                         client.send(11271, integer(1, role))
                         self.take(client, 12354)
-                        entry = acknowledge(client, role)[1]
+                        acknowledge(client, role)
+                        entry = self.take(client, 11306)[1]
                         self.assert_mission_entry(entry, 5603, 2 if trigger == "reentry" else 1)
                         if trigger != "reentry":
                             self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 3})

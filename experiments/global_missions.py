@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import dist
+import sqlite3
 from time import time
 
 from global_inventory import positive_item_integer
@@ -291,6 +292,19 @@ def initialize_missions(database):
 
 
 def mission_timers(database, role_id, now):
+    """Complete elapsed timed missions before returning the remaining timers.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Selected character ID.
+        now: Time used to reconcile the saved deadlines.
+
+    Returns:
+        The completed mission IDs and active mission deadlines.
+
+    Raises:
+        sqlite3.IntegrityError: An elapsed mission could not be completed.
+    """
     completed = database.execute("""
         UPDATE global_missions SET stage = ?, timer_deadline = NULL
         WHERE character_id = ? AND stage = ? AND timer_deadline <= ?
@@ -301,6 +315,8 @@ def mission_timers(database, role_id, now):
         WHERE character_id = ? AND stage = ? AND timer_deadline IS NOT NULL
         ORDER BY mission_id
     """, (role_id, ACCEPTED)).fetchall()
+    if any(deadline <= now for _, deadline in active):
+        raise sqlite3.IntegrityError("Timed mission completion left an elapsed deadline active")
     return tuple(row[0] for row in completed), active
 
 

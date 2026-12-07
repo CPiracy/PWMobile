@@ -67,7 +67,7 @@ from global_mail import (
     CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, STORE as STORE_MAIL,
     MAIL_DELETE, MAIL_OPERATION, OPEN_MAIL_STORE,
     MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
-    find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail, toggle_favorite,
+    find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail, send_player_attachment, toggle_favorite,
 )
 from global_mall import MALL_BUY, mall_arguments, parse_mall
 from global_market import (
@@ -3579,6 +3579,38 @@ class GlobalGameServer(ThreadingTCPServer):
                 handler.publish_mail(mail)
             except OSError:
                 pass
+        return receipt
+
+    def send_mail_attachment(self, account, role_id, body):
+        """Store a local player delivery before updating connected roles.
+
+        Persist the attachment before attempting any socket writes so
+        recipients can recover their letters after reconnecting.
+
+        Args:
+            account: Authenticated sender's account with its session lock held.
+            role_id: Sender's role in this account.
+            body: Recipient, stack, message and request identifier.
+
+        Returns:
+            The saved delivery receipt.
+
+        Raises:
+            RuleError: The role or mail request cannot be used.
+            sqlite3.Error: A required write failed.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, slots, mail, recipient_id = send_player_attachment(
+                database, account.id, role_id, self.bag, body, int(time()),
+            )
+        if slots and (sender := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                sender.publish_bag_slots(slots)
+        if mail is not None and (recipient := self.world.account_for_session(recipient_id)) is not None:
+            if (handler := self.active_handler(recipient, mail.role_id)) is not None:
+                with suppress(OSError):
+                    handler.publish_mail(mail)
         return receipt
 
     def transfer_role(self, account_id, role_id, scene_class):

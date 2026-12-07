@@ -1,11 +1,14 @@
-"""Global mailbox messages and transactional system attachment delivery."""
+"""Mailbox messages and transactional attachment delivery."""
 
 from dataclasses import dataclass, replace
+import re
+import secrets
 from sqlite3 import IntegrityError
 
-from global_inventory import Stack, add_items, positive_item_integer
+from global_inventory import MAX_BAG_GUID, Stack, add_items, consume_item_stack, load_bag, positive_item_integer
 from global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import MAX_FRAME, blob, integer, scalar_fields
+from local_rules import require
 
 
 MAIL_OPERATION = 10210
@@ -42,6 +45,18 @@ MAIL_COLUMNS = """
            bound_ingots, favorite
     FROM global_mail
     WHERE role_id = ? AND deleted = 0 AND sent_at <= ? AND (expires_at IS NULL OR expires_at > ?)
+"""
+PLAYER_SEND_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS lab_player_mail (
+        sender_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL,
+        recipient_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        stack_guid INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        mail_guid INTEGER NOT NULL REFERENCES global_mail (guid) ON DELETE CASCADE,
+        quantity INTEGER NOT NULL,
+        PRIMARY KEY (sender_id, request_id)
+    )
 """
 
 
@@ -98,6 +113,7 @@ class MailClaim:
 
 def initialize_mail(database):
     database.execute(MAIL_SCHEMA)
+    database.execute(PLAYER_SEND_SCHEMA)
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_mail)")}
     if "bound_ingots" not in columns:
         database.execute("""
@@ -205,6 +221,75 @@ def deliver(database, mail):
     if saved.rowcount != 1:
         raise IntegrityError("Could not save mail delivery")
     return True
+
+
+def send_player_attachment(database, account_id, role_id, bag, body, now):
+    """Deliver one unbound stack and save a repeatable sending receipt.
+
+    The caller wraps the sender's inventory, recipient's letter and receipt
+    in one write transaction. Replays use the stored input and receipt
+    because the original stack is gone after a successful send.
+
+    Args:
+        database: Mail and inventory connection in a write transaction.
+        account_id: Account in the authenticated sender's session.
+        role_id: Sender role owned by the account.
+        bag: Profile defining the current mail-capable backpack.
+        body: Recipient, stack, message and request identifier.
+        now: Time to record on the letter in Unix seconds.
+
+    Returns:
+        Receipt, changed bag slots, and new mail and its recipient account
+        when the send creates a delivery.
+
+    Raises:
+        RuleError: The input, sender, recipient, or stack is unavailable.
+        IntegrityError: A write needed to deliver the attachment failed.
+    """
+    recipient_id, guid = body.get("recipient_id"), body.get("stack_guid")
+    content, request_id = body.get("message"), body.get("request_id")
+    require(body.keys() == {"recipient_id", "stack_guid", "message", "request_id"}
+            and positive_item_integer(recipient_id) and type(guid) is int and 0 < guid <= MAX_BAG_GUID
+            and isinstance(content, str) and 0 < len(content) <= 512 and content.isprintable()
+            and isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id),
+            "invalid_mail_request", 400)
+    sender = database.execute("""
+        SELECT characters.name FROM characters JOIN global_roles ON global_roles.character_id = characters.id
+        WHERE characters.id = ? AND account_id = ?
+    """, (role_id, account_id)).fetchone()
+    require(sender is not None, "character_not_found", 404)
+    previous = database.execute("""
+        SELECT recipient_id, stack_guid, content, mail_guid, quantity FROM lab_player_mail
+        WHERE sender_id = ? AND request_id = ?
+    """, (role_id, request_id)).fetchone()
+    if previous is not None:
+        require(tuple(previous)[:3] == (recipient_id, guid, content), "mail_request_conflict")
+        return {"recipient_id": recipient_id, "mail_guid": previous["mail_guid"],
+                "quantity": previous["quantity"]}, {}, None, None
+    require(recipient_id != role_id, "mail_recipient_unavailable")
+    recipient = database.execute("""
+        SELECT account_id FROM characters JOIN global_roles ON global_roles.character_id = characters.id
+        WHERE characters.id = ?
+    """, (recipient_id,)).fetchone()
+    require(recipient is not None, "mail_recipient_unavailable", 404)
+    selected = next(((slot, item) for slot, item in load_bag(database, role_id).items() if item.guid == guid), None)
+    require(selected is not None, "mail_stack_unavailable", 404)
+    slot, stack = selected
+    require(not stack.bound and stack.item_id in bag.items and slot < bag.slots, "mail_stack_unavailable")
+    mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
+    while database.execute("SELECT 1 FROM global_mail WHERE guid = ?", (mail_guid,)).fetchone() is not None:
+        mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
+    mail = Mail(mail_guid, recipient_id, sender["name"], content, now, item_id=stack.item_id, quantity=stack.quantity)
+    slots = consume_item_stack(database, role_id, slot, stack, stack.quantity)
+    if not deliver(database, mail):
+        raise IntegrityError("Could not save player mail")
+    saved = database.execute("""
+        INSERT INTO lab_player_mail (sender_id, request_id, recipient_id, stack_guid, content, mail_guid, quantity)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (role_id, request_id, recipient_id, guid, content, mail_guid, stack.quantity))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save player mail receipt")
+    return {"recipient_id": recipient_id, "mail_guid": mail_guid, "quantity": stack.quantity}, slots, mail, recipient[0]
 
 
 def inbox(database, role_id, now):

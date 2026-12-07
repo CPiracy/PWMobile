@@ -310,6 +310,9 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Route local account and world mutations."""
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/mail/send", self.path):
+            self.send_mail_attachment(int(match[1]))
+            return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/buyout", self.path):
             self.buy_out_auction(int(match[1]))
             return
@@ -382,6 +385,29 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
+
+    def send_mail_attachment(self, role_id):
+        """Send a backpack stack from a role in the authenticated session.
+
+        Args:
+            role_id: Sending role identified by the local route.
+        """
+        game = self.server.game
+        if game is None or game.mail is None or game.bag is None:
+            self.reply(404, {"error": "mail_unavailable"})
+            return
+        with self.account_session() as account:
+            if account is None or (body := self.read_body()) is None:
+                return
+            try:
+                receipt = game.send_mail_attachment(account, role_id, body)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(200, receipt)
 
     def buy_out_auction(self, role_id):
         """Purchase an offered lot for the role in the authenticated session.

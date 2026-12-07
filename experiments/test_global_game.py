@@ -1505,6 +1505,130 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_player_attachment_reaches_offline_role_once_and_preserves_a_failed_send(self):
+        """Move one owned stack to an offline role via the local mailbox."""
+        bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False}}}
+        config = {587: 0, 2147: 1}
+        with self.serve(bag=bag, mail=[]) as (web, game):
+            recipient_token, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as recipient:
+                self.take(recipient, 10003)
+                address = self.create(recipient, "OfflineRecipient")
+                self.read_scene(recipient, address, config=config)
+            sender_token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as sender:
+                self.take(sender, 10003)
+                role = self.create(sender, "ParcelSender")
+                self.read_scene(sender, role, config=config)
+                sender.send(10276, integer(1, 1))
+                self.take(sender, 11606)
+                self.take(sender, 12432)
+                self.assertTrue(game.grant_item("local", role, 71001, 3))
+                stack_guid = dict(scalar_fields(self.take(sender, 10408)[3]))[2]
+                path = f"/characters/{role}/mail/send"
+                body = {"recipient_id": address, "stack_guid": stack_guid,
+                        "message": "Supplies for the lab", "request_id": "parcel-1"}
+                self.assertEqual(request(web.server_port, "POST", path, recipient_token, body)[0], 404)
+                self.assertEqual(request(web.server_port, "POST", path, sender_token,
+                                         body | {"recipient_id": role}),
+                                 (409, {"error": "mail_recipient_unavailable"}))
+                for table in ("global_mail", "lab_player_mail"):
+                    with self.subTest(table=table):
+                        with closing(web.connect()) as database, database:
+                            database.execute(f"""
+                                CREATE TRIGGER ignore_player_mail BEFORE INSERT ON {table}
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        self.assertEqual(request(web.server_port, "POST", path, sender_token, body)[0], 503)
+                        self.flush_commands(sender)
+                        with closing(web.connect()) as database, database:
+                            self.assertEqual(database.execute("SELECT guid FROM global_bag WHERE character_id = ?",
+                                                              (role,)).fetchone()[0], stack_guid)
+                            self.assertIsNone(database.execute("SELECT 1 FROM global_mail").fetchone())
+                            database.execute("DROP TRIGGER ignore_player_mail")
+                status, receipt = request(web.server_port, "POST", path, sender_token, body)
+                self.assertEqual(status, 200, receipt)
+                self.assertEqual((receipt["recipient_id"], receipt["quantity"]), (address, 3))
+                self.take(sender, 10408)
+                self.flush_commands(sender)
+
+        with self.serve(bag=bag, mail=[]) as (web, game):
+            status, session = request(web.server_port, "POST", "/session", TEST_KEY)
+            self.assertEqual(status, 201, session)
+            self.assertEqual(request(web.server_port, "POST", path, session["token"], body), (200, receipt))
+            self.assertEqual(request(web.server_port, "POST", path, session["token"],
+                                     body | {"message": "Different parcel"}),
+                             (409, {"error": "mail_request_conflict"}))
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as recipient:
+                self.take(recipient, 10003)
+                recipient.send(11271, integer(1, address))
+                self.assertEqual(self.take(recipient, 12354), {1: 0, 2: address})
+                self.read_scene(recipient, address, config=config)
+                recipient.send(10276, integer(1, 1))
+                self.take(recipient, 11606)
+                self.take(recipient, 12432)
+                mail = self.take(recipient, 10041)
+                mail_guid = receipt["mail_guid"]
+                self.assertEqual((mail[1], mail[4], mail[8]),
+                                 (mail_guid, b"ParcelSender", b"Supplies for the lab"))
+                recipient.send(10210, integer(1, 1) + integer(2, mail_guid))
+                stack = dict(scalar_fields(self.take(recipient, 10408)[3]))
+                self.assertEqual((stack[1], stack[4]), (71001, 3))
+                self.assertEqual(self.take(recipient, 10041)[19], 1)
+                recipient.send(10210, integer(1, 1) + integer(2, mail_guid))
+                self.flush_commands(recipient)
+                recipient.send(10210, integer(1, 0) + integer(2, mail_guid))
+                self.assertEqual(self.take(recipient, 12524), {1: mail_guid})
+            with closing(web.connect()) as database, database:
+                self.assertEqual(database.execute("SELECT count(*) FROM global_bag WHERE character_id = ?",
+                                                  (role,)).fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT count(*) FROM global_mail WHERE role_id = ?",
+                                                  (address,)).fetchone()[0], 1)
+
+    def test_player_attachment_notifies_an_active_recipient_and_cannot_send_bound_stacks(self):
+        """Publish only a committed unbound delivery to the intended connection."""
+        bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False},
+                                    "71002": {"max_stack": 10, "bound": True}}}
+        config = {587: 0, 2147: 1}
+        with self.serve(bag=bag, mail=[]) as (web, game):
+            _, recipient_ticket = self.ticket(web, OTHER_KEY)
+            sender_token, sender_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, recipient_ticket) as recipient, self.connect(game, sender_ticket) as sender:
+                self.take(recipient, 10003)
+                address = self.create(recipient, "ActiveRecipient")
+                self.read_scene(recipient, address, config=config)
+                recipient.send(10276, integer(1, 1))
+                self.take(recipient, 11606)
+                self.take(recipient, 12432)
+                self.take(sender, 10003)
+                role = self.create(sender, "ActiveSender")
+                self.read_scene(sender, role, config=config)
+                sender.send(10276, integer(1, 1))
+                self.take(sender, 11606)
+                self.take(sender, 12432)
+                self.assertTrue(game.grant_item("local", role, 71002, 1))
+                bound_guid = dict(scalar_fields(self.take(sender, 10408)[3]))[2]
+                self.assertTrue(game.grant_item("local", role, 71001, 2))
+                guid = dict(scalar_fields(self.take(sender, 10408)[3]))[2]
+                path = f"/characters/{role}/mail/send"
+                body = {"recipient_id": address, "stack_guid": bound_guid,
+                        "message": "A test parcel", "request_id": "parcel-active"}
+                self.assertEqual(request(web.server_port, "POST", path, sender_token, body),
+                                 (409, {"error": "mail_stack_unavailable"}))
+                self.flush_commands(sender)
+                self.flush_commands(recipient)
+                status, receipt = request(web.server_port, "POST", path, sender_token,
+                                          body | {"stack_guid": guid})
+                self.assertEqual(status, 200, receipt)
+                self.take(sender, 10408)
+                mail = self.take(recipient, 10041)
+                self.assertEqual((mail[1], mail[6]), (receipt["mail_guid"], address))
+                self.flush_commands(recipient)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT guid FROM global_bag WHERE character_id = ?",
+                                                      (role,)).fetchone()[0], bound_guid)
+
     def test_system_mail_is_private_and_claimed_once_across_restart(self):
         def select(client, role, *, bag_slots=0, silver=0):
             self.take(client, 10003)

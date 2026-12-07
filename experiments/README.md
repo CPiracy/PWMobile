@@ -587,6 +587,18 @@ python -B -m unittest discover -s experiments/protocol -p test_global_17990.py -
 
 Фикстуры относятся к полезной нагрузке локального сервера. Живой обмен в APK и правила транспорта проверяются отдельно. [Роль](../research/network.md#поля-сообщений-для-первого-входа) · [Задания](../research/quest-runtime.md#схема-protobuf-global-appgallery-17990) · [Сумка](../research/inventory.md#схема-protobuf-обновления-слота)
 
+## Параллельная регрессия без Android
+
+В корне свежего клона полный набор серверных, ресурсных и protobuf-тестов запускается через `uv` и шесть процессов `pytest-xdist`. Установка пакетов нужна только для подготовки окружения. Серверные сценарии используют временные SQLite и свободные локальные порты.
+
+```sh
+uv run --python 3.14 --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
+  --with UnityPy==1.25.2 --with grpcio-tools==1.86.0 --with protobuf==7.36.2 \
+  -- python -B -m pytest -n 6 -p no:cacheprovider experiments
+```
+
+Для точечной проверки передайте нужный файл вместо `experiments` и при необходимости добавьте `-k`. Прямой запуск `unittest` из предыдущего раздела подходит для проверки схем отдельно. [Распределение тестов](https://pytest-xdist.readthedocs.io/en/stable/distribution.html) · [Замер на удалённом стенде](../research/self-hosted-acceptance.md#пилот-нагрузки-на-удалённом-ubuntu)
+
 ## Инструменты
 
 | Инструмент | Для чего использовать | Статус |

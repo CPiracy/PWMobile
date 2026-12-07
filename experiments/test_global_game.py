@@ -178,6 +178,37 @@ class GlobalGameTest(unittest.TestCase):
         client.send(1)
         self.assertEqual(self.take(client, 2), {})
 
+    def take_team_and_scene_update(self, client, scene_message, peer_id):
+        """Check the peer's appearance or departure and return the new roster.
+
+        The game queues scene visibility and party presence separately, so
+        their packets can arrive in either order.
+
+        Args:
+            client: The party member who remains in the scene.
+            scene_message: Packet ID for the peer joining or leaving the scene.
+            peer_id: Expected identity of the peer in the scene update.
+
+        Returns:
+            Decoded fields of the team roster.
+        """
+        updates = {}
+        while len(updates) < 2:
+            try:
+                packet = client.receive()
+            except TimeoutError:
+                self.fail(f"Missing party presence update, received {sorted(updates)}")
+            self.assertIsNotNone(packet)
+            message, body = packet
+            if message == 1:
+                client.send(2)
+                continue
+            self.assertIn(message, {scene_message, 11665} - updates.keys())
+            updates[message] = list(scalar_fields(body))
+        peer_field = 1 if scene_message == 10528 else 4
+        self.assertEqual(dict(updates[scene_message])[peer_field], peer_id)
+        return updates[11665]
+
     def create(self, client, name, *, profession=1):
         """Create a role with known appearance and return its assigned GUID.
 
@@ -9767,8 +9798,63 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?", (invitee_id,)
                     ).fetchone()[0], 0)
 
+    def test_party_presence_refreshes_when_a_member_disconnects_and_reconnects(self):
+        """Keep both roles in their party while updating their online status."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(game_factory=factory) as (web, game):
+            _, leader_ticket = self.ticket(web, TEST_KEY)
+            _, member_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, leader_ticket) as leader:
+                self.take(leader, 10003)
+                leader_id = self.create(leader, "PresenceLeader")
+                self.read_scene(leader, leader_id)
+                leader.send(10276, integer(1, 1))
+
+                def check_roster(roster, states):
+                    """Check the saved team ID, ordered roles, and their presence.
+
+                    Args:
+                        roster: Decoded fields of the team roster.
+                        states: Expected presence values in roster order.
+                    """
+                    self.assertEqual(dict(roster)[1], party_id)
+                    self.assertEqual([value for tag, value in roster if tag == 5], [leader_id, member_id])
+                    self.assertEqual([value for tag, value in roster if tag == 16], states)
+
+                with self.connect(game, member_ticket) as member:
+                    self.take(member, 10003)
+                    member_id = self.create(member, "PresenceMember")
+                    self.read_scene(member, member_id)
+                    member.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(leader, 12507)[4], member_id)
+                    self.assertEqual(self.take(member, 12507)[4], leader_id)
+
+                    leader.send(11649, integer(1, member_id))
+                    invitation = self.take(member, 11422)
+                    member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+                    roster = self.take(leader, 11665, repeated=True)
+                    party_id = dict(roster)[1]
+                    check_roster(roster, [0, 0])
+                    self.assertEqual(self.take(member, 11665, repeated=True), roster)
+                    self.assertEqual(self.take(member, 10936), {1: member_id, 2: party_id})
+
+                check_roster(self.take_team_and_scene_update(leader, 10528, member_id), [0, 2])
+                _, renewed_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, renewed_ticket) as member:
+                    self.take(member, 10003)
+                    member.send(11271, integer(1, member_id))
+                    self.assertEqual(self.take(member, 12354)[1], 0)
+                    self.read_scene(member, member_id)
+                    member.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(member, 12507)[4], leader_id)
+                    check_roster(self.take(member, 11665, repeated=True), [0, 0])
+                    check_roster(self.take_team_and_scene_update(leader, 12507, member_id), [0, 0])
+
     def test_leader_leave_rolls_back_if_successor_write_is_skipped(self):
-        """Preserve the roster and pending invite until leadership can be transferred."""
+        """Preserve the roster and pending invite until leadership can be transferred.
+
+        Publish the unchanged roster with the departed leader marked offline.
+        """
         accounts = ACCOUNTS | {"candidate": "third-account-test-key-for-leader-transfer"}
         serve = partial(self.serve, accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True))
 
@@ -9839,7 +9925,10 @@ class GlobalGameTest(unittest.TestCase):
                 response = leader.receive()
                 self.assertEqual((response[0] if response is not None else None, saved(web, party_id)),
                                  (None, original))
-                self.assertEqual(self.take(member, 10528), {1: leader_id})
+                departure = self.take_team_and_scene_update(member, 10528, leader_id)
+                self.assertEqual(dict(departure)[1], party_id)
+                self.assertEqual([value for field, value in departure if field == 5], members)
+                self.assertEqual([value for field, value in departure if field == 16], [2, 0])
                 self.flush_commands(member)
                 with closing(web.connect()) as database:
                     database.execute("DROP TRIGGER skip_party_leader")
@@ -9977,6 +10066,11 @@ class GlobalGameTest(unittest.TestCase):
                 )], [(winning_team, target_id)])
 
     def test_team_chat_follows_membership_through_leave_and_reentry(self):
+        """Keep chat scoped to the roster through party leave and reconnect.
+
+        Check that the retained member sees the roster's presence change before
+        testing chat after the peer reconnects to the same party.
+        """
         accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
         factory = partial(GlobalGameServer, scene_players=True)
         no_team = 2**64 - 1
@@ -10051,8 +10145,11 @@ class GlobalGameTest(unittest.TestCase):
                         self.flush_commands(client)
                     self.assertEqual(join(west, east, west_id, east_id), team_id)
                     exchange(west, west_actor, "Together again", (west, east))
-                for client in (west, observer):
-                    self.assertEqual(self.take(client, 10528), {1: east_id})
+                self.assertEqual(self.take(observer, 10528), {1: east_id})
+                departure = self.take_team_and_scene_update(west, 10528, east_id)
+                self.assertEqual(dict(departure)[1], team_id)
+                self.assertEqual([value for field, value in departure if field == 5], [west_id, east_id])
+                self.assertEqual([value for field, value in departure if field == 16], [0, 2])
 
                 _, renewed_ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, renewed_ticket) as reconnected:
@@ -10064,12 +10161,10 @@ class GlobalGameTest(unittest.TestCase):
                     for client, role in ((reconnected, west_id), (reconnected, observer_id), (observer, east_id)):
                         self.assertEqual(self.take(client, 12507)[4], role)
                     self.assertEqual(roster(reconnected, [west_id, east_id]), team_id)
-                    updates = {message: list(scalar_fields(body))
-                               for message, body in (west.receive(), west.receive())}
-                    self.assertEqual(updates.keys(), {11665, 12507})
-                    self.assertEqual(dict(updates[12507])[4], east_id)
-                    self.assertEqual(dict(updates[11665])[1], team_id)
-                    self.assertEqual([value for field, value in updates[11665] if field == 5], [west_id, east_id])
+                    arrival = self.take_team_and_scene_update(west, 12507, east_id)
+                    self.assertEqual(dict(arrival)[1], team_id)
+                    self.assertEqual([value for field, value in arrival if field == 5], [west_id, east_id])
+                    self.assertEqual([value for field, value in arrival if field == 16], [0, 0])
                     exchange(reconnected, east_actor, "After reconnect", (reconnected, west))
 
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):

@@ -648,6 +648,10 @@ def role_property_report(role):
 
 class GameHandler(BaseRequestHandler):
     def handle(self):
+        """Serve the game session and refresh party presence when it closes.
+
+        Detach the role from the scene before notifying remaining party members.
+        """
         self.account = None
         self.role_id = None
         self.scene_acknowledged = False
@@ -702,6 +706,7 @@ class GameHandler(BaseRequestHandler):
             record("game_session_closed", reason=type(error).__name__)
         finally:
             if self.account is not None:
+                departing_player = self.scene_player
                 with self.server.connections_lock:
                     self.server.connections.discard(self)
                 self.set_scene_player(None)
@@ -711,6 +716,8 @@ class GameHandler(BaseRequestHandler):
                 with self.account.lock:
                     if self.account.game_socket is self.request:
                         self.account.game_socket = None
+                if departing_player is not None:
+                    self.server.refresh_team(departing_player.role["id"])
 
     def reply(self, message, body):
         """Send a message, gating World chat on the selected role's scene.

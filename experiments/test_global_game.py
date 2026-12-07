@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 import zlib
 
+import local_friends
 import local_party
 from global_game import GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
@@ -10167,16 +10168,16 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(b, 12507)[4], role_a)
 
                 dequeued, resume_write = Event(), Event()
-                owns_scene_player = GameHandler.owns_scene_player
+                blocks_private_chat = local_friends.blocks_private_chat
 
-                def pause_validation(handler, player):
-                    if handler is receiver and current_thread() is receiver.scene_update_thread and not dequeued.is_set():
+                def pause_validation(database, recipient_id, sender_id):
+                    if recipient_id == alternate and current_thread() is receiver.scene_update_thread:
                         dequeued.set()
                         if not resume_write.wait(5):
                             raise AssertionError("Paused personal chat writer was never released")
-                    return owns_scene_player(handler, player)
+                    return blocks_private_chat(database, recipient_id, sender_id)
 
-                with patch.object(GameHandler, "owns_scene_player", pause_validation):
+                with patch.object(local_friends, "blocks_private_chat", pause_validation):
                     try:
                         send("Already dequeued", alternate)
                         self.assertTrue(dequeued.wait(2))

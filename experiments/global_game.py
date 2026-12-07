@@ -880,7 +880,12 @@ class GameHandler(BaseRequestHandler):
                         with closing(self.server.world.connect()) as database:
                             if local_friends.blocks_private_chat(database, recipient_id, sender_id):
                                 continue
-                    self.write_wire_frame(*frame)
+                    with self.send_lock if echo is not None else nullcontext():
+                        if echo is not None and (
+                            self.role_selection_pending or not self.owns_scene_player(expected_player)
+                        ):
+                            continue
+                        self.write_wire_frame(*frame)
                     if echo is not None:
                         sender.write_reply(*frame, expected_player=sender_player)
         except (OSError, sqlite3.Error):

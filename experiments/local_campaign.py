@@ -1817,7 +1817,7 @@ def process(database, character_id, now, body):
             save(database, character_id, campaign)
         return json.loads(receipt["response"])
     trade_result = None
-    if expired:
+    if expired and action != "trade_cancel":
         event = "instance_timeout"
     else:
         current_version = campaign.state_version + int(changed)

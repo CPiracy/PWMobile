@@ -183,6 +183,43 @@ class LocalTradeTest(unittest.TestCase):
                              {"error": "trade_closed"})
             self.assertEqual({account: self.world(account) for account in before}, before)
 
+    def test_recipient_can_cancel_as_instance_expires_while_sender_is_signed_out(self):
+        """Keep the cancellation and the expired instance outcome across a restart."""
+        with self.serve():
+            terms = {"role_id": self.roles["recipient"], "give": {"coins": 4}, "receive": "tonic"}
+            pending = self.act("sender", "trade_offer", terms, key="offer-before-logout")["trade"]
+            self.call("sender", "DELETE", "/session")
+            self.act("recipient", "wait")
+            deadline = self.now + 1
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    UPDATE campaign_state SET state = json_set(
+                        state, '$.scene', 'lab-vault', '$.instance', json_object(
+                            'id', 'trade-vault', 'phase', 'warden', 'status', 'active', 'deadline', ?,
+                            'return_to', json_object('scene', 'lab-entry', 'position', json_array(0, 0))))
+                    WHERE character_id = ?
+                """, (deadline, self.roles["recipient"]))
+            self.now = deadline
+            receipt = self.act("recipient", "trade_cancel", pending["id"], key="cancel-at-timeout")
+            self.assertEqual(receipt["event"], "trade_cancel")
+            self.assertEqual(receipt["trade"], {**pending, "status": "cancelled"})
+            self.assertIsNone(receipt["campaign"]["instance"])
+            self.assertEqual(receipt["campaign"]["scene"], "lab-entry")
+            self.assertEqual(receipt["campaign"]["last_instance"], {"id": "trade-vault", "status": "timeout"})
+
+        with self.serve():
+            self.assertEqual(self.act("recipient", "trade_cancel", pending["id"], key="cancel-at-timeout"), receipt)
+            replayed = self.act("sender", "trade_offer", terms, key="offer-before-logout")["trade"]
+            self.assertEqual(replayed["id"], pending["id"])
+            self.assertEqual(self.trades("sender"), [receipt["trade"]])
+            self.assertEqual(self.trades("recipient"), [receipt["trade"]])
+            self.assertEqual(self.act("recipient", "trade_accept", pending["id"], status=409),
+                             {"error": "trade_closed"})
+            sender, recipient = (self.world(role) for role in ("sender", "recipient"))
+            self.assertEqual((sender["coins"], sender["items"]), (5, {"tonic": 1}))
+            self.assertEqual(recipient, receipt["campaign"])
+            self.assertEqual((recipient["coins"], recipient["items"]), (5, {"tonic": 1}))
+
     def test_concurrent_accept_and_cancel_have_one_outcome(self):
         """Serialize both accounts' decisions with the transfer of both items."""
         with self.serve():

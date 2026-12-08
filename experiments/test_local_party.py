@@ -1,9 +1,11 @@
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import unittest
+from unittest.mock import patch
 
 from local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
@@ -1073,6 +1075,75 @@ class PartyTest(unittest.TestCase):
             self.leave("north", party_id)
             self.assertNotIn("party_companions", self.world("west"))
             self.assertNotIn("party_companions", self.world("north"))
+
+    def test_companion_visibility_cannot_pair_old_membership_with_new_presence(self):
+        """Hide a companion whose owner enters only after the viewer leaves."""
+        with self.serve():
+            self.reach_annex("north", "west")
+            party = self.act("north", "invite", self.roles["west"])["party"]["id"]
+            invitation = self.party("west")["invitations"][0]["id"]
+            self.act("west", "accept", invitation)
+            for player in ("north", "west"):
+                self.command(player, "party_travel", "annex-gate")
+            self.command("north", "claim_companion", "field-scout")
+            self.command("north", "summon_companion", "field-scout")
+
+        with self.serve():
+            self.enter("west")
+
+            def leave_then_join():
+                self.leave("west", party)
+                self.enter("north")
+
+            self.assertNotIn("party_companions", self.read_during_presence_change(leave_then_join))
+            self.assertNotIn("party_companions", self.world("west"))
+
+    def test_companion_visibility_cannot_pair_new_membership_with_old_presence(self):
+        """Hide a companion whose owner signs out before the viewer joins."""
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.act("north", "invite", self.roles["west"])
+            invitation = self.party("west")["invitations"][0]["id"]
+            self.command("north", "party_travel", "annex-gate")
+            self.command("north", "claim_companion", "field-scout")
+            self.command("north", "summon_companion", "field-scout")
+
+            def sign_out_then_join():
+                self.call("north", "DELETE", "/session")
+                self.act("west", "accept", invitation)
+                self.command("west", "party_travel", "annex-gate")
+
+            self.assertNotIn("party_companions", self.read_during_presence_change(
+                sign_out_then_join, change_after_sample=True,
+            ))
+            self.assertNotIn("party_companions", self.world("west"))
+
+    def read_during_presence_change(self, transition, *, change_after_sample=False):
+        """Run HTTP writes at the presence read boundary when it is reached."""
+        check_started = Future()
+        changed = Event()
+        online_role_ids = LocalWorldServer.online_role_ids
+
+        def wait_for_transition(server):
+            online = online_role_ids(server) if change_after_sample else None
+            check_started.set_result(None)
+            changed.wait(timeout=1)
+            return online if change_after_sample else online_role_ids(server)
+
+        def apply_transition():
+            try:
+                transition()
+            finally:
+                changed.set()
+
+        with patch.object(LocalWorldServer, "online_role_ids", wait_for_transition), ThreadPoolExecutor(2) as workers:
+            reading = workers.submit(self.world, "west")
+            completed, _ = wait((reading, check_started), timeout=5, return_when=FIRST_COMPLETED)
+            self.assertTrue(completed, "world read did not reach a presence decision")
+            writing = workers.submit(apply_transition)
+            result = reading.result(timeout=5)
+            writing.result(timeout=5)
+        return result
 
     def test_shared_combat_drop_is_claimed_once_and_survives_restart(self):
         """Create one visible drop and serialize two competing pickups."""

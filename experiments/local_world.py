@@ -54,13 +54,13 @@ class LocalAccount:
         self.lock = RLock()
         self.game_socket = None
         self.world_chat_deadline = 0
+        self.character_id = None
         self.clear_session()
 
     def clear_session(self):
-        """Clear the account's credentials, role, locale, and game connection."""
+        """Clear credentials, locale, and the game connection after deselecting the role."""
         self.token = ""
         self.deadline = 0
-        self.character_id = None
         self.locale = "EN"
         if self.game_socket is not None:
             close_game_socket(self.game_socket)
@@ -448,6 +448,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if account is None:
             return
         with account.lock:
+            self.server.select_online_role(account, None)
             account.clear_session()
             account.token = f"{account.id}.{secrets.token_urlsafe(32)}"
             account.deadline = monotonic() + SESSION_SECONDS
@@ -478,6 +479,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         with self.account_session() as account:
             if account is not None:
+                self.server.select_online_role(account, None)
                 account.clear_session()
                 self.reply(200, {"status": "signed_out"})
 
@@ -904,7 +906,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         character, game = self.read_campaign(account, character_id)
         view = game.view(locale=locale)
-        account.character_id = character_id
+        self.server.select_online_role(account, character_id)
         account.locale = locale
         self.reply(200, {
             "character": dict(character),
@@ -948,11 +950,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         self.reply(200, result)
 
     def world_state(self):
-        """Show the selected role and its online peers' summoned companions.
-
-        Read membership and instance state together. Release the viewer's
-        account lock before checking any other account's active session.
-        """
+        """Show the selected role and its online peers' summoned companions."""
         with self.account_session() as account:
             if account is None:
                 return
@@ -970,10 +968,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
         view = game.view(locale=locale)
         if game.party_companions:
-            online = self.server.online_role_ids()
-            visible = [entry for entry in game.party_companions if entry["owner_id"] in online]
-            if visible:
-                view["party_companions"] = visible
+            view["party_companions"] = game.party_companions
         result = {"campaign": view}
         if self.path == MERCHANT_OFFER_STATE and (offer := game.merchant_offer_view()):
             result["merchant_offer"] = offer
@@ -1306,7 +1301,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                 database, character_id, int(self.server.clock()), story_timing=self.server.story_timing,
             )
             if include_party_companions:
-                game.party_companions = campaign.party_companions(database, character_id, game)
+                companions = campaign.party_companions(database, character_id, game)
+                if companions:
+                    online = self.server.online_role_ids()
+                    game.party_companions = [entry for entry in companions if entry["owner_id"] in online]
         return character, game
 
     def interact(self, account, character_id, npc_id):
@@ -1536,22 +1534,21 @@ class LocalWorldServer(ThreadingHTTPServer):
         with self.accounts_lock:
             return self.accounts.get(account_id)
 
-    def online_role_ids(self):
-        """Read selected roles without holding two account locks at a time.
+    def select_online_role(self, account, character_id):
+        """Set presence while the caller holds this account's session lock.
 
-        Callers must release their account lock before taking this snapshot.
-
-        Returns:
-            Identifiers of roles selected by accounts with active local sessions.
+        Clear the role before resetting its session deadline so that a selected
+        role always has the deadline of the session that selected it.
         """
         with self.accounts_lock:
-            accounts = tuple(self.accounts.values())
-        online = set()
-        for account in accounts:
-            with account.lock:
-                if account.character_id is not None and account.token and monotonic() < account.deadline:
-                    online.add(account.character_id)
-        return online
+            account.character_id = character_id
+
+    def online_role_ids(self):
+        """Snapshot selected roles with unexpired sessions without locking accounts."""
+        with self.accounts_lock:
+            now = monotonic()
+            return {account.character_id for account in self.accounts.values()
+                    if account.character_id is not None and now < account.deadline}
 
     @staticmethod
     def store_character(database, account_id, name):

@@ -91,6 +91,7 @@ class LocalRoundTest(unittest.TestCase):
 
         with closing(sqlite3.connect(self.database)) as database:
             database.execute("ALTER TABLE local_rounds DROP COLUMN finish_on_marker")
+            database.execute("ALTER TABLE local_rounds DROP COLUMN left_by")
         with self.serve():
             for account, role in roles.items():
                 self.enter(account, role)
@@ -195,6 +196,114 @@ class LocalRoundTest(unittest.TestCase):
                              ("finished", [0, 0]))
             self.assertEqual(finished["result"], {"winner_id": None, "draw": True})
             self.assertEqual(self.rounds("second"), [finished])
+
+    def test_leaving_an_active_round_preserves_one_private_result_after_restart(self):
+        """Save the other participant as winner while preserving earned points."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            target = roles["second"]["id"]
+            pending = self.act("first", "invite", target=target, status=201)["round"]
+            round_id = pending["id"]
+            self.assertEqual(self.act("first", "leave", round_id=round_id, status=409),
+                             {"error": "round_not_started"})
+            started = self.act("second", "accept", round_id=round_id)["round"]
+            self.assertEqual(self.act("outsider", "leave", round_id=round_id, status=404),
+                             {"error": "round_not_found"})
+            self.assertEqual(self.act("first", "leave", round_id=round_id, left_by=target, status=400),
+                             {"error": "invalid_round_event"})
+            scored = self.act("first", "score", round_id=round_id, marker=started["marker"])["round"]
+            self.now = started["deadline"] - 1
+            finished = self.act("first", "leave", round_id=round_id)["round"]
+            self.assertEqual((finished["status"], finished["remaining"], finished["marker"]),
+                             ("finished", 0, None))
+            self.assertEqual(finished["deadline"], started["deadline"])
+            self.assertEqual(finished["players"], scored["players"])
+            self.assertEqual(finished["result"], {
+                "winner_id": target, "draw": False, "left_by": roles["first"]["id"],
+            })
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.now = started["deadline"] + 1
+            for account in ("first", "second"):
+                with self.subTest(account=account):
+                    self.assertEqual(self.act(account, "leave", round_id=round_id, status=409),
+                                     {"error": "round_finished"})
+                    self.assertEqual(self.rounds(account), [finished])
+            self.assertEqual(self.rounds("outsider"), [])
+
+    def test_deadline_precedes_leaving_in_either_mode(self):
+        """Keep the deadline result when leave arrives at or after the cutoff.
+
+        Rewind the server clock before reading to confirm the action saved the result.
+        """
+        with self.serve():
+            first = self.enter("first")
+            second = self.enter("second")
+            for finish_on_marker, elapsed in ((False, 0), (False, 1), (True, 0), (True, 1)):
+                with self.subTest(finish_on_marker=finish_on_marker, elapsed=elapsed):
+                    pending = self.act("first", "invite", target=second["id"],
+                                       finish_on_marker=finish_on_marker, status=201)["round"]
+                    round_id = pending["id"]
+                    started = self.act("second", "accept", round_id=round_id)["round"]
+                    if not finish_on_marker:
+                        self.act("first", "score", round_id=round_id, marker=started["marker"])
+                    self.now = started["deadline"] + elapsed
+                    self.assertEqual(self.act("first", "leave", round_id=round_id, status=409),
+                                     {"error": "round_finished"})
+                    self.now = started["deadline"] - 1
+                    finished = self.rounds("second")[-1]
+                    self.assertEqual(finished["status"], "finished")
+                    expected = {"winner_id": None, "draw": True} if finish_on_marker else {
+                        "winner_id": first["id"], "draw": False,
+                    }
+                    self.assertEqual(finished["result"], expected)
+
+    def test_concurrent_leaves_settle_one_result(self):
+        """Allow one participant's leave to win the storage race."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ("first", "second")}
+            pending = self.act("first", "invite", target=roles["second"]["id"],
+                               finish_on_marker=True, status=201)["round"]
+            round_id = pending["id"]
+            self.act("second", "accept", round_id=round_id)
+            body = {"action": "leave", "round_id": round_id}
+            results = together(
+                lambda: request(self.port, "POST", ROUTE, self.tokens["first"], body),
+                lambda: request(self.port, "POST", ROUTE, self.tokens["second"], body),
+            )
+            self.assertCountEqual([status for status, _ in results], [200, 409])
+            left, winner = ("first", "second") if results[0][0] == 200 else ("second", "first")
+            finished = next(response["round"] for status, response in results if status == 200)
+            self.assertEqual(finished["result"], {
+                "winner_id": roles[winner]["id"], "draw": False, "left_by": roles[left]["id"],
+            })
+            self.assertEqual(self.rounds("first"), [finished])
+            self.assertEqual(self.rounds("second"), [finished])
+
+    def test_leaving_can_be_retried_after_a_storage_failure(self):
+        """Keep the round active when saving the exit is skipped."""
+        with self.serve():
+            first = self.enter("first")
+            second = self.enter("second")
+            pending = self.act("first", "invite", target=second["id"], status=201)["round"]
+            round_id = pending["id"]
+            started = self.act("second", "accept", round_id=round_id)["round"]
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_leave BEFORE UPDATE OF finished ON local_rounds
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.act("second", "leave", round_id=round_id, status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.rounds("first"), [started])
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_leave")
+            finished = self.act("second", "leave", round_id=round_id)["round"]
+            self.assertEqual(finished["result"], {
+                "winner_id": first["id"], "draw": False, "left_by": second["id"],
+            })
 
     def test_deadline_rolls_back_if_writing_one_due_result_is_skipped(self):
         """Keep both rounds unsettled until all due results can be saved."""

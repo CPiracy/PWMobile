@@ -1,4 +1,4 @@
-"""Run a timed two-character marker challenge in the tutorial world."""
+"""Run the original two-character marker challenge in the local tutorial profile."""
 
 from sqlite3 import IntegrityError
 
@@ -11,7 +11,7 @@ ROUND_SECONDS = 30
 def initialize(database):
     """Create the durable records for tutorial rounds.
 
-    Existing rounds retain their timer-only mode when the schema gains goal rounds.
+    Existing rounds retain their mode and outcomes after schema upgrades.
 
     Args:
         database: SQLite connection used to initialize the local world.
@@ -26,6 +26,7 @@ def initialize(database):
             second_score INTEGER NOT NULL DEFAULT 0 CHECK (second_score IN (0, 1)),
             finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1)),
             finish_on_marker INTEGER NOT NULL DEFAULT 0 CHECK (finish_on_marker IN (0, 1)),
+            left_by INTEGER CHECK (left_by IS NULL OR (finished = 1 AND left_by IN (first_id, second_id))),
             CHECK (first_id <> second_id),
             CHECK (deadline IS NOT NULL OR (first_score = 0 AND second_score = 0 AND finished = 0))
         );
@@ -40,12 +41,17 @@ def initialize(database):
                 ALTER TABLE local_rounds ADD COLUMN finish_on_marker INTEGER NOT NULL DEFAULT 0
                 CHECK (finish_on_marker IN (0, 1))
             """)
+        if "left_by" not in columns:
+            database.execute("""
+                ALTER TABLE local_rounds ADD COLUMN left_by INTEGER
+                CHECK (left_by IS NULL OR (finished = 1 AND left_by IN (first_id, second_id)))
+            """)
 
 
 def view(row, now):
     """Report the time, server-owned marker, scores and final outcome.
 
-    Both participants see whether an invitation uses goal mode before accepting.
+    Both participants see the round's mode and any recorded departure.
 
     Args:
         row: An authorized round record.
@@ -60,9 +66,14 @@ def view(row, now):
     result = None
     if row["finished"]:
         status, remaining = "finished", 0
-        first, second = row["first_score"], row["second_score"]
-        winner = row["first_id"] if first > second else row["second_id"]
-        result = {"winner_id": None if first == second else winner, "draw": first == second}
+        left_by = row["left_by"]
+        if left_by is None:
+            first, second = row["first_score"], row["second_score"]
+            winner = row["first_id"] if first > second else row["second_id"]
+            result = {"winner_id": None if first == second else winner, "draw": first == second}
+        else:
+            winner = row["second_id"] if left_by == row["first_id"] else row["first_id"]
+            result = {"winner_id": winner, "draw": False, "left_by": left_by}
     return {
         "id": row["id"], "status": status, "deadline": deadline, "remaining": remaining,
         "players": [{"character_id": row["first_id"], "score": row["first_score"]},
@@ -123,6 +134,32 @@ def owned_round(database, character_id, round_id):
     return row
 
 
+def active(database, row, now):
+    """Check whether play can continue and finalize the round if due.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        row: Round already verified for this actor.
+        now: Current server time in seconds.
+
+    Returns:
+        True when the round has started and its deadline has yet to arrive.
+
+    Raises:
+        local_rules.RuleError: The round has not started.
+        IntegrityError: A due round was not saved as finished.
+    """
+    require(row["deadline"] is not None, "round_not_started")
+    if row["finished"]:
+        return False
+    if now < row["deadline"]:
+        return True
+    updated = database.execute("UPDATE local_rounds SET finished = 1 WHERE id = ? AND finished = 0", (row["id"],))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not finalize due round")
+    return False
+
+
 def score(database, row, character_id, now, body):
     """Award one point for the active round's marker or finalize a due round.
 
@@ -144,13 +181,7 @@ def score(database, row, character_id, now, body):
     """
     require(body.keys() == {"action", "round_id", "marker"} and isinstance(body["marker"], str),
             "invalid_round_event", 400)
-    require(row["deadline"] is not None, "round_not_started")
-    if row["finished"]:
-        return False
-    if now >= row["deadline"]:
-        updated = database.execute("UPDATE local_rounds SET finished = 1 WHERE id = ? AND finished = 0", (row["id"],))
-        if updated.rowcount != 1:
-            raise IntegrityError("Could not finalize due round")
+    if not active(database, row, now):
         return False
     require(body["marker"] == f"marker-{row['id']}", "round_marker_not_found", 404)
     is_first = character_id == row["first_id"]
@@ -165,7 +196,7 @@ def score(database, row, character_id, now, body):
 
 
 def apply(database, character_id, account_id, now, body):
-    """Invite another role, accept an invitation, or submit a marker event.
+    """Apply an invitation, marker event, or voluntary departure.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
@@ -180,9 +211,10 @@ def apply(database, character_id, account_id, now, body):
 
     Raises:
         local_rules.RuleError: The action, role, or round state is ineligible.
+        IntegrityError: The round update was not saved.
     """
     action = body.get("action")
-    require(action in ("invite", "accept", "score"), "invalid_round_action", 400)
+    require(action in ("invite", "accept", "score", "leave"), "invalid_round_action", 400)
     if action == "invite":
         target = body.get("target")
         finish_on_marker = body.get("finish_on_marker", False)
@@ -203,6 +235,15 @@ def apply(database, character_id, account_id, now, body):
     if action == "accept":
         require(row["second_id"] == character_id and row["deadline"] is None, "round_invitation_not_found", 404)
         database.execute("UPDATE local_rounds SET deadline = ? WHERE id = ?", (now + ROUND_SECONDS, round_id))
+    elif action == "leave":
+        require(body.keys() == {"action", "round_id"}, "invalid_round_event", 400)
+        if not active(database, row, now):
+            return 409, {"error": "round_finished"}
+        updated = database.execute("""
+            UPDATE local_rounds SET finished = 1, left_by = ? WHERE id = ? AND finished = 0
+        """, (character_id, round_id))
+        if updated.rowcount != 1:
+            raise IntegrityError("Could not save round departure")
     elif not score(database, row, character_id, now, body):
         return 409, {"error": "round_finished"}
     return 200, {"round": view(owned_round(database, character_id, round_id), now)}

@@ -4,7 +4,9 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
+from local_campaign import CONTENT
 from local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
@@ -72,6 +74,36 @@ class LocalTradeTest(unittest.TestCase):
     def offer(self):
         terms = {"role_id": self.roles["recipient"], "give": "reed", "receive": "tonic"}
         return self.act("sender", "trade_offer", terms, key="offer")["trade"]
+
+    def test_costume_transfer_requires_an_unworn_unique_item_and_drops_the_old_color(self):
+        """Keep a wearable unique and role-local when a catalog enables sale and trade."""
+        coat = "survey-coat"
+        with self.serve():
+            for account in ("sender", "recipient"):
+                for x in (1, 2, 3):
+                    self.act(account, "move", [x, 0, 0])
+                self.act(account, "travel", "field-path")
+                self.act(account, "buy", coat)
+            self.act("sender", "buy", "clothing-dye")
+            self.act("sender", "equip", coat)
+            self.act("sender", "dye_costume", {"item": coat, "color": "indigo"})
+
+        with patch.dict(CONTENT["items"][coat], sell=1), self.serve():
+            terms = {"role_id": self.roles["recipient"], "give": coat, "receive": {"coins": 1}}
+            self.assertEqual(self.act("sender", "trade_offer", terms, status=409), {"error": "trade_item_unavailable"})
+            self.assertEqual(self.act("sender", "sell", coat, status=409), {"error": "item_not_sellable"})
+            self.act("sender", "unequip_costume")
+            offer = self.act("sender", "trade_offer", terms)["trade"]["id"]
+            self.assertEqual(self.act("recipient", "trade_accept", offer, status=409), {"error": "costume_already_owned"})
+            self.assertEqual(self.world("sender")["costume_colors"], {coat: "indigo"})
+            self.act("recipient", "sell", coat)
+            self.act("recipient", "trade_accept", offer)
+
+        with self.serve():
+            self.assertNotIn(coat, self.world("sender")["items"])
+            self.assertNotIn("costume_colors", self.world("sender"))
+            self.assertEqual(self.world("recipient")["items"][coat], 1)
+            self.assertNotIn("costume_colors", self.world("recipient"))
 
     def test_addressed_offer_is_private_and_transfer_survives_restart(self):
         """Settle two normal tutorial inventories once under the agreed terms."""

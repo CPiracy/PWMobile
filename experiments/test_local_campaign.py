@@ -898,6 +898,32 @@ class CampaignTest(unittest.TestCase):
             })
             self.assertEqual(self.command("summon_companion", companion)["companion_progress"]["gather_reach"], 3)
 
+    def test_saved_companion_skill_only_applies_to_its_original_profile(self):
+        """Keep a learned skill dormant for a different configured companion."""
+        from local_campaign import COMPANION
+
+        with self.serve():
+            owner = self.create("Profile Reader")
+            self.enter(owner)
+            self.command("talk", "lab-guide")
+            self.command("claim_companion", "field-scout")
+            self.command("summon_companion", "field-scout")
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.command("buy", "fern-fieldbook")
+            learned = self.command("learn_companion_skill", "fern-fieldbook")["companion_progress"]
+            self.assertEqual(learned["gather_reach"], 2)
+
+        with patch("local_campaign.COMPANION", COMPANION | {"id": "shoal-guide"}), self.serve():
+            switched = self.enter(owner)
+            self.assertEqual(switched["companion"]["id"], "shoal-guide")
+            self.assertEqual(switched["companion_progress"], {"rank": 1, "gather_reach": 1})
+            self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
+
+        with self.serve():
+            self.assertEqual(self.enter(owner)["companion_progress"], learned)
+            self.assertEqual(self.command("gather", "reed-bank")["items"]["reed"], 1)
+
     def test_companion_training_receipts_are_scoped_to_the_selected_role(self):
         """Keep training receipts and material spending separate for each role."""
         companion = "field-scout"

@@ -570,12 +570,29 @@ class Campaign:
         return changed
 
     def change_item(self, item, amount):
+        """Change an item count and release costume state on final removal.
+
+        Args:
+            item: Identifier of the item being added or removed.
+            amount: Signed change in the quantity owned.
+
+        Raises:
+            RuleError: The role would receive a duplicate unique costume.
+        """
         items = self.data["items"]
         count = items.get(item, 0) + amount
+        if amount > 0 and COSTUME_DYE is not None and item == COSTUME_DYE["item"]:
+            require(count <= 1, "costume_already_owned")
         if count:
             items[item] = count
         else:
             items.pop(item, None)
+            if self.data.get("costume") == item:
+                self.data.pop("costume")
+            if (colors := self.data.get("costume_colors")) is not None:
+                colors.pop(item, None)
+                if not colors:
+                    self.data.pop("costume_colors")
 
     def respawn_due_monsters(self):
         """Restore configured targets whose deadlines elapsed in this scene.
@@ -962,7 +979,8 @@ class Campaign:
         """
         item, color = target
         rule = COSTUME_DYE
-        require(rule is not None and item == rule["item"] and self.data.get("costume") == item,
+        require(rule is not None and item == rule["item"] and self.data.get("costume") == item
+                and self.data["items"].get(item, 0) > 0,
                 "costume_not_worn")
         require(color in rule["colors"], "dye_color_unavailable")
         colorant = rule["consumable"]
@@ -1094,11 +1112,30 @@ class Campaign:
         self.data.setdefault("merchant_offer_purchases", {})[target] = offer["starts_at"]
 
     def sell(self, target):
+        """Sell one owned catalog item that the role is not wearing.
+
+        Args:
+            target: Item identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The merchant is out of reach or the item cannot be sold.
+        """
         self.reach_npc("field-merchant")
         price = CONTENT["items"].get(target, {}).get("sell")
-        require(price and self.data["items"].get(target) and target != self.data["equipment"], "item_not_sellable")
+        require(price and self.data["items"].get(target) and not self.is_equipped(target), "item_not_sellable")
         self.change_item(target, -1)
         self.data["coins"] += price
+
+    def is_equipped(self, item):
+        """Return whether the role is wearing the item in either slot.
+
+        Args:
+            item: Item identifier from the tutorial catalog.
+
+        Returns:
+            True when the item is equipped or worn as a costume.
+        """
+        return item in (self.data["equipment"], self.data.get("costume"))
 
     def exchange_station_credits(self, target):
         """Exchange earned station credits for coins at the configured NPC.
@@ -1261,8 +1298,28 @@ class Campaign:
         if self.data.get("companion_active") is not True:
             return 1
         training = (self.companion_rank - 1) * COMPANION_TRAINING["gather_reach_bonus_per_rank"]
-        learned = self.data.get("companion_skill", {}).get("gather_reach_bonus", 0)
-        return 1 + training + learned
+        learned = self.current_companion_skill
+        bonus = learned["gather_reach_bonus"] if learned is not None else 0
+        return 1 + training + bonus
+
+    @property
+    def current_companion_skill(self):
+        """Return the learned skill if it belongs to the configured type and slot.
+
+        Legacy records establish their type through an unambiguous catalog
+        skill ID. Dormant skills stay in the save for a return to their profile.
+
+        Returns:
+            The saved skill for the current companion profile, or None.
+        """
+        learned = self.data.get("companion_skill")
+        if learned is None or learned["slot"] != CONTENT.get("companion_skill_slot"):
+            return None
+        if "companion_type" in learned:
+            return learned if learned["companion_type"] == COMPANION["id"] else None
+        types = {book["companion_type"] for item in CONTENT["items"].values()
+                 if (book := item.get("companion_skill")) is not None and book["id"] == learned["id"]}
+        return learned if types == {COMPANION["id"]} else None
 
     def train_companion(self, target):
         """Spend the configured material to train the role's active companion.
@@ -1301,7 +1358,8 @@ class Campaign:
         require(self.data["items"].get(target, 0) > 0, "companion_book_missing")
         self.change_item(target, -1)
         self.data["companion_skill"] = {
-            "id": book["id"], "slot": slot, "gather_reach_bonus": book["gather_reach_bonus"],
+            "id": book["id"], "slot": slot, "companion_type": book["companion_type"],
+            "gather_reach_bonus": book["gather_reach_bonus"],
         }
 
     def companion_view(self):
@@ -1586,7 +1644,7 @@ class Campaign:
                 if name in visible_npcs
             ]
         companion_progress = {"rank": self.companion_rank, "gather_reach": self.gather_reach}
-        if (learned := self.data.get("companion_skill")) is not None:
+        if (learned := self.current_companion_skill) is not None:
             companion_progress["skill"] = {key: learned[key] for key in ("id", "slot")}
         ground_items = [
             {"id": drop_id, "item": drop["item"], "position": world_position(drop["position"])}
@@ -1892,7 +1950,7 @@ def require_trade_asset(game, asset):
     """
     if isinstance(asset, str):
         inventory = game.data["items"].get(asset, 0)
-        require(inventory > (game.data["equipment"] == asset), "trade_item_unavailable")
+        require(inventory > game.is_equipped(asset), "trade_item_unavailable")
     else:
         require(game.data["coins"] >= asset["coins"], "trade_coins_unavailable")
 

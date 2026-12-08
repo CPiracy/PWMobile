@@ -481,6 +481,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/buyout", self.path):
             self.buy_out_auction(int(match[1]))
             return
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/test-bids", self.path):
+            self.test_bid_action(int(match[1]))
+            return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/wallet/(vouchers|test-recharges)", self.path):
             self.test_wallet_action(int(match[1]), voucher=match[2] == "vouchers")
             return
@@ -728,6 +731,29 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
                 return
         self.reply(200, receipt)
+
+    def test_bid_action(self, role_id):
+        """Handle synthetic bidding actions for the authenticated role.
+
+        Args:
+            role_id: ID of the game role acting on a test lot.
+        """
+        game = self.server.game
+        if game is None or game.test_bid_credits is None:
+            self.reply(404, {"error": "unknown_route"})
+            return
+        with self.account_session() as account:
+            if account is None or (body := self.read_body()) is None:
+                return
+            try:
+                result = game.test_bid_action(account, role_id, body)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+        self.reply(200, result)
 
     def apply_request(self, account, body):
         try:
@@ -1423,6 +1449,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
     parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
+    parser.add_argument("--game-test-bid-credits", type=int, help="initial credits for local synthetic auction bids")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     parser.add_argument("--game-nearby-chat-radius", type=float,
@@ -1450,7 +1477,8 @@ def main(argv=None, *, game_factory=None):
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_title_luck_bonuses
             or args.game_bag or args.game_shop
-            or args.game_mail or args.game_market or args.game_auction or args.game_mall or args.game_exchange
+            or args.game_mail or args.game_market or args.game_auction or args.game_test_bid_credits is not None
+            or args.game_mall or args.game_exchange
             or args.game_token_shop or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
@@ -1614,6 +1642,8 @@ def main(argv=None, *, game_factory=None):
                     **({"mail": mail} if mail is not None else {}),
                     **({"market": market} if market is not None else {}),
                     **({"auction": auction, "auction_tables": args.game_bag_data} if auction is not None else {}),
+                    **({"test_bid_credits": args.game_test_bid_credits}
+                       if args.game_test_bid_credits is not None else {}),
                     **({"mall": mall} if mall is not None else {}),
                     **({"exchange": exchange} if exchange is not None else {}),
                     **({"token_shop": token_shop} if token_shop is not None else {}),

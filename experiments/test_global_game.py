@@ -2083,6 +2083,59 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(purchase(web, token, role, "confirm", "cancel")[0], 409)
                 self.flush_commands(client)
 
+    def test_authored_auction_bids_use_private_test_credits_and_release_holds_after_restart(self):
+        """Use the local bid endpoint without mixing its balance with the game wallet."""
+        third_key = "third-synthetic-auction-test-role-key"
+        accounts = ACCOUNTS | {"third": third_key}
+        serve = partial(self.serve, accounts=accounts, game_factory=partial(GlobalGameServer, test_bid_credits=100))
+
+        def action(web, token, role, name, **fields):
+            """Post a synthetic bid action for one authenticated role."""
+            route = f"/characters/{role}/auction/test-bids"
+            return request(web.server_port, "POST", route, token, {"action": name, **fields})
+
+        with self.serve() as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            self.assertEqual(action(web, token, 1, "balance")[0], 404)
+
+        with serve() as (web, game):
+            web.clock = lambda: 10_000
+            roles = []
+            for key, name in ((TEST_KEY, "BidSeller"), (OTHER_KEY, "BidFirst"), (third_key, "BidSecond")):
+                token, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                roles.append((token, role))
+            seller, first, second = roles
+            self.assertEqual(action(web, first[0], seller[1], "balance")[0], 404)
+            status, created = action(web, *seller, "create", expires_at=10_050)
+            self.assertEqual(status, 200, created)
+            lot = created["lot_id"]
+            self.assertEqual(action(web, *seller, "bid", lot_id=lot, amount=40)[0], 409)
+            self.assertEqual(action(web, *first, "bid", lot_id=lot, amount=40),
+                             (200, {"lot_id": lot, "amount": 40, "balance_after": 60}))
+            self.assertEqual(action(web, *second, "bid", lot_id=lot, amount=70),
+                             (200, {"lot_id": lot, "amount": 70, "balance_after": 30}))
+            self.assertEqual(action(web, *first, "balance"), (200, {"available": 100}))
+            self.assertEqual(action(web, *second, "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
+            status, state = action(web, *first, "read", lot_id=lot)
+            self.assertEqual((status, state["bidder_id"], state["amount"]), (200, second[1], 70))
+            self.assertNotIn("balance_after", state)
+
+        with serve() as (web, _):
+            web.clock = lambda: 10_050
+            token, _ = self.ticket(web, OTHER_KEY)
+            second_token, _ = self.ticket(web, third_key)
+            self.assertEqual(action(web, second_token, second[1], "balance"), (200, {"available": 30}))
+            self.assertEqual(action(web, token, first[1], "close", lot_id=lot), (200, {"lot_id": lot, "closed": True}))
+            self.assertEqual(action(web, token, first[1], "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
+            self.assertEqual(action(web, second_token, second[1], "balance"), (200, {"available": 100}))
+            with closing(web.connect()) as database:
+                currencies = {row[0] for row in database.execute("SELECT DISTINCT currency_type FROM global_wallet")}
+                self.assertEqual(currencies, {-1})
+
     def test_bound_ingot_delivery_updates_only_the_bound_wallet_and_survives_restart(self):
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

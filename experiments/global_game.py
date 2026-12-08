@@ -22,6 +22,7 @@ import global_party
 import lab_refinement
 import lab_test_recharges
 import lab_vouchers
+import local_auction_bid
 import local_friends
 import local_guild
 import local_party
@@ -128,7 +129,7 @@ from global_wire import (
 )
 from inspect_poles import PoleGrid
 from local_endpoints import record
-from local_rules import RuleError
+from local_rules import RuleError, require
 
 
 ENTER_SCENE = 10954
@@ -3435,7 +3436,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
-                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None):
+                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -3477,6 +3478,7 @@ class GlobalGameServer(ThreadingTCPServer):
             title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
             test_recharges: Authored test wallet credits by product ID, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
+            test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -3542,6 +3544,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.recharge_catalog = recharge_catalog
         self.vouchers = lab_vouchers.parse_vouchers(vouchers)
         self.test_recharges = lab_test_recharges.parse_test_recharges(test_recharges)
+        if test_bid_credits is not None and (type(test_bid_credits) is not int
+                                             or not 0 <= test_bid_credits <= local_auction_bid.MAX_BID_CREDITS):
+            raise ValueError("Invalid starting credits for local test bids")
+        self.test_bid_credits = test_bid_credits
         self.market = parse_market_lab(market, self.bag)
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):
@@ -3747,8 +3753,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if database.execute("SELECT 1 FROM global_kitbag JOIN global_bag USING (guid) LIMIT 1").fetchone():
                     raise ValueError("A prepared Knapsack GUID still exists in the regular backpack")
                 reserve_bag_guids(database)
-            if self.wallet_defaults:
+            if self.wallet_defaults or self.test_bid_credits is not None:
                 initialize_wallet(database, self.wallet_defaults)
+            if self.test_bid_credits is not None:
+                database.execute(local_auction_bid.SCHEMA)
             if self.vouchers is not None:
                 database.execute(lab_vouchers.VOUCHER_SCHEMA)
             if self.test_recharges is not None:
@@ -4579,6 +4587,52 @@ class GlobalGameServer(ThreadingTCPServer):
         if (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
                 handler.publish_wallet({BOUND_INGOTS: balance})
+
+    def test_bid_action(self, account, role_id, body):
+        """Apply an isolated test bid action for an owned role.
+
+        Use the profile clock for deadlines and keep synthetic credits in
+        their own wallet currency. Expose a private balance to its owner.
+
+        Args:
+            account: Authenticated acting account.
+            role_id: Game role to create, bid on, or close a synthetic lot.
+            body: JSON object specifying the action and its parameters.
+
+        Returns:
+            The requested lot state or the result of the action.
+
+        Raises:
+            RuleError: The role, request, or available balance is ineligible.
+            sqlite3.Error: A lot or wallet update could not be saved.
+        """
+        action, lot_id = body.get("action"), body.get("lot_id")
+        fields = {"balance": (), "create": ("expires_at",), "read": ("lot_id",),
+                  "bid": ("lot_id", "amount"), "close": ("lot_id",)}
+        require(isinstance(action, str) and action in fields and body.keys() == {"action", *fields[action]},
+                "invalid_test_auction_action", 400)
+        require(lot_id is None or (type(lot_id) is int and 0 < lot_id < 2**63), "invalid_auction_lot", 400)
+        if "lot_id" in fields[action]:
+            require(lot_id is not None, "invalid_auction_lot", 400)
+        require(self.role(account.id, role_id) is not None, "character_not_found", 404)
+        now = int(self.world.clock())
+        initial = self.test_bid_credits
+        with closing(self.world.connect()) as database:
+            if action == "balance":
+                available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
+                return {"available": available}
+            if action == "create":
+                return {"lot_id": local_auction_bid.create_bid_lot(database, role_id, body["expires_at"], now)}
+            if action == "read":
+                lot = local_auction_bid.read_bid_lot(database, lot_id)
+                require(lot is not None, "auction_lot_unavailable", 404)
+                return lot
+            if action == "bid":
+                amount = body["amount"]
+                balance = local_auction_bid.place_bid(database, lot_id, role_id, amount, now, initial=initial)
+                return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
+            closed = local_auction_bid.close_bid_lot(database, lot_id, now, initial=initial, owner_id=role_id)
+            return {"lot_id": lot_id, "closed": closed}
 
     def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):
         """Commit a local auction buyout and publish both roles' updates.

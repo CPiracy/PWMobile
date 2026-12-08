@@ -630,6 +630,38 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id, status=404), no_access)
             self.assertEqual(self.call("GET", path, first), upgraded)
 
+    def test_plot_revocation_rolls_back_if_receipt_is_not_saved(self):
+        """Keep both the permission and open visit when revocation cannot commit."""
+        current = "/world/plots/current"
+        with self.serve():
+            first, second = self.sign_in_both()
+            host = self.create(first, "Rollback Host")
+            guest = self.create(second, "Rollback Guest")
+            plot = f"/world/plots/{host['id']}"
+            self.enter(first, host)
+            self.enter(second, guest)
+            self.action(first, host, "install", "plot_place", {"kind": "waypost", "cell": [1, 0]})
+            grant = {"role_id": guest["id"], "allowed": True}
+            self.action(first, host, "invite-guest", "plot_guest", grant)
+            visit = self.action(second, guest, "open-visit", "plot_enter", host["id"])
+            layout = self.call("GET", plot, first)
+            revocation = grant | {"allowed": False}
+            with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_plot_revocation_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'revoke-guest' BEGIN SELECT RAISE(IGNORE); END
+                """)
+                self.assertEqual(self.action(first, host, "revoke-guest", "plot_guest", revocation, status=503),
+                                 {"error": "storage_unavailable"})
+                self.assertEqual(self.call("GET", plot, second), layout)
+                self.assertEqual(self.call("GET", current, second), layout)
+                self.assertEqual(self.action(second, guest, "open-visit", "plot_enter", host["id"]), visit)
+                database.execute("DROP TRIGGER skip_plot_revocation_receipt")
+
+            self.action(first, host, "revoke-guest", "plot_guest", revocation)
+            self.assertEqual(self.call("GET", plot, second, status=404), {"error": "plot_not_found"})
+            self.assertEqual(self.call("GET", current, second, status=404), {"error": "plot_not_entered"})
+
     def test_field_victory_places_one_private_drop_for_the_winner(self):
         """Recover the opponent's drop once while a nearby role keeps its own encounter."""
         state = "/world/state"

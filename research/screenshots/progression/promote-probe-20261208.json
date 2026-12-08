@@ -1,0 +1,99 @@
+{
+  "server_commit": "9eb6fb5ec1f84c630a6f1966bdbfb2930dcde75f",
+  "environment": "Global 17990 / ASTC 3715, Windows WHPX / SwiftShader",
+  "taps_utc": {
+    "under-confirm": "2026-12-08T12:15:15.853563+00:00",
+    "above-confirm": "2026-12-08T12:16:47.419975+00:00",
+    "above-repeat": "2026-12-08T12:17:16.684543+00:00",
+    "reentry-button": "2026-12-08T12:24:06.356517+00:00"
+  },
+  "under_threshold": {
+    "same_sha256": true,
+    "sha256": "79A7D1BFA840F3591D92E38DA36BD6793EF8F6F4B960027B837613BA38BB5174",
+    "incoming_promote": 0,
+    "levels_advanced": 0
+  },
+  "states": {
+    "under": {
+      "character_id": 1,
+      "name": "PromoteProbe",
+      "profession": 4,
+      "level": 1,
+      "experience": 40,
+      "hp": 49,
+      "max_hp": 49,
+      "mp": 61,
+      "max_mp": 61,
+      "strength": 7,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    },
+    "ready": {
+      "character_id": 1,
+      "name": "PromoteProbe",
+      "profession": 4,
+      "level": 1,
+      "experience": 43,
+      "hp": 49,
+      "max_hp": 49,
+      "mp": 61,
+      "max_mp": 61,
+      "strength": 7,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    },
+    "advanced": {
+      "character_id": 1,
+      "name": "PromoteProbe",
+      "profession": 4,
+      "level": 2,
+      "experience": 2,
+      "hp": 49,
+      "max_hp": 60,
+      "mp": 61,
+      "max_mp": 61,
+      "strength": 9,
+      "dexterity": 9,
+      "vitality": 8,
+      "magic": 6
+    }
+  },
+  "repeat_and_restart_equal_advanced_state": true,
+  "events": [
+    {
+      "time": "2026-12-08T12:13:53+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 6
+    },
+    {
+      "time": "2026-12-08T12:15:41+00:00",
+      "event": "promotion_probe_awarded",
+      "role_id": 1,
+      "amount": 3,
+      "experience": 43
+    },
+    {
+      "time": "2026-12-08T12:16:47+00:00",
+      "event": "promotion_probe_request",
+      "role_id": 1,
+      "message_id": 10381,
+      "length": 2
+    },
+    {
+      "time": "2026-12-08T12:16:47+00:00",
+      "event": "game_level_advanced",
+      "role_id": 1,
+      "level": 2,
+      "experience": 2
+    },
+    {
+      "time": "2026-12-08T12:22:47+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 6
+    }
+  ]
+}

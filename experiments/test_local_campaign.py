@@ -567,6 +567,39 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(state["items"]["reed"], 1)
             self.assertEqual(self.command("gather", "reed-bank", key="gather-retry"), state)
 
+    def test_consumable_rolls_back_if_its_receipt_is_not_written(self):
+        """Keep the tonic and health until the result can be recorded once."""
+        with self.serve():
+            avatar = self.create("Patient")
+            self.enter(avatar)
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.command("buy", "tonic")
+            self.walk(1, 2, 3)
+            for _ in range(4):
+                before = self.command("wait")
+            self.assertEqual((before["health"], before["items"]["tonic"]), (4, 2))
+            with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
+                database.execute("""
+                    CREATE TRIGGER ignore_tonic_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'use-tonic-once'
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                refused = self.command("use_item", "tonic", key="use-tonic-once", status=503)
+                self.assertEqual(refused, {"error": "storage_unavailable"})
+                self.assertEqual(self.enter(avatar), before)
+                database.execute("DROP TRIGGER ignore_tonic_receipt")
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), before)
+            after = self.command("use_item", "tonic", key="use-tonic-once")
+            self.assertEqual((after["health"], after["items"]["tonic"]), (9, 1))
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), after)
+            self.assertEqual(self.command("use_item", "tonic", key="use-tonic-once"), after)
+            self.assertEqual(self.enter(avatar), after)
+
     def test_action_session_scope_and_input_validation(self):
         with self.serve():
             avatar = self.create("First")

@@ -1257,6 +1257,7 @@ def process(database, character_id, now, body):
 
     Raises:
         RuleError: The request is invalid or conflicts with the character's state.
+        IntegrityError: The resulting state or action receipt was not saved.
     """
     key, action, target, skill, expected_version = parse_command(body)
     command = [action, target, skill]
@@ -1322,6 +1323,6 @@ def process(database, character_id, now, body):
     recorded = database.execute("""
         INSERT INTO campaign_requests (character_id, request_id, command, response) VALUES (?, ?, ?, ?)
     """, (character_id, key, command, json.dumps(response)))
-    if recorded.rowcount != 1 and (stock is not None or action == "guild_train"):
-        raise IntegrityError("Could not save guild action receipt")
+    if recorded.rowcount != 1:
+        raise IntegrityError("Could not save campaign action receipt")
     return response

@@ -51,8 +51,18 @@
         "entry-path": {"at": [0, 0], "scene": "lab-entry", "arrival": [4, 0]},
         "field-shift": {"at": [1, 0], "scene": "lab-field", "arrival": [4, 2]},
         "field-recall": {"at": [4, 2], "scene": "lab-field", "arrival": [1, 0]},
+        "overlook-path": {"at": [1, 2], "scene": "lab-overlook", "arrival": [0, 0]},
         "vault-gate": {"at": [6, 0], "scene": "lab-vault", "arrival": [0, 0], "quest": "vault-trial"}
       }
+    },
+    "lab-overlook": {
+      "size": [4, 3],
+      "walls": [],
+      "monsters": {
+        "trail-lantern": {"at": [2, 0], "health": 4, "damage": 1, "xp": 2, "item": "fiber",
+                          "item_on_ground": true, "respawn_seconds": 8}
+      },
+      "portals": {"overlook-return": {"at": [0, 0], "scene": "lab-field", "arrival": [1, 2]}}
     },
     "lab-vault": {
       "size": [8, 4],

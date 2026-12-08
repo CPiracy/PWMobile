@@ -716,13 +716,18 @@ class Campaign:
     def defeat(self, target, monster):
         """Award a defeat and advance the instance or schedule a field respawn.
 
+        Place the reward on the creature's cell when the catalogue requires pickup.
+
         Args:
             target: Identifier of the defeated creature.
             monster: Creature's configured statistics and rewards.
         """
         self.data["xp"] += monster["xp"]
         if "item" in monster:
-            self.change_item(monster["item"], 1)
+            if monster.get("item_on_ground"):
+                self.place_ground_item(monster["item"], monster["at"])
+            else:
+                self.change_item(monster["item"], 1)
         self.record("defeat", target)
         instance = self.data["instance"]
         scene = self.data["scene"]
@@ -814,10 +819,20 @@ class Campaign:
         """Return the role's persisted drop records for its current scope."""
         return self.data.get("ground_items", {}).get(self.ground_scope(), {})
 
-    def drop_item(self, item):
-        """Leave one tradeable item at the role's current position.
+    def place_ground_item(self, item, position):
+        """Store one personal drop at the given cell in the current scene.
 
         The campaign version identifies this drop within the role's own state.
+
+        Args:
+            item: Item identifier from the tutorial catalogue.
+            position: Two-dimensional ground position.
+        """
+        drops = self.data.setdefault("ground_items", {}).setdefault(self.ground_scope(), {})
+        drops[f"drop-{self.state_version}"] = {"item": item, "position": list(position)}
+
+    def drop_item(self, item):
+        """Leave one tradeable item at the role's current position.
 
         Args:
             item: Item identifier from the tutorial catalogue.
@@ -829,8 +844,7 @@ class Campaign:
         require(CONTENT["items"].get(item, {}).get("sell") and item not in QUEST_DELIVERY_ITEMS
                 and count > (self.data["equipment"] == item), "item_not_droppable")
         self.change_item(item, -1)
-        drops = self.data.setdefault("ground_items", {}).setdefault(self.ground_scope(), {})
-        drops[f"drop-{self.state_version}"] = {"item": item, "position": self.data["position"].copy()}
+        self.place_ground_item(item, self.data["position"])
 
     def pick_item(self, drop_id):
         """Return one nearby personal drop to the role's inventory.

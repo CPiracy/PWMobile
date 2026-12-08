@@ -630,6 +630,59 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id, status=404), no_access)
             self.assertEqual(self.call("GET", path, first), upgraded)
 
+    def test_field_victory_places_one_private_drop_for_the_winner(self):
+        """Recover the opponent's drop once while a nearby role keeps its own encounter."""
+        state = "/world/state"
+        with self.serve():
+            first, second = self.sign_in_both()
+            winner = self.create(first, "Overlook Winner")
+            visitor = self.create(second, "Overlook Visitor")
+            for token, role in ((first, winner), (second, visitor)):
+                self.access_trail_keeper(token, role)
+                for z in (1, 2):
+                    self.action(token, role, f"overlook-step-{z}", "move", [0, 0, z])
+                self.action(token, role, "open-overlook", "travel", "overlook-path")
+            before = self.call("GET", state, first)["campaign"]
+            victory = self.action(first, winner, "defeat-lantern", "use_skill", "trail-lantern", skill="spark")
+            result = victory["campaign"]
+            self.assertEqual((result["xp"], result["items"]), (before["xp"] + 2, before["items"]))
+            self.assertEqual(result["monsters"], [])
+            drop, = result["ground_items"]
+            self.assertEqual(drop, {"id": drop["id"], "item": "fiber", "position": [2, 0, 0]})
+            self.assertEqual(result["position"], [0, 0, 0])
+            self.assertEqual(self.action(first, winner, "distant-pick", "pick_item", drop["id"], status=409),
+                             {"error": "ground_item_out_of_range"})
+            self.assertEqual(self.call("GET", state, first)["campaign"], result)
+
+            other = self.action(second, visitor, "nearby", "move", [1, 0, 0])["campaign"]
+            self.assertEqual(other["monsters"], [{"id": "trail-lantern", "position": [2, 0, 0], "health": 4}])
+            self.assertNotIn("ground_items", other)
+            self.assertEqual(self.action(second, visitor, "foreign-pick", "pick_item", drop["id"], status=404),
+                             {"error": "ground_item_not_found"})
+            self.assertEqual(self.call("GET", state, second)["campaign"], other)
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.assertEqual(self.enter(first, winner)["campaign"], result)
+            self.assertEqual(self.enter(second, visitor)["campaign"], other)
+            self.assertEqual(self.action(first, winner, "defeat-lantern", "use_skill", "trail-lantern", skill="spark"),
+                             victory)
+            self.assertEqual(self.call("GET", state, first)["campaign"], result)
+            self.action(first, winner, "nearby", "move", [1, 0, 0])
+            receipt = self.action(first, winner, "pick-fiber", "pick_item", drop["id"])
+            picked = receipt["campaign"]
+            self.assertEqual(picked["items"], before["items"] | {"fiber": 1})
+            self.assertEqual(picked["xp"], result["xp"])
+            self.assertNotIn("ground_items", picked)
+            self.assertEqual(self.action(first, winner, "pick-again", "pick_item", drop["id"], status=404),
+                             {"error": "ground_item_not_found"})
+
+        with self.serve():
+            first, _ = self.sign_in_both()
+            self.assertEqual(self.enter(first, winner)["campaign"], picked)
+            self.assertEqual(self.action(first, winner, "pick-fiber", "pick_item", drop["id"]), receipt)
+            self.assertEqual(self.call("GET", state, first)["campaign"], picked)
+
     def test_private_ground_items_restore_and_can_each_be_reclaimed_once(self):
         """Recover two personal ground items through the original or a retried request."""
         state = "/world/state"

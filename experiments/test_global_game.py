@@ -395,6 +395,107 @@ class GlobalGameTest(unittest.TestCase):
                     spawned(first, second_role, "SecondNearby", 4, 8, SPAWN)
                     spawned(second, first_role, "FirstNearby", 1, 2, first_position)
 
+    def test_local_nearby_chat_requires_explicit_radius_and_scene_players(self):
+        """Keep the authored endpoint disabled by default and reject invalid profiles."""
+        with self.serve(game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            sender, _ = self.ticket(web, TEST_KEY)
+            for method, body in (("GET", None), ("POST", {"text": "Disabled"})):
+                result = request(web.server_port, method, "/world/chat/nearby", sender, body)
+                self.assertEqual(result, (404, {"error": "unknown_route"}))
+            for radius, scene_players in ((4, False), (0, True), (-1, True), (float("inf"), True),
+                                          (float("nan"), True), (True, True)):
+                with self.subTest(radius=radius, scene_players=scene_players):
+                    with self.assertRaisesRegex(ValueError, "positive finite radius"):
+                        GlobalGameServer(web, 0, game.scene, send_mask=SERVER_MASK, scene_players=scene_players,
+                                         nearby_chat_radius=radius)
+
+    def test_local_nearby_chat_uses_confirmed_tcp_roles_room_and_radius(self):
+        """Deliver local text only within the configured room, distance and role lifetime."""
+        scene = Scene(11, (200, 320, 200), instance=1)
+        other_instance = Scene(11, scene.spawn, instance=2)
+        other_class = Scene(12, scene.spawn, instance=1)
+        route = "/world/chat/nearby"
+        factory = partial(GlobalGameServer, scene_players=True, nearby_chat_radius=4)
+        with self.serve(scene, game_factory=factory) as (web, game):
+            sender, sender_ticket = self.ticket(web, TEST_KEY)
+            reader, reader_ticket = self.ticket(web, OTHER_KEY)
+
+            def chat(token, body=None):
+                """Call the authored Nearby endpoint for a test session."""
+                return request(web.server_port, "GET" if body is None else "POST", route, token, body)
+
+            self.assertEqual(chat(""), (401, {"error": "session_required"}))
+            with self.connect(game, sender_ticket) as first, self.connect(game, reader_ticket) as second:
+                self.take(first, 10003)
+                self.take(second, 10003)
+                first_role = self.create(first, "NearbyWriter")
+                second_role = self.create(second, "NearbyReader", profession=4)
+                self.read_scene(first, first_role)
+                self.read_scene(second, second_role)
+                self.assertEqual(chat(sender, {"text": "Too early"}), (409, {"error": "scene_not_confirmed"}))
+                first.send(10276, integer(1, 1))
+                self.flush_commands(first)
+                second.send(10276, integer(1, 1))
+                self.assertEqual(self.take(second, 12507)[4], first_role)
+                self.assertEqual(self.take(first, 12507)[4], second_role)
+                self.flush_commands(second)
+
+                def move_reader(point):
+                    """Move the recipient through the authenticated TCP connection."""
+                    second.send(13032, position(point))
+                    self.flush_commands(second)
+                    self.assertEqual(self.take(first, 11542)[1], second_role)
+
+                def publish(message):
+                    """Publish text and verify the server-selected author."""
+                    delivery = {"author": {"id": first_role, "name": "NearbyWriter"}, "text": message}
+                    self.assertEqual(chat(sender, {"text": message}), (201, {"message": delivery}))
+                    return delivery
+
+                empty = (200, {"messages": []})
+                self.assertEqual(chat(sender, {"text": "Spoof", "role_id": second_role}),
+                                 (400, {"error": "invalid_chat_request"}))
+                self.assertEqual(chat(sender, {"text": "invalid\ntext"}),
+                                 (400, {"error": "invalid_chat_text"}))
+                move_reader((200, 325, 200))
+                far = publish("On a different floor")
+                self.assertEqual(chat(reader), empty)
+                move_reader((204, 320, 200))
+                within = publish("At the boundary")
+                self.assertEqual(chat(reader), (200, {"messages": [within]}))
+                self.assertEqual(chat(sender), (200, {"messages": [far, within]}))
+                move_reader((205, 320, 200))
+                self.assertEqual(chat(reader), empty)
+                move_reader((203, 320, 200))
+                account = web.account_for_session("second")
+                for destination in (other_instance, other_class, scene):
+                    with account.lock:
+                        handler = game.active_handler(account, second_role)
+                        handler.enter_scene(game.role(account.id, second_role), destination=destination)
+                    if destination is other_instance:
+                        self.assertEqual(self.take(first, 10528), {1: second_role})
+                        self.assertEqual(self.take(second, 10528), {1: first_role})
+                    self.read_scene(second, second_role, class_id=destination.class_id, include_config=False)
+                    self.assertEqual(chat(reader), (409, {"error": "scene_not_confirmed"}))
+                    second.send(10276, integer(1, 1))
+                    if destination is scene:
+                        self.assertEqual(self.take(second, 12507)[4], first_role)
+                        self.assertEqual(self.take(first, 12507)[4], second_role)
+                    self.flush_commands(second)
+                    self.assertEqual(chat(reader), empty)
+                    if destination is not scene:
+                        with self.subTest(scene=destination.class_id, instance=destination.instance):
+                            publish(f"Excluded from {destination.class_id}:{destination.instance}")
+                            self.assertEqual(chat(reader), empty)
+
+                after_return = publish("After returning")
+                self.assertEqual(chat(reader), (200, {"messages": [after_return]}))
+                first.send(11386, integer(1, 2))
+                self.assertEqual(self.take(first, 12737), {1: 2})
+                self.assertEqual(self.take(second, 10528), {1: first_role})
+                self.assertEqual(chat(sender, {"text": "After exit"}), (409, {"error": "scene_not_confirmed"}))
+                self.assertEqual(chat(reader), empty)
+
     def test_move_updates_visible_peer_in_the_same_instance_and_restores_position(self):
         scene = Scene(11, SPAWN, instance=1)
         isolated = Scene(11, SPAWN, instance=2)

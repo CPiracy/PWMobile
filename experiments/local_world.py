@@ -212,6 +212,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(200, campaign.CONTENT)
         elif self.path == "/world/chat":
             self.scene_chat()
+        elif self.path == "/world/chat/nearby":
+            self.nearby_chat()
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory(?:\?restore=([^&]*))?", self.path):
@@ -513,6 +515,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/world/chat":
             self.scene_chat(publish=True)
+            return
+        if self.path == "/world/chat/nearby":
+            self.nearby_chat(publish=True)
             return
         if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]), write=True)
@@ -935,6 +940,51 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(201 if publish else 200, result)
 
+    def nearby_chat(self, *, publish=False):
+        """Publish or read local text for the account's confirmed game role.
+
+        A reader must have been eligible at publication and still be in reach
+        during the same confirmed scene entry when reading the message.
+
+        Args:
+            publish: Whether to read text from the request and enqueue a message.
+        """
+        game = self.server.game
+        if game is None or game.nearby_chat_radius is None:
+            self.reply(404, {"error": "unknown_route"})
+            return
+        with self.account_session() as account:
+            if account is None:
+                return
+            if publish:
+                if (body := self.read_body()) is None:
+                    return
+                if body.keys() != {"text"}:
+                    self.reply(400, {"error": "invalid_chat_request"})
+                    return
+                raw = body["text"]
+                text = raw.strip() if isinstance(raw, str) else ""
+                if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
+                    self.reply(400, {"error": "invalid_chat_text"})
+                    return
+            with self.server.scene_chat_lock:
+                reachable = game.nearby_chat_audience(account)
+                if reachable is not None:
+                    player, audience = reachable
+                    history = self.server.nearby_chat_history
+                    if publish:
+                        author = {key: player.role[key] for key in ("id", "name")}
+                        message = {"author": author, "text": text}
+                        history.append((player, audience, message))
+                        result = {"message": message}
+                    else:
+                        result = {"messages": [message for author, recipients, message in history
+                                               if player in recipients and author in audience]}
+        if reachable is None:
+            self.reply(409, {"error": "scene_not_confirmed"})
+        else:
+            self.reply(201 if publish else 200, result)
+
     def world_guild(self, *, update=False):
         """Show the selected guild's state or storage, or apply a guild action.
 
@@ -1195,6 +1245,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.accounts_lock = Lock()
         self.scene_chat_lock = Lock()
         self.scene_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
+        self.nearby_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.guild_chat_lock = Lock()
         self.guild_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.tls = tls
@@ -1374,6 +1425,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
+    parser.add_argument("--game-nearby-chat-radius", type=float,
+                        help="enable the local HTTP Nearby chat within this distance (requires --game-scene-players)")
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
@@ -1401,6 +1454,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_token_shop or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
+            or args.game_nearby_chat_radius is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
@@ -1551,6 +1605,8 @@ def main(argv=None, *, game_factory=None):
                     progression=progression, quest=quest, starting_stats=starting_stats,
                     world_chat_cooldown=args.game_world_chat_cooldown, bag=bag,
                     **({"title_luck_bonuses": title_luck_bonuses} if title_luck_bonuses is not None else {}),
+                    **({"nearby_chat_radius": args.game_nearby_chat_radius}
+                       if args.game_nearby_chat_radius is not None else {}),
                     **({"item_combine": item_combine} if item_combine is not None else {}),
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),

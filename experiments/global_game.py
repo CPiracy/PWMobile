@@ -3435,7 +3435,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
-                 title_luck_bonuses=None, test_recharges=None):
+                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -3476,6 +3476,7 @@ class GlobalGameServer(ThreadingTCPServer):
             account_storage_slots: Optional capacity for the account storage API.
             title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
             test_recharges: Authored test wallet credits by product ID, or None to disable checkout.
+            nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -3488,9 +3489,15 @@ class GlobalGameServer(ThreadingTCPServer):
             type(world_chat_cooldown) is not int or not 0 <= world_chat_cooldown <= MAX_STAT
         ):
             raise ValueError("World chat cooldown must be between 0 and 2147483647 seconds")
+        if nearby_chat_radius is not None and (
+            not scene_players or type(nearby_chat_radius) not in (int, float)
+            or not 0 < nearby_chat_radius < math.inf
+        ):
+            raise ValueError("Nearby chat requires scene players and a positive finite radius")
         self.world = world
         self.scene = scene
         self.scene_players = scene_players
+        self.nearby_chat_radius = nearby_chat_radius
         self.scene_connections_closed = False
         self.automatic_progression = None
         if isinstance(progression, dict) and "automatic" in progression:
@@ -3897,6 +3904,33 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             return {player.role["id"]: (peer, player) for peer in self.connections
                     if (player := peer.scene_player) is not None and peer.owns_scene_player(player)}
+
+    def nearby_chat_audience(self, account):
+        """Find the role and peers within reach in the confirmed TCP scene.
+
+        Use the scene player object to identify this particular scene entry.
+        The caller holds the requesting account's lock.
+
+        Args:
+            account: Authenticated author or reader of Nearby chat.
+
+        Returns:
+            The current scene player and its eligible peers, or None before entry.
+        """
+        with self.connections_lock:
+            handler = next((peer for peer in self.connections
+                            if peer.account is account and peer.request is account.game_socket), None)
+            if handler is None or not handler.owns_scene_player(player := handler.scene_player):
+                return None
+            origin = handler.position
+            audience = {player}
+            for peer in self.connections:
+                target = peer.scene_player
+                if (target is not None and target.room == player.room and not peer.role_selection_pending
+                        and math.dist(origin, peer.position) <= self.nearby_chat_radius
+                        and peer.owns_scene_player(target)):
+                    audience.add(target)
+            return player, audience
 
     def team_updates(self, database, team_id, peers):
         members = global_party.team_members(database, team_id)

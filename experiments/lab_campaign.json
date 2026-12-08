@@ -2,6 +2,7 @@
   "revision": "lab-3",
   "daily_reward": {"id": "daily-supplies", "item": "tonic", "quantity": 1},
   "event_reward": {"quest": "station-log", "choices": {"tonic": 1, "fiber": 1}},
+  "station_exchange": {"npc": "lab-guide", "coins_per_credit": 4, "fee": 1, "max_credits": 2},
   "achievement": {"id": "guide-and-field", "quests": ["lab-meet-guide", "field-study"], "item": "tonic", "quantity": 1},
   "companion": {"id": "field-scout", "name": "Field Scout", "requires": "lab-meet-guide"},
   "chat_frames": {"guide-service": {"requires": "lab-meet-guide"}},
@@ -115,7 +116,7 @@
       "requires": ["lab-meet-guide"],
       "window": {"start_utc_second": 33000, "duration_seconds": 420},
       "goals": [["talk", "lab-guide", 1]],
-      "reward": {"xp": 4, "coins": 1, "items": {}}
+      "reward": {"xp": 4, "coins": 1, "items": {}, "station_credits": 2}
     }
   },
   "recipes": {

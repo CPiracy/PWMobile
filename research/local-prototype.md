@@ -246,6 +246,12 @@ HTTP подтвердил отказ изучения до разговора, �
 
 Один выбранный предмет, отметка `reward_choice` и квитанция сохраняются вместе. В открытом окне `reward.chosen` показывает сделанный выбор. Точный повтор возвращает сохранённый результат. В следующем окне можно выбрать бонус после новой сдачи. [HTTP-тесты](../experiments/test_local_campaign.py) · [Награды #21](https://github.com/CPiracy/PWMobile/issues/21)
 
+## Обмен учебных кредитов
+
+Сдача `station-log` в его окне 09:10–09:17 UTC добавляет два кредита к награде выбранной роли. `GET /world/catalog` показывает условия в `station_exchange`. Возле `lab-guide` отправьте `POST /world/action` с действием `exchange_station_credits`, новым `request_id` и числом кредитов в `target`. За раз можно обменять один или два кредита. Курс составляет четыре монеты за кредит, одна монета удерживается со всей сделки.
+
+Ответ и `GET /world/state` показывают `campaign.station_credits` и `campaign.coins`. Оба остатка сохраняются вместе с квитанцией, точный повтор возвращает прежний результат. Неверное количество возвращает 400, нехватка кредитов возвращает 409. [HTTP-тест](../experiments/test_local_campaign.py) · [Кошелёк #19](https://github.com/CPiracy/PWMobile/issues/19)
+
 ## Учебное достижение «Проводник и поле»
 
 В `campaign.achievement` видны `id`, `completed`, `required` и `claimed`. Встреча с проводником (`lab-meet-guide`) и сдача `field-study` дают по одному шагу. После 2 из 2 `POST /world/action` с `action: "claim_achievement"` и `target: "guide-and-field"` выдаёт одну настойку. До завершения обеих целей запрос возвращает HTTP 409.

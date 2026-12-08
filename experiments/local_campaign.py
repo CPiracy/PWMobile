@@ -23,6 +23,7 @@ ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
 DAILY_REWARD = CONTENT["daily_reward"]
 EVENT_REWARD = CONTENT["event_reward"]
+STATION_EXCHANGE = CONTENT["station_exchange"]
 ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_TRAINING = CONTENT["companion_training"]
@@ -104,6 +105,11 @@ class Campaign:
     @property
     def state_version(self):
         return self.data.get("state_version", 0)
+
+    @property
+    def station_credits(self):
+        """Return the role's station balance, including zero for older saves."""
+        return self.data.get("station_credits", 0)
 
     def arrive(self, scene, position):
         """Enter a scene at the given position and close the previous dialogue.
@@ -243,6 +249,14 @@ class Campaign:
                     state["progress"][index] = min(count, state["progress"][index] + 1)
 
     def turn_in(self, target):
+        """Complete a ready quest and grant its configured rewards.
+
+        Args:
+            target: Quest identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The quest, objective, or delivery is not ready for turn-in.
+        """
         quest = self.quest_at_npc(target)
         require(self.quest_status(target) == "active", "quest_not_active")
         progress = self.data["quests"][target]["progress"]
@@ -256,6 +270,8 @@ class Campaign:
         self.data["quests"][target]["status"] = "complete"
         self.data["xp"] += reward["xp"]
         self.data["coins"] += reward["coins"]
+        if credits := reward.get("station_credits"):
+            self.data["station_credits"] = self.station_credits + credits
         for item, amount in reward["items"].items():
             self.change_item(item, amount)
 
@@ -811,6 +827,21 @@ class Campaign:
         self.change_item(target, -1)
         self.data["coins"] += price
 
+    def exchange_station_credits(self, target):
+        """Exchange earned station credits for coins at the configured NPC.
+
+        Args:
+            target: Validated number of credits to exchange.
+
+        Raises:
+            RuleError: The NPC is out of reach or this role lacks enough credits.
+        """
+        self.reach_npc(STATION_EXCHANGE["npc"])
+        balance = self.station_credits
+        require(balance >= target, "insufficient_station_credits")
+        self.data["station_credits"] = balance - target
+        self.data["coins"] += target * STATION_EXCHANGE["coins_per_credit"] - STATION_EXCHANGE["fee"]
+
     def daily_reward_status(self):
         """Report eligibility for the current UTC day.
 
@@ -1197,6 +1228,7 @@ class Campaign:
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
             )},
+            "station_credits": self.station_credits,
             "quests": quests,
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
@@ -1240,6 +1272,7 @@ TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "abandon", "turn_in", "travel", "party_travel", "gather", "use_skill",
     "skill_upgrade",
     "recipe_learn", "recipe_make",
+    "exchange_station_credits",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
     "train_companion",
@@ -1319,6 +1352,9 @@ def parse_command(body):
     elif action == "move":
         require(isinstance(target, list) and len(target) == 3 and all(type(value) is int for value in target)
                 and target[1] == 0, "invalid_position", 400)
+    elif action == "exchange_station_credits":
+        require(type(target) is int and 1 <= target <= STATION_EXCHANGE["max_credits"],
+                "invalid_station_credit_amount", 400)
     elif action in TARGET_ACTIONS:
         require(isinstance(target, str) and ID_PATTERN.fullmatch(target), "invalid_target", 400)
     else:

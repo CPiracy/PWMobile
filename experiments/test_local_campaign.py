@@ -353,6 +353,70 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(chosen["items"], {"tonic": 1, "fiber": 1})
             self.assertEqual(self.command("claim_event_reward", "fiber", key="event-retry"), chosen)
 
+    def test_station_credits_exchange_preserves_its_fee_and_receipt_after_restart(self):
+        """Exchange credits earned by one role and save both balances with the receipt."""
+        self.now = 32_999
+        action = "exchange_station_credits"
+        request_id = "station-exchange"
+        unavailable = {"error": "insufficient_station_credits"}
+        with self.serve():
+            trader = self.create("StationTrader")
+            visitor = self.create("StationVisitor")
+            self.enter(trader)
+            self.command("talk", "lab-guide")
+            self.assertEqual(self.command(action, 1, status=409), unavailable)
+            self.assertEqual(self.command("accept", "station-log", status=409), {"error": "quest_window_closed"})
+            self.assertEqual(self.enter(trader)["station_credits"], 0)
+            status, catalog = request(self.port, "GET", "/world/catalog")
+            self.assertEqual(status, 200)
+            self.assertEqual(catalog["station_exchange"], {
+                "npc": "lab-guide", "coins_per_credit": 4, "fee": 1, "max_credits": 2,
+            })
+
+            self.now = 33_000
+            self.assertEqual(self.command("accept", "station-log")["station_credits"], 0)
+            self.command("talk", "lab-guide")
+            funded = self.command("turn_in", "station-log", key="station-funds")
+            self.assertEqual((funded["station_credits"], funded["coins"]), (2, 6))
+            self.assertEqual(self.command("turn_in", "station-log", key="station-funds"), funded)
+            for amount in (False, 0, -1, 3, 1.0, "1"):
+                with self.subTest(amount=amount):
+                    self.assertEqual(self.command(action, amount, status=400),
+                                     {"error": "invalid_station_credit_amount"})
+            self.assertEqual(self.enter(trader), funded)
+
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_station_exchange BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'station-exchange'
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command(action, 2, key=request_id, status=503), {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(trader), funded)
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_station_exchange")
+
+            exchanged = self.command(action, 2, key=request_id)
+            self.assertEqual((exchanged["station_credits"], exchanged["coins"]), (0, 13))
+            self.assertEqual(self.command(action, 1, key=request_id, status=409), {"error": "request_id_reused"})
+            other = self.enter(visitor)
+            self.assertEqual(self.command(action, 2, key=request_id, status=409), unavailable)
+            self.assertEqual(self.enter(visitor), other)
+            self.assertEqual((other["station_credits"], other["coins"]), (0, 5))
+
+        with self.serve():
+            self.assertEqual(self.enter(trader), exchanged)
+            self.assertEqual(self.command(action, 2, key=request_id), exchanged)
+            self.assertEqual(self.command(action, 1, status=409), unavailable)
+            self.assertEqual(self.enter(trader), exchanged)
+            self.now = 119_400
+            self.command("accept", "station-log")
+            self.command("talk", "lab-guide")
+            next_reward = self.command("turn_in", "station-log")
+            partial_trade = self.command(action, 1)
+            self.assertEqual((partial_trade["station_credits"], partial_trade["coins"]),
+                             (1, next_reward["coins"] + 3))
+
     def test_daily_reward_requires_the_intro_and_persists_once_per_utc_day(self):
         """Claim one daily supply after the intro and carry it across restarts."""
         def reward_status():

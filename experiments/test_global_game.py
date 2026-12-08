@@ -2167,6 +2167,97 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(11944, integer(1, 0) + integer(2, 4) + integer(4, 100))
                     self.assertEqual(self.take(client, 10892)[19], 0)
 
+    def test_local_auction_returns_only_unsold_expired_lots_on_refresh(self):
+        """Return an unsold lot at the deadline without refunding a completed sale.
+
+        Restart after both listings, then refresh the seller's list twice.
+        The unsold stack becomes one claimable letter; the seller keeps
+        the previously charged fees and the proceeds of the separate sale.
+        """
+        from global_auction import LOT_GUID_BASE, RETURN_MAIL_GUID_BASE, list_stack
+        from global_inventory import load_bag
+        from global_mail import inbox
+
+        items = (78031, 78032)
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in items}}
+        auction = {
+            "items": list(items), "starting_silver": 100, "max_lots": 2,
+            "base_min": 10, "base_max": 50, "buyout_min": 20, "buyout_max": 100,
+            "fee_rate": 3, "max_fee": 22, "step_percent": 5, "presentation_seconds": 90,
+            "buyout_starting_balance": 75,
+        }
+        start = 1_800_000_000
+        deadline = start + auction["presentation_seconds"]
+        with self.serve(bag=bag, auction=auction) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                seller = self.create(client, "AuctionSupply")
+                self.read_scene(client, seller, config={485: 1, 587: 0, 2147: 1})
+            buyer = game.create_role("second", "Auction Shopper", {2: 0, 3: 1}, [])["id"]
+            for item in items:
+                self.assertTrue(game.grant_item("local", seller, item, 2))
+            with closing(web.connect()) as database, database:
+                stacks = load_bag(database, seller)
+                for stack in stacks.values():
+                    self.assertIsNotNone(list_stack(database, game.auction, seller, stack.guid, 10, 30, start))
+                sold, unsold = (row[0] for row in database.execute("SELECT id FROM global_auction_lots ORDER BY id"))
+            web.clock = lambda: start + 1
+            buyer_token, _ = self.ticket(web, OTHER_KEY)
+            quote = {"lot_id": LOT_GUID_BASE + sold, "price": 30}
+            self.assertEqual(request(web.server_port, "POST", f"/characters/{buyer}/auction/buyout", buyer_token, quote)[0], 200)
+
+        with patch("global_game.time", return_value=deadline - 1) as clock, self.serve(bag=bag, auction=auction) as (web, game):
+            web.clock = lambda: clock.return_value
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, seller))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: seller})
+                self.read_scene(client, seller, config={485: 1, 587: 0, 2147: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: seller, 10: 56, 12: 105, 51: 0})
+                client.send(12164, integer(1, 0))
+                self.assertEqual(self.take(client, 12530), {1: 1, 2: 2})
+                self.take(client, 12276)
+                connect = web.connect
+
+                def reach_deadline(statement):
+                    """Advance the shared clock as the refresh starts its write transaction."""
+                    if statement == "BEGIN IMMEDIATE":
+                        clock.return_value = deadline
+
+                def connect_at_deadline():
+                    """Attach the deadline change to the test connection only."""
+                    database = connect()
+                    database.set_trace_callback(reach_deadline)
+                    return database
+
+                with patch.object(web, "connect", side_effect=connect_at_deadline):
+                    client.send(12164, integer(1, 0))
+                    mail = self.take(client, 10041)
+                self.assertEqual((mail[1], mail[6]), (RETURN_MAIL_GUID_BASE + unsold, seller))
+                attachment = dict(scalar_fields(mail[16]))
+                self.assertEqual((attachment[1], attachment[4]), (items[1], 2))
+                self.assertEqual(self.take(client, 12530), {1: 0, 2: 2})
+                self.assertEqual(self.take(client, 12276), {})
+                client.send(12164, integer(1, 0))
+                self.assertEqual(self.take(client, 12530), {1: 0, 2: 2})
+                self.take(client, 12276)
+                claim = integer(1, 1) + integer(2, mail[1])
+                client.send(10210, claim)
+                returned = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((returned[1], returned[4]), (items[1], 2))
+                self.assertEqual(self.take(client, 10041)[19], 1)
+                client.send(10210, claim)
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual([letter.guid for letter in inbox(database, seller, deadline)], [mail[1]])
+                self.assertEqual([stack.quantity for stack in load_bag(database, seller).values()], [2])
+                self.assertEqual([letter.guid for letter in inbox(database, buyer, deadline)],
+                                 [RETURN_MAIL_GUID_BASE + sold])
+
     def test_world_auction_escrows_a_stack_and_returns_it_once_to_the_seller(self):
         from global_auction import cancel_listing
 

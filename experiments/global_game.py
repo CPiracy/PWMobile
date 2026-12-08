@@ -1655,11 +1655,22 @@ class GameHandler(BaseRequestHandler):
             self.server.broadcast_market_stall(self.scene, closing_market, opened=False)
 
     def use_world_auction(self, message, payload):
+        """Update auctions and publish committed changes to the current role.
+
+        A seller refreshing the local fixed-price list collects unsold
+        lots whose display windows have ended. Other auction profiles
+        continue using their ordinary presentation and cancellation flow.
+
+        Args:
+            message: Auction command received from the active session.
+            payload: Encoded arguments for the command.
+        """
         request = global_auction.arguments(message, payload)
         if request is None:
             return
         profile = self.server.auction
-        now = int(time())
+        local_fixed_price = profile.buyout_starting_balance is not None
+        auction_clock = self.server.world.clock if local_fixed_price else time
         if message in (global_auction.SELL_INFO, global_auction.LOOK):
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN")
@@ -1667,13 +1678,20 @@ class GameHandler(BaseRequestHandler):
                     location = global_auction.eligible_stack(database, profile, self.role_id, request[1])
                     response = (global_auction.SELL_QUOTE, profile.quote(location[1].item_id)) if location else None
                 else:
+                    now = int(auction_clock())
                     response = global_auction.LOOK_RESULT, global_auction.look_message(database, request, now)
             if response is not None:
                 self.reply(*response)
             return
         reserved = returned = None
+        expired = []
+        collect_expired = message == global_auction.ASK_SELL_LIST and local_fixed_price
+        writes = collect_expired or message in (global_auction.SELL, global_auction.CANCEL)
         with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE" if message in (global_auction.SELL, global_auction.CANCEL) else "BEGIN")
+            database.execute("BEGIN IMMEDIATE" if writes else "BEGIN")
+            now = int(auction_clock())
+            if collect_expired:
+                expired = global_auction.expire_local_listings(database, self.role_id, now)
             if message == global_auction.SELL:
                 reserved = global_auction.list_stack(database, profile, self.role_id, request[1], request[2],
                                                       request[3], now)
@@ -1693,6 +1711,8 @@ class GameHandler(BaseRequestHandler):
         if returned is not None:
             self.publish_mail(returned)
             record("game_auction_cancelled", role_id=self.role_id, lot_guid=request[1], mail_guid=returned.guid)
+        if expired:
+            self.sync_deliveries(expired, now)
         self.reply(global_auction.SYNC_QUOTA, integer(1, len(lots)) + integer(2, profile.max_lots))
         self.reply(global_auction.SELL_LIST, b"".join(blob(1, global_auction.lot_message(lot, now)) for lot in lots))
 

@@ -250,13 +250,55 @@ def cancel_listing(database, role_id, lot_guid, now):
     """, (lot_guid - LOT_GUID_BASE, role_id, now)).fetchone()
     if lot is None:
         return None
-    mail = Mail(RETURN_MAIL_GUID_BASE + lot["id"], role_id, "World Auction",
-                "Your cancelled listing has been returned.", now, item_id=lot["item_id"], quantity=lot["quantity"])
+    return return_listing(database, lot, now, "Your cancelled listing has been returned.")
+
+
+def expire_local_listings(database, role_id, now):
+    """Return the expired unsold lots of the local fixed-price seller.
+
+    The local offer ends when its display window closes. The caller
+    holds the write transaction until the refreshed list is ready.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        role_id: Seller requesting their outstanding listings.
+        now: Current time in Unix seconds.
+
+    Returns:
+        Return letters created by this refresh, in listing order.
+
+    Raises:
+        IntegrityError: A return letter or listing closure could not be saved.
+    """
+    return [mail for lot in owned_lots(database, role_id) if lot["presented_until"] <= now
+            if (mail := return_listing(database, lot, now, "Your expired listing has been returned.")) is not None]
+
+
+def return_listing(database, lot, now, message):
+    """Close an outstanding listing and return its contents once.
+
+    The return and closure belong to the same transaction so the
+    listing cannot remain visible with a claimable return letter.
+
+    Args:
+        database: SQLite connection used for the transaction.
+        lot: Outstanding auction listing owned by the seller.
+        now: Time to record on the letter in Unix seconds.
+        message: Text explaining the reason for the return.
+
+    Returns:
+        The saved letter, or None if the return already exists.
+
+    Raises:
+        IntegrityError: A return letter or listing closure could not be saved.
+    """
+    mail = Mail(RETURN_MAIL_GUID_BASE + lot["id"], lot["owner_id"], "World Auction", message, now,
+                item_id=lot["item_id"], quantity=lot["quantity"])
     if not deliver(database, mail):
         return None
     updated = database.execute("UPDATE global_auction_lots SET cancelled_at = ? WHERE id = ?", (now, lot["id"]))
     if updated.rowcount != 1:
-        raise IntegrityError("Could not save the auction cancellation")
+        raise IntegrityError("Could not close the auction listing for return")
     return mail
 
 

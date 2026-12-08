@@ -1553,7 +1553,7 @@ class CampaignTest(unittest.TestCase):
 
         with self.serve():
             self.assertEqual(self.enter(avatar)["pending_cast"], pending["pending_cast"])
-            self.now += 2
+            self.now += 60
             released = self.command("skill_use", cast, key="release-focus")
             self.assertNotIn("pending_cast", released)
             self.assertEqual((released["monsters"][0]["health"], released["energy"]), (3, 4))
@@ -1561,6 +1561,55 @@ class CampaignTest(unittest.TestCase):
             self.command("skill_use", cast, status=409)
             state = self.enter(avatar)
             self.assertEqual((state["monsters"], state["energy"]), (released["monsters"], 4))
+
+    def test_invalid_charge_release_windows_are_rejected_at_startup(self):
+        """Reject nonpositive and noninteger windows in base skills and upgrades."""
+        for value in (0, -1, True, "3"):
+            for entry in ({"release_window_seconds": value}, {"upgrades": [{"release_window_seconds": value}]}):
+                with self.subTest(entry=entry), patch.dict(CONTENT["skills"]["focus-bolt"], entry):
+                    with self.assertRaisesRegex(ValueError, "focus-bolt.*release_window_seconds"):
+                        with LocalWorldServer(self.database, TEST_KEY, port=0):
+                            pass
+
+    def test_ready_charge_expires_at_the_configured_deadline_after_restart(self):
+        """Release before the deadline or start charging anew at the deadline."""
+        cast = {"slot": 1, "monster": "field-mote"}
+        for now, can_release in ((2_005, False), (2_004, True)):
+            with self.subTest(now=now), patch.dict(CONTENT["skills"]["focus-bolt"], release_window_seconds=3):
+                self.now = 2_000
+                with self.serve():
+                    avatar = self.create(f"Window Apprentice {now}")
+                    self.enter(avatar)
+                    self.walk(1, 2, 3)
+                    self.command("talk", "lab-guide")
+                    self.command("skill_learn", "focus-bolt")
+                    self.command("skill_assign", {"slot": 1, "skill": "focus-bolt"})
+                    self.command("travel", "field-path")
+                    self.walk(1, 2)
+                    charged = self.command("skill_use", cast, key=f"prepare-{now}")
+
+                with self.serve():
+                    self.now = now
+                    restored = self.enter(avatar)
+                    status, state = request(self.port, "GET", "/world/state", self.token)
+                    self.assertEqual(status, 200, state)
+                    self.assertEqual(state["campaign"], restored)
+                    if can_release:
+                        self.assertEqual(restored["pending_cast"].get("expires_at"), 2_005)
+                        released = self.command("skill_use", cast)
+                        self.assertNotIn("pending_cast", released)
+                        self.assertEqual((released["monsters"][0]["health"], released["energy"]), (3, 4))
+                    else:
+                        self.assertNotIn("pending_cast", restored)
+                        self.assertEqual(self.command("skill_interrupt", status=409),
+                                         {"error": "no_pending_skill_charge"})
+                        self.assertEqual(self.command("skill_use", cast, key=f"prepare-{now}"), charged)
+                        prepared = self.command("use_skill", "field-mote", skill="focus-bolt")
+                        self.assertEqual(prepared["pending_cast"], {
+                            "skill": "focus-bolt", "target": "field-mote", "ready_at": 2_007,
+                            "expires_at": 2_010,
+                        })
+                        self.assertEqual((prepared["monsters"], prepared["energy"]), (charged["monsters"], 6))
 
     def test_same_scene_portal_cancels_the_prepared_skill_after_restart(self):
         """Cancel a hit when the role moves through the field's same-scene portal."""

@@ -716,11 +716,25 @@ class Campaign:
         self.data["coins"] -= cost
         self.data["skill_ranks"] = ranks | {target: current + 1}
 
+    @property
+    def pending_cast(self):
+        """Return the role's active charge at the current campaign time.
+
+        Returns:
+            The prepared skill and its deadlines, or None after expiration or cancellation.
+        """
+        pending = self.data.get("pending_cast")
+        if pending is None:
+            return None
+        deadline = pending.get("expires_at")
+        return pending if deadline is None or self.now < deadline else None
+
     def use_skill(self, target, skill):
         """Charge or apply an available skill within its configured range.
 
         A charged skill reserves no energy. A subsequent cast against the same
         target rechecks all requirements before spending energy and doing damage.
+        A cast at or after the configured release deadline starts a new charge.
 
         Args:
             target: Identifier of the monster to attack.
@@ -739,9 +753,13 @@ class Campaign:
         require(self.now >= self.data["cooldowns"].get(skill, 0), "skill_on_cooldown")
         require(self.data["energy"] >= ability["energy"], "insufficient_energy")
         if charge_seconds := ability.get("charge_seconds"):
-            pending = self.data.get("pending_cast")
+            pending = self.pending_cast
             if pending is None:
-                self.data["pending_cast"] = {"skill": skill, "target": target, "ready_at": self.now + charge_seconds}
+                ready_at = self.now + charge_seconds
+                pending = {"skill": skill, "target": target, "ready_at": ready_at}
+                if release_window := ability.get("release_window_seconds"):
+                    pending["expires_at"] = ready_at + release_window
+                self.data["pending_cast"] = pending
                 return False
             require((pending["skill"], pending["target"]) == (skill, target), "skill_charge_in_progress")
             require(self.now >= pending["ready_at"], "skill_charge_not_ready")
@@ -763,7 +781,8 @@ class Campaign:
         Raises:
             RuleError: The role does not have a cast to interrupt.
         """
-        require(self.data.pop("pending_cast", None) is not None, "no_pending_skill_charge")
+        require(self.pending_cast is not None, "no_pending_skill_charge")
+        self.data.pop("pending_cast")
 
     def defeat(self, target, monster):
         """Award a defeat and advance the instance or schedule a field respawn.
@@ -1437,7 +1456,7 @@ class Campaign:
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
-            **({"pending_cast": self.data["pending_cast"]} if "pending_cast" in self.data else {}),
+            **({"pending_cast": pending} if (pending := self.pending_cast) is not None else {}),
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
@@ -1574,6 +1593,20 @@ def parse_command(body):
 
 
 def initialize(database):
+    """Validate skill release windows and create the campaign tables.
+
+    Args:
+        database: Connection used to initialize the campaign schema.
+
+    Raises:
+        ValueError: A skill or upgrade has an invalid release window.
+    """
+    for skill, profile in CONTENT["skills"].items():
+        for rank in (profile, *profile.get("upgrades", ())):
+            if "release_window_seconds" in rank:
+                window = rank["release_window_seconds"]
+                if type(window) is not int or window <= 0:
+                    raise ValueError(f"Skill {skill}: release_window_seconds must be a positive integer")
     database.executescript("""
         CREATE TABLE IF NOT EXISTS campaign_state (
             character_id INTEGER PRIMARY KEY REFERENCES characters (id),

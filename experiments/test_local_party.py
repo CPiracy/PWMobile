@@ -1213,12 +1213,21 @@ class PartyTest(unittest.TestCase):
             self.assertIsNone(self.world("west")["instance"])
 
     def test_vault_shares_damage_phase_and_objective_across_two_entrances(self):
+        """Restore the shared victory and grant each eligible survivor one quest reward."""
+        quest = "vault-trial"
+        participants = (
+            ("north", "lab-entry", [0, 0, 3]),
+            ("west", "lab-field", [6, 0, 0]),
+        )
         with self.serve():
             self.reach_vault("north", "study-gate")
             self.reach_vault("west", "vault-gate")
-            self.join_party("north", "west")
+            self.reach_vault("south", "study-gate")
+            party_id = self.join_party("north", "west")
             opened = self.command("north", "party_travel", "study-gate")["instance"]
-            self.assertEqual(self.command("west", "party_travel", "vault-gate")["instance"]["id"], opened["id"])
+            joined = self.command("west", "party_travel", "vault-gate")["instance"]
+            for field in ("id", "phase", "deadline"):
+                self.assertEqual(joined[field], opened[field], field)
             for player in ("north", "west"):
                 for x in (1, 2, 3):
                     self.command(player, "move", [x, 0, 0])
@@ -1234,16 +1243,56 @@ class PartyTest(unittest.TestCase):
             self.command("north", "use_skill", "vault-keeper", skill="strike")
             self.command("north", "use_skill", "vault-keeper", skill="strike")
             self.command("west", "use_skill", "vault-keeper", skill="strike")
-            for player, scene, coords in (
-                ("north", "lab-entry", [0, 0, 3]), ("west", "lab-field", [6, 0, 0]),
-            ):
-                restored = self.world(player)
-                self.assertEqual(restored["quests"]["vault-trial"]["progress"], [1])
-                self.assertEqual(restored["instance"]["status"], "cleared")
+
+        with self.serve():
+            before_claim = {}
+            for player, scene, coords in participants:
+                restored = self.enter(player)["campaign"]
+                self.assertEqual(restored["quests"][quest], {"status": "active", "progress": [1]})
+                self.assertEqual(restored["last_instance"], {"id": opened["id"], "status": "cleared"})
                 for x in (3, 2, 1, 0):
                     self.command(player, "move", [x, 0, 0])
                 returned = self.command(player, "travel", "vault-exit")
                 self.assertEqual((returned["scene"], returned["position"]), (scene, coords))
+                if scene == "lab-field":
+                    for x in range(5, 0, -1):
+                        self.command(player, "move", [x, 0, 0])
+                    self.command(player, "travel", "entry-path")
+                else:
+                    for z in range(2, -1, -1):
+                        self.command(player, "move", [0, 0, z])
+                before_claim[player] = self.world(player)
+
+            rewards = {}
+            for player, before in before_claim.items():
+                self.assertEqual(self.world(player), before)
+                claimed = self.command(player, "turn_in", quest, request_id="vault-reward")
+                self.assertEqual(claimed["quests"][quest], {"status": "complete", "progress": [1]})
+                self.assertEqual((claimed["xp"], claimed["coins"]), (before["xp"] + 12, before["coins"] + 8))
+                self.assertEqual(claimed["items"], before["items"] | {"tonic": before["items"]["tonic"] + 1})
+                self.assertEqual(self.command(player, "turn_in", quest, request_id="vault-reward"), claimed)
+                self.assertEqual(self.command(player, "turn_in", quest, status=409), {"error": "quest_not_active"})
+                rewards[player] = claimed
+
+            outsider = self.enter("south")["campaign"]
+            self.assertEqual(self.command("south", "party_travel", "study-gate", status=409),
+                             {"error": "party_required"})
+            self.assertEqual(self.join_party("north", "south"), party_id)
+            self.assertEqual(self.command("south", "party_travel", "study-gate", status=409),
+                             {"error": "leader_required"})
+            self.assertIsNone(outsider["instance"])
+            self.assertEqual(self.world("south"), outsider)
+            for z in (1, 0):
+                self.command("south", "move", [0, 0, z])
+            before = self.world("south")
+            self.assertEqual(before["quests"][quest], {"status": "active", "progress": [0]})
+            self.assertEqual(self.command("south", "turn_in", quest, status=409), {"error": "quest_incomplete"})
+            self.assertEqual(self.world("south"), before)
+
+        with self.serve():
+            for player, claimed in rewards.items():
+                self.assertEqual(self.enter(player)["campaign"], claimed)
+                self.assertEqual(self.command(player, "turn_in", quest, request_id="vault-reward"), claimed)
 
     def test_scene_chat_is_scoped_to_the_current_scene_and_instance(self):
         """Share chat with the current instance while isolating private copies."""

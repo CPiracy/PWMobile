@@ -455,6 +455,37 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.enter(token, owner)["campaign"], upgraded["campaign"])
             self.assertEqual(self.call("GET", path, token), level_two)
 
+    def test_plot_owner_visits_stay_independent_after_restart(self):
+        """Restore each owner's visit after an attempt to open the other's plot."""
+        current = "/world/plots/current"
+        with self.serve():
+            first, second = self.sign_in_both()
+            owner = self.create(first, "North Parcel")
+            neighbor = self.create(second, "South Parcel")
+            self.enter(first, owner)
+            self.enter(second, neighbor)
+
+            together(
+                lambda: self.action(first, owner, "home", "plot_enter", owner["id"]),
+                lambda: self.action(second, neighbor, "home", "plot_enter", neighbor["id"]),
+            )
+            rejected = together(
+                lambda: self.action(first, owner, "visit", "plot_enter", neighbor["id"], status=404),
+                lambda: self.action(second, neighbor, "visit", "plot_enter", owner["id"], status=404),
+            )
+            denied = {"error": "plot_not_found"}
+            self.assertEqual(rejected, (denied, denied))
+            for token, role in ((first, owner), (second, neighbor)):
+                self.assertEqual(self.call("GET", current, token), {
+                    "owner_id": role["id"], "size": [3, 2], "objects": [],
+                })
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            for token, role in ((first, owner), (second, neighbor)):
+                self.assertEqual(self.enter(token, role)["campaign"]["plot_visit"], {"owner_id": role["id"]})
+                self.assertEqual(self.call("GET", current, token)["owner_id"], role["id"])
+
     def test_plot_move_preserves_the_building_and_reaches_the_guest_after_restart(self):
         """Move one owned building without spending coins or overwriting another."""
         with self.serve():

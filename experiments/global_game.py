@@ -3702,7 +3702,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Args:
             account: Authenticated sender's account with its session lock held.
             role_id: Sender's role in this account.
-            body: Recipient, stack, message and request identifier.
+            body: Recipient, attachment, message and request identifier.
 
         Returns:
             The saved delivery receipt.
@@ -3713,12 +3713,16 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            receipt, slots, mail, recipient_id = send_player_attachment(
+            receipt, slots, balances, mail, recipient_id = send_player_attachment(
                 database, account.id, role_id, self.bag, body, int(time()),
+                starting_silver=self.wallet_defaults[SILVER_COIN],
             )
-        if slots and (sender := self.active_handler(account, role_id)) is not None:
+        if (slots or balances) and (sender := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
-                sender.publish_bag_slots(slots)
+                if slots:
+                    sender.publish_bag_slots(slots)
+                if balances:
+                    sender.publish_wallet(balances)
         if mail is not None and (recipient := self.world.account_for_session(recipient_id)) is not None:
             if (handler := self.active_handler(recipient, mail.role_id)) is not None:
                 with suppress(OSError):

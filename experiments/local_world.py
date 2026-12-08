@@ -543,13 +543,15 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(200, state)
 
     def send_mail_attachment(self, role_id):
-        """Send a backpack stack from a role in the authenticated session.
+        """Send a backpack stack or silver for the authenticated role.
+
+        Replay a completed request through the same local route.
 
         Args:
             role_id: Sending role identified by the local route.
         """
         game = self.server.game
-        if game is None or game.mail is None or game.bag is None:
+        if game is None or game.mail is None:
             self.reply(404, {"error": "mail_unavailable"})
             return
         with self.account_session() as account:

@@ -223,73 +223,91 @@ def deliver(database, mail):
     return True
 
 
-def send_player_attachment(database, account_id, role_id, bag, body, now):
-    """Deliver one unbound stack and save a repeatable sending receipt.
+def send_player_attachment(database, account_id, role_id, bag, body, now, *, starting_silver):
+    """Send one unbound stack or silver and save its repeatable receipt.
 
-    The caller wraps the sender's inventory, recipient's letter and receipt
-    in one write transaction. Replays use the stored input and receipt
-    because the original stack is gone after a successful send.
+    The caller wraps the sender's inventory or wallet, the recipient's
+    letter, and the receipt in one write transaction. The receipt refers
+    to the stored silver amount and reserves stack GUID zero for currency
+    so existing item receipts remain readable without a schema migration.
 
     Args:
         database: Mail and inventory connection in a write transaction.
         account_id: Account in the authenticated sender's session.
         role_id: Sender role owned by the account.
-        bag: Profile defining the current mail-capable backpack.
-        body: Recipient, stack, message and request identifier.
+        bag: Backpack profile for item attachments, if available.
+        body: Recipient, attachment, message and request identifier.
         now: Time to record on the letter in Unix seconds.
+        starting_silver: Balance of a role without a saved silver row.
 
     Returns:
-        Receipt, changed bag slots, and new mail and its recipient account
-        when the send creates a delivery.
+        The receipt, changed bag slots and wallet balances, and the new
+        letter and its recipient account when a delivery is created.
 
     Raises:
-        RuleError: The input, sender, recipient, or stack is unavailable.
+        RuleError: The input, sender, recipient, or attachment is unavailable.
         IntegrityError: A write needed to deliver the attachment failed.
     """
-    recipient_id, guid = body.get("recipient_id"), body.get("stack_guid")
+    is_currency = "silver" in body
+    attachment_key = "silver" if is_currency else "stack_guid"
+    receipt_key = "silver" if is_currency else "quantity"
+    recipient_id, amount = body.get("recipient_id"), body.get(attachment_key)
     content, request_id = body.get("message"), body.get("request_id")
-    require(body.keys() == {"recipient_id", "stack_guid", "message", "request_id"}
-            and positive_item_integer(recipient_id) and type(guid) is int and 0 < guid <= MAX_BAG_GUID
+    limit = MAX_BALANCE if is_currency else MAX_BAG_GUID
+    require(body.keys() == {"recipient_id", attachment_key, "message", "request_id"}
+            and positive_item_integer(recipient_id) and type(amount) is int and 0 < amount <= limit
             and isinstance(content, str) and 0 < len(content) <= 512 and content.isprintable()
             and isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id),
             "invalid_mail_request", 400)
+    require(is_currency or bag is not None, "mail_unavailable", 404)
+    guid, silver = (0, amount) if is_currency else (amount, 0)
     sender = database.execute("""
         SELECT characters.name FROM characters JOIN global_roles ON global_roles.character_id = characters.id
         WHERE characters.id = ? AND account_id = ?
     """, (role_id, account_id)).fetchone()
     require(sender is not None, "character_not_found", 404)
     previous = database.execute("""
-        SELECT recipient_id, stack_guid, content, mail_guid, quantity FROM lab_player_mail
-        WHERE sender_id = ? AND request_id = ?
+        SELECT sent.recipient_id, sent.stack_guid, sent.content, letter.silver, sent.mail_guid, sent.quantity
+        FROM lab_player_mail AS sent JOIN global_mail AS letter ON letter.guid = sent.mail_guid
+        WHERE sent.sender_id = ? AND sent.request_id = ?
     """, (role_id, request_id)).fetchone()
     if previous is not None:
-        require(tuple(previous)[:3] == (recipient_id, guid, content), "mail_request_conflict")
+        require(tuple(previous)[:4] == (recipient_id, guid, content, silver), "mail_request_conflict")
         return {"recipient_id": recipient_id, "mail_guid": previous["mail_guid"],
-                "quantity": previous["quantity"]}, {}, None, None
+                receipt_key: previous[receipt_key]}, {}, {}, None, None
     require(recipient_id != role_id, "mail_recipient_unavailable")
     recipient = database.execute("""
         SELECT account_id FROM characters JOIN global_roles ON global_roles.character_id = characters.id
         WHERE characters.id = ?
     """, (recipient_id,)).fetchone()
     require(recipient is not None, "mail_recipient_unavailable", 404)
-    selected = next(((slot, item) for slot, item in load_bag(database, role_id).items() if item.guid == guid), None)
-    require(selected is not None, "mail_stack_unavailable", 404)
-    slot, stack = selected
-    require(not stack.bound and stack.item_id in bag.items and slot < bag.slots, "mail_stack_unavailable")
     mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
     while database.execute("SELECT 1 FROM global_mail WHERE guid = ?", (mail_guid,)).fetchone() is not None:
         mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
-    mail = Mail(mail_guid, recipient_id, sender["name"], content, now, item_id=stack.item_id, quantity=stack.quantity)
-    slots = consume_item_stack(database, role_id, slot, stack, stack.quantity)
+    mail = Mail(mail_guid, recipient_id, sender["name"], content, now, silver=silver)
+    slots, balances = {}, {}
+    if is_currency:
+        remaining = wallet_balance(database, role_id, SILVER_COIN, starting_silver) - silver
+        require(remaining >= 0, "mail_insufficient_silver")
+        save_wallet_balance(database, role_id, SILVER_COIN, remaining)
+        balances[SILVER_COIN] = remaining
+    else:
+        selected = next(((slot, item) for slot, item in load_bag(database, role_id).items() if item.guid == guid), None)
+        require(selected is not None, "mail_stack_unavailable", 404)
+        slot, stack = selected
+        require(not stack.bound and stack.item_id in bag.items and slot < bag.slots, "mail_stack_unavailable")
+        mail = replace(mail, item_id=stack.item_id, quantity=stack.quantity)
+        slots = consume_item_stack(database, role_id, slot, stack, stack.quantity)
     if not deliver(database, mail):
         raise IntegrityError("Could not save player mail")
     saved = database.execute("""
         INSERT INTO lab_player_mail (sender_id, request_id, recipient_id, stack_guid, content, mail_guid, quantity)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (role_id, request_id, recipient_id, guid, content, mail_guid, stack.quantity))
+    """, (role_id, request_id, recipient_id, guid, content, mail_guid, mail.quantity))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save player mail receipt")
-    return {"recipient_id": recipient_id, "mail_guid": mail_guid, "quantity": stack.quantity}, slots, mail, recipient[0]
+    receipt = {"recipient_id": recipient_id, "mail_guid": mail_guid, receipt_key: silver if is_currency else mail.quantity}
+    return receipt, slots, balances, mail, recipient[0]
 
 
 def inbox(database, role_id, now):

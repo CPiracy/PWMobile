@@ -1506,6 +1506,76 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_player_can_mail_local_silver_to_an_offline_role_once(self):
+        """Keep one debit and one eventual wallet credit across a restart.
+
+        Use the HTTP send route with mail enabled and no backpack, then
+        exercise the recipient's existing mailbox transaction on the same
+        stored delivery. A skipped receipt write leaves both roles untouched.
+        """
+        from global_mail import claim, delete, inbox, read
+        from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+
+        with self.serve(mail=[]) as (web, game):
+            sender_token, _ = self.ticket(web, TEST_KEY)
+            other_token, _ = self.ticket(web, OTHER_KEY)
+            sender = game.create_role("local", "Credit Sender", {2: 0, 3: 1}, [])["id"]
+            recipient = game.create_role("second", "Credit Recipient", {2: 0, 3: 1}, [])["id"]
+            with closing(web.connect()) as database, database:
+                save_wallet_balance(database, sender, SILVER_COIN, 40)
+                save_wallet_balance(database, recipient, SILVER_COIN, 7)
+            path = f"/characters/{sender}/mail/send"
+            send = partial(request, web.server_port, "POST", path)
+            body = {"recipient_id": recipient, "silver": 15, "message": "Local silver", "request_id": "credit-1"}
+            self.assertEqual(send(other_token, body)[0], 404)
+            for fields, expected in (({"silver": True}, 400), ({"silver": 0}, 400),
+                                     ({"stack_guid": 1}, 400), ({"silver": 41}, 409)):
+                with self.subTest(fields=fields):
+                    self.assertEqual(send(sender_token, body | fields)[0], expected)
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_credit_receipt BEFORE INSERT ON lab_player_mail
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(send(sender_token, body)[0], 503)
+            with closing(web.connect()) as database, database:
+                self.assertEqual(wallet_balance(database, sender, SILVER_COIN, 0), 40)
+                self.assertEqual(inbox(database, recipient, int(time())), [])
+                database.execute("DROP TRIGGER skip_credit_receipt")
+            status, receipt = send(sender_token, body)
+            self.assertEqual(status, 200, receipt)
+            self.assertEqual(receipt, {"recipient_id": recipient, "silver": 15, "mail_guid": receipt["mail_guid"]})
+
+        with self.serve(mail=[]) as (web, game):
+            sender_token, _ = self.ticket(web, TEST_KEY)
+            send = partial(request, web.server_port, "POST", path, sender_token)
+            self.assertEqual(send(body), (200, receipt))
+            self.assertEqual(send(body | {"silver": 16})[0], 409)
+            guid = receipt["mail_guid"]
+            with closing(web.connect()) as database, database:
+                now = int(time())
+                self.assertEqual(wallet_balance(database, sender, SILVER_COIN, 0), 25)
+                letter, = inbox(database, recipient, now)
+                self.assertEqual((letter.guid, letter.silver, letter.claimed), (guid, 15, False))
+                self.assertEqual(read(database, recipient, guid, now).read_at, now)
+                self.assertFalse(delete(database, recipient, guid, now))
+                self.assertIsNone(claim(database, sender, guid, now, None, game.wallet_defaults))
+                save_wallet_balance(database, recipient, SILVER_COIN, MAX_BALANCE)
+                self.assertIsNone(claim(database, recipient, guid, now, None, game.wallet_defaults))
+                self.assertFalse(inbox(database, recipient, now)[0].claimed)
+                save_wallet_balance(database, recipient, SILVER_COIN, 7)
+                self.assertEqual(claim(database, recipient, guid, now, None, game.wallet_defaults).balances,
+                                 {SILVER_COIN: 22})
+                self.assertIsNone(claim(database, recipient, guid, now, None, game.wallet_defaults))
+            with closing(web.connect()) as database:
+                self.assertEqual(wallet_balance(database, recipient, SILVER_COIN, 0), 22)
+            with closing(web.connect()) as database, database:
+                self.assertTrue(delete(database, recipient, guid, now))
+            self.assertEqual(send(body), (200, receipt))
+            with closing(web.connect()) as database:
+                self.assertEqual(inbox(database, recipient, now), [])
+                self.assertEqual(wallet_balance(database, sender, SILVER_COIN, 0), 25)
+
     def test_player_attachment_reaches_offline_role_once_and_preserves_a_failed_send(self):
         """Move one owned stack to an offline role via the local mailbox."""
         bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False}}}

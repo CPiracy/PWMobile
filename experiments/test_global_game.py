@@ -9368,6 +9368,65 @@ class GlobalGameTest(unittest.TestCase):
                     "SELECT character_id, mission_id, stage FROM global_missions"
                 )], [(role, 110, 1)])
 
+    def test_authored_blademaster_starter_rewards_and_unlocks_next_mission(self):
+        """Verify the archived 105-to-254 authoring, rewards, and restart behavior.
+
+        The synthetic position completes mission 105; its real client-side completion
+        action is not established by the archived trace.
+        """
+        scene = Scene(11, (0.0, 0.0, 0.0), npcs=(SceneNpc(2001309, 5657, (0, 0, 0), 10, 1),))
+        guide = {"data_id": 5657, "position": [0, 0, 0], "radius": 2}
+        first = dict(LAB_QUEST, scene_class=11, mission_id=105, npc=None, turn_in_npc=guide,
+                     start_professions=[4], experience=16, silver=29,
+                     action={"position": [1, 0, 0], "radius": 0.3})
+        second = dict(LAB_QUEST, scene_class=11, mission_id=254, npc=guide, prerequisite_id=105,
+                      experience=27, silver=47)
+        options = dict(quest=[first, second], starting_stats={"4:0": LAB_STARTING_STATS["1:0"]})
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Blademaster105", profession=4)
+                self.assert_mission_entry(self.take(client, 10482)[1], 105, 1)
+                self.assertEqual(self.take(client, 11827), {1: 105, 2: 0, 3: 1})
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 12432)
+                self.take(client, 12432)
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assert_mission_entry(dict(snapshot)[1], 105, 1)
+                client.send(13032, position((1, 0, 0)))
+                self.assertEqual(self.take(client, 11827), {1: 105, 2: 0, 3: 2})
+                client.send(12895, integer(1, 105))
+                self.assertEqual(self.take(client, 12550), {1: 105, 2: 1})
+                self.assertEqual(self.take(client, 12432)[9], 16)
+                self.assertEqual(self.take(client, 11468), {1: 16})
+                self.assertEqual(self.take(client, 12432)[10], 29)
+                client.send(11257, integer(1, 254))
+                self.assert_mission_entry(self.take(client, 10482)[1], 254, 1)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                attributes = self.take(client, 12432) | self.take(client, 12432)
+                self.assertEqual((attributes[9], attributes[10]), (16, 29))
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assert_mission_entry(dict(snapshot)[1], 254, 1)
+                client.send(12895, integer(1, 105))
+                self.assertEqual(self.take(client, 12550), {1: 105, 2: 0})
+                with closing(web.connect()) as database:
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT mission_id, stage FROM global_missions WHERE character_id = ? ORDER BY mission_id",
+                        (role,),
+                    )], [(105, 3), (254, 1)])
+
     def test_mission_turn_in_commits_reward_and_automatic_follow_up_together(self):
         scene = Scene(41, (0.0, 0.0, 0.0))
         first = dict(LAB_QUEST, mission_id=916, auto_accept_next=257, experience=28, silver=40,

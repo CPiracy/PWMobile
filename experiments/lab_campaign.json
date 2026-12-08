@@ -91,6 +91,7 @@
     "field-log": {
       "npc": "lab-guide",
       "requires": ["lab-meet-guide"],
+      "can_abandon": true,
       "goals": [["visit", "lab-field", 1]],
       "delivery": {"reed": 1},
       "reward": {"xp": 2, "coins": 1, "items": {"tonic": 1}}

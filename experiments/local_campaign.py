@@ -203,6 +203,21 @@ class Campaign:
             state["deadline"] = deadline
         self.data["quests"][target] = state
 
+    def abandon(self, target):
+        """Remove an active quest attempt that the tutorial permits abandoning.
+
+        Args:
+            target: Quest identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The quest is unknown, protected or no longer active.
+        """
+        quest = CONTENT["quests"].get(target)
+        require(quest is not None, "quest_not_found", 404)
+        require(quest.get("can_abandon") is True, "quest_abandon_unavailable")
+        require(self.quest_status(target) == "active", "quest_not_active")
+        del self.data["quests"][target]
+
     def quest_at_npc(self, target):
         quest = CONTENT["quests"].get(target)
         require(quest is not None, "quest_not_found", 404)
@@ -1102,7 +1117,7 @@ class Campaign:
 
 
 TARGET_ACTIONS = {
-    "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
+    "move", "talk", "dialogue_choose", "accept", "abandon", "turn_in", "travel", "party_travel", "gather", "use_skill",
     "skill_upgrade",
     "recipe_learn", "recipe_make",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",

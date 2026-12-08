@@ -517,6 +517,53 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("turn_in", "field-study", key="field-reward"), field_reward)
             self.command("turn_in", "vault-trial", status=409)
 
+    def test_abandoned_field_log_can_be_taken_again_without_replaying_the_abandonment(self):
+        """Restore the cancellation and preserve a later attempt against old requests."""
+        with self.serve():
+            avatar = self.create("Field Recorder")
+            self.enter(avatar)
+            self.command("talk", "lab-guide")
+            self.command("accept", "field-log")
+            self.command("accept", "field-log", status=409)
+            self.command("accept", "field-study")
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.walk(1)
+            before = self.command("gather", "reed-bank")
+            self.assertEqual(before["quests"]["field-log"]["progress"], [1])
+            self.assertEqual(before["quests"]["field-study"]["progress"], [1, 0])
+            self.command("abandon", "field-study", status=409)
+            abandoned = self.command("abandon", "field-log", key="leave-first-log")
+            self.assertEqual(abandoned["quests"], {"field-study": before["quests"]["field-study"]})
+            for name in ("items", "xp", "coins", "position"):
+                self.assertEqual(abandoned[name], before[name], name)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), abandoned)
+            self.walk(0)
+            self.command("travel", "entry-path")
+            self.walk(3, 2)
+            retried = self.command("accept", "field-log")
+            self.assertEqual(retried["quests"]["field-log"], {"status": "active", "progress": [0]})
+            self.assertEqual(self.command("turn_in", "field-log", status=409), {"error": "quest_incomplete"})
+            self.walk(3, 4)
+            revisited = self.command("travel", "field-path")
+            self.assertEqual(revisited["quests"]["field-log"]["progress"], [1])
+            self.assertEqual(self.command("abandon", "field-log", key="leave-first-log"), abandoned)
+            self.assertEqual(self.enter(avatar), revisited)
+            self.command("travel", "entry-path")
+            self.walk(3, 2)
+            settled = self.command("turn_in", "field-log", key="field-log-reward")
+            self.assertEqual(settled["quests"]["field-log"]["status"], "complete")
+            self.assertEqual(settled["quests"]["field-study"], before["quests"]["field-study"])
+            self.assertEqual((settled["xp"], settled["coins"], settled["items"]), (2, 6, {"tonic": 2}))
+            self.command("abandon", "field-log", status=409)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), settled)
+            self.assertEqual(self.command("turn_in", "field-log", key="field-log-reward"), settled)
+            self.command("turn_in", "field-log", status=409)
+
     def test_instance_timeout_survives_restart_and_a_new_instance_is_distinct(self):
         with self.serve():
             avatar = self.create("First")

@@ -480,6 +480,73 @@ class CampaignTest(unittest.TestCase):
             self.enter(other)
             self.assertEqual(companion_state(), locked | {"claimable": True})
 
+    def test_companion_training_changes_gather_reach_only_while_active(self):
+        """Spend one earned material and restore the effect on resummoning after restart."""
+        companion = "field-scout"
+        with self.serve():
+            owner, other = (self.create(name) for name in ("Scout Trainer", "Second Scout"))
+            self.enter(owner)
+            self.assertEqual(self.command("train_companion", companion, status=409),
+                             {"error": "companion_not_owned"})
+            self.command("talk", "lab-guide")
+            self.command("claim_companion", companion)
+            self.assertEqual(self.command("train_companion", companion, status=409),
+                             {"error": "companion_not_active"})
+            active = self.command("summon_companion", companion)
+            self.assertEqual(active["companion_progress"], {"rank": 1, "gather_reach": 1})
+            self.assertEqual(self.command("train_companion", companion, status=409),
+                             {"error": "companion_material_missing"})
+            self.assertEqual(self.enter(owner), active)
+            with closing(sqlite3.connect(self.database)) as database:
+                saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
+                                          (owner,)).fetchone()
+            self.assertNotIn("companion_rank", json.loads(saved))
+
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            for attempt in range(2):
+                if attempt:
+                    self.now += 8
+                self.walk(1, 2)
+                self.command("use_skill", "field-mote", skill="spark")
+                self.walk(3)
+                defeated = self.command("use_skill", "field-mote", skill="strike")
+                self.walk(2, 1, 0)
+            self.assertEqual(defeated["items"]["fiber"], 2)
+            self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
+            dismissed = self.command("dismiss_companion", companion)
+            self.assertEqual(self.command("train_companion", companion, status=409),
+                             {"error": "companion_not_active"})
+            self.assertEqual(self.enter(owner), dismissed)
+            self.command("summon_companion", companion)
+
+            trained = self.command("train_companion", companion, key="training-once")
+            self.assertEqual(trained["companion_progress"], {"rank": 2, "gather_reach": 2})
+            self.assertEqual(trained["items"]["fiber"], 1)
+            self.assertEqual(self.command("train_companion", companion, key="training-once"), trained)
+            self.assertEqual(self.command("train_companion", companion, status=409), {"error": "companion_rank_cap"})
+            self.assertEqual(self.enter(owner), trained)
+            gathered = self.command("gather", "reed-bank")
+            self.assertEqual(gathered["items"], {"tonic": 1, "fiber": 1, "reed": 1})
+            self.command("dismiss_companion", companion)
+            self.command("travel", "entry-path")
+            inactive = self.command("travel", "field-path")
+            self.assertEqual(inactive["companion_progress"], {"rank": 2, "gather_reach": 1})
+            self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
+
+        with self.serve():
+            self.assertEqual(self.enter(owner), inactive)
+            self.assertEqual(self.command("train_companion", companion, key="training-once"), trained)
+            self.assertEqual(self.enter(owner), inactive)
+            self.assertEqual(self.command("summon_companion", companion)["companion_progress"],
+                             {"rank": 2, "gather_reach": 2})
+            self.assertEqual(self.command("gather", "reed-bank")["items"]["reed"], 2)
+            self.enter(other)
+            self.command("talk", "lab-guide")
+            self.command("claim_companion", companion)
+            self.assertEqual(self.command("summon_companion", companion)["companion_progress"],
+                             {"rank": 1, "gather_reach": 1})
+
     def test_story_to_vault_and_restart(self):
         with self.serve():
             avatar = self.create("Field Cartographer")

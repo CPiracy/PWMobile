@@ -4,6 +4,7 @@
   "event_reward": {"quest": "station-log", "choices": {"tonic": 1, "fiber": 1}},
   "achievement": {"id": "guide-and-field", "quests": ["lab-meet-guide", "field-study"], "item": "tonic", "quantity": 1},
   "companion": {"id": "field-scout", "name": "Field Scout", "requires": "lab-meet-guide"},
+  "companion_training": {"material": "fiber", "quantity": 1, "max_rank": 2, "gather_reach_bonus_per_rank": 1},
   "guild_storage_item": "tonic",
   "guild_training_cost": 4,
   "scenes": {

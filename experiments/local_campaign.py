@@ -25,6 +25,7 @@ DAILY_REWARD = CONTENT["daily_reward"]
 EVENT_REWARD = CONTENT["event_reward"]
 ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
+COMPANION_TRAINING = CONTENT["companion_training"]
 COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
 GUILD_STORAGE_ITEM = CONTENT["guild_storage_item"]
 GUILD_TRAINING_COST = CONTENT["guild_training_cost"]
@@ -494,7 +495,7 @@ class Campaign:
     def gather(self, target):
         node = self.scene.get("nodes", {}).get(target)
         require(node is not None, "node_not_found", 404)
-        self.reach(node["at"], 1, "node_out_of_range")
+        self.reach(node["at"], self.gather_reach, "node_out_of_range")
         require(target not in self.data["gathered"], "node_depleted")
         self.data["gathered"].append(target)
         self.change_item(node["item"], 1)
@@ -849,6 +850,39 @@ class Campaign:
         self.change_item(ACHIEVEMENT["item"], ACHIEVEMENT["quantity"])
         self.data["claimed_achievement"] = target
 
+    @property
+    def companion_rank(self):
+        """Return the owned companion's rank, starting at one for older saves."""
+        if self.data.get("companion_active") is None:
+            return None
+        return self.data.get("companion_rank", 1)
+
+    @property
+    def gather_reach(self):
+        """Return gathering reach with the active companion's training bonus."""
+        if self.data.get("companion_active") is not True:
+            return 1
+        return 1 + (self.companion_rank - 1) * COMPANION_TRAINING["gather_reach_bonus_per_rank"]
+
+    def train_companion(self, target):
+        """Spend the configured material to train the role's active companion.
+
+        Args:
+            target: Companion identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The companion, active state, rank or material is ineligible.
+        """
+        require(target == COMPANION["id"], "companion_not_found", 404)
+        rank = self.companion_rank
+        require(rank is not None, "companion_not_owned")
+        require(self.data["companion_active"] is True, "companion_not_active")
+        require(rank < COMPANION_TRAINING["max_rank"], "companion_rank_cap")
+        material, quantity = COMPANION_TRAINING["material"], COMPANION_TRAINING["quantity"]
+        require(self.data["items"].get(material, 0) >= quantity, "companion_material_missing")
+        self.change_item(material, -quantity)
+        self.data["companion_rank"] = rank + 1
+
     def companion_view(self):
         """Report companion ownership and availability for the selected character.
 
@@ -1096,6 +1130,7 @@ class Campaign:
             **({"dialogue": dialogue} if dialogue is not None else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
+            "companion_progress": {"rank": self.companion_rank, "gather_reach": self.gather_reach},
             "position": world_position(self.data["position"]),
             "level": self.level,
             "max_health": self.max_health,
@@ -1132,6 +1167,7 @@ TARGET_ACTIONS = {
     "recipe_learn", "recipe_make",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
+    "train_companion",
     "pick_party_loot",
 }
 NO_TARGET_ACTIONS = {"wait", "respawn", "brace"}

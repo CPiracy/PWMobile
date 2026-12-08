@@ -1,0 +1,6 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Original Global 17990 client payload for CG_SKILL_WASH (12384).
+message SkillWash {}

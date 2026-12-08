@@ -365,6 +365,16 @@
       }
     }
   },
+  "12384": {
+    "message": "SkillWash",
+    "direction": "client_to_server",
+    "cases": {
+      "reset_request": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
   "12432": {
     "message": "RoleSilverBalance",
     "direction": "server_to_client",

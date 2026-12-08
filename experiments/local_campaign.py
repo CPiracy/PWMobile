@@ -416,7 +416,10 @@ class Campaign:
                 self.data.pop("dialogue")
 
     def travel(self, target):
-        """Use an available portal and close the current conversation.
+        """Use a portal, closing dialogue and interrupting a displaced charge.
+
+        Same-scene travel updates position without running the usual arrival
+        handling, so it cancels a prepared skill when the position changes.
 
         Args:
             target: Portal identifier in the current scene.
@@ -438,6 +441,8 @@ class Campaign:
         position = portal["arrival"]
         if destination == self.data["scene"]:
             require_position(self.scene, position, self.entry_limit())
+            if position != self.data["position"]:
+                self.data.pop("pending_cast", None)
             self.data["position"] = position
             self.data.pop("dialogue", None)
             return

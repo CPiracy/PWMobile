@@ -1452,6 +1452,40 @@ class CampaignTest(unittest.TestCase):
             state = self.enter(avatar)
             self.assertEqual((state["monsters"], state["energy"]), (released["monsters"], 4))
 
+    def test_same_scene_portal_cancels_the_prepared_skill_after_restart(self):
+        """Cancel a hit when the role moves through the field's same-scene portal."""
+        cast = {"slot": 1, "monster": "field-mote"}
+        with self.serve():
+            avatar = self.create("Portal Apprentice")
+            self.enter(avatar)
+            self.walk(1, 2, 3)
+            self.command("talk", "lab-guide")
+            self.command("skill_learn", "focus-bolt")
+            self.command("skill_assign", {"slot": 1, "skill": "focus-bolt"})
+            self.command("travel", "field-path")
+            self.walk(1, 2)
+            charged = self.command("skill_use", cast, key="before-portal")
+            stationary = self.command("move", [2, 0, 0])
+            self.assertEqual(stationary["pending_cast"], charged["pending_cast"])
+
+            shifted = self.command("travel", "field-shift", key="field-portal")
+            self.assertEqual((shifted["scene"], shifted["position"]), ("lab-field", [4, 0, 2]))
+            self.assertNotIn("pending_cast", shifted)
+            self.assertEqual((shifted["monsters"], shifted["energy"]), (charged["monsters"], charged["energy"]))
+
+        with self.serve():
+            self.assertNotIn("pending_cast", self.enter(avatar))
+            self.now += 2
+            self.assertEqual(self.command("skill_use", cast, key="before-portal"), charged)
+            self.assertEqual(self.command("travel", "field-shift", key="field-portal"), shifted)
+            self.assertNotIn("pending_cast", self.enter(avatar))
+            prepared = self.command("skill_use", cast)
+            self.assertEqual(prepared["pending_cast"]["ready_at"], self.now + 2)
+            self.assertEqual((prepared["monsters"], prepared["energy"]), (shifted["monsters"], shifted["energy"]))
+            self.now += 2
+            released = self.command("skill_use", cast)
+            self.assertEqual((released["monsters"][0]["health"], released["energy"]), (3, 4))
+
     def test_skill_bar_moves_only_to_empty_slots_and_persists_removal(self):
         """Store role-specific bindings and cast through a moved slot after restart."""
         with self.serve():

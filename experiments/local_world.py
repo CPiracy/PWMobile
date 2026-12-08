@@ -1016,6 +1016,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         Resolve the scope and access the history under the same lock so a
         reader cannot see messages published after its campaign snapshot.
         Only configured scenes partition the instance history by quest progress.
+        A selected frame requires the author's own saved quest completion.
 
         Args:
             publish: Whether to read a message from the request and publish it.
@@ -1035,6 +1036,14 @@ class WorldHandler(BaseHTTPRequestHandler):
                 if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
                     self.reply(400, {"error": "invalid_chat_text"})
                     return
+                frame = body.get("frame")
+                if "frame" in body and not isinstance(frame, str):
+                    self.reply(400, {"error": "invalid_chat_frame"})
+                    return
+                frame_profile = campaign.CONTENT.get("chat_frames", {}).get(frame)
+                if frame is not None and frame_profile is None:
+                    self.reply(404, {"error": "chat_frame_not_found"})
+                    return
             try:
                 with self.server.scene_chat_lock:
                     character, game = self.read_campaign(account, account.character_id)
@@ -1046,6 +1055,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                     history = self.server.scene_chat_history
                     if publish:
                         message = {"author": dict(character), "text": text}
+                        if frame_profile is not None:
+                            campaign.require(game.quest_status(frame_profile["requires"]) == "complete",
+                                             "chat_frame_locked", 403)
+                            message["frame"] = frame
                         history.append((scope, message))
                         result = {"message": message}
                     else:

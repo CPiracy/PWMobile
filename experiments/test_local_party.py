@@ -1273,6 +1273,49 @@ class PartyTest(unittest.TestCase):
             self.leave("west", party_id)
             self.assertEqual(self.call("west", "GET", route), {"messages": [public]})
 
+    def test_scene_chat_frame_belongs_to_the_role_that_completed_the_intro(self):
+        """Publish the selected role's earned frame and restore its access on login."""
+        route = "/world/chat"
+        frame_id = "guide-service"
+        framed = {"text": "Guide complete", "frame": frame_id}
+        locked = {"error": "chat_frame_locked"}
+        viewers = ("west", "south")
+        with self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+            self.assertEqual(self.call("north", "POST", route, framed, status=403), locked)
+            self.assertEqual(self.call("north", "POST", route, framed | {"frame": []}, status=400),
+                             {"error": "invalid_chat_frame"})
+            self.assertEqual(self.call("north", "POST", route, framed | {"frame": "unknown"}, status=404),
+                             {"error": "chat_frame_not_found"})
+            for viewer in viewers:
+                self.assertEqual(self.call(viewer, "GET", route), {"messages": []})
+            catalog = self.call("north", "GET", "/world/catalog")
+            self.assertEqual(catalog["chat_frames"][frame_id], {"requires": "lab-meet-guide"})
+
+            old = {"author": {"id": self.roles["west"], "name": "west"}, "text": "Hello"}
+            self.assertEqual(self.call("west", "POST", route, {"text": old["text"]}, status=201),
+                             {"message": old})
+            self.command("north", "talk", "lab-guide")
+            alternate = self.call("north", "POST", "/characters", {"name": "Alternate Writer"}, status=201)
+            self.call("north", "POST", "/world/enter", {"character_id": alternate["id"], "locale": "EN"})
+            self.assertEqual(self.call("north", "POST", route, framed, status=403), locked)
+            self.assertEqual(self.call("west", "POST", route, framed, status=403), locked)
+
+            self.enter("north")
+            awarded = framed | {"author": {"id": self.roles["north"], "name": "north"}}
+            self.assertEqual(self.call("north", "POST", route, framed | {"author": old["author"]}, status=201),
+                             {"message": awarded})
+            for viewer in viewers:
+                self.assertEqual(self.call(viewer, "GET", route), {"messages": [old, awarded]})
+
+        with self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+            self.assertEqual(self.call("north", "POST", route, framed, status=201), {"message": awarded})
+            for viewer in viewers:
+                self.assertEqual(self.call(viewer, "GET", route), {"messages": [awarded]})
+
     def test_scene_chat_uses_authenticated_roles_current_quest_phase(self):
         """Separate chat within one instance and restore the role's phase after login."""
         route = "/world/chat"

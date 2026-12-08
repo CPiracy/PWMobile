@@ -25,6 +25,7 @@ import local_partners as partners
 import local_round as rounds
 import local_shared_instance as shared_instance
 import local_trade as trade
+from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, positive_item_integer
 from global_wire import close_game_socket
 
 
@@ -331,6 +332,39 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(200, inventory)
 
+    def split_inventory_stack(self, role_id):
+        """Process an owned backpack split through the local JSON API.
+
+        Args:
+            role_id: Role whose stack is being split.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "inventory_unavailable"})
+                return
+            body = self.read_body()
+            if body is None:
+                return
+            key, guid = body.get("request_id"), body.get("guid")
+            quantity, destination_slot = body.get("quantity"), body.get("destination_slot")
+            if (body.keys() != {"action", "request_id", "guid", "quantity", "destination_slot"}
+                    or body["action"] != "split" or not isinstance(key, str) or not campaign.ID_PATTERN.fullmatch(key)
+                    or type(guid) is not int or not 0 < guid <= MAX_BAG_GUID or not positive_item_integer(quantity)
+                    or type(destination_slot) is not int or not 0 <= destination_slot < MAX_ITEM_INTEGER):
+                self.reply(400, {"error": "invalid_inventory_split"})
+                return
+            try:
+                state = game.split_inventory_stack(account, role_id, key, guid, quantity, destination_slot)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+            else:
+                self.reply(200, state)
+
     def account_from_password(self):
         body = self.read_body()
         if body is None:
@@ -438,6 +472,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]), write=True)
+            return
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory", self.path):
+            self.split_inventory_stack(int(match[1]))
             return
         if match := REFINEMENT_ROUTE.fullmatch(self.path):
             self.refinement(int(match[1]), int(match[2]), improve=True)

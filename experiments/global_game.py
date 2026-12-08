@@ -56,13 +56,13 @@ from global_homestead import (
     FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, empty_map_reply,
 )
 from global_inventory import (
-    BAG_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
+    BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
     item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, reserve_bag_guids,
-    resize_message, sort_bag,
+    resize_message, sort_bag, split_stack,
 )
 from global_item_combine import ITEM_COMBINE, combine_bound_items, item_combine_recipe_id, parse_item_combine
 from global_mail import (
@@ -3086,6 +3086,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(SKILL_BAR_SCHEMA)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
+                database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)
                 database.execute(EQUIPMENT_SCHEMA)
@@ -4049,6 +4050,54 @@ class GlobalGameServer(ThreadingTCPServer):
             slots = {slot: stack for slot, stack in slots.items()
                      if (item := self.bag.items.get(stack.item_id)) is not None and item.restore_resource == restore}
         return pack_view(self.bag.slots, slots)
+
+    def split_inventory_stack(self, account, role_id, request_id, guid, quantity, destination_slot):
+        """Split one stack and save the owner's receipt in the same transaction.
+
+        Args:
+            account: Authenticated account owning the role, with its lock held.
+            role_id: Role whose backpack contains the source and destination.
+            request_id: Identifier for replaying the recorded response.
+            guid: Identifier of the source stack.
+            quantity: Number of units to separate.
+            destination_slot: Requested zero-based slot for the new stack.
+
+        Returns:
+            The backpack snapshot at the time of the split.
+
+        Raises:
+            RuleError: The backpack, role, request or destination is unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.bag is None:
+            raise RuleError("inventory_unavailable", 404)
+        command = json.dumps([guid, quantity, destination_slot])
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            receipt = database.execute("""
+                SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
+            """, (role_id, request_id)).fetchone()
+            if receipt is not None:
+                if receipt["command"] != command:
+                    raise RuleError("request_id_reused", 409)
+                return json.loads(receipt["response"])
+            changes = split_stack(database, role_id, self.bag, guid, quantity, destination_slot)
+            if changes is None:
+                raise RuleError("inventory_split_unavailable", 409)
+            state = pack_view(self.bag.slots, load_bag(database, role_id))
+            recorded = database.execute("""
+                INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
+                VALUES (?, ?, ?, ?)
+            """, (role_id, request_id, command, json.dumps(state)))
+            if recorded.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save backpack split receipt")
+
+        if handler := self.active_handler(account, role_id):
+            with suppress(OSError):
+                handler.publish_bag_slots(changes)
+        return state
 
     def item_refinement(self, account, role_id, guid, *, improve=False):
         """Read or improve one eligible item held by the account's role.

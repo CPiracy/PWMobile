@@ -4060,6 +4060,100 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.account_storage_request(web, owner, role)[0], 404)
             self.assertEqual(request(web.server_port, "GET", inventory_path, owner), (200, all_items))
 
+    def test_owned_inventory_splits_into_an_empty_slot_and_replays_after_restart(self):
+        """Keep both stack identities and prevent a delayed duplicate split."""
+        bag = {"slots": 3, "items": {"78020": {"max_stack": 10, "bound": False},
+                                    "78021": {"max_stack": 1, "bound": True}}}
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, account_storage_slots=1))
+        with serve() as (web, game):
+            role = game.create_role("local", "Stack Keeper", {2: 0, 3: 1}, [])["id"]
+            foreign = game.create_role("second", "Other Keeper", {2: 0, 3: 1}, [])["id"]
+            self.assertTrue(game.grant_item("local", role, 78020, 6))
+            self.assertTrue(game.grant_item("local", role, 78021, 1))
+            self.assertTrue(game.grant_item("second", foreign, 78020, 4))
+            owner, _ = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            path = f"/characters/{role}/inventory"
+            _, before = request(web.server_port, "GET", path, owner)
+            original, neighbour = before["items"]
+            _, other_bag = request(web.server_port, "GET", f"/characters/{foreign}/inventory", other)
+            other_stack, = other_bag["items"]
+            command = {"action": "split", "request_id": "split-once", "guid": original["guid"],
+                       "quantity": 2, "destination_slot": 2}
+            self.assertEqual(request(web.server_port, "POST", path, other, command)[0], 404)
+            for change, code in (({"quantity": 0}, 400), ({"destination_slot": -1}, 400),
+                                 ({"destination_slot": 3}, 409), ({"destination_slot": 0}, 409),
+                                 ({"destination_slot": 1}, 409), ({"quantity": 6}, 409),
+                                 ({"guid": other_stack["guid"]}, 409)):
+                with self.subTest(change=change):
+                    self.assertEqual(request(web.server_port, "POST", path, owner, command | change)[0], code)
+            self.assertEqual(request(web.server_port, "GET", path, owner), (200, before))
+
+            status, after = request(web.server_port, "POST", path, owner, command)
+            self.assertEqual(status, 200, after)
+            kept, unchanged, separated = after["items"]
+            self.assertEqual(kept, original | {"quantity": 4})
+            self.assertEqual(unchanged, neighbour)
+            self.assertNotIn(separated["guid"], {original["guid"], neighbour["guid"], other_stack["guid"]})
+            self.assertEqual(separated, original | {"guid": separated["guid"], "slot": 2, "quantity": 2})
+            self.assertEqual(request(web.server_port, "POST", path, owner, command), (200, after))
+            self.assertEqual(request(web.server_port, "POST", path, owner, command | {"request_id": "full-pack"})[0],
+                             409)
+            self.assertEqual(self.account_storage_request(web, owner, role, {
+                "action": "deposit", "guid": separated["guid"],
+            })[0], 200)
+            self.assertEqual(request(web.server_port, "GET", path, owner),
+                             (200, after | {"items": [kept, neighbour]}))
+
+        with serve() as (web, _):
+            owner, _ = self.ticket(web, TEST_KEY)
+            current = after | {"items": [kept, neighbour]}
+            self.assertEqual(request(web.server_port, "POST", path, owner, command), (200, after))
+            self.assertEqual(request(web.server_port, "POST", path, owner, command | {"quantity": 1})[0], 409)
+            self.assertEqual(request(web.server_port, "GET", path, owner), (200, current))
+            self.assertEqual(self.account_storage_request(web, owner, role)[1]["storage"]["items"],
+                             [separated | {"slot": 0}])
+
+    def test_owned_inventory_split_restores_the_original_stack_when_a_write_is_skipped(self):
+        """Roll back a skipped destination or receipt, then split the bound stack once."""
+        from global_inventory import MAX_BAG_GUID
+
+        bag = {"slots": 3, "items": {"78020": {"max_stack": 10, "bound": True}}}
+        with self.serve(bag=bag) as (web, game):
+            role = game.create_role("local", "Bound Keeper", {2: 0, 3: 1}, [])["id"]
+            self.assertTrue(game.grant_item("local", role, 78020, 5))
+            owner, _ = self.ticket(web, TEST_KEY)
+            path = f"/characters/{role}/inventory"
+            _, before = request(web.server_port, "GET", path, owner)
+            original, = before["items"]
+            command = {"action": "split", "request_id": "split-retry", "guid": original["guid"],
+                       "quantity": 3, "destination_slot": 2}
+            with closing(web.connect()) as database, database:
+                next_guid_limit, = database.execute("SELECT seq FROM sqlite_sequence WHERE name='global_bag'").fetchone()
+                database.execute("UPDATE sqlite_sequence SET seq=? WHERE name='global_bag'", (MAX_BAG_GUID,))
+            self.assertEqual(request(web.server_port, "POST", path, owner, command)[0], 409)
+            self.assertEqual(request(web.server_port, "GET", path, owner), (200, before))
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE sqlite_sequence SET seq=? WHERE name='global_bag'", (next_guid_limit,))
+            for table, condition in (("global_bag", "NEW.slot = 2"),
+                                     ("global_bag_split_receipts", "NEW.request_id = 'split-retry'")):
+                with self.subTest(table=table), closing(web.connect()) as database, database:
+                    database.execute(f"""
+                        CREATE TRIGGER ignore_split_write BEFORE INSERT ON {table}
+                        WHEN {condition} BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    self.assertEqual(request(web.server_port, "POST", path, owner, command),
+                                     (503, {"error": "storage_unavailable"}))
+                    self.assertEqual(request(web.server_port, "GET", path, owner), (200, before))
+                    database.execute("DROP TRIGGER ignore_split_write")
+            status, after = request(web.server_port, "POST", path, owner, command)
+            self.assertEqual(status, 200, after)
+            kept, separated = after["items"]
+            self.assertEqual(kept, original | {"quantity": 2})
+            self.assertNotEqual(separated["guid"], original["guid"])
+            self.assertEqual(separated, original | {"guid": separated["guid"], "slot": 2, "quantity": 3})
+            self.assertEqual(request(web.server_port, "GET", path, owner), (200, after))
+
     def test_account_storage_transfers_one_stack_between_owned_roles(self):
         """Share unbound stacks only between roles of the authenticated account."""
         bag = {"slots": 2, "items": {

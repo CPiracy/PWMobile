@@ -34,6 +34,15 @@ BAG_SCHEMA = """
         UNIQUE (character_id, slot)
     )
 """
+BAG_SPLIT_RECEIPTS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_bag_split_receipts (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL,
+        command TEXT NOT NULL,
+        response TEXT NOT NULL,
+        PRIMARY KEY (character_id, request_id)
+    )
+"""
 KITBAG_SCHEMA = f"""
     CREATE TABLE IF NOT EXISTS global_kitbag (
         guid INTEGER PRIMARY KEY CHECK (guid > 0),
@@ -441,6 +450,61 @@ def reserve_bag_guids(database, count=0):
     return iter(range(high_water + 1, reserved + 1))
 
 
+def can_allocate_bag_guids(database, count):
+    """Check whether the backpack sequence has enough identifiers left.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        count: Number of new backpack stacks to allocate.
+
+    Returns:
+        Whether all requested identifiers fit the SQLite sequence.
+    """
+    return database.execute("SELECT 1 FROM sqlite_sequence WHERE name='global_bag' AND seq > ?",
+                            (MAX_BAG_GUID - count,)).fetchone() is None
+
+
+def split_stack(database, role_id, profile, guid, quantity, destination_slot):
+    """Split an owned backpack stack into one empty slot in the caller's transaction.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Owner of the source and destination slots.
+        profile: Backpack capacity and item catalogue.
+        guid: Identifier of the original stack.
+        quantity: Number of units to separate.
+        destination_slot: Requested zero-based slot for the new stack.
+
+    Returns:
+        The two modified slots and their stacks, or None on refusal.
+
+    Raises:
+        IntegrityError: A validated item write did not affect exactly one row.
+    """
+    slots = load_bag(database, role_id)
+    if not 0 <= destination_slot < profile.slots or destination_slot in slots:
+        return None
+    origin = next(((slot, stack) for slot, stack in slots.items() if stack.guid == guid), None)
+    if origin is None:
+        return None
+    slot, stack = origin
+    item = profile.items.get(stack.item_id)
+    if (slot >= profile.slots or item is None or not 0 < quantity < stack.quantity
+            or max(quantity, stack.quantity - quantity) > item.max_stack
+            or not can_allocate_bag_guids(database, 1)):
+        return None
+
+    changes = consume_item_stack(database, role_id, slot, stack, quantity)
+    inserted = database.execute("""
+        INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
+        VALUES (?, ?, ?, ?, ?)
+    """, (role_id, destination_slot, stack.item_id, stack.bound, quantity))
+    if inserted.rowcount != 1:
+        raise IntegrityError("Could not save the separated backpack stack")
+    changes[destination_slot] = Stack(stack.item_id, inserted.lastrowid, stack.bound, quantity)
+    return changes
+
+
 def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitbag=False):
     """Add an entire grant inside the caller's write transaction if it fits."""
     item = profile.items[item_id]
@@ -469,8 +533,7 @@ def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitb
             guids = reserve_bag_guids(database, new_stacks)
             if guids is None:
                 return None
-        elif database.execute("SELECT 1 FROM sqlite_sequence WHERE name='global_bag' AND seq > ?",
-                              (MAX_BAG_GUID - new_stacks,)).fetchone():
+        elif not can_allocate_bag_guids(database, new_stacks):
             return None
 
     table = "global_kitbag" if kitbag else "global_bag"

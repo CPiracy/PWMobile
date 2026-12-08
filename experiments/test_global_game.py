@@ -13177,6 +13177,54 @@ class GlobalGameTest(unittest.TestCase):
                                for message, body in frames if message in (10889, 12714)]
                     self.assertEqual(updates[-1][1], 0, updates)
 
+    def test_native_friend_removal_updates_both_scene_sessions_without_clearing_a_newer_friendship(self):
+        """Deliver removal through the scene writer and preserve a restored friendship."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(game_factory=factory) as (web, game):
+            game.next_heartbeat = float("inf")
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                self.take(a, 10003)
+                role_a = self.create(a, "RemovalSceneA")
+                self.read_scene(a, role_a)
+                self.assertEqual(self.take_body(a, 10615), b"")
+                a.send(10276, integer(1, 1))
+                self.flush_commands(a)
+                self.take(b, 10003)
+                role_b = self.create(b, "RemovalSceneB")
+                self.read_scene(b, role_b)
+                self.assertEqual(self.take_body(b, 10615), b"")
+                b.send(10276, integer(1, 1))
+                self.assertEqual(self.take(b, 12507)[4], role_a)
+                self.assertEqual(self.take(a, 12507)[4], role_b)
+                self.flush_commands(b)
+
+                def restore_friendship():
+                    with closing(web.connect()) as database, database:
+                        database.execute("INSERT INTO local_friendships VALUES (?, ?, ?, 1)",
+                                         (*sorted((role_a, role_b)), role_a))
+
+                send_removal = GameHandler.send_friend_removal
+
+                def restore_before_recipient_notice(handler, observer_id, friend_id):
+                    if observer_id == role_b:
+                        restore_friendship()
+                    send_removal(handler, observer_id, friend_id)
+
+                restore_friendship()
+                with patch.object(GameHandler, "send_friend_removal", restore_before_recipient_notice):
+                    a.send(12920, integer(1, role_b))
+                    self.assertEqual(self.take(a, 10800), {1: role_b})
+                    self.flush_commands(a)
+                    self.flush_commands(b)
+
+                a.send(12920, integer(1, role_b))
+                self.assertEqual(self.take(a, 10800), {1: role_b})
+                self.assertEqual(self.take(b, 10800), {1: role_a})
+                self.flush_commands(a)
+                self.flush_commands(b)
+
     def test_native_remove_friend_deletes_only_confirmed_relationship_and_survives_restart(self):
         """Verify native removal, rollback, and durable relationship state.
 
@@ -13257,7 +13305,9 @@ class GlobalGameTest(unittest.TestCase):
                 a.send(1)
                 self.assertEqual(self.take(a, 10800), {1: role_b})
                 self.assertEqual(self.take(a, 2), {})
-                self.flush_commands(b)
+                b.send(1)
+                self.assertEqual(self.take(b, 10800), {1: role_a})
+                self.assertEqual(self.take(b, 2), {})
                 a.send(12920, integer(1, role_b))
                 self.flush_commands(a)
                 after = before | {"friends": []}

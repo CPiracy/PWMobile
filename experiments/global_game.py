@@ -812,7 +812,8 @@ class GameHandler(BaseRequestHandler):
                 return
             self.write_reply(message, body)
 
-    def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None):
+    def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None,
+                    expected_friend_role=None):
         if self.scene_update_thread is None:
             self.write_wire_frame(message, body)
             return
@@ -824,7 +825,9 @@ class GameHandler(BaseRequestHandler):
                     or self.scene_reply_bytes + size > MAX_PENDING_SCENE_REPLY_BYTES):
                 self.stop_scene_updates()
                 return
-            self.scene_replies.append((message, body, size, expected_player, echo, visible_player, guild_id))
+            self.scene_replies.append(
+                (message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role)
+            )
             self.scene_reply_bytes += size
             self.scene_update_condition.notify()
 
@@ -922,10 +925,10 @@ class GameHandler(BaseRequestHandler):
                     refresh, tick = self.scene_refresh_pending, self.scene_tick_pending
                     self.scene_refresh_pending = self.scene_tick_pending = False
                     frame = None
-                    expected_player = echo = visible_player = guild_id = None
+                    expected_player = echo = visible_player = guild_id = expected_friend_role = None
                     if not (refresh or tick):
                         if self.scene_replies:
-                            message, body, size, expected_player, echo, visible_player, guild_id = (
+                            message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role = (
                                 self.scene_replies.popleft()
                             )
                             self.scene_reply_bytes -= size
@@ -962,11 +965,13 @@ class GameHandler(BaseRequestHandler):
                         continue
                     check_player = (echo is not None or guild_id is not None
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
-                                                   FRIEND_ADDED, FRIEND_REMOVED))
-                    with self.send_lock if check_player else nullcontext():
+                                                   FRIEND_ADDED))
+                    with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
                         ):
+                            continue
+                        if expected_friend_role is not None and self.friend_presence_role != expected_friend_role:
                             continue
                         self.write_wire_frame(*frame)
                     if echo is not None:
@@ -2786,21 +2791,20 @@ class GameHandler(BaseRequestHandler):
                         self.write_reply(message, body, expected_player=self.scene_player)
                     if accepted_friend is not None:
                         mode, friend = accepted_friend
+                        if not self.friendship_confirmed(role_id, friend["id"]):
+                            return
                         online = self.server.friend_presence_handler(friend["id"]) is not None
                         body = integer(1, mode) + blob(2, friend_info(friend, online=online))
                         self.write_reply(FRIEND_ADDED, body, expected_player=self.scene_player)
 
     def remove_friend(self, payload):
-        """Remove the selected role's confirmed friendship before acknowledging it.
+        """Remove the confirmed friendship and notify both roles after commit.
 
         The native confirmation applies to an existing friend. Pending requests
         remain available through the existing relationship actions.
 
         Args:
             payload: Protobuf body containing the friend's character ID.
-
-        Raises:
-            OSError: The committed removal could not be sent to the client.
         """
         try:
             (_, target), = scalar_fields(payload, wire_types={1: 0})
@@ -2816,8 +2820,25 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_friend_removal_failed", role_id=self.role_id, reason=type(error).__name__)
             return
+        self.send_friend_removal(role["id"], target)
+        if (peer := self.server.friend_presence_handler(target)) is not None:
+            peer.send_friend_removal(target, role["id"])
+
+    def send_friend_removal(self, observer_id, friend_id):
+        """Remove one friend from the current observer's live role list.
+
+        Scope the notification to the role across scene changes. Use the send
+        lock to keep it ordered with later acceptance and presence updates.
+
+        Args:
+            observer_id: The intended recipient's character ID.
+            friend_id: ID of the character removed from the list.
+        """
         with self.send_lock:
-            self.write_reply(FRIEND_REMOVED, integer(1, target), expected_player=self.scene_player)
+            if (self.server.friend_presence_handler(observer_id) is self
+                    and self.friendship_confirmed(observer_id, friend_id) is False):
+                with suppress(OSError):
+                    self.write_reply(FRIEND_REMOVED, integer(1, friend_id), expected_friend_role=observer_id)
 
     def send_chat_player_info(self, payload):
         """Report an online World chat author's current party in their menu data.
@@ -2993,16 +3014,34 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             if self.server.friend_presence_handler(observer_id) is not self:
                 return
-            first, second = sorted((observer_id, friend["id"]))
-            with closing(self.server.world.connect()) as database:
-                confirmed = database.execute("""
-                    SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
-                """, (first, second)).fetchone()
-            if confirmed is not None:
+            if self.friendship_confirmed(observer_id, friend["id"]):
                 online = self.server.friend_presence_handler(friend["id"]) is not None
                 body = integer(1, 0) + blob(2, friend_info(friend, online=online))
                 with suppress(OSError):
-                    self.write_reply(FRIEND_LIST_UPDATE, body)
+                    self.write_reply(FRIEND_LIST_UPDATE, body, expected_friend_role=observer_id)
+
+    def friendship_confirmed(self, role_id, friend_id):
+        """Read whether the current relationship is an accepted friendship.
+
+        Read under the recipient's send lock so stale notifications can be
+        discarded without racing a newer notification in the same queue.
+
+        Args:
+            role_id: ID of one role in the pair.
+            friend_id: ID of the other role.
+
+        Returns:
+            Whether the friendship is accepted, or None if the read failed.
+        """
+        first, second = sorted((role_id, friend_id))
+        try:
+            with closing(self.server.world.connect()) as database:
+                return database.execute("""
+                    SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
+                """, (first, second)).fetchone() is not None
+        except sqlite3.Error as error:
+            record("game_friend_notification_failed", role_id=role_id, friend_id=friend_id, reason=type(error).__name__)
+            return None
 
     def return_to_role_list(self):
         """Return to the list and update the departing role's party presence.

@@ -27,6 +27,20 @@ Global AppGallery 17990 / ASTC 3715 на Mesa llvmpipe `emulator-5596`. Два �
 
 [Пакеты и снимок SQLite по шагам](screenshots/riverside/live-trade.json)
 
+### Покупка, отмена и закрытие лавки на RTX
+
+8 декабря 2026 года два Global AppGallery 17990 / ASTC 3715 вошли в Riverside (1333/1) на локальном сервере `ff21b34`. В отдельной SQLite LabStallSeller и LabStallBuyer начали с тестовым уровнем 9. У продавца было 300 000 серебра, квота 60 и три непривязанных стака Wraith Blood по 2, 1 и 1 единице. У покупателя было 300 Gold Ingots. Прогон использовал прежний профиль Vanya с доступным лабораторным окном, комиссией 10% за выставление и 10% с продажи. Использованы AVD `emulator-5610` и `emulator-5612`, KVM и Google SwiftShader.
+
+| Действие | Результат |
+| --- | --- |
+| Продавец открыл RiverPr у Vanya и выставил стак ×2 по 100 | Сбор 120 000 серебра. Покупатель открыл **Visit Stall** и увидел именно этот стак, цену и имя продавца. [Лавка](screenshots/riverside/rtx-20261208/seller-stall-open.png) · [Сбор](screenshots/riverside/rtx-20261208/seller-first-list-fee.png) · [Витрина покупателя](screenshots/riverside/rtx-20261208/buyer-found-listed-stack.png) |
+| Покупатель подтвердил две единицы, затем нажал **Claim** | Списано 200 Gold Ingots, в кошельке осталось 100. Из одного письма получен непривязанный стак ×2. Сделка ожидала одобрения, квота продавца стала 40 из 60. [Подтверждение](screenshots/riverside/rtx-20261208/buyer-purchase-confirmation.png) · [Письмо](screenshots/riverside/rtx-20261208/buyer-purchase-claimed.png) |
+| Продавец выставил ещё два стака ×1 и нажал **Cancel** у одного | За каждое выставление списано 60 000 серебра. Отмена закрыла только выбранный лот и вернула его письмом. Покупатель после **Refresh** увидел один оставшийся лот. [Два лота](screenshots/riverside/rtx-20261208/buyer-sees-both-unsold.png) · [Cancel](screenshots/riverside/rtx-20261208/seller-remove-action.png) · [После обновления](screenshots/riverside/rtx-20261208/buyer-after-cancel-refresh.png) |
+| Продавец нажал **Close Stall → Confirm** с последним непроданным лотом | Создано отдельное письмо со второй единицей. Витрина у покупателя опустела после **Refresh**, объект и **Visit Stall** исчезли из сцены. A получил два возврата штатным **Claim All**. [Подтверждение закрытия](screenshots/riverside/rtx-20261208/seller-close-stall-confirm.png) · [Пустая витрина](screenshots/riverside/rtx-20261208/buyer-closed-stall-refresh.png) · [В мире](screenshots/riverside/rtx-20261208/buyer-stall-removed-from-scene.png) · [Два письма](screenshots/riverside/rtx-20261208/seller-two-return-letters.png) |
+| Лабораторный оператор явно одобрил одну продажу после закрытия | Оба аккаунта снова вошли с новыми билетами. Продавец нажал **Claim** у письма с 180 Gold Ingots (B), то есть за вычетом 20 из 200. Остались 60 000 серебра, 300 обычных и 180 связанных слитков. Оба владельца увидели свои стаки Wraith Blood ×2. [Выплата](screenshots/riverside/rtx-20261208/seller-payout-claimed.png) · [Сумка продавца](screenshots/riverside/rtx-20261208/seller-final-bag.png) · [Сумка покупателя](screenshots/riverside/rtx-20261208/buyer-final-bag.png) |
+
+Снимки SQLite показывают одну сделку, три закрытых лота, закрытую лавку, одно полученное письмо покупателя и три полученных письма продавца. Операторское одобрение было явным действием стенда. Условие автоматического одобрения на исходном сервере остаётся открытым. На `ff21b34` также прошли семь тестов рынка и TCP. [События и состояние](screenshots/riverside/rtx-20261208/riverside-evidence.json) · [#18](https://github.com/CPiracy/PWMobile/issues/18) · [#140](https://github.com/CPiracy/PWMobile/issues/140)
+
 ## Как повторить на стенде
 
 Создайте тестовые настройки с `entrance_npc` и `item_ids` для выбора записей из ресурсов. Для воспроизведения приведённого расхода используются Vanya и Wraith Blood.

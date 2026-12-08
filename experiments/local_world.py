@@ -906,6 +906,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if self.path == "/world/friends/inbox":
                         result = ({"messages": friends.inbox(database, character_id)} if body is None
                                   else friends.send_message(database, character_id, body))
+                    elif relationships is partners:
+                        now = self.server.clock()
+                        if body is not None:
+                            partners.apply(database, character_id, account.id, body, now,
+                                           self.server.partnership_proposal_seconds)
+                        result = partners.snapshot(database, character_id, now)
                     else:
                         if body is not None:
                             relationships.apply(database, character_id, account.id, body)
@@ -1248,7 +1254,8 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 
 class LocalWorldServer(ThreadingHTTPServer):
-    def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False):
+    def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False,
+                 partnership_proposal_seconds=None):
         """Configure the local HTTP world and its state.
 
         Args:
@@ -1258,12 +1265,18 @@ class LocalWorldServer(ThreadingHTTPServer):
             tls: Optional TLS context for accepted connections.
             accounts: Configured account identifiers and access keys.
             allow_registration: Whether clients can register additional accounts.
+            partnership_proposal_seconds: Optional lifetime in seconds for new partnership proposals.
 
         Raises:
-            ValueError: The configured account setup is invalid.
+            ValueError: The account setup or proposal lifetime is invalid.
         """
+        if partnership_proposal_seconds is not None and (
+            type(partnership_proposal_seconds) is not int or not 1 <= partnership_proposal_seconds < 2**31
+        ):
+            raise ValueError("Partnership proposal lifetime must be an integer from 1 to 2147483647 seconds")
         self.state = state
         self.allow_registration = allow_registration
+        self.partnership_proposal_seconds = partnership_proposal_seconds
         self.configured_accounts = (
             account_profiles(access_key, accounts) if access_key is not None or accounts is not None else {}
         )
@@ -1411,6 +1424,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--port", type=int, default=8060, help="loopback TCP port")
     parser.add_argument("--accounts-file", type=Path, help="JSON file with local account ids and keys")
     parser.add_argument("--allow-registration", action="store_true", help="accept new local password-based accounts")
+    parser.add_argument("--partnership-proposal-seconds", type=int,
+                        help="lifetime in seconds of new local partnership proposals")
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
     parser.add_argument("--game-port", type=int, help="loopback game TCP port for Global 1.799.0")
@@ -1496,6 +1511,7 @@ def main(argv=None, *, game_factory=None):
         server = LocalWorldServer(
             args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
             allow_registration=args.allow_registration,
+            partnership_proposal_seconds=args.partnership_proposal_seconds,
         )
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))

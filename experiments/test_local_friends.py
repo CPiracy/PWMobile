@@ -1,5 +1,6 @@
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
+from sqlite3 import connect
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -17,10 +18,20 @@ class LocalFriendsTest(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(TemporaryDirectory()))
         self.database = directory / "friends.sqlite3"
+        self.now = 1_000
 
     @contextmanager
-    def serve(self):
-        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as server:
+    def serve(self, proposal_seconds=None):
+        """Serve the same database with fresh sessions and a controlled clock.
+
+        Args:
+            proposal_seconds: Optional lifetime for new partnership proposals.
+        Yields:
+            Control to the test while the server accepts requests.
+        """
+        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS,
+                              partnership_proposal_seconds=proposal_seconds) as server:
+            server.clock = lambda: self.now
             self.port = server.server_port
             worker = Thread(target=server.serve_forever)
             worker.start()
@@ -191,6 +202,97 @@ class LocalFriendsTest(unittest.TestCase):
             winner = recipient if attempts[0][0] == 200 else outsider
             self.assertEqual(partner["role"], winner)
             self.assertEqual(self.partner("sender")["outgoing"], [])
+
+    def test_partnership_expiry_survives_restart_and_allows_renewal(self):
+        """Freeze the original deadline and allow fresh consent after it."""
+        empty = {"partner": None, "incoming": [], "outgoing": []}
+        missing = {"error": "partnership_not_found"}
+        self.now = 1_000.75
+        with self.serve(proposal_seconds=10):
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            alternate_sender = self.call("POST", "/characters", self.tokens["sender"],
+                                         {"name": "Scout"}, status=201)
+            alternate_recipient = self.call("POST", "/characters", self.tokens["recipient"],
+                                            {"name": "Guide"}, status=201)
+            offer = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.now = 1_010.25
+            error = self.partner("recipient", "propose", sender["id"], status=409)
+            self.assertEqual(error, {"error": "partnership_proposal_exists"})
+            for account, role in (("sender", alternate_sender), ("recipient", alternate_recipient),
+                                  ("outsider", outsider)):
+                with self.subTest(account=account):
+                    self.enter(account, role)
+                    self.assertEqual(self.partner(account), empty)
+                    self.assertEqual(self.partner(account, "accept", offer["id"], status=404), missing)
+            self.enter("sender", sender)
+            self.enter("recipient", recipient)
+            self.assertEqual(self.partner("sender")["outgoing"], [offer])
+            self.assertEqual(self.partner("recipient")["incoming"], [{"id": offer["id"], "role": sender}])
+
+        self.now = 1_010.75
+        with self.serve(proposal_seconds=30):
+            self.enter("sender", sender)
+            self.enter("recipient", recipient)
+            self.assertEqual(self.partner("recipient", "accept", offer["id"], status=404), missing)
+            self.assertEqual(self.partner("recipient", "decline", offer["id"], status=404), missing)
+            self.assertEqual(self.partner("sender", "cancel", offer["id"], status=404), missing)
+            self.assertEqual(self.partner("sender"), empty)
+            self.assertEqual(self.partner("recipient"), empty)
+            renewed = self.partner("recipient", "propose", sender["id"])["outgoing"][0]
+            self.assertNotEqual(renewed["id"], offer["id"])
+            self.assertEqual(self.partner("recipient", "accept", offer["id"], status=404), missing)
+            self.assertEqual(self.partner("sender")["incoming"], [{"id": renewed["id"], "role": recipient}])
+            self.now = 1_039
+            self.assertEqual(self.partner("sender", "accept", renewed["id"])["partner"],
+                             {"id": renewed["id"], "role": recipient})
+
+    def test_partnership_accepted_before_expiry_survives_and_removes_competition(self):
+        """Accept before the deadline and require new consent for competing offers."""
+        empty = {"partner": None, "incoming": [], "outgoing": []}
+        with self.serve(proposal_seconds=10):
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            accepted = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.now = 1_005
+            competing = self.partner("outsider", "propose", sender["id"])["outgoing"][0]
+            self.now = 1_009
+            self.assertEqual(self.partner("recipient", "accept", accepted["id"])["partner"],
+                             {"id": accepted["id"], "role": sender})
+            self.assertEqual(self.partner("outsider"), empty)
+            self.assertEqual(self.partner("sender", "accept", competing["id"], status=404),
+                             {"error": "partnership_not_found"})
+        self.now = 1_030
+        with self.serve():
+            for account, role in zip(ACCOUNTS, (sender, recipient, outsider)):
+                self.enter(account, role)
+            self.assertEqual(self.partner("sender")["partner"], accepted)
+            self.assertEqual(self.partner("recipient", "end", accepted["id"]), empty)
+            renewed = self.partner("outsider", "propose", sender["id"])["outgoing"][0]
+            self.assertNotEqual(renewed["id"], competing["id"])
+            self.assertEqual(self.partner("sender", "accept", renewed["id"])["partner"],
+                             {"id": renewed["id"], "role": outsider})
+
+    def test_partnership_preserves_legacy_pending_and_accepted_rows(self):
+        """Load a legacy schema without expiring pending or accepted rows."""
+        with self.serve():
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            alternate = self.call("POST", "/characters", self.tokens["recipient"],
+                                  {"name": "Guide"}, status=201)
+            accepted = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.partner("recipient", "accept", accepted["id"])
+            pending = self.partner("outsider", "propose", alternate["id"])["outgoing"][0]
+        with closing(connect(self.database)) as database, database:
+            columns = {row[1] for row in database.execute("PRAGMA table_info(local_partnerships)")}
+            if "expires_at" in columns:
+                database.execute("ALTER TABLE local_partnerships DROP COLUMN expires_at")
+
+        self.now = 10_000
+        with self.serve(proposal_seconds=10):
+            self.enter("sender", sender)
+            self.assertEqual(self.partner("sender")["partner"], accepted)
+            self.enter("recipient", alternate)
+            self.assertEqual(self.partner("recipient")["incoming"], [{"id": pending["id"], "role": outsider}])
+            self.assertEqual(self.partner("recipient", "accept", pending["id"])["partner"],
+                             {"id": pending["id"], "role": outsider})
 
     def test_presence_includes_only_accepted_friends_with_their_role_selected(self):
         """Track the active role through invitations, selection, logout and restart."""

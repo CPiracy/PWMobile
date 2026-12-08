@@ -1,0 +1,64 @@
+{
+  "source": "ac5cf8777c72d6f170c296a28072f973f1e1d6ed",
+  "pids": [
+    {
+      "pid": 15032,
+      "started_utc": "2026-12-08T22:50:38.377476+00:00"
+    },
+    {
+      "pid": 852,
+      "started_utc": "2026-12-08T22:50:42.068423+00:00"
+    },
+    {
+      "pid": 22796,
+      "started_utc": "2026-12-08T22:51:21.810484+00:00"
+    }
+  ],
+  "window_start_utc": "2026-12-08T22:50:41+00:00",
+  "window_end_utc": "2026-12-08T22:51:21+00:00",
+  "role_1_before_restart": {
+    "status": "active",
+    "progress": [
+      0
+    ],
+    "deadline": 1796770281,
+    "remaining": 40
+  },
+  "role_2_before_restart": {
+    "status": "active",
+    "progress": [
+      0
+    ],
+    "deadline": 1796770281,
+    "remaining": 40
+  },
+  "role_1_after_restart": {
+    "status": "active",
+    "progress": [
+      1
+    ],
+    "deadline": 1796770281,
+    "remaining": 39
+  },
+  "role_2_after_restart": {
+    "status": "active",
+    "progress": [
+      0
+    ],
+    "deadline": 1796770281,
+    "remaining": 39
+  },
+  "pending_after_deadline": {
+    "status": "expired",
+    "progress": [
+      0
+    ],
+    "deadline": 1796770281,
+    "remaining": 0
+  },
+  "completion": {
+    "reward": "fiber",
+    "owned_after_replay": 1,
+    "closed_against_new_claim": true
+  }
+}

@@ -1205,6 +1205,55 @@ class PartyTest(unittest.TestCase):
             self.leave("west", party_id)
             self.assertEqual(self.call("west", "GET", route), {"messages": [public]})
 
+    def test_scene_chat_uses_authenticated_roles_current_quest_phase(self):
+        """Separate chat within one instance and restore the role's phase after login."""
+        route = "/world/chat"
+        with self.serve():
+            _, instance_id = self.begin_annex_survey()
+            self.reach_annex("south", quest="annex-survey")
+            self.command("south", "travel", "annex-gate")
+            self.command("south", "talk", "annex-surveyor")
+
+            report = self.call("north", "POST", route, {"text": "Report ready", "phase": [0, 0]},
+                               status=201)["message"]
+            self.assertEqual(self.call("west", "GET", route), {"messages": []})
+            self.assertEqual(self.call("south", "GET", route), {"messages": []})
+            explicit = self.call("west", "GET", f"{route}?character_id={self.roles['north']}", status=404)
+            self.assertEqual(explicit, {"error": "unknown_route"})
+            waiting = self.call("west", "POST", route, {"text": "Waiting for instructions"}, status=201)["message"]
+            self.assertEqual(self.call("north", "GET", route), {"messages": [report]})
+
+            self.call("west", "DELETE", "/session")
+            self.call("west", "GET", route, status=401)
+            status, session = request(self.port, "POST", "/session", ACCOUNTS["west"])
+            self.assertEqual(status, 201)
+            self.tokens["west"] = session["token"]
+            self.call("west", "GET", route, status=409)
+            self.assertEqual(self.enter("west")["campaign"]["instance"]["id"], instance_id)
+            self.assertEqual(self.call("west", "GET", route), {"messages": [waiting]})
+
+            self.command("west", "talk", "annex-surveyor")
+            self.assertEqual(self.call("west", "GET", route), {"messages": [report]})
+            self.command("north", "talk", "annex-coordinator")
+            self.assertEqual(self.call("north", "GET", route), {"messages": []})
+            self.assertEqual(self.call("west", "GET", route), {"messages": []})
+            closing_note = self.call("north", "POST", route, {"text": "Survey complete"}, status=201)["message"]
+            self.assertEqual(self.call("west", "GET", route), {"messages": [closing_note]})
+            self.assertEqual(self.call("south", "GET", route), {"messages": []})
+
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+                self.assertEqual(self.call(name, "GET", route), {"messages": []})
+            resumed = self.call("west", "POST", route, {"text": "Debrief resumed"}, status=201)["message"]
+            self.assertEqual(self.call("north", "GET", route), {"messages": [resumed]})
+            self.assertEqual(self.call("south", "GET", route), {"messages": []})
+            for name in ("north", "south"):
+                self.command(name, "travel", "annex-exit")
+            outside = self.call("north", "POST", route, {"text": "Back outside"}, status=201)["message"]
+            self.assertEqual(self.call("south", "GET", route), {"messages": [outside]})
+            self.assertEqual(self.call("west", "GET", route), {"messages": [resumed]})
+
     def test_casting_from_skill_bar_updates_the_shared_instance(self):
         """Publish the same shared victory when the actor casts from a slot."""
         with self.serve():

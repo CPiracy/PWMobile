@@ -1003,10 +1003,11 @@ class WorldHandler(BaseHTTPRequestHandler):
         self.reply(200, result)
 
     def scene_chat(self, *, publish=False):
-        """Read or publish chat in the selected character's current scene instance.
+        """Read or publish chat in the selected character's current scene and phase.
 
         Resolve the scope and access the history under the same lock so a
         reader cannot see messages published after its campaign snapshot.
+        Only configured scenes partition the instance history by quest progress.
 
         Args:
             publish: Whether to read a message from the request and publish it.
@@ -1030,7 +1031,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                 with self.server.scene_chat_lock:
                     character, game = self.read_campaign(account, account.character_id)
                     instance = game.data["instance"]
-                    scope = (game.data["scene"], instance["id"] if instance else None)
+                    phase_quest = game.scene.get("chat_phase_quest")
+                    state = game.data["quests"].get(phase_quest) if phase_quest else None
+                    phase = (state["status"], tuple(state["progress"])) if state is not None else None
+                    scope = (game.data["scene"], instance["id"] if instance else None, phase)
                     history = self.server.scene_chat_history
                     if publish:
                         message = {"author": dict(character), "text": text}

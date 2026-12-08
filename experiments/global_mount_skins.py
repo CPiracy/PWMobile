@@ -206,7 +206,8 @@ def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
         UPDATE global_mount_skins SET auto_mount_id = CASE WHEN fashion_id = ? THEN ? ELSE 0 END
         WHERE character_id = ? AND (fashion_id = ? OR auto_mount_id != 0)
     """, (selected.fashion_id, mount_id, role_id, selected.fashion_id))
-    if saved.rowcount != 1 + (current is not None):
+    expected_rows = 1 + (current is not None and current.fashion_id != selected.fashion_id)
+    if saved.rowcount != expected_rows:
         raise IntegrityError("Could not save the selected mount")
     return replace(selected, auto_mount_id=mount_id)
 

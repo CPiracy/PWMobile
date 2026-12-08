@@ -16,6 +16,7 @@ import zlib
 import local_friends
 import local_party
 from global_game import GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
+from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer
 from test_local_world import TEST_KEY, request
@@ -5737,6 +5738,17 @@ class GlobalGameTest(unittest.TestCase):
                         diagnostics = game.client_properties("local", role)["messages"]["10333"]["fields"]["160"]
                         self.assertEqual((diagnostics["status"], diagnostics["value"]), ("sent", charm[1]))
                         self.flush_commands(client)
+
+    def test_selecting_the_same_mount_appearance_saves_its_new_configured_id(self):
+        role_id, fashion_id = 1, 91
+        with closing(sqlite3.connect(":memory:")) as database:
+            create_mount_skin_schema(database)
+            with database:
+                collect_mount_skin(database, role_id, MountSkin(fashion_id, 0, 7, 3, auto_mount_id=14))
+            with database:
+                selected = mark_owned_mount(database, role_id, 29, {fashion_id: 29})
+            self.assertEqual(selected, MountSkin(fashion_id, 0, 7, 3, auto_mount_id=29))
+            self.assertEqual(load_mount_skins(database, role_id), [selected])
 
     def test_selecting_an_owned_mount_on_foot_persists_the_manual_choice(self):
         """Restore the manually selected Gale without mounting it on login."""

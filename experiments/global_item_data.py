@@ -49,7 +49,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
 
     Args:
         directory: Directory containing the selected item tables.
-        selection: Capacity, eligible items with optional weapon strength bonuses,
+        selection: Capacity, item bindings, optional discard and strength settings,
             and optional authored refinement.
         mount_skins: Optional profile for mount appearance definitions.
 
@@ -66,7 +66,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     if not isinstance(items, dict) or any(
         not isinstance(key, str) or not key.isascii() or not key.isdecimal()
         or key.startswith("0") or not isinstance(entry, dict)
-        or entry.keys() - {"strength_bonus"} != {"bound"} or type(entry["bound"]) is not bool
+        or entry.keys() - {"strength_bonus", "discardable"} != {"bound"} or type(entry["bound"]) is not bool
         for key, entry in items.items()
     ):
         raise ValueError("Table-backed items require canonical IDs and a bound flag")
@@ -114,7 +114,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         if "strength_bonus" in entry and not positive_item_integer(entry["strength_bonus"]):
             raise ValueError("An authored weapon strength bonus must be a positive integer")
         row = common[key]
-        item = {"max_stack": int(row["MaxStackSize"]), "bound": entry["bound"]}
+        item = {"max_stack": int(row["MaxStackSize"]), "bound": entry["bound"],
+                "discardable": entry.get("discardable", False)}
         if key in restorative:
             use = restorative[key]
             cooldown_id = use["CoolDownId"]

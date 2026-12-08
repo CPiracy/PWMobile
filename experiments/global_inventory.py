@@ -15,6 +15,7 @@ RESIZE_BAG = 11606
 SORT_BAG = 10562
 MERGE_ITEM = 12172
 USE_ITEM = 10894
+DISCARD_ITEM = 10310
 UPDATE_COOLDOWN = 10241
 BACKPACK = 0
 KITBAG = 9
@@ -78,6 +79,7 @@ class BagItem:
     can_batch_use: bool = False
     wallet_credit: tuple[int, int] | None = None
     mount_skin: MountSkin | None = None
+    discardable: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,9 @@ def positive_item_integer(value):
 def parse_bag(config):
     """Validate a backpack profile and its optional authored upgrade rule.
 
+    Item entries can opt in to permanent discard independently of binding
+    or use effects.
+
     Args:
         config: Backpack settings, a parsed profile, or None to disable the backpack.
 
@@ -160,10 +165,13 @@ def parse_bag(config):
             allowed = (required, required | levels)
         elif "grant_contribution" in effect:
             allowed = (required | {"can_batch_use"}, required | {"can_batch_use"} | levels)
-        if entry.keys() != required and (len(effect) != 1 or entry.keys() - effect not in allowed):
+        item_fields = entry.keys() - {"discardable"}
+        if item_fields != required and (len(effect) != 1 or item_fields - effect not in allowed):
             raise ValueError("A backpack item requires max_stack and bound and supports one use effect")
         if not positive_item_integer(entry["max_stack"]) or type(entry["bound"]) is not bool:
             raise ValueError("Invalid backpack item stack limit or binding")
+        if type(entry.get("discardable", False)) is not bool:
+            raise ValueError("Invalid backpack item discard flag")
         if "can_batch_use" in entry and type(entry["can_batch_use"]) is not bool:
             raise ValueError("Invalid backpack item batch use flag")
         if effect and not all(positive_item_integer(entry[key]) for key in effect | (entry.keys() & cooldown_fields)):
@@ -275,8 +283,15 @@ def sort_bag(database, role_id):
     return changes
 
 
-def merge_item_guid(payload):
-    """Read the selected stack GUID from an item merge request."""
+def stack_request_guid(payload):
+    """Read a backpack stack GUID from a single-field request.
+
+    Args:
+        payload: Encoded request containing only a stack GUID.
+
+    Returns:
+        The requested GUID or None if the request has an invalid shape.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0}))
     except (IndexError, ValueError):
@@ -381,22 +396,50 @@ def load_cooldowns(database, role_id, now_ms):
     """, (now_ms, role_id, now_ms)).fetchall()
 
 
-def item_for_use(database, role, profile, guid, count):
-    """Return the eligible backpack stack and effect for an item use."""
+def owned_bag_stack(database, role_id, guid):
+    """Find a stack in the selected role's ordinary backpack.
+
+    Args:
+        database: Connection used for the current inventory operation.
+        role_id: Character who must own the stack.
+        guid: Requested stack GUID.
+
+    Returns:
+        The slot and stack, or None if the request does not address this bag.
+    """
     entry = database.execute("""
         SELECT slot, item_id, bound, quantity FROM global_bag WHERE character_id = ? AND guid = ?
-    """, (role["id"], guid)).fetchone()
-    if entry is None:
+    """, (role_id, guid)).fetchone()
+    if entry is not None:
+        slot, item_id, bound, quantity = entry
+        return slot, Stack(item_id, guid, bool(bound), quantity)
+    return None
+
+
+def item_for_use(database, role, profile, guid, count):
+    """Return a selected backpack stack with an eligible use effect.
+
+    Args:
+        database: Connection used for the item transaction.
+        role: Saved character who is using the item.
+        profile: Backpack catalogue with use and level requirements.
+        guid: Requested stack GUID.
+        count: Quantity to use from the stack.
+
+    Returns:
+        Slot, stack, and effect rule, or None if the request is ineligible.
+    """
+    if (selected := owned_bag_stack(database, role["id"], guid)) is None:
         return None
-    slot, item_id, bound, quantity = entry
-    item = profile.items.get(item_id)
-    if item is None or not item.min_level <= role["level"] <= item.max_level or not 0 < count <= quantity:
+    slot, stack = selected
+    item = profile.items.get(stack.item_id)
+    if item is None or not item.min_level <= role["level"] <= item.max_level or not 0 < count <= stack.quantity:
         return None
     if item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None:
         return None
     if count != 1 and item.restore_resource != "vigor" and not item.can_batch_use:
         return None
-    return slot, Stack(item_id, guid, bool(bound), quantity), item
+    return slot, stack, item
 
 
 def consume_item_stack(database, role_id, slot, stack, count):

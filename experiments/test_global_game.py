@@ -4866,6 +4866,64 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT SUM(quantity) FROM global_kitbag").fetchone()[0],
                                  40 * 999 - 1)
 
+    def test_discard_removes_only_the_selected_allowed_owned_stack(self):
+        """Discard the whole stack once and keep protected or foreign stacks."""
+        bag = {"slots": 2, "items": {
+            "71001": {"max_stack": 10, "bound": False, "discardable": True},
+            "71002": {"max_stack": 10, "bound": True},
+        }}
+
+        def filled_bag(client, game, account, name, items):
+            """Load an authorized role and return its initial item GUIDs."""
+            self.take(client, 10003)
+            role = self.create(client, name)
+            self.read_scene(client, role)
+            for item, quantity in items:
+                self.assertTrue(game.grant_item(account, role, item, quantity))
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            stacks = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in items]
+            return role, [stack[2] for stack in stacks]
+
+        with self.serve(bag=bag) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, other_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, other_ticket) as other:
+                role, (discardable, protected) = filled_bag(
+                    owner, game, "local", "DiscardOwner", [(71001, 3), (71002, 2)],
+                )
+                _, (foreign,) = filled_bag(other, game, "second", "DiscardOther", [(71001, 2)])
+                for payload in (integer(1, protected), integer(1, foreign),
+                                integer(1, discardable) + integer(2, 1)):
+                    owner.send(10310, payload)
+                    self.flush_commands(owner)
+                owner.send(10310, integer(1, discardable))
+                cleared = self.take(owner, 10408)
+                self.assertEqual((cleared[1], cleared[2]), (0, 0))
+                self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
+                owner.send(10310, integer(1, discardable))
+                self.flush_commands(owner)
+                self.flush_commands(other)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
+                    saved = [tuple(row) for row in database.execute(
+                        "SELECT guid, quantity FROM global_bag ORDER BY guid",
+                    )]
+                    self.assertEqual(saved, [(protected, 2), (foreign, 2)])
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.take(owner, 10003)
+                owner.send(11271, integer(1, role))
+                self.take(owner, 12354)
+                self.read_scene(owner, role)
+                owner.send(10276, integer(1, 1))
+                self.take(owner, 11606)
+                remaining = self.take(owner, 10408)
+                self.assertEqual((remaining[2], dict(scalar_fields(remaining[3]))[2]), (1, protected))
+                self.flush_commands(owner)
+
     def test_bag_merge_keeps_bound_stack_and_survives_restart(self):
         bag = {"slots": 7, "items": {str(item): {"max_stack": 5, "bound": True} for item in (5000, 6000, 6001)}}
         before = (

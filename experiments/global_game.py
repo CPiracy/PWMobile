@@ -56,13 +56,14 @@ from global_homestead import (
     FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, empty_map_reply,
 )
 from global_inventory import (
-    BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
+    BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM, KITBAG, KITBAG_SCHEMA,
+    KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
     item_message, item_use_arguments,
-    load_bag, load_cooldowns, merge_item_guid, merge_stacks, parse_bag, positive_item_integer, reserve_bag_guids,
-    resize_message, sort_bag, split_stack,
+    load_bag, load_cooldowns, merge_stacks, owned_bag_stack, parse_bag, positive_item_integer, reserve_bag_guids,
+    resize_message, sort_bag, split_stack, stack_request_guid,
 )
 from global_item_combine import ITEM_COMBINE, combine_bound_items, item_combine_recipe_id, parse_item_combine
 from global_mail import (
@@ -1070,7 +1071,7 @@ class GameHandler(BaseRequestHandler):
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
-            SORT_BAG, MERGE_ITEM, USE_ITEM, PICKUP_ITEM,
+            SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
             EQUIP_ITEM, UNEQUIP_ITEM,
         ):
             return
@@ -1185,6 +1186,8 @@ class GameHandler(BaseRequestHandler):
             self.sort_backpack()
         elif message == MERGE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.merge_bag_item(payload)
+        elif message == DISCARD_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.discard_bag_item(payload)
         elif message == USE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.use_bag_item(payload)
         elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
@@ -2010,7 +2013,12 @@ class GameHandler(BaseRequestHandler):
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
 
     def merge_bag_item(self, payload):
-        if (guid := merge_item_guid(payload)) is None:
+        """Merge the selected stack with a compatible stack owned by this role.
+
+        Args:
+            payload: Encoded request containing a single stack GUID.
+        """
+        if (guid := stack_request_guid(payload)) is None:
             return
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -2021,6 +2029,34 @@ class GameHandler(BaseRequestHandler):
         if slots is not None:
             record("game_bag_merged", role_id=self.role_id, guid=guid, slots=sorted(slots))
             self.publish_bag_slots(slots)
+
+    def discard_bag_item(self, payload):
+        """Remove an opted-in item stack from the selected role's backpack.
+
+        The practice profile permits permanent removal of the whole stack.
+        Keep the lookup and removal in one transaction and update the client
+        only after the removal succeeds.
+
+        Args:
+            payload: Encoded request containing a single stack GUID.
+
+        Raises:
+            sqlite3.IntegrityError: The validated stack could not be removed.
+        """
+        if (guid := stack_request_guid(payload)) is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None or (selected := owned_bag_stack(database, self.role_id, guid)) is None:
+                return
+            slot, stack = selected
+            item = self.server.bag.items.get(stack.item_id)
+            if item is None or not item.discardable:
+                return
+            slots = consume_item_stack(database, self.role_id, slot, stack, stack.quantity)
+        record("game_bag_discarded", role_id=self.role_id, guid=guid, slot=slot, quantity=stack.quantity)
+        self.publish_bag_slots(slots)
 
     def combine_bag_items(self, payload, sequence):
         if (sequence is None or self.item_combine_sequence is not None

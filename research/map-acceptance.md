@@ -171,6 +171,26 @@ APK подтвердил все 40 новых классов и возврат �
 
 У Guild League (147) в локальном APK грунт отрисовался, однако таймер показывает некорректное отрицательное значение. Для The Harshlands (800) открыт начальный счёт и ход матча. Рисование поверхности допускается проверять на прямом назначении. Паритет экземпляра подтверждается на штатном допуске, выполнении цели, выходе и повторном входе. [Точки и кадры](map-evidence.md#все-30-спорных-точек-на-mesa-llvmpipe), [поля входа и экземпляра](network.md#сессия-и-персонажи-в-global-17990)
 
+## Покрытие контрольных серий
+
+| Серия | Подтверждённый результат | Регрессия и открытая граница |
+|---|---|---|
+| Обычный город, Etherblade 11 | Записаны положение и ходьба у Guide и во дворе. На одинаковых координатах у Guide чёрный грунт воспроизвёлся со SwiftShader, а Mesa показала траву и дорожку. Контроль массива ASTC 8×8 подтвердил разницу декодирования. [Движение](#точки-в-уже-загруженной-сцене) · [Рендереры](terrain-rendering.md#etherblade-у-guide) | TCP проверяет размещение на готовой поверхности. Парные кадры нужны при смене рендерера и для карты с иным эффектом. |
+| Многослойная поверхность, Archosaur City 12 | При высоте 300,01 роль осталась под площадкой. На высоте 353,06 виден пол и приняты семь координат движения. [Высота и восстановление](navigation.md#высота-входа-в-archosaur-city) | TCP восстанавливает старую сохранённую позицию на выбранный верхний слой. Штатный слой назначения остальных классов из многослойной серии остаётся открытым. [Реестр](map-coverage.tsv) |
+| Маршрут с условием, Etherblade 11 → 185 | Авторский профиль проверяет ранний отказ, допуск по этапу серии 321 → 945 → 713 и назначение подземелья. После потери ответа игра получает сохранённый результат перехода при повторном входе. [Маршрут и повтор](quest-runtime.md#квестовый-вход-в-etherblade-185) · [Потеря ответа](map-destinations.md#переход-верхом-и-отказ-записи) | Условия перехода для боя, маунта и полёта на оригинале остаются открытыми. [#52](https://github.com/CPiracy/PWMobile/issues/52) |
+| Активное подземелье, Dedicated Practice 185 | Исходный Conquest записал Leave до боя, новый допуск `11385`, активную цель 713, две группы Rock Puppet, зачёт `11827` и возврат в класс 11. [Трасса Conquest](quest-runtime.md#зачёт-dedicated-practice-713-в-исходном-global) | TCP проверяет открытие следующей волны и возвращение к точке сдачи после победы. Другие группы требуют отдельного допуска, в Crypt ещё не записан активный этаж. [Crypt](dungeon-coverage.md#контроль-состава-на-crypt-of-shadows) |
+
+Быстрая проверка из `experiments`:
+
+```sh
+uv run --offline --python 3.14 --no-project -- python -B -m unittest -q \
+  test_global_game.GlobalGameTest.test_map_lab_places_points_on_the_ready_scene_surface \
+  test_global_game.GlobalGameTest.test_keeps_the_verified_layer_across_movement_and_restart \
+  test_global_game.GlobalGameTest.test_native_mission_chain_requires_previous_turn_in_and_restores_progress \
+  test_global_game.GlobalGameTest.test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene \
+  test_global_game.GlobalGameTest.test_copy_scene_battle_opens_next_wave_and_restores_victory_at_the_return_point
+```
+
 ## Источники и воспроизведение
 
 Группировка использует `SceneClass`, `SceneResource`, `SceneBlockArea`, `CopyScene` и навигацию POLE. Источник основных таблиц внутри APK — `assets/ResData/common/table.data`, SHA-256 `4d12c20d6b4e756674bac47fd61ec74c1bd617a1f857adb51cf5cdee80774c7b`. SHA-256 бинарных объектов `SceneClass` и `SceneResource` соответственно `bfd7c079b9c56fd6c03858b6ec1b21dac1cd5ec3e7ba8e32593c3221cc1fffaa` и `f90f725ac9af3a41c72182de63d7802409159dd5e0bcbb78e615b238a2864d4b`.

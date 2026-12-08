@@ -269,6 +269,90 @@ class CampaignTest(unittest.TestCase):
             self.enter(visitor)
             self.assertEqual(events(), [])
 
+    def test_tutorial_event_reward_choice_is_once_per_completed_window(self):
+        """Publish, save and replay one chosen event reward for the completing role."""
+        self.now = 33_000
+        quest = "station-log"
+        action = "claim_event_reward"
+        choices = {"tonic": 1, "fiber": 1}
+        unavailable = {"error": "event_reward_unavailable"}
+        already_claimed = {"error": "event_reward_already_claimed"}
+
+        def reward():
+            """Read the selected role's reward offer for the tutorial event."""
+            status, state = request(self.port, "GET", "/world/events", self.token)
+            self.assertEqual(status, 200, state)
+            return state["events"][0].get("reward")
+
+        with self.serve():
+            chooser = self.create("EventChooser")
+            witness = self.create("EventWitness")
+            self.enter(chooser)
+            self.command("talk", "lab-guide")
+            self.command("accept", quest)
+            self.assertIsNone(reward())
+            self.assertEqual(self.command(action, "fiber", status=409), unavailable)
+            self.command("talk", "lab-guide")
+            completed = self.command("turn_in", quest)
+            self.assertEqual((completed["xp"], completed["coins"], completed["items"]), (4, 6, {"tonic": 1}))
+            self.assertEqual(reward(), {"choices": choices, "chosen": None})
+            self.assertEqual(self.command(action, "unknown", status=404), {"error": "event_reward_option_not_found"})
+            self.now = 33_419
+            chosen = self.command(action, "fiber", key="event-first")
+            self.assertEqual(chosen["items"], {"tonic": 1, "fiber": 1})
+            self.assertEqual(chosen["quests"][quest]["reward_choice"], "fiber")
+            self.assertEqual(self.command(action, "tonic", key="event-first", status=409),
+                             {"error": "request_id_reused"})
+            self.assertEqual(self.command(action, "tonic", status=409), already_claimed)
+            self.enter(witness)
+            self.command("talk", "lab-guide")
+            self.assertIsNone(reward())
+            self.assertEqual(self.command(action, "fiber", key="event-first", status=409), unavailable)
+
+        with self.serve():
+            self.assertEqual(self.enter(chooser), chosen)
+            self.assertEqual(reward(), {"choices": choices, "chosen": "fiber"})
+            self.now = 33_420
+            self.assertIsNone(reward())
+            self.assertEqual(self.command(action, "tonic", status=409), unavailable)
+            self.assertEqual(self.command(action, "fiber", key="event-first"), chosen)
+
+            self.now = 119_400
+            self.command("accept", quest)
+            self.assertEqual(self.command(action, "tonic", status=409), unavailable)
+            self.command("talk", "lab-guide")
+            self.command("turn_in", quest)
+            self.assertEqual(reward(), {"choices": choices, "chosen": None})
+            self.assertEqual(self.command(action, "tonic", key="event-next")["items"], {"tonic": 2, "fiber": 1})
+
+    def test_tutorial_event_reward_rolls_back_if_its_receipt_is_not_saved(self):
+        """Preserve the unclaimed event reward until its receipt can be saved."""
+        self.now = 33_000
+        with self.serve():
+            character = self.create("EventRetry")
+            self.enter(character)
+            self.command("talk", "lab-guide")
+            self.command("accept", "station-log")
+            self.command("talk", "lab-guide")
+            before = self.command("turn_in", "station-log")
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_event_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'event-retry'
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command("claim_event_reward", "fiber", key="event-retry", status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(character), before)
+
+        with self.serve():
+            self.assertEqual(self.enter(character), before)
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_event_receipt")
+            chosen = self.command("claim_event_reward", "fiber", key="event-retry")
+            self.assertEqual(chosen["items"], {"tonic": 1, "fiber": 1})
+            self.assertEqual(self.command("claim_event_reward", "fiber", key="event-retry"), chosen)
+
     def test_daily_reward_requires_the_intro_and_persists_once_per_utc_day(self):
         """Claim one daily supply after the intro and carry it across restarts."""
         def reward_status():

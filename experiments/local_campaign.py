@@ -22,6 +22,7 @@ INTRO_QUEST_ID = "lab-meet-guide"
 ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
 DAILY_REWARD = CONTENT["daily_reward"]
+EVENT_REWARD = CONTENT["event_reward"]
 ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
@@ -683,6 +684,34 @@ class Campaign:
         self.change_item(DAILY_REWARD["item"], DAILY_REWARD["quantity"])
         self.data["daily_reward_on"] = status["day"]
 
+    def event_reward_attempt(self):
+        """Return the completed attempt eligible for the current event reward.
+
+        Returns:
+            The saved quest attempt while its reward window is open, otherwise None.
+        """
+        attempt = self.data["quests"].get(EVENT_REWARD["quest"])
+        if attempt and attempt["status"] == "complete" and self.now < attempt["deadline"]:
+            return attempt
+        return None
+
+    def claim_event_reward(self, target):
+        """Grant one selected item for the completed tutorial event attempt.
+
+        Args:
+            target: Item identifier offered by the tutorial event.
+
+        Raises:
+            RuleError: The choice is unknown or the attempt cannot claim it.
+        """
+        choices = EVENT_REWARD["choices"]
+        require(target in choices, "event_reward_option_not_found", 404)
+        attempt = self.event_reward_attempt()
+        require(attempt is not None, "event_reward_unavailable")
+        require("reward_choice" not in attempt, "event_reward_already_claimed")
+        self.change_item(target, choices[target])
+        attempt["reward_choice"] = target
+
     def achievement_view(self):
         """Report progress toward the configured tutorial achievement.
 
@@ -909,10 +938,11 @@ class Campaign:
 
         Unlock through the same prerequisites used when accepting a
         quest. During a closed window, show the next occurrence so the
-        client can display the upcoming start time.
+        client can display the upcoming start time. A completed attempt
+        shows its reward offer until the same deadline.
 
         Returns:
-            Visible events with an open flag and start and end times.
+            Visible events with their windows and any reward offer.
         """
         events = []
         for event_id, quest in CONTENT["quests"].items():
@@ -924,7 +954,10 @@ class Campaign:
             if not is_open:
                 start += SECONDS_PER_DAY
                 end += SECONDS_PER_DAY
-            events.append({"id": event_id, "open": is_open, "starts_at": start, "ends_at": end})
+            event = {"id": event_id, "open": is_open, "starts_at": start, "ends_at": end}
+            if event_id == EVENT_REWARD["quest"] and (attempt := self.event_reward_attempt()) is not None:
+                event["reward"] = {"choices": EVENT_REWARD["choices"], "chosen": attempt.get("reward_choice")}
+            events.append(event)
         return events
 
     def view(self):
@@ -984,7 +1017,7 @@ class Campaign:
 
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
-    "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_achievement",
+    "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
 }
 NO_TARGET_ACTIONS = {"wait", "respawn", "brace"}

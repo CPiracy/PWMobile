@@ -218,6 +218,12 @@ HTTP подтвердил отказ изучения до разговора, �
 
 Сервер сохраняет предмет и отметку о получении в одной транзакции. Ответ содержит обновлённую сумку в `campaign.items` и статус в `daily_reward`. Повтор с тем же `request_id` возвращает сохранённый результат. Новый запрос в тот же день отвечает `409`. В 00:00 UTC открывается следующий набор, для него нужен новый `request_id`. Это правило учебного профиля. [HTTP-тест](../experiments/test_local_campaign.py) · [Награды #21](https://github.com/CPiracy/PWMobile/issues/21)
 
+## Выбор награды учебного события
+
+После сдачи `station-log` в окне 09:10–09:17 UTC `GET /world/events` показывает бонус на текущую попытку. Поле `reward.choices` перечисляет настойку `tonic` и волокно `fiber`. Через `POST /world/action` укажите `action: "claim_event_reward"`, выбранный предмет в `target` и новый `request_id`. До сдачи и с 09:17 UTC запрос возвращает 409.
+
+Один выбранный предмет, отметка `reward_choice` и квитанция сохраняются вместе. В открытом окне `reward.chosen` показывает сделанный выбор. Точный повтор возвращает сохранённый результат. В следующем окне можно выбрать бонус после новой сдачи. [HTTP-тесты](../experiments/test_local_campaign.py) · [Награды #21](https://github.com/CPiracy/PWMobile/issues/21)
+
 ## Учебное достижение «Проводник и поле»
 
 В `campaign.achievement` видны `id`, `completed`, `required` и `claimed`. Встреча с проводником (`lab-meet-guide`) и сдача `field-study` дают по одному шагу. После 2 из 2 `POST /world/action` с `action: "claim_achievement"` и `target: "guide-and-field"` выдаёт одну настойку. До завершения обеих целей запрос возвращает HTTP 409.

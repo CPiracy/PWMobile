@@ -16,6 +16,7 @@ from threading import Condition, Lock, Thread
 from time import monotonic, time, time_ns
 
 import global_auction
+import global_chat_frames
 import global_duels
 import global_party
 import lab_refinement
@@ -1085,6 +1086,10 @@ class GameHandler(BaseRequestHandler):
                 self.server.send_guild_chat(self, guild_chat[0])
             elif self.server.world_chat_cooldown is not None:
                 return self.prepare_world_chat(payload)
+            return
+        if message == global_chat_frames.SET_CHAT_FRAME:
+            if self.server.chat_frame and self.scene_acknowledged:
+                self.change_chat_frame(transform(body, self.nonce))
             return
         if message == ADD_FRIEND:
             if self.scene_acknowledged:
@@ -2264,6 +2269,11 @@ class GameHandler(BaseRequestHandler):
         self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, pickup is None))
 
     def use_bag_item(self, payload):
+        """Publish the backpack and effect updates after a committed use.
+
+        Args:
+            payload: Encoded request containing the bag, stack and quantity.
+        """
         if (arguments := item_use_arguments(payload)) is None:
             return
         guid, count = arguments
@@ -2271,6 +2281,14 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         role, slots, item, balances = result
+        if "chat_frame_expires" in role.keys():
+            expires = role["chat_frame_expires"]
+            record("game_chat_frame_unlocked", role_id=self.role_id, guid=guid, expires_at=expires)
+            self.publish_bag_slots(slots)
+            self.reply(global_chat_frames.SYNC_CHAT_FRAME, global_chat_frames.server_chat_frame_info(
+                global_chat_frames.DEFAULT_STYLE, expires, newly_unlocked=True,
+            ))
+            return
         if balances:
             record("game_wallet_item_used", role_id=self.role_id, guid=guid, count=count, balances=balances)
             self.publish_bag_slots(slots)
@@ -2591,6 +2609,14 @@ class GameHandler(BaseRequestHandler):
         self.reply(GET_EXPERIENCE, integer(1, amount))
 
     def prepare_world_chat(self, payload):
+        """Prepare a World message from the current role in a confirmed scene.
+
+        Args:
+            payload: Encoded request containing the message and channel.
+
+        Returns:
+            The broadcast payload, or None if the request was rejected.
+        """
         cooldown = self.server.world_chat_cooldown
         now = monotonic()
         if not self.scene_acknowledged or (cooldown and now < self.account.world_chat_deadline):
@@ -2602,12 +2628,34 @@ class GameHandler(BaseRequestHandler):
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
             return None
+        if self.server.chat_frame:
+            with closing(self.server.world.connect()) as database:
+                style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
         message = blob(1, content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, chat_actor(role))
         if style is not None:
             message += integer(9, style)
         self.world_chat_author = (role["id"], role["level"])
         self.account.world_chat_deadline = now + cooldown
         return message
+
+    def change_chat_frame(self, payload):
+        """Apply a valid frame selection for the active role and acknowledge it.
+
+        Args:
+            payload: Encoded frame selection request.
+        """
+        if (style := global_chat_frames.request_chat_frame_style(payload)) is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                saved = global_chat_frames.select_chat_frame(database, self.role_id, style,
+                                                            int(self.server.world.clock()))
+        except sqlite3.Error:
+            return
+        if saved:
+            record("game_chat_frame_selected", role_id=self.role_id, style=style)
+            self.reply(global_chat_frames.SYNC_CHAT_FRAME, global_chat_frames.server_chat_frame_info(style))
 
     def owns_scene_player(self, player):
         return (player is not None and self.scene_acknowledged and self.scene_player is player
@@ -3104,10 +3152,13 @@ class GameHandler(BaseRequestHandler):
             self.publish_mission_acceptance(quest, include_state=True)
         copy_quest = self.server.copy_event_quests.get(scene.class_id)
         early_event = None
+        frame = None
         with closing(self.server.world.connect()) as database:
             titles = load_titles(database, role["id"])
             title_id = selected_title(database, role["id"], titles)
             membership = local_party.party_for(database, role["id"])
+            if destination is None and self.server.chat_frame:
+                frame = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
             if copy_quest is not None and copy_quest.copy_scene.announce_first_event_on_assignment:
                 if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
                     early_event = copy_quest.copy_scene.events[0].start
@@ -3120,6 +3171,8 @@ class GameHandler(BaseRequestHandler):
             if self.server.world_chat_cooldown is not None:
                 config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
                 config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
+            if self.server.chat_frame:
+                config += integer(global_chat_frames.OPEN_CHAT_FRAME, 1)
             if (gate := self.server.level_gate) is not None:
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             if self.server.token_shop is not None:
@@ -3149,6 +3202,8 @@ class GameHandler(BaseRequestHandler):
             scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
             mount_skin=self.selected_mount_skin,
         ))
+        if frame is not None:
+            self.reply(global_chat_frames.SYNC_CHAT_FRAME, global_chat_frames.server_chat_frame_info(*frame))
         if early_event is not None:
             self.reply(*early_event)
         if copy_quest is not None:
@@ -3362,6 +3417,12 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        self.chat_frame = self.bag is not None and self.bag.chat_frame
+        if self.chat_frame:
+            item = self.bag.items.get(global_chat_frames.CHAT_FRAME_ITEM)
+            if (world_chat_cooldown is None or item is None or item.restore_resource is not None
+                    or item.wallet_credit is not None or item.mount_skin is not None):
+                raise ValueError("Chat frames require World chat and the dedicated unlock item in the backpack")
         if account_storage_slots is not None and (self.bag is None or not positive_item_integer(account_storage_slots)):
             raise ValueError("Account storage needs a backpack and a positive capacity")
         self.account_storage_slots = account_storage_slots
@@ -3561,6 +3622,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_missions(database)
             database.execute(TITLE_SCHEMA)
             database.execute(TITLE_SELECTION_SCHEMA)
+            if self.chat_frame:
+                database.execute(global_chat_frames.CHAT_FRAME_SCHEMA)
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
@@ -4860,7 +4923,17 @@ class GlobalGameServer(ThreadingTCPServer):
         return True
 
     def use_inventory_item(self, account_id, role_id, guid, count=1):
-        """Commit a consumable's effect, stack and any cooldown together."""
+        """Commit a consumable's effect, stack and any cooldown together.
+
+        Args:
+            account_id: Account expected to own the current role.
+            role_id: Current role using the item.
+            guid: Stack identifier from the backpack request.
+            count: Number of items to consume.
+
+        Returns:
+            The updated role, slots, item rule and balances, or None if rejected.
+        """
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
@@ -4870,6 +4943,16 @@ class GlobalGameServer(ThreadingTCPServer):
             if prepared is None:
                 return None
             slot, stack, item = prepared
+            if self.chat_frame and stack.item_id == global_chat_frames.CHAT_FRAME_ITEM:
+                try:
+                    expires = global_chat_frames.grant_chat_frame(database, role_id, int(self.world.clock()))
+                    if expires is None:
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                except sqlite3.Error:
+                    database.rollback()
+                    return None
+                return dict(role, chat_frame_expires=expires), slots, item, {}
             if (skin := item.mount_skin) is not None:
                 if not collect_mount_skin(database, role_id, skin):
                     return None

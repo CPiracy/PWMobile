@@ -251,10 +251,31 @@ disabled. You can't select Chat Bubbles`. [Список в состоянии Un
 
 В проверенном Google Play `patch.obb` версии 252 таблица `Tab_ChatFrameStyleJD_Data` содержит 19 строк. Для контрольной рамки 3 в `UnlockItem` указан предмет 142201. Тот же ID присутствует в `CommonItem` и `UsableItem`. `ChatFrameStyleItem.CheckHaveUnlockItem` по `0x2B9BA8C` ищет его в BackPack, а `OnClickUseOK` по `0x2B9BF78` передаёт GUID найденного предмета в `PlayerUserItem`. `ChatTool.SendChatPacket` по `0x4E36CE0` берёт `PlayerData.ChatFrameStyleId` и передаёт его в тег 9 запроса `10879`. Это даёт офлайн-источник для подготовки исходного состояния. [Проверка комплекта Google Play](clients.md)
 
-Штатная выдача права и выбор доступной рамки в Global остаются в приёмке.
-Подтверждённое право на `guide-service` относится к отдельному учебному
-HTTP-чату. [Стенд](local-prototype.md#чат-сцены) ·
-[#4](https://github.com/CPiracy/PWMobile/issues/4)
+Локальный профиль включает рамки через `"chat_frame": true` в JSON сумки
+(`--game-bag`) вместе с `--game-world-chat-cooldown`. В `items` добавьте
+`"142201": {"max_stack": 1, "bound": true}`. При использовании
+`--game-bag-data` оставьте `"142201": {"bound": true}` и возьмите
+вместимость стака и границы уровня из локальных таблиц. Выдайте предмет
+выбранной роли через `game.grant_item(account_id, role_id, 142201, 1)`. Применение
+расходует одну единицу и открывает стиль 3 на семь дней. Повтор при
+действующем праве сохраняет предмет и срок. Роль может выбрать стиль 3
+или вернуться к базовому стилю 1. После истечения срока World применяет
+стиль 1, а новый вход отражает истечение в списке рамок.
+
+TCP-тест с двумя аккаунтами и SQLite проверяет списание и откат, выбор,
+раздельное состояние ролей, повторный вход и точную границу срока.
+[TCP-тест](../experiments/test_global_game.py) · [#4](https://github.com/CPiracy/PWMobile/issues/4)
+
+9 декабря на двух Windows AVD с Global 17990 / ASTC 3715 в сцене 592
+роль A применила одну `142201` через Bag → Use. В SQLite предмет исчез,
+а для роли появился срок действия рамки. В селекторе A выбрала Great Path:
+7D. Сервер получил `11124` со стилем 3 и вернул `10767` с текущим стилем 3.
+В следующей реплике World запрос `10879` и обе копии ответа `12560`
+содержали стиль 3. B увидела новую градиентную рамку рядом с предыдущей
+базовой. [Выбор на A](screenshots/world-chat/windows-frames-20261209/a-frame-style-3-selected.png) ·
+[Обе реплики на B](screenshots/world-chat/windows-frames-20261209/b-world-received-style-3.png) ·
+[Снимок отправителя](screenshots/world-chat/windows-frames-20261209/a-own-world-frame-3.png) ·
+[Запись прогона](screenshots/world-chat/windows-frames-20261209/frame-evidence.json)
 
 ### Штатная заявка в друзья по TCP
 

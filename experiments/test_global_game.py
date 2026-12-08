@@ -14168,6 +14168,173 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual([value for field, value in arrival if field == 16], [0, 0])
                     exchange(reconnected, east_actor, "After reconnect", (reconnected, west))
 
+    def test_chat_frame_entitlement_is_owned_timed_and_restored_per_role(self):
+        """Use a real backpack item and validate the role's frame over TCP and SQLite."""
+        bag = {"slots": 2, "items": {"142201": {"max_stack": 5, "bound": True}}, "chat_frame": True}
+        config = {223: 1, 396: 1, 587: 0, 592: 0, 733: 0}
+        now = 1_800_000_000
+        expires = now + 604_800
+
+        def snapshot(style=1, expiry=0, *, unlocked=False):
+            fields = [(1, 0), (2, style), (3, 2**64 - 1), (3, 0), (3, expiry)] + [(3, 0)] * 61
+            return fields + [(4, 1)] if unlocked else fields
+
+        def enter(client, role, expected):
+            self.read_scene(client, role, config=config)
+            self.assertEqual(self.take(client, 10767, repeated=True), expected)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+
+        def speak(client, style, *listeners):
+            client.send(10879, text(1, "Hello") + integer(2, 1) + integer(9, 3))
+            for listener in (client, *listeners):
+                self.assertEqual(self.take(listener, 12560)[9], style)
+
+        with self.serve(bag=bag, world_chat_cooldown=0) as (web, game):
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            web.clock = lambda: now
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                self.take(a, 10003)
+                self.take(b, 10003)
+                role_a = self.create(a, "FrameOwner")
+                role_b = self.create(b, "OtherRole")
+                enter(a, role_a, snapshot())
+                enter(b, role_b, snapshot())
+                for bad_choice in (integer(1, 0), integer(1, 2), integer(1, 3), integer(1, 4),
+                                   integer(1, 3) + integer(1, 1), text(1, "3")):
+                    a.send(11124, bad_choice)
+                    self.flush_commands(a)
+                speak(a, 1, b)
+
+                self.assertTrue(game.grant_item("local", role_a, 142201, 2))
+                guid = dict(scalar_fields(self.take(a, 10408)[3]))[2]
+                item_request = integer(1, 0) + integer(2, guid)
+                use = item_request + integer(3, 1)
+                b.send(10894, use)
+                self.flush_commands(b)
+                a.send(10894, item_request + integer(3, 2))
+                self.flush_commands(a)
+
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_frame_grant BEFORE INSERT ON global_chat_frames
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    a.send(10894, use)
+                    self.flush_commands(a)
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?",
+                                                      (guid,)).fetchone()[0], 2)
+                    database.execute("DROP TRIGGER skip_frame_grant")
+                    database.execute("""
+                        CREATE TRIGGER skip_frame_item BEFORE UPDATE OF quantity ON global_bag
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    a.send(10894, use)
+                    self.flush_commands(a)
+                    self.assertIsNone(database.execute("SELECT 1 FROM global_chat_frames").fetchone())
+                    database.execute("DROP TRIGGER skip_frame_item")
+
+                a.send(10894, use)
+                self.assertEqual(dict(scalar_fields(self.take(a, 10408)[3])), {1: 142201, 2: guid, 3: 1, 4: 1})
+                self.assertEqual(self.take(a, 10767, repeated=True), snapshot(expiry=expires, unlocked=True))
+                self.flush_commands(a)
+                now += 1
+                a.send(10894, use)
+                self.flush_commands(a)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?",
+                                                      (guid,)).fetchone()[0], 1)
+
+                a.send(11124, integer(1, 3))
+                self.assertEqual(self.take(a, 10767), {1: 1, 2: 3})
+                speak(a, 3, b)
+                b.send(11124, integer(1, 3))
+                self.flush_commands(b)
+                speak(b, 1, a)
+
+                alternate = self.create(a, "FrameAlternate")
+                enter(a, alternate, snapshot())
+                self.assertEqual(dict(scalar_fields(self.take(a, 10408)[3]))[2], 0)
+                speak(a, 1, b)
+
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket_a) as a:
+                self.take(a, 10003)
+                a.send(11271, integer(1, role_a))
+                self.assertEqual(self.take(a, 12354), {1: 0, 2: role_a})
+                enter(a, role_a, snapshot(3, expires))
+                self.assertEqual(dict(scalar_fields(self.take(a, 10408)[3]))[2], guid)
+                a.send(11124, integer(1, 1))
+                self.assertEqual(self.take(a, 10767), {1: 1, 2: 1})
+                a.send(11124, integer(1, 3))
+                self.assertEqual(self.take(a, 10767), {1: 1, 2: 3})
+                now = expires
+                speak(a, 1)
+
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket_a) as a:
+                self.take(a, 10003)
+                a.send(11271, integer(1, role_a))
+                self.assertEqual(self.take(a, 12354), {1: 0, 2: role_a})
+                enter(a, role_a, snapshot(expiry=2**64 - 2))
+                self.take(a, 10408)
+                a.send(11124, integer(1, 3))
+                self.flush_commands(a)
+                speak(a, 1)
+                a.send(10894, use)
+                self.assertEqual(dict(scalar_fields(self.take(a, 10408)[3]))[2], 0)
+                self.assertEqual(self.take(a, 10767, repeated=True), snapshot(expiry=expires + 604_800, unlocked=True))
+                speak(a, 1)
+
+    def test_table_backpack_checks_the_authored_chat_frame_item(self):
+        """Use local table metadata for the frame effect's eligibility and level limits."""
+        from global_item_data import backpack_from_tables
+
+        selection = {"slots": 2, "items": {"142201": {"bound": True}}}
+        (self.directory / "CommonItem_JD.txt").write_text(
+            "Id\tMaxStackSize\tBindType\tCanUse\tMinLevelRequire\tMaxLevelRequire\t"
+            "NeedXiuZhenLv\tIsSeasonLimit\tProfessionRequire\tSexReq\tIsCanBatchUse\n"
+            "142201\t5\t1\t1\t2\t9\t-1\t0\t-1\t-1\t0\n", encoding="utf-8",
+        )
+        uses = self.directory / "UsableItem_JD.txt"
+        header = "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n"
+        uses.write_text(header + "142201\t352\t0\t1\t3\t604800\t-1\n", encoding="utf-8")
+        bag = backpack_from_tables(self.directory, selection | {"chat_frame": True})
+        self.assertTrue(bag.chat_frame)
+        self.assertEqual((bag.items[142201].min_level, bag.items[142201].max_level), (2, 9))
+
+        for style, duration, cooldown in ((4, 604_800, -1), (3, 10, -1), (3, 604_800, 42)):
+            with self.subTest(style=style, duration=duration, cooldown=cooldown):
+                uses.write_text(header + f"142201\t352\t0\t1\t{style}\t{duration}\t{cooldown}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "chat frame unlock item"):
+                    backpack_from_tables(self.directory, selection | {"chat_frame": True})
+        self.assertFalse(backpack_from_tables(self.directory, selection).chat_frame)
+
+    def test_world_chat_ignores_frame_actions_without_an_opted_in_backpack(self):
+        """Keep the generic item and plain World behavior for an existing profile."""
+        bag = {"slots": 2, "items": {"142201": {"max_stack": 5, "bound": True}}}
+        with self.serve(bag=bag, world_chat_cooldown=0) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PlainWorld")
+                self.read_scene(client, role, config={223: 1, 587: 0, 592: 0, 733: 0})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertTrue(game.grant_item("local", role, 142201, 1))
+                guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+                client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                client.send(11124, integer(1, 3))
+                client.send(10879, text(1, "Plain World") + integer(2, 1))
+                self.assertNotIn(9, self.take(client, 12560))
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?",
+                                                      (guid,)).fetchone()[0], 1)
+                    self.assertIsNone(database.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE name = 'global_chat_frames'",
+                    ).fetchone())
+
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
         world = integer(2, 1)

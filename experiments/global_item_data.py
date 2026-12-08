@@ -3,6 +3,7 @@
 import csv
 from dataclasses import replace
 
+from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import WEAPON_SLOT
 from global_inventory import EquipmentRule, parse_bag, positive_item_integer
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
@@ -49,8 +50,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
 
     Args:
         directory: Directory containing the selected item tables.
-        selection: Capacity, item bindings, optional discard and strength settings,
-            and optional authored refinement.
+        selection: Capacity, item bindings and optional discard, strength,
+            refinement and chat frame settings.
         mount_skins: Optional profile for mount appearance definitions.
 
     Returns:
@@ -60,7 +61,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         ValueError: The selection, item data, or optional profile is invalid.
     """
     skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
-    if not isinstance(selection, dict) or selection.keys() - {"refinement"} != {"slots", "items"}:
+    if not isinstance(selection, dict) or selection.keys() - {"refinement", "chat_frame"} != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]
     if not isinstance(items, dict) or any(
@@ -87,6 +88,13 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         and (common[key]["CanUse"], common[key]["NeedXiuZhenLv"], common[key]["IsSeasonLimit"],
              common[key]["ProfessionRequire"], common[key]["SexReq"]) == ("1", "-1", "0", "-1", "-1")
     }
+    frame_key = str(CHAT_FRAME_ITEM) if selection.get("chat_frame") is True else None
+    if frame_key is not None:
+        unlock = usable.get(frame_key, {})
+        if (unlock.get("ScriptId"), unlock.get("UseParamA"), unlock.get("UseParamB"), unlock.get("CoolDownId")) != (
+            "352", str(UNLOCKED_STYLE), str(FRAME_SECONDS), "-1",
+        ):
+            raise ValueError("Invalid chat frame unlock item in the authored backpack selection")
     restorative = {key: use for key, use in usable.items()
                    if use["ScriptId"] == "202" and use["UseParamA"] in restore_fields}
     ap_potions = {key: use for key, use in usable.items()
@@ -129,6 +137,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             item.update(grant_contribution=int(contribution[key]["UseParamA"]),
                         can_batch_use=row.get("IsCanBatchUse") == "1",
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+        elif key == frame_key:
+            item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif key in currency_items:
             use = currency_items[key]
             amount = int(use["UseParamB"])

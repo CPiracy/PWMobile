@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 from sqlite3 import IntegrityError
 
+from global_chat_frames import CHAT_FRAME_ITEM
 from global_mount_skins import MountSkin
 from global_wire import blob, integer, scalar_fields
 
@@ -110,6 +111,7 @@ class BagProfile:
     mount_skins_enabled: bool = False
     refinement: RefinementRule | None = None
     mount_ids_by_fashion: dict[int, int] = field(default_factory=dict)
+    chat_frame: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,10 +146,13 @@ def parse_bag(config):
     """
     if config is None or isinstance(config, BagProfile):
         return config
-    if not isinstance(config, dict) or config.keys() - {"refinement"} != {"slots", "items"}:
+    if not isinstance(config, dict) or config.keys() - {"refinement", "chat_frame"} != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
         raise ValueError("Invalid backpack capacity or item catalogue")
+    chat_frame = config.get("chat_frame", False)
+    if type(chat_frame) is not bool:
+        raise ValueError("Invalid backpack chat frame flag")
     items = {}
     required = {"max_stack", "bound"}
     effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution"}
@@ -169,7 +174,8 @@ def parse_bag(config):
         elif "grant_contribution" in effect:
             allowed = (required | {"can_batch_use"}, required | {"can_batch_use"} | levels)
         item_fields = entry.keys() - {"discardable"}
-        if item_fields != required and (len(effect) != 1 or item_fields - effect not in allowed):
+        frame_item = chat_frame and item_id == CHAT_FRAME_ITEM and item_fields == required | levels
+        if item_fields != required and not frame_item and (len(effect) != 1 or item_fields - effect not in allowed):
             raise ValueError("A backpack item requires max_stack and bound and supports one use effect")
         if not positive_item_integer(entry["max_stack"]) or type(entry["bound"]) is not bool:
             raise ValueError("Invalid backpack item stack limit or binding")
@@ -191,7 +197,7 @@ def parse_bag(config):
         else:
             items[item_id] = BagItem(**entry)
     refinement = parse_refinement_rule(config["refinement"], items) if "refinement" in config else None
-    return BagProfile(config["slots"], items, refinement=refinement)
+    return BagProfile(config["slots"], items, refinement=refinement, chat_frame=chat_frame)
 
 
 def parse_refinement_rule(config, items):
@@ -439,6 +445,8 @@ def item_for_use(database, role, profile, guid, count):
     item = profile.items.get(stack.item_id)
     if item is None or not item.min_level <= role["level"] <= item.max_level or not 0 < count <= stack.quantity:
         return None
+    if profile.chat_frame and stack.item_id == CHAT_FRAME_ITEM:
+        return (slot, stack, item) if count == 1 else None
     if item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None:
         return None
     if count != 1 and item.restore_resource != "vigor" and not item.can_batch_use:

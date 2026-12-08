@@ -10,10 +10,11 @@ from local_rules import require
 MATCH_WAIT_SECONDS = 60
 MATCH_READY_SECONDS = 30
 INVITE_SECONDS = 300
+RALLY_SECONDS = 30
 
 
 def initialize(database):
-    """Create and migrate the tables for parties, matchmaking, and admission.
+    """Create and migrate the party, admission, matchmaking, and rally tables.
 
     Args:
         database: SQLite connection used to initialize the local world.
@@ -52,6 +53,15 @@ def initialize(database):
             UNIQUE (party_id, applicant_id)
         );
         CREATE INDEX IF NOT EXISTS party_join_requests_by_applicant ON party_join_requests (applicant_id);
+        CREATE TABLE IF NOT EXISTS party_rallies (
+            party_id INTEGER PRIMARY KEY REFERENCES parties (id) ON DELETE CASCADE,
+            leader_membership_id TEXT NOT NULL,
+            scene TEXT NOT NULL,
+            instance_id TEXT,
+            x INTEGER NOT NULL,
+            z INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        );
     """)
     with database:
         database.execute("BEGIN IMMEDIATE")
@@ -143,6 +153,87 @@ def join(database, character_id, party_id):
         raise sqlite3.IntegrityError("Could not save party membership")
     _cancel_matchmaking(database, character_id)
     database.execute("DELETE FROM party_join_requests WHERE applicant_id = ?", (character_id,))
+
+
+def rally_location(database, game):
+    """Read the scene and instance allowed to publish or receive a rally.
+
+    Check shared status directly because a member's saved view can lag
+    behind another member's completion.
+
+    Args:
+        database: SQLite connection in the caller's transaction.
+        game: Selected character's campaign snapshot.
+
+    Returns:
+        The scene and optional instance ID, or None for an inactive instance.
+    """
+    instance = game.data["instance"]
+    if instance is None:
+        return game.data["scene"], None
+    if instance["status"] != "active" or instance["deadline"] <= game.now:
+        return None
+    if "party_id" in instance and database.execute("""
+        SELECT 1 FROM party_instances WHERE id = ? AND party_id = ? AND status = 'active' AND deadline > ?
+    """, (instance["id"], instance["party_id"], game.now)).fetchone() is None:
+        return None
+    return game.data["scene"], instance["id"]
+
+
+def publish_rally(database, character_id, game):
+    """Replace the party's rally with the current leader's position.
+
+    Bind the point to this leadership and membership so leaving and
+    rejoining never restores an old rally.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        character_id: Selected character calling the rally.
+        game: Refreshed campaign for the calling character.
+
+    Raises:
+        local_rules.RuleError: The character lacks authority or an active location.
+        sqlite3.IntegrityError: The rally was not stored.
+    """
+    party = party_for(database, character_id)
+    require(party is not None and party["leader_id"] == character_id, "leader_required", 403)
+    location = rally_location(database, game)
+    require(location is not None, "rally_location_unavailable")
+    scene, instance_id = location
+    x, z = game.data["position"]
+    saved = database.execute("""
+        INSERT INTO party_rallies (party_id, leader_membership_id, scene, instance_id, x, z, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (party_id) DO UPDATE SET leader_membership_id = excluded.leader_membership_id,
+            scene = excluded.scene, instance_id = excluded.instance_id,
+            x = excluded.x, z = excluded.z, expires_at = excluded.expires_at
+    """, (party["id"], party["membership_id"], scene, instance_id, x, z, game.now + RALLY_SECONDS))
+    if saved.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save the party rally")
+
+
+def active_rally(database, party_id, now):
+    """Read an unexpired point created under the current leader's membership.
+
+    Args:
+        database: SQLite connection in the caller's transaction.
+        party_id: Party of the requesting member.
+        now: Current Unix time in seconds.
+
+    Returns:
+        The rally point and expiry, or None when no current point exists.
+    """
+    row = database.execute("""
+        SELECT parties.leader_id, rally.scene, rally.instance_id, rally.x, rally.z, rally.expires_at
+        FROM party_rallies AS rally JOIN parties ON parties.id = rally.party_id
+        JOIN party_members AS leader ON leader.party_id = rally.party_id AND leader.character_id = parties.leader_id
+        WHERE rally.party_id = ? AND leader.membership_id = rally.leader_membership_id AND rally.expires_at > ?
+    """, (party_id, now)).fetchone()
+    if row is None:
+        return None
+    point = dict(row)
+    point["position"] = [point.pop("x"), 0, point.pop("z")]
+    return point
 
 
 def create(database, leader_id):

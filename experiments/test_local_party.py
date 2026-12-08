@@ -431,6 +431,91 @@ class PartyTest(unittest.TestCase):
             self.act("south", "accept", invite["id"], status=409)
             self.assertIsNone(self.party("south")["party"])
 
+    def test_party_rally_uses_the_leader_position_and_expires_at_its_deadline(self):
+        """Publish the current leader's position without moving any member."""
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            self.join_party("north", "west")
+            position = self.command("north", "move", [1, 0, 0])["position"]
+            stationary = self.world("west")
+            first = self.act("north", "rally")["rally"]
+            self.assertEqual(first, {
+                "leader_id": self.roles["north"], "scene": "lab-entry", "instance_id": None,
+                "position": position, "expires_at": self.now + 30,
+            })
+            self.assertEqual(self.party("west")["rally"], first)
+            self.assertEqual(self.world("west"), stationary)
+            self.assertNotIn("rally", self.party("south"))
+            self.assertEqual(self.act("west", "rally", status=403), {"error": "leader_required"})
+            self.act("north", "rally", status=400, position=[2, 0, 0])
+            self.assertEqual(self.party("west")["rally"], first)
+
+            self.now += 1
+            second = self.act("north", "rally")["rally"]
+            self.assertEqual(second["expires_at"], first["expires_at"] + 1)
+
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            self.now = second["expires_at"] - 1
+            self.assertEqual(self.party("west")["rally"], second)
+            self.now += 1
+            self.assertNotIn("rally", self.party("west"))
+            self.assertEqual(self.world("west"), stationary)
+
+    def test_rally_scope_follows_the_active_instance_and_current_leader(self):
+        """Hide a rally from another copy, after completion and after leadership changes."""
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            party_id = self.join_party("north", "west")
+            solo = self.command("west", "travel", "annex-gate")["instance"]
+            shared = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertNotEqual(solo["id"], shared["id"])
+            self.command("north", "move", [1, 0, 0])
+            called = self.act("north", "rally")["rally"]
+            self.assertEqual(called["instance_id"], shared["id"])
+            self.assertNotIn("rally", self.party("west"))
+            self.assertNotIn("rally", self.party("south"))
+            self.command("west", "travel", "annex-exit")
+            self.command("west", "party_travel", "annex-gate")
+            self.assertEqual(self.party("west")["rally"], called)
+            self.assertEqual(self.world("west")["position"], [0, 0, 0])
+
+            self.command("north", "use_skill", "annex-guard", skill="strike")
+            self.assertNotIn("rally", self.party("west"))
+            self.command("north", "travel", "annex-exit")
+            self.command("west", "travel", "annex-exit")
+            previous_leader = self.act("north", "rally")["rally"]
+            self.assertEqual(self.party("west")["rally"], previous_leader)
+            self.leave("north", party_id)
+            self.assertNotIn("rally", self.party("north"))
+            self.assertNotIn("rally", self.party("west"))
+            self.assertEqual(self.act("west", "rally")["rally"]["leader_id"], self.roles["west"])
+
+    def test_rally_disappears_when_its_instance_expires(self):
+        """Use the instance deadline even before either role refreshes its campaign."""
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            old_copy = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.command("west", "party_travel", "annex-gate")
+            self.now = old_copy["deadline"] - 1
+            rally = self.act("north", "rally")["rally"]
+            self.assertEqual(self.party("west")["rally"], rally)
+
+            self.now += 1
+            self.assertLess(self.now, rally["expires_at"])
+            self.assertNotIn("rally", self.party("north"))
+            self.assertNotIn("rally", self.party("west"))
+            self.assertIsNone(self.world("north")["instance"])
+            self.assertIsNone(self.world("west")["instance"])
+            new_copy = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertNotEqual(new_copy["id"], old_copy["id"])
+            self.command("west", "party_travel", "annex-gate")
+            self.assertNotIn("rally", self.party("north"))
+            self.assertNotIn("rally", self.party("west"))
+
     def test_join_request_is_private_and_supports_rejoining_after_a_decline(self):
         """Restore a pending request and admit only the applicant the leader approves."""
         with self.serve():

@@ -1002,19 +1002,43 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(status, result)
 
     def party_state(self, account, body=None):
+        """Apply a party action and return only the rally visible to this role.
+
+        Read the group, the leader's membership, and the viewer's location
+        in one database transaction.
+
+        Args:
+            account: Authenticated account with a selected character.
+            body: Party action, or None for a read-only request.
+
+        Returns:
+            Party membership, visible admission messages, and an eligible rally.
+        Raises:
+            campaign.RuleError: The action or character is invalid.
+        """
         character_id = account.character_id
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
             now = int(self.server.clock())
             self.owned_character(database, account, character_id)
-            if body is not None:
+            if body is not None and body.get("action") == "rally":
+                if body.keys() != {"character_id", "action"}:
+                    raise campaign.RuleError("invalid_party_rally", 400)
+                game = campaign.refresh(database, character_id, now)
+                party.publish_rally(database, character_id, game)
+            elif body is not None:
                 leaving = body.get("action") == "leave"
                 if leaving:
                     campaign.refresh(database, character_id, now)
                 party.apply(database, character_id, body, now)
                 if leaving:
                     campaign.refresh(database, character_id, now)
-            return party.snapshot(database, character_id, now)
+            state = party.snapshot(database, character_id, now)
+            if state["party"] and (rally := party.active_rally(database, state["party"]["id"], now)):
+                game = campaign.load(database, character_id, now)
+                if party.rally_location(database, game) == (rally["scene"], rally["instance_id"]):
+                    state["rally"] = rally
+            return state
 
     def read_campaign(self, account, character_id):
         with closing(self.server.connect()) as database, database:

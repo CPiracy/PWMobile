@@ -1107,6 +1107,43 @@ class PartyTest(unittest.TestCase):
             victory = self.command("west", "use_skill", "annex-guard", skill="strike")
             self.assertEqual(victory["last_instance"], {"id": shared_id, "status": "cleared"})
 
+    def test_shared_vault_requires_two_members_only_when_opened(self):
+        """Check admission before opening and preserve a surviving member's return."""
+        with self.serve():
+            self.reach_vault("north", "study-gate")
+            self.reach_vault("west", "vault-gate")
+            self.reach_vault("south", "study-gate")
+            party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
+            invitation, = self.party("west")["invitations"]
+            before = self.world("north")
+            denied = self.command("north", "party_travel", "study-gate", request_id="open-vault", status=409)
+            self.assertEqual(denied, {"error": "party_too_small"})
+            self.assertEqual(self.world("north"), before)
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM party_instances").fetchone()[0], 0)
+
+            solo = self.command("south", "travel", "study-gate")["instance"]
+            self.act("west", "accept", invitation["id"])
+            opened = self.command("north", "party_travel", "study-gate", request_id="open-vault")["instance"]
+            self.assertNotEqual(opened["id"], solo["id"])
+            member = self.command("west", "party_travel", "vault-gate")["instance"]
+            for field in ("id", "phase", "deadline"):
+                self.assertEqual(member[field], opened[field])
+            self.leave("north", party_id)
+            self.assertEqual(self.world("west")["instance"], member)
+            returned = self.command("west", "travel", "vault-exit")
+            self.assertEqual((returned["scene"], returned["position"]), ("lab-field", [6, 0, 0]))
+
+        with self.serve():
+            self.enter("west")
+            self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
+            self.assertEqual(self.command("west", "party_travel", "vault-gate")["instance"], member)
+            self.command("west", "travel", "vault-exit")
+            self.now = opened["deadline"]
+            denied = self.command("west", "party_travel", "vault-gate", status=409)
+            self.assertEqual(denied, {"error": "party_too_small"})
+            self.assertIsNone(self.world("west")["instance"])
+
     def test_vault_shares_damage_phase_and_objective_across_two_entrances(self):
         with self.serve():
             self.reach_vault("north", "study-gate")

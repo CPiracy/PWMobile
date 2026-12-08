@@ -52,6 +52,7 @@
     },
     "lab-vault": {
       "size": [8, 4],
+      "party_min_members": 2,
       "walls": [],
       "monsters": {
         "vault-sentinel": {"at": [3, 0], "health": 5, "damage": 2, "xp": 2, "phase": "entry"},

@@ -3,7 +3,7 @@
 import json
 from sqlite3 import IntegrityError
 
-from local_party import party_for
+from local_party import members, party_for
 from local_rules import require
 
 
@@ -27,7 +27,8 @@ def enter(database, character_id, game, portal):
     """Open or join a group instance through the requested portal.
 
     The instance must be saved before the caller can save the character's
-    position and record a successful entry.
+    position and record a successful entry. Apply the destination's minimum
+    party size when opening a new instance.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -62,6 +63,9 @@ def enter(database, character_id, game, portal):
             instance[field] = active[field]
         game.data["monsters"] = read_combat(database, game, active)
         return
+    minimum = game.scene.get("party_min_members")
+    if minimum is not None:
+        require(len(members(database, party_id)) >= minimum, "party_too_small")
     saved = database.execute("""
         INSERT INTO party_instances (id, party_id, scene, deadline, status, phase, monsters)
         VALUES (?, ?, ?, ?, 'active', ?, ?)

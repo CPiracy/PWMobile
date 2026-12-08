@@ -1,0 +1,52 @@
+{
+  "created": {
+    "role_id": 2,
+    "sex": 0,
+    "profession": 4,
+    "hair": 1,
+    "face": 1,
+    "body": 1,
+    "appearance_value_count": 45,
+    "appearance_sha256": "2dc91656bba3df8f18b406bae07567aa5746e03ccf915ec1a1b7d77928643074"
+  },
+  "reentry": {
+    "role_id": 2,
+    "sex": 0,
+    "profession": 4,
+    "hair": 1,
+    "face": 1,
+    "body": 1,
+    "appearance_value_count": 45,
+    "appearance_sha256": "2dc91656bba3df8f18b406bae07567aa5746e03ccf915ec1a1b7d77928643074"
+  },
+  "events": [
+    {
+      "time": "2026-12-08T14:01:25+00:00",
+      "event": "game_role_created",
+      "role_id": 2,
+      "profession": 4
+    },
+    {
+      "time": "2026-12-08T14:01:33+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 6
+    },
+    {
+      "time": "2026-12-08T14:02:40+00:00",
+      "event": "game_role_returned_to_list",
+      "role_id": 2
+    },
+    {
+      "time": "2026-12-08T14:03:56+00:00",
+      "event": "game_role_selected",
+      "role_id": 2
+    },
+    {
+      "time": "2026-12-08T14:04:03+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 6
+    }
+  ]
+}

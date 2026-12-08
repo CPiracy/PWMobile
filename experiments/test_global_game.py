@@ -1510,20 +1510,41 @@ class GlobalGameTest(unittest.TestCase):
         """Keep one debit and one eventual wallet credit across a restart.
 
         Use the HTTP send route with mail enabled and no backpack, then
-        exercise the recipient's existing mailbox transaction on the same
-        stored delivery. A skipped receipt write leaves both roles untouched.
+        claim the stored delivery over TCP and verify both balances at reentry.
+        A skipped receipt write leaves both roles untouched.
         """
         from global_mail import claim, delete, inbox, read
         from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 
+        def enter_with_silver(client, role, balance):
+            """Select a saved role and verify its first silver balance.
+
+            Args:
+                client: Connected TCP test client.
+                role: Identifier of the account's stored role.
+                balance: Expected silver in that role's initial wallet snapshot.
+            """
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, config={587: 0, 2147: 1})
+            client.send(10276, integer(1, 1))
+            wallet = self.take(client, 12432)
+            self.assertEqual((wallet[1], wallet[10]), (role, balance))
+
         with self.serve(mail=[]) as (web, game):
-            sender_token, _ = self.ticket(web, TEST_KEY)
-            other_token, _ = self.ticket(web, OTHER_KEY)
-            sender = game.create_role("local", "Credit Sender", {2: 0, 3: 1}, [])["id"]
-            recipient = game.create_role("second", "Credit Recipient", {2: 0, 3: 1}, [])["id"]
+            sender_token, sender_ticket = self.ticket(web, TEST_KEY)
+            other_token, recipient_ticket = self.ticket(web, OTHER_KEY)
+            outfit = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+            sender = game.create_role("local", "Credit Sender", outfit, [42, 131])["id"]
+            recipient = game.create_role("second", "Credit Recipient", outfit, [42, 131])["id"]
             with closing(web.connect()) as database, database:
                 save_wallet_balance(database, sender, SILVER_COIN, 40)
                 save_wallet_balance(database, recipient, SILVER_COIN, 7)
+            for ticket, role, balance in ((sender_ticket, sender, 40), (recipient_ticket, recipient, 7)):
+                with self.connect(game, ticket) as client:
+                    enter_with_silver(client, role, balance)
+                    self.flush_commands(client)
             path = f"/characters/{sender}/mail/send"
             send = partial(request, web.server_port, "POST", path)
             body = {"recipient_id": recipient, "silver": 15, "message": "Local silver", "request_id": "credit-1"}
@@ -1564,17 +1585,36 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertIsNone(claim(database, recipient, guid, now, None, game.wallet_defaults))
                 self.assertFalse(inbox(database, recipient, now)[0].claimed)
                 save_wallet_balance(database, recipient, SILVER_COIN, 7)
-                self.assertEqual(claim(database, recipient, guid, now, None, game.wallet_defaults).balances,
-                                 {SILVER_COIN: 22})
-                self.assertIsNone(claim(database, recipient, guid, now, None, game.wallet_defaults))
-            with closing(web.connect()) as database:
-                self.assertEqual(wallet_balance(database, recipient, SILVER_COIN, 0), 22)
-            with closing(web.connect()) as database, database:
-                self.assertTrue(delete(database, recipient, guid, now))
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                enter_with_silver(client, recipient, 7)
+                pending = self.take(client, 10041)
+                self.assertEqual((pending[1], pending[6], pending[9], pending[19]), (guid, recipient, 15, 0))
+                claim_request = integer(1, 1) + integer(2, guid)
+                client.send(10210, claim_request)
+                self.assertEqual(self.take(client, 12432), {1: recipient, 10: 22})
+                self.assertEqual(self.take(client, 10041), pending | {19: 1})
+                self.flush_commands(client)
+
+        with self.serve(mail=[]) as (web, game):
+            sender_token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                enter_with_silver(client, sender, 25)
+                self.flush_commands(client)
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                enter_with_silver(client, recipient, 22)
+                self.assertEqual(self.take(client, 10041), pending | {19: 1})
+                client.send(10210, claim_request)
+                self.flush_commands(client)
+                client.send(10210, integer(1, 0) + integer(2, guid))
+                self.assertEqual(self.take(client, 12524), {1: guid})
+            send = partial(request, web.server_port, "POST", path, sender_token)
             self.assertEqual(send(body), (200, receipt))
             with closing(web.connect()) as database:
                 self.assertEqual(inbox(database, recipient, now), [])
                 self.assertEqual(wallet_balance(database, sender, SILVER_COIN, 0), 25)
+                self.assertEqual(wallet_balance(database, recipient, SILVER_COIN, 0), 22)
 
     def test_player_attachment_reaches_offline_role_once_and_preserves_a_failed_send(self):
         """Move one owned stack to an offline role via the local mailbox."""

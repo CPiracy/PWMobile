@@ -1751,6 +1751,81 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(applied["monsters"], [])
             self.assertEqual((applied["xp"], applied["energy"], applied["coins"]), (advanced["xp"] + 3, 4, 0))
 
+    def test_skill_reset_clears_only_the_learned_skill_and_replays_after_restart(self):
+        """Forget a purchased skill without a refund or changes to unrelated slots."""
+        with self.serve():
+            avatar = self.create("Meadow Apprentice")
+            self.enter(avatar)
+            self.assertEqual(self.command("skill_reset", "pulse", status=409), {"error": "skill_reset_locked"})
+            self.command("talk", "lab-guide")
+            self.assertEqual(self.command("skill_reset", "strike", status=409), {"error": "skill_not_resettable"})
+            self.command("skill_learn", "pulse")
+            self.command("skill_learn", "focus-bolt")
+            for slot, skill in enumerate(("focus-bolt", "pulse", "strike", "spark"), start=1):
+                self.command("skill_assign", {"slot": slot, "skill": skill})
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.walk(1)
+            self.command("gather", "reed-bank")
+            self.command("sell", "reed")
+            self.command("sell", "tonic")
+            self.command("skill_upgrade", "pulse")
+            self.walk(2)
+            charged = self.command("skill_use", {"slot": 1, "monster": "field-mote"}, key="prepare")
+            self.assertEqual(charged["skill_ranks"], {"pulse": 2})
+            with patch.dict(CONTENT, skill_reset={"requires": "field-study"}):
+                self.assertEqual(self.command("skill_reset", "pulse", status=409), {"error": "skill_reset_locked"})
+            self.assertEqual(self.enter(avatar), charged)
+            first = self.command("skill_reset", "pulse")
+            self.assertEqual(first["learned_skills"], ["focus-bolt"])
+            self.assertNotIn("pulse", first.get("skill_ranks", {}))
+            self.assertEqual(first["skill_bar"], ["focus-bolt", None, "strike", "spark"])
+            self.assertEqual(first["pending_cast"], charged["pending_cast"])
+            self.assertEqual(first["coins"], charged["coins"])
+            self.assertEqual(self.command("skill_reset", "pulse", status=409), {"error": "skill_not_learned"})
+
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_reset_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'reset-focus' BEGIN SELECT RAISE(IGNORE); END
+                """)
+                try:
+                    self.assertEqual(self.command("skill_reset", "focus-bolt", key="reset-focus", status=503),
+                                     {"error": "storage_unavailable"})
+                    self.assertEqual(self.enter(avatar), first)
+                finally:
+                    database.execute("DROP TRIGGER skip_reset_receipt")
+
+            reset = self.command("skill_reset", "focus-bolt", key="reset-focus")
+            self.assertFalse(reset.get("learned_skills"))
+            self.assertEqual(reset["skill_bar"], [None, None, "strike", "spark"])
+            self.assertNotIn("pending_cast", reset)
+            for field in ("coins", "energy", "monsters"):
+                self.assertEqual(reset[field], charged[field])
+
+        with self.serve():
+            self.now += 2
+            self.assertEqual(self.enter(avatar), reset)
+            self.assertEqual(self.command("skill_use", {"slot": 1, "monster": "field-mote"}, key="prepare"), charged)
+            self.assertEqual(self.enter(avatar), reset)
+            self.assertEqual(self.command("use_skill", "field-mote", skill="focus-bolt", status=409),
+                             {"error": "skill_not_learned"})
+            cast = self.command("skill_use", {"slot": 4, "monster": "field-mote"})
+            self.assertEqual((cast["monsters"][0]["health"], cast["energy"]), (2, 4))
+            self.assertEqual(self.command("skill_reset", "focus-bolt", key="reset-focus"), reset)
+            self.assertEqual(self.enter(avatar), cast)
+
+    def test_skill_reset_is_disabled_without_an_authored_policy(self):
+        """Leave acquired skills and bindings unchanged when reset is unavailable."""
+        with patch.dict(CONTENT, skill_reset=None), self.serve():
+            avatar = self.create("Another Apprentice")
+            self.enter(avatar)
+            self.command("talk", "lab-guide")
+            self.command("skill_learn", "pulse")
+            bound = self.command("skill_assign", {"slot": 2, "skill": "pulse"})
+            self.assertEqual(self.command("skill_reset", "pulse", status=404), {"error": "skill_reset_disabled"})
+            self.assertEqual(self.enter(avatar), bound)
+
     def test_charged_skill_can_be_stopped_without_expenditure_and_then_released(self):
         """Cancel a staged hit, including on movement, and charge its energy only on release."""
         cast = {"slot": 1, "monster": "field-mote"}

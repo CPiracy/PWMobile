@@ -774,6 +774,30 @@ class Campaign:
         self.data["coins"] -= cost
         self.data["skill_ranks"] = ranks | {target: current + 1}
 
+    def skill_reset(self, target):
+        """Forget one purchased skill and remove its bindings and preparation.
+
+        Args:
+            target: Identifier of the learned tutorial skill.
+
+        Raises:
+            RuleError: Reset is disabled or the role or skill is ineligible.
+        """
+        policy = CONTENT.get("skill_reset")
+        require(policy is not None, "skill_reset_disabled", 404)
+        require(self.quest_status(policy["requires"]) == "complete", "skill_reset_locked")
+        ability = CONTENT["skills"].get(target)
+        require(ability is not None, "skill_not_found", 404)
+        require(ability.get("learning_cost") is not None, "skill_not_resettable")
+        learned = self.data.get("learned_skills", ())
+        require(target in learned, "skill_not_learned")
+        self.data["learned_skills"] = [skill for skill in learned if skill != target]
+        self.data.get("skill_ranks", {}).pop(target, None)
+        if target in (slots := skill_bar.view(self.data)):
+            self.data["skill_bar"] = [None if skill == target else skill for skill in slots]
+        if self.data.get("pending_cast", {}).get("skill") == target:
+            self.data.pop("pending_cast")
+
     @property
     def pending_cast(self):
         """Return the role's active charge at the current campaign time.
@@ -1700,7 +1724,7 @@ class Campaign:
 
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "abandon", "turn_in", "travel", "party_travel", "gather", "use_skill",
-    "skill_upgrade",
+    "skill_upgrade", "skill_reset",
     "recipe_learn", "recipe_make",
     "exchange_station_credits",
     "buy_merchant_offer",
@@ -1818,8 +1842,14 @@ def initialize(database):
         database: Connection used to initialize the campaign schema.
 
     Raises:
-        ValueError: A skill has an invalid release window, or a quest has an invalid reward choice.
+        ValueError: A skill release window, reset requirement, or quest reward choice is invalid.
     """
+    reset = CONTENT.get("skill_reset")
+    if reset is not None and (
+        not isinstance(reset, dict) or reset.keys() != {"requires"} or not isinstance(reset["requires"], str)
+        or (reset["requires"] != INTRO_QUEST_ID and reset["requires"] not in CONTENT["quests"])
+    ):
+        raise ValueError("Skill reset requires an authored quest")
     for skill, profile in CONTENT["skills"].items():
         for rank in (profile, *profile.get("upgrades", ())):
             if "release_window_seconds" in rank:

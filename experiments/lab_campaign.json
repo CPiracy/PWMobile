@@ -176,6 +176,7 @@
       "companion_type": "shoal-guide", "id": "shoal-sense", "gather_reach_bonus": 1
     }}
   },
+  "skill_reset": {"requires": "lab-meet-guide"},
   "skills": {
     "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},
     "spark": {"damage": 4, "range": 2, "energy": 2, "cooldown": 3},

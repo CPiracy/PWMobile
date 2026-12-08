@@ -1,4 +1,4 @@
-"""Persist a single authored refinement by the item's existing GUID."""
+"""Persist the authored refinement rank by the item's existing GUID."""
 
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
@@ -13,7 +13,8 @@ REFINE_EQUIPMENT = 10180
 REFINE_RESULT = 10171
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS lab_item_refinements (
-        guid INTEGER PRIMARY KEY CHECK (guid > 0)
+        guid INTEGER PRIMARY KEY CHECK (guid > 0),
+        level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)
     )
 """
 
@@ -26,8 +27,20 @@ class RefineRequest:
     npc_id: int
 
 
+def create_refinement_schema(database):
+    """Initialize persistence and migrate existing GUID markers to rank one.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+    """
+    database.execute(SCHEMA)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_item_refinements)")}
+    if "level" not in columns:
+        database.execute("ALTER TABLE lab_item_refinements ADD COLUMN level INTEGER NOT NULL DEFAULT 1 CHECK (level > 0)")
+
+
 def refine_request(payload):
-    """Decode a basic first refinement request at the selected NPC.
+    """Decode a basic refinement request at the selected NPC.
 
     The authored rule covers a player refining their own item with a selected
     material stack. Reject request fields for blessings and delegation.
@@ -51,8 +64,8 @@ def refine_request(payload):
     return RefineRequest(values[1], values[2], values[3], values[7])
 
 
-def refined_guids(database, role_id, item_id):
-    """Find marked instances of the configured item in the role's two packs.
+def refinement_levels(database, role_id, item_id):
+    """Find refined instances of the configured item in the role's two packs.
 
     Args:
         database: Connection with the refinement table enabled.
@@ -60,29 +73,29 @@ def refined_guids(database, role_id, item_id):
         item_id: Configured refinement target item ID.
 
     Returns:
-        The GUIDs of owned, bound single items with a saved level-one marker.
+        The saved rank by GUID for each owned, bound single item.
     """
-    return {guid for guid, in database.execute("""
-        SELECT guid FROM global_bag JOIN lab_item_refinements USING (guid)
+    return dict(database.execute("""
+        SELECT guid, level FROM global_bag JOIN lab_item_refinements USING (guid)
         WHERE character_id = :role_id AND item_id = :item_id AND bound = 1 AND quantity = 1
         UNION ALL
-        SELECT guid FROM global_equipment JOIN lab_item_refinements USING (guid)
+        SELECT guid, level FROM global_equipment JOIN lab_item_refinements USING (guid)
         WHERE character_id = :role_id AND item_id = :item_id AND bound = 1 AND quantity = 1
-    """, {"role_id": role_id, "item_id": item_id})}
+    """, {"role_id": role_id, "item_id": item_id}))
 
 
 def refinement_state(database, role, guid, rule, *, improve=False, request=None):
-    """Read or raise the refinement of one owned item from zero to one.
+    """Read or raise the refinement of one owned item by one authored rank.
 
-    The saved marker belongs to the item GUID, so equipping or unequipping
-    the item leaves its level intact. Commit the marker and all material
+    The saved rank belongs to the item GUID, so equipping or unequipping
+    the item leaves its level intact. Commit the rank and all material
     consumption in the same caller-controlled write transaction.
 
     Args:
         database: SQLite connection in the caller's transaction.
         role: Current owned role record, including its level.
         guid: Identifier of the item in the backpack or equipment pack.
-        rule: Authored target item, material cost and minimum level.
+        rule: Authored target item, material and requirements by rank.
         improve: Whether to apply the upgrade instead of reading its state.
         request: Optional native request identifying the pack and material stack.
 
@@ -104,15 +117,17 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
     require(item is not None and tuple(item)[2:] == (rule.item_id, 1, 1), "refinement_item_unavailable", 404)
     if request is not None:
         require(item[0] == request.pack, "refinement_item_unavailable", 404)
-    saved = database.execute("SELECT 1 FROM lab_item_refinements WHERE guid = ?", (guid,)).fetchone()
-    state = {"guid": guid, "item_id": rule.item_id, "level": int(saved is not None)}
-    if saved is not None or not improve:
+    saved = database.execute("SELECT level FROM lab_item_refinements WHERE guid = ?", (guid,)).fetchone()
+    level = saved[0] if saved is not None else 0
+    state = {"guid": guid, "item_id": rule.item_id, "level": level}
+    if not improve or level >= 1 + len(rule.ladder):
         return state, {}, None
 
-    require(role["level"] >= rule.min_level, "refinement_level_required")
+    step = rule.ladder[level - 1] if level else rule
+    require(role["level"] >= step.min_level, "refinement_level_required")
     materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
                  if stack.item_id == rule.material_id and (request is None or stack.guid == request.material_guid)}
-    remaining = rule.material_quantity
+    remaining = step.material_quantity
     require(sum(stack.quantity for stack in materials.values()) >= remaining, "refinement_material_required")
     changes = {}
     for slot, stack in materials.items():
@@ -121,7 +136,11 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
         remaining -= consumed
         if not remaining:
             break
-    if database.execute("INSERT INTO lab_item_refinements (guid) VALUES (?)", (guid,)).rowcount != 1:
+    if level:
+        write = database.execute("UPDATE lab_item_refinements SET level = ? WHERE guid = ?", (level + 1, guid))
+    else:
+        write = database.execute("INSERT INTO lab_item_refinements (guid, level) VALUES (?, 1)", (guid,))
+    if write.rowcount != 1:
         raise IntegrityError("Could not save refinement")
     pack, slot, item_id, bound, quantity = item
-    return state | {"level": 1}, changes, (pack, slot, Stack(item_id, guid, bool(bound), quantity))
+    return state | {"level": level + 1}, changes, (pack, slot, Stack(item_id, guid, bool(bound), quantity))

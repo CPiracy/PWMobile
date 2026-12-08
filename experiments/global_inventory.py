@@ -103,6 +103,12 @@ class EquipmentSetRule:
 
 
 @dataclass(frozen=True)
+class RefinementStep:
+    material_quantity: int
+    min_level: int
+
+
+@dataclass(frozen=True)
 class RefinementRule:
     item_id: int
     material_id: int
@@ -110,6 +116,7 @@ class RefinementRule:
     min_level: int
     npc_data_id: int | None = None
     npc_radius: int | None = None
+    ladder: tuple[RefinementStep, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -243,24 +250,37 @@ def parse_bag(config):
 
 
 def parse_refinement_rule(config, items):
-    """Validate one authored upgrade with an eligible target and material.
+    """Validate an authored rank ladder for an eligible target and material.
 
     Args:
-        config: Upgrade requirements and optional NPC for native refinement.
+        config: First-rank requirements, optional subsequent steps and optional NPC.
         items: Parsed backpack catalog for the authored profile.
 
     Returns:
-        The configured rule for the single first upgrade.
+        The configured rule up to the last authored rank.
 
     Raises:
         ValueError: The rule is malformed or its items cannot be used.
     """
-    fields = {"item_id", "material_id", "material_quantity", "min_level"}
+    step_fields = {"material_quantity", "min_level"}
+    fields = {"item_id", "material_id"} | step_fields
     npc_fields = {"npc_data_id", "npc_radius"}
-    if (not isinstance(config, dict) or config.keys() not in (fields, fields | npc_fields)
-            or not all(positive_item_integer(value) for value in config.values())):
+    if not isinstance(config, dict) or config.keys() - {"ladder"} not in (fields, fields | npc_fields):
         raise ValueError("Invalid backpack refinement rule")
-    rule = RefinementRule(**config)
+    base = {key: value for key, value in config.items() if key != "ladder"}
+    if not all(map(positive_item_integer, base.values())):
+        raise ValueError("Invalid backpack refinement rule")
+    ladder = []
+    if "ladder" in config:
+        steps = config["ladder"]
+        if not isinstance(steps, list) or not 1 <= len(steps) < MAX_ITEM_INTEGER:
+            raise ValueError("Invalid backpack refinement ladder")
+        for step in steps:
+            if (not isinstance(step, dict) or step.keys() != step_fields
+                    or not all(map(positive_item_integer, step.values()))):
+                raise ValueError("Invalid backpack refinement step")
+            ladder.append(RefinementStep(**step))
+    rule = RefinementRule(**base, ladder=tuple(ladder))
     item = items.get(rule.item_id)
     if (item is None or not item.bound or item.max_stack != 1
             or rule.material_id == rule.item_id or rule.material_id not in items):
@@ -403,22 +423,22 @@ def resize_message(slots, *, pack_type=BACKPACK):
     return integer(1, 0) + integer(2, slots) + integer(3, pack_type)
 
 
-def item_message(slot, stack, *, pack_type=BACKPACK, refined=False):
+def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=0):
     """Encode a slot update with the optional authored refinement level.
 
     Args:
         slot: Zero-based slot in the pack.
         stack: Occupied item stack, or None to clear the slot.
         pack_type: Client pack identifier.
-        refined: Whether the occupied item has the saved level-one marker.
+        refinement_level: Saved rank, or zero for an unrefined item.
 
     Returns:
         Serialized item update payload.
     """
     item = stack if stack is not None else Stack(-1, 0, False, 0)
     payload = item.packet()
-    if stack is not None and refined:
-        payload += integer(14, 1)
+    if stack is not None and refinement_level:
+        payload += integer(14, refinement_level)
     return integer(1, pack_type) + integer(2, slot) + blob(3, payload) + integer(4, 0)
 
 

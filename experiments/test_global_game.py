@@ -7280,6 +7280,142 @@ class GlobalGameTest(unittest.TestCase):
                 marks = database.execute("SELECT guid FROM lab_item_refinements").fetchall()
                 self.assertEqual([tuple(row) for row in marks], [(weapon_guid,)])
 
+    def test_authored_refinement_ladder_preserves_rank_and_material_on_refusal(self):
+        """Reach both authored ranks and keep the same item through refusal and restart."""
+        from dataclasses import replace
+
+        from global_inventory import EquipmentRule, parse_bag
+
+        weapon, material, npc = 76131, 76132, 11701
+        profile = {
+            "slots": 4,
+            "items": {str(weapon): {"max_stack": 1, "bound": True},
+                      str(material): {"max_stack": 5, "bound": True}},
+            "refinement": {"item_id": weapon, "material_id": material, "material_quantity": 1, "min_level": 1,
+                           "npc_data_id": 8201, "npc_radius": 2,
+                           "ladder": [{"material_quantity": 2, "min_level": 2}]},
+        }
+        try:
+            bag = parse_bag(profile)
+        except ValueError as error:
+            self.fail(f"The authored ladder should load: {error}")
+        bag = replace(bag, equipment={weapon: EquipmentRule(0, 1, 10, 1)})
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(npc, 8201, (0, 0, 0), 7, 0),))
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        def slot(client):
+            update = self.take(client, 10408)
+            return update[1], update[2], dict(scalar_fields(update[3]))
+
+        def enter(client):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, level=2)
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            self.take(client, 11606)
+
+        with serve() as (web, game):
+            role = game.create_role("local", "Ladder Probe", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            token, ticket = self.ticket(web, TEST_KEY)
+            self.assertTrue(game.grant_item("local", role, weapon, 1))
+            self.assertTrue(game.grant_item("local", role, material, 2))
+            inventory = f"/characters/{role}/inventory"
+            original = request(web.server_port, "GET", inventory, token)[1]
+            weapon_guid, material_guid = (stack["guid"] for stack in original["items"])
+            path = f"/characters/{role}/refinement/{weapon_guid}"
+            first = {"guid": weapon_guid, "item_id": weapon, "level": 1}
+            second = first | {"level": 2}
+            self.assertEqual(request(web.server_port, "POST", path, token, {}), (200, first))
+            first_rank_bag = original | {"items": [original["items"][0], original["items"][1] | {"quantity": 1}]}
+            self.assertEqual(request(web.server_port, "POST", path, token, {}),
+                             (409, {"error": "refinement_level_required"}))
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 2 WHERE character_id = ?", (role,))
+            self.assertEqual(request(web.server_port, "POST", path, token, {}),
+                             (409, {"error": "refinement_material_required"}))
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, first))
+            self.assertEqual(request(web.server_port, "GET", inventory, token), (200, first_rank_bag))
+
+            self.assertTrue(game.grant_item("local", role, material, 3))
+            ready = request(web.server_port, "GET", inventory, token)[1]
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_next_refinement BEFORE UPDATE ON lab_item_refinements
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(request(web.server_port, "POST", path, token, {}),
+                             (503, {"error": "storage_unavailable"}))
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, first))
+            self.assertEqual(request(web.server_port, "GET", inventory, token), (200, ready))
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_next_refinement")
+
+            with self.connect(game, ticket) as client:
+                enter(client)
+                ranked_item = {1: weapon, 2: weapon_guid, 3: 1, 4: 1, 14: 1}
+                self.assertEqual(slot(client), (0, 0, ranked_item))
+                self.assertEqual(slot(client), (0, 1, {1: material, 2: material_guid, 3: 1, 4: 4}))
+                self.take(client, 12432)
+                client.send(11816, integer(1, weapon_guid))
+                self.assertEqual(slot(client)[:2], (0, 0))
+                self.assertEqual(slot(client), (1, 0, ranked_item))
+                body = integer(1, 1) + integer(2, weapon_guid) + integer(3, material_guid) + integer(7, npc)
+                client.send(10180, body)
+                self.assertEqual(self.take(client, 10171), {1: 1, 2: 2})
+                leftover = {1: material, 2: material_guid, 3: 1, 4: 2}
+                self.assertEqual(slot(client), (0, 1, leftover))
+                upgraded = (1, 0, ranked_item | {14: 2})
+                self.assertEqual(slot(client), upgraded)
+                client.send(10180, body)
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "POST", path, token, {}), (200, second))
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, second))
+                self.assertEqual(request(web.server_port, "GET", inventory, token),
+                                 (200, original | {"items": [original["items"][1]]}))
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, second))
+            with self.connect(game, ticket) as client:
+                enter(client)
+                self.assertEqual(slot(client), (0, 1, leftover))
+                self.assertEqual(slot(client), upgraded)
+                self.take(client, 12432)
+                client.send(10657, integer(1, weapon_guid))
+                self.assertEqual(slot(client)[:2], (1, 0))
+                self.assertEqual(slot(client), (0, 0, ranked_item | {14: 2}))
+                self.flush_commands(client)
+
+    def test_refinement_ladder_migrates_an_existing_rank_one_marker(self):
+        """Treat a GUID from the old database schema as rank one on the new ladder."""
+        from global_inventory import parse_bag
+
+        weapon, material = 76141, 76142
+        profile = {"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True} for item in (weapon, material)}}
+        with self.serve(bag=profile, starting_stats=LAB_STARTING_STATS) as (web, game):
+            role = game.create_role("local", "Legacy Probe", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, weapon, 1))
+            self.assertTrue(game.grant_item("local", role, material, 1))
+            with closing(web.connect()) as database, database:
+                guid, = database.execute("SELECT guid FROM global_bag WHERE item_id = ?", (weapon,)).fetchone()
+                database.execute("CREATE TABLE lab_item_refinements (guid INTEGER PRIMARY KEY CHECK (guid > 0))")
+                database.execute("INSERT INTO lab_item_refinements (guid) VALUES (?)", (guid,))
+
+        refinement = {"item_id": weapon, "material_id": material, "material_quantity": 2, "min_level": 1,
+                      "ladder": [{"material_quantity": 1, "min_level": 1}]}
+        try:
+            bag = parse_bag(profile | {"refinement": refinement})
+        except ValueError as error:
+            self.fail(f"The authored ladder should load: {error}")
+        with self.serve(bag=bag) as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            path = f"/characters/{role}/refinement/{guid}"
+            saved = {"guid": guid, "item_id": weapon, "level": 1}
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, saved))
+            self.assertEqual(request(web.server_port, "POST", path, token, {}), (200, saved | {"level": 2}))
+
     def test_equipment_transfer_survives_lost_reply_and_reconnect(self):
         bag = self.equipment_catalog()
 

@@ -3783,6 +3783,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_wallet(database, self.wallet_defaults)
             if self.test_bid_credits is not None:
                 database.execute(local_auction_bid.SCHEMA)
+                database.execute(local_auction_bid.DELIVERY_SCHEMA)
             if self.vouchers is not None:
                 database.execute(lab_vouchers.VOUCHER_SCHEMA)
             if self.test_recharges is not None:
@@ -4657,7 +4658,11 @@ class GlobalGameServer(ThreadingTCPServer):
         action, lot_id = body.get("action"), body.get("lot_id")
         fields = {"balance": (), "create": ("expires_at",), "read": ("lot_id",),
                   "bid": ("lot_id", "amount"), "close": ("lot_id",)}
-        require(isinstance(action, str) and action in fields and body.keys() == {"action", *fields[action]},
+        expected = {"action", *fields[action]} if isinstance(action, str) and action in fields else set()
+        if action == "create" and "item_guid" in body:
+            expected.add("item_guid")
+            require(body["item_guid"] is not None, "invalid_auction_item_guid", 400)
+        require(expected and body.keys() == expected,
                 "invalid_test_auction_action", 400)
         require(lot_id is None or (type(lot_id) is int and 0 < lot_id < 2**63), "invalid_auction_lot", 400)
         if "lot_id" in fields[action]:
@@ -4670,7 +4675,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
                 return {"available": available}
             if action == "create":
-                return {"lot_id": local_auction_bid.create_bid_lot(database, role_id, body["expires_at"], now)}
+                lot = local_auction_bid.create_bid_lot(database, role_id, body["expires_at"], now,
+                                                      bag=self.bag, item_guid=body.get("item_guid"))
+                return {"lot_id": lot}
             if action == "read":
                 lot = local_auction_bid.read_bid_lot(database, lot_id)
                 require(lot is not None, "auction_lot_unavailable", 404)
@@ -4679,7 +4686,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 amount = body["amount"]
                 balance = local_auction_bid.place_bid(database, lot_id, role_id, amount, now, initial=initial)
                 return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
-            closed = local_auction_bid.close_bid_lot(database, lot_id, now, initial=initial, owner_id=role_id)
+            closed = local_auction_bid.close_bid_lot(database, lot_id, now, initial=initial, owner_id=role_id, bag=self.bag)
             return {"lot_id": lot_id, "closed": closed}
 
     def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):

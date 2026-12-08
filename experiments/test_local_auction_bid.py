@@ -1,9 +1,10 @@
 import sqlite3
 import unittest
 
+from global_inventory import BAG_SCHEMA, add_items, load_bag, parse_bag
 from global_shop import WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
 from local_auction_bid import (
-    BID_CREDIT_CURRENCY, MAX_BID_CREDITS, SCHEMA, close_bid_lot, create_bid_lot, place_bid, read_bid_lot,
+    BID_CREDIT_CURRENCY, DELIVERY_SCHEMA, MAX_BID_CREDITS, SCHEMA, close_bid_lot, create_bid_lot, place_bid, read_bid_lot,
 )
 from local_rules import RuleError
 
@@ -18,6 +19,7 @@ class LocalAuctionBidTest(unittest.TestCase):
         self.database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY REFERENCES characters (id))")
         self.database.execute(WALLET_SCHEMA)
         self.database.execute(SCHEMA)
+        self.database.execute(DELIVERY_SCHEMA)
         with self.database:
             self.database.execute("INSERT INTO characters VALUES (1), (2), (3)")
             self.database.execute("INSERT INTO global_roles VALUES (1), (2), (3)")
@@ -120,6 +122,29 @@ class LocalAuctionBidTest(unittest.TestCase):
                 self.assertEqual((state["bidder_id"], state["amount"], state["closed_at"]), (None, 0, closed_at))
                 with self.assertRaisesRegex(RuleError, "^auction_lot_unavailable$"):
                     place_bid(self.database, lot_id, 3, 60, closed_at, initial=0)
+
+    def test_delivery_returns_on_seller_cancellation_or_expiry_without_bid(self):
+        """Return the held item and refund an early cancellation once."""
+        item = 820702
+        bag = parse_bag({"slots": 1, "items": {str(item): {"bound": False, "max_stack": 1}}})
+        self.database.execute(BAG_SCHEMA)
+        for bidder, closed_at in ((2, 110), (None, 200)):
+            with self.subTest(bidder=bidder):
+                with self.database:
+                    stack = add_items(self.database, 1, bag, item, 1)[0]
+                lot = create_bid_lot(self.database, 1, 200, 90, bag=bag, item_guid=stack.guid)
+                self.assertEqual(load_bag(self.database, 1), {})
+                if bidder is not None:
+                    place_bid(self.database, lot, bidder, 30, 100, initial=0)
+                self.assertTrue(close_bid_lot(self.database, lot, closed_at, owner_id=1, initial=0, bag=bag))
+                self.assertFalse(close_bid_lot(self.database, lot, closed_at, owner_id=1, initial=0, bag=bag))
+                self.assertEqual(read_bid_lot(self.database, lot)["delivery"], {
+                    "item_id": item, "recipient_id": 1, "price": 0,
+                })
+                self.assertEqual(load_bag(self.database, 1)[0].quantity, 1)
+                self.assertEqual(self.balances(), (70, 100))
+                with self.database:
+                    self.database.execute("DELETE FROM global_bag WHERE character_id = 1")
 
     def test_skipped_lot_update_rolls_back_outbid_and_closure(self):
         """Roll back wallet writes when either operation cannot update the lot."""

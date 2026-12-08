@@ -2083,6 +2083,86 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(purchase(web, token, role, "confirm", "cancel")[0], 409)
                 self.flush_commands(client)
 
+    def test_authored_bid_settlement_escrows_one_item_and_retries_failed_delivery(self):
+        """Settle one authored sale and recover the same delivery after restart."""
+        item = 820701
+        bag = {"slots": 2, "items": {str(item): {"bound": False, "max_stack": 5}}}
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, test_bid_credits=100))
+
+        def action(web, participant, name, **fields):
+            """Post one action on the selected participant's test bid route."""
+            token, role = participant
+            return request(web.server_port, "POST", f"/characters/{role}/auction/test-bids", token,
+                           {"action": name, **fields})
+
+        def inventory(web, role):
+            """Read the persisted synthetic item's GUID and quantity for a role."""
+            with closing(web.connect()) as database:
+                return [tuple(row) for row in database.execute("""
+                    SELECT guid, quantity FROM global_bag WHERE character_id = ? AND item_id = ? ORDER BY guid
+                """, (role, item))]
+
+        with serve() as (web, game):
+            web.clock = lambda: 10_000
+            participants = []
+            for key, name in ((TEST_KEY, "ParcelMaker"), (OTHER_KEY, "ParcelCollector")):
+                token, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                participants.append((token, role))
+            seller, bidder = participants
+            self.assertTrue(game.grant_item("local", seller[1], item, 2))
+            (guid, _), = inventory(web, seller[1])
+            self.assertEqual(action(web, bidder, "create", expires_at=10_050, item_guid=guid)[0], 404)
+            status, state = action(web, seller, "create", expires_at=10_050, item_guid=guid)
+            self.assertEqual(status, 200, state)
+            lot = state["lot_id"]
+            self.assertEqual(inventory(web, seller[1]), [(guid, 1)])
+            self.assertEqual(action(web, bidder, "bid", lot_id=lot, amount=40),
+                             (200, {"lot_id": lot, "amount": 40, "balance_after": 60}))
+            self.assertEqual(action(web, bidder, "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
+            active = action(web, bidder, "read", lot_id=lot)
+            with closing(web.connect()) as database, database:
+                database.execute(f"""
+                    CREATE TRIGGER skip_bid_delivery BEFORE INSERT ON global_bag
+                    WHEN NEW.character_id = {bidder[1]} AND NEW.item_id = {item} BEGIN SELECT RAISE(IGNORE); END
+                """)
+
+        with serve() as (web, _):
+            web.clock = lambda: 10_050
+            seller = (self.ticket(web, TEST_KEY)[0], seller[1])
+            bidder = (self.ticket(web, OTHER_KEY)[0], bidder[1])
+            self.assertEqual(action(web, bidder, "close", lot_id=lot), (503, {"error": "storage_unavailable"}))
+            self.assertEqual(action(web, bidder, "read", lot_id=lot), active)
+            self.assertEqual(action(web, seller, "balance"), (200, {"available": 100}))
+            self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
+            self.assertEqual(inventory(web, bidder[1]), [])
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_bid_delivery")
+            self.assertEqual(action(web, bidder, "close", lot_id=lot), (200, {"lot_id": lot, "closed": True}))
+            settled = action(web, bidder, "read", lot_id=lot)
+            self.assertEqual(settled[1]["delivery"], {"item_id": item, "recipient_id": bidder[1], "price": 40})
+            delivered = inventory(web, bidder[1])
+            self.assertEqual([quantity for _, quantity in delivered], [1])
+
+        with serve() as (web, _):
+            web.clock = lambda: 10_051
+            seller = (self.ticket(web, TEST_KEY)[0], seller[1])
+            bidder = (self.ticket(web, OTHER_KEY)[0], bidder[1])
+            self.assertEqual(action(web, seller, "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
+            self.assertEqual(action(web, seller, "read", lot_id=lot), settled)
+            self.assertEqual(action(web, seller, "balance"), (200, {"available": 140}))
+            self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
+            self.assertEqual(inventory(web, bidder[1]), delivered)
+            self.assertEqual(inventory(web, seller[1]), [(guid, 1)])
+            path = f"/characters/{bidder[1]}/inventory"
+            status, received = request(web.server_port, "GET", path, bidder[0])
+            self.assertEqual(status, 200)
+            self.assertEqual([(stack["item_id"], stack["quantity"]) for stack in received["items"]], [(item, 1)])
+            self.assertEqual(request(web.server_port, "GET", path, seller[0])[0], 404)
+
     def test_authored_auction_bids_use_private_test_credits_and_release_holds_after_restart(self):
         """Use the local bid endpoint without mixing its balance with the game wallet."""
         third_key = "third-synthetic-auction-test-role-key"

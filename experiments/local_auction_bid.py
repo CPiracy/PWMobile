@@ -1,8 +1,10 @@
-"""Synthetic auction bid holds, separate from the fixed-price auction."""
+"""Synthetic auction bid holds and delivery, separate from the fixed-price auction."""
 
 from sqlite3 import IntegrityError
 
-from global_inventory import MAX_ITEM_INTEGER, positive_item_integer
+from global_inventory import (
+    MAX_BAG_GUID, MAX_ITEM_INTEGER, add_items, consume_item_stack, owned_bag_stack, positive_item_integer,
+)
 from global_shop import MAX_BALANCE, save_wallet_balance, wallet_balance
 from local_rules import require
 
@@ -22,31 +24,56 @@ SCHEMA = f"""
         CHECK (closed_at IS NULL OR bidder_id IS NULL)
     )
 """
+DELIVERY_SCHEMA = f"""
+    CREATE TABLE IF NOT EXISTS lab_auction_bid_deliveries (
+        lot_id INTEGER PRIMARY KEY REFERENCES lab_auction_bid_lots (id) ON DELETE CASCADE,
+        item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND {MAX_ITEM_INTEGER}),
+        recipient_id INTEGER REFERENCES global_roles (character_id),
+        price INTEGER CHECK (price BETWEEN 0 AND {MAX_BID_CREDITS}),
+        CHECK ((recipient_id IS NULL) = (price IS NULL))
+    )
+"""
 
 
-def create_bid_lot(database, owner_id, expires_at, now):
-    """Create an empty synthetic bid lot for an existing role.
+def create_bid_lot(database, owner_id, expires_at, now, *, bag=None, item_guid=None):
+    """Create a synthetic lot and optionally hold one of the owner's items.
 
     Args:
         database: Synthetic profile connection outside a transaction.
         owner_id: Role creating the lot.
         expires_at: Future expiration time in Unix seconds.
         now: Current time in Unix seconds.
+        bag: Catalogue of backpack items accepted by the synthetic profile.
+        item_guid: Optional unbound backpack stack from which to hold one item.
     Returns:
         The identifier of the new bid lot.
     Raises:
-        RuleError: The expiration time or owner is invalid.
+        RuleError: The expiry, owner, or requested item is ineligible.
         sqlite3.Error: The lot could not be saved.
     """
     require(type(expires_at) is int and now < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
     database.execute("BEGIN IMMEDIATE")
     with database:
         _require_role(database, owner_id)
+        if item_guid is not None:
+            require(type(item_guid) is int and 0 < item_guid <= MAX_BAG_GUID, "invalid_auction_item_guid", 400)
+            require(bag is not None, "auction_bid_delivery_unavailable")
+            selected = owned_bag_stack(database, owner_id, item_guid)
+            require(selected is not None, "auction_bid_item_not_found", 404)
+            slot, stack = selected
+            require(not stack.bound and stack.item_id in bag.items, "auction_bid_item_ineligible")
         saved = database.execute("""
             INSERT INTO lab_auction_bid_lots (owner_id, expires_at) VALUES (?, ?)
         """, (owner_id, expires_at))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save auction bid lot")
+        if item_guid is not None:
+            held = database.execute("""
+                INSERT INTO lab_auction_bid_deliveries (lot_id, item_id) VALUES (?, ?)
+            """, (saved.lastrowid, stack.item_id))
+            if held.rowcount != 1:
+                raise IntegrityError("Could not save auction bid delivery")
+            consume_item_stack(database, owner_id, slot, stack, 1)
     return saved.lastrowid
 
 
@@ -60,13 +87,18 @@ def read_bid_lot(database, lot_id):
         The lot state, or None if the identifier does not exist.
     """
     lot = database.execute("""
-        SELECT id, owner_id, expires_at, bidder_id, amount, closed_at
-        FROM lab_auction_bid_lots WHERE id = ?
+        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount, l.closed_at, d.item_id, d.recipient_id, d.price
+        FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
+        WHERE l.id = ?
     """, (lot_id,)).fetchone()
     if lot is None:
         return None
     fields = ("lot_id", "owner_id", "expires_at", "bidder_id", "amount", "closed_at")
-    return dict(zip(fields, lot, strict=True))
+    state = dict(zip(fields, lot[:6], strict=True))
+    item, recipient, price = lot[6:]
+    if item is not None:
+        state["delivery"] = {"item_id": item, "recipient_id": recipient, "price": price}
+    return state
 
 
 def place_bid(database, lot_id, role_id, amount, now, *, initial):
@@ -107,7 +139,7 @@ def place_bid(database, lot_id, role_id, amount, now, *, initial):
         require(remaining >= 0, "auction_insufficient_funds")
         save_wallet_balance(database, role_id, BID_CREDIT_CURRENCY, remaining)
         if previous_bidder is not None and previous_bidder != role_id:
-            _release_hold(database, previous_bidder, previous_amount, initial)
+            _credit_bid_wallet(database, previous_bidder, previous_amount, initial)
         saved = database.execute("""
             UPDATE lab_auction_bid_lots SET bidder_id = ?, amount = ? WHERE id = ?
         """, (role_id, amount, lot_id))
@@ -116,8 +148,12 @@ def place_bid(database, lot_id, role_id, amount, now, *, initial):
     return remaining
 
 
-def close_bid_lot(database, lot_id, now, *, initial, owner_id=None):
-    """Close an expired or seller-cancelled lot and release its hold once.
+def close_bid_lot(database, lot_id, now, *, initial, owner_id=None, bag=None):
+    """Close a synthetic lot, settling delivery or releasing the hold once.
+
+    An expired lot with an item and a winner pays the seller and delivers the
+    held item. A cancelled or unsold delivery returns to the seller. Legacy
+    lots refund the held credits on every eligible closure.
 
     Args:
         database: Synthetic profile connection outside a transaction.
@@ -125,24 +161,38 @@ def close_bid_lot(database, lot_id, now, *, initial, owner_id=None):
         now: Current time in Unix seconds.
         initial: Profile credits for a role without a wallet row.
         owner_id: Seller requesting closure before the deadline, if any.
+        bag: Catalogue used to deliver or return an item to a backpack.
     Returns:
         Whether the lot was closed by this call.
     Raises:
-        RuleError: The initial or refunded balance would exceed its limit.
+        RuleError: The item cannot be delivered or the credited balance exceeds its limit.
         sqlite3.Error: A required write failed.
     """
     _require_initial_credits(initial)
     database.execute("BEGIN IMMEDIATE")
     with database:
         lot = database.execute("""
-            SELECT bidder_id, amount FROM lab_auction_bid_lots
-            WHERE id = ? AND closed_at IS NULL AND (expires_at <= ? OR owner_id = ?)
+            SELECT l.owner_id, l.expires_at, l.bidder_id, l.amount, d.item_id
+            FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
+            WHERE l.id = ? AND l.closed_at IS NULL AND (l.expires_at <= ? OR l.owner_id = ?)
         """, (lot_id, now, owner_id)).fetchone()
         if lot is None:
             return False
-        bidder_id, amount = lot
+        seller, expires_at, bidder_id, amount, item_id = lot
+        sold = item_id is not None and bidder_id is not None and now >= expires_at
         if bidder_id is not None:
-            _release_hold(database, bidder_id, amount, initial)
+            _credit_bid_wallet(database, seller if sold else bidder_id, amount, initial)
+        if item_id is not None:
+            recipient = bidder_id if sold else seller
+            require(bag is not None and item_id in bag.items, "auction_bid_delivery_unavailable")
+            require(add_items(database, recipient, bag, item_id, 1, bound=False) is not None,
+                    "auction_bid_delivery_no_space")
+            delivered = database.execute("""
+                UPDATE lab_auction_bid_deliveries SET recipient_id = ?, price = ?
+                WHERE lot_id = ? AND recipient_id IS NULL
+            """, (recipient, amount if sold else 0, lot_id))
+            if delivered.rowcount != 1:
+                raise IntegrityError("Could not record completed auction bid delivery")
         saved = database.execute("""
             UPDATE lab_auction_bid_lots SET bidder_id = NULL, amount = 0, closed_at = ? WHERE id = ?
         """, (now, lot_id))
@@ -175,16 +225,16 @@ def _require_initial_credits(initial):
     require(type(initial) is int and 0 <= initial <= MAX_BID_CREDITS, "invalid_bid_credit_balance", 400)
 
 
-def _release_hold(database, role_id, amount, initial):
-    """Credit a held amount back to a role in the caller's transaction.
+def _credit_bid_wallet(database, role_id, amount, initial):
+    """Credit a held amount to its recipient in the caller's transaction.
 
     Args:
         database: Connection holding the current write transaction.
-        role_id: Role whose bid was held.
-        amount: Amount held for the role.
+        role_id: Role receiving the refund or proceeds.
+        amount: Amount held by the lot.
         initial: Profile credits for a role without a wallet row.
     Raises:
-        RuleError: The refunded balance would exceed its limit.
+        RuleError: The credited balance would exceed its limit.
         sqlite3.Error: The wallet write failed.
     """
     available = wallet_balance(database, role_id, BID_CREDIT_CURRENCY, initial) + amount

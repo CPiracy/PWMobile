@@ -93,6 +93,7 @@ class EquipmentRule:
     profession: int
     visual_id: int | None = None
     strength_bonus: int = 0
+    physical_attack_bonus: tuple[int, int] = (0, 0)
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,7 @@ class BagProfile:
     equipment_set: EquipmentSetRule | None = None
     container: EquippedContainer | None = None
     gem_socket: GemSocketRule | None = None
+    physical_attack_base: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)

@@ -6987,6 +6987,62 @@ class GlobalGameTest(unittest.TestCase):
         }}
         return backpack_from_tables(self.directory, selection)
 
+    def test_authored_physical_attack_tracks_the_private_equipped_weapon(self):
+        """Restore the same weapon and exact derived range on reconnect."""
+        from global_item_data import backpack_from_tables
+
+        self.equipment_catalog()
+        selection = {"slots": 2, "physical_attack_base": [24, 31], "items": {
+            "71001": {"bound": True, "physical_attack_bonus": [3, 5]},
+            "71003": {"bound": False, "physical_attack_bonus": [7, 11]},
+        }}
+        bag = backpack_from_tables(self.directory, selection)
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        def attack(web, token):
+            """Read the selected role's server-authored HTTP range."""
+            status, state = request(web.server_port, "GET", path, token)
+            self.assertEqual(status, 200)
+            return state.get("physical_attack")
+
+        base = {"base": [24, 31], "effective": [24, 31], "weapon_guid": None}
+        with serve() as (web, game):
+            role = game.create_role("local", "Training Range", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            path = f"/characters/{role}/client-properties"
+            for item in (71001, 71003):
+                self.assertTrue(game.grant_item("local", role, item, 1))
+            foreign, _ = self.ticket(web, OTHER_KEY)
+            self.assertEqual(request(web.server_port, "GET", path, foreign)[0], 404)
+            with self.gem_socket_client(web, game, role) as (token, client, slots):
+                first, second = [stack[2] for stack in slots.values()]
+                self.assertEqual(attack(web, token), base)
+                client.send(11816, integer(1, first))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(attack(web, token), base | {"effective": [27, 36], "weapon_guid": first})
+                client.send(11816, integer(1, second))
+                self.take(client, 10716)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                second_range = base | {"effective": [31, 42], "weapon_guid": second}
+                self.assertEqual(attack(web, token), second_range)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role) as (token, client, slots):
+            self.assertEqual(slots[1, 0][2], second)
+            self.assertEqual(attack(web, token), second_range)
+            client.send(10657, integer(1, second))
+            self.take(client, 10408)
+            self.take(client, 10408)
+            self.assertEqual(attack(web, token), base)
+
+        for invalid in ([2, 1], [True, 4], [-1, 2], [0, 2**31 - 1], [4]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "physical attack"):
+                    backpack_from_tables(self.directory, selection | {"physical_attack_base": invalid})
+                items = selection["items"] | {"71003": {"bound": False, "physical_attack_bonus": invalid}}
+                with self.assertRaisesRegex(ValueError, "physical attack"):
+                    backpack_from_tables(self.directory, selection | {"items": items})
+
     def test_authored_weapon_strength_follows_equip_and_unequip_without_changing_base_stats(self):
         """Report the configured equipped weapon bonus in both private stat views."""
         from global_item_data import backpack_from_tables

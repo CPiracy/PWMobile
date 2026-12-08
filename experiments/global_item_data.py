@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, WEAPON_SLOT
-from global_inventory import EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer
+from global_inventory import MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
 
 
@@ -51,7 +51,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     Args:
         directory: Directory containing the selected item tables.
         selection: Capacity, item bindings and optional discard, strength,
-            equipment set, refinement, gem socket, and chat frame settings.
+            physical attack ranges, equipment set, refinement, gem socket, and chat frame settings.
         mount_skins: Optional profile for mount appearance definitions.
 
     Returns:
@@ -61,17 +61,20 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         ValueError: The selection, item data, or optional profile is invalid.
     """
     skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
-    optional = {"refinement", "chat_frame", "equipment_set", "gem_socket"}
+    optional = {"refinement", "chat_frame", "equipment_set", "gem_socket", "physical_attack_base"}
     if not isinstance(selection, dict) or selection.keys() - optional != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]
     if not isinstance(items, dict) or any(
         not isinstance(key, str) or not key.isascii() or not key.isdecimal()
         or key.startswith("0") or not isinstance(entry, dict)
-        or entry.keys() - {"strength_bonus", "discardable", "equipment_slot"} != {"bound"} or type(entry["bound"]) is not bool
+        or entry.keys() - {"strength_bonus", "discardable", "equipment_slot", "physical_attack_bonus"} != {"bound"}
+        or type(entry["bound"]) is not bool
         for key, entry in items.items()
     ):
         raise ValueError("Table-backed items require canonical IDs and a bound flag")
+    attack_base = (parse_physical_attack_range(selection["physical_attack_base"])
+                   if "physical_attack_base" in selection else None)
 
     common_fields = ("MaxStackSize", "CanUse", "MinLevelRequire", "MaxLevelRequire",
                      "NeedXiuZhenLv", "IsSeasonLimit", "ProfessionRequire", "SexReq")
@@ -168,7 +171,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                     "min_level": minimum, "max_level": maximum,
                 }
         result[key] = item
-    profile = parse_bag({key: value for key, value in selection.items() if key != "equipment_set"} | {"items": result})
+    profile = parse_bag({key: value for key, value in selection.items()
+                         if key not in {"equipment_set", "physical_attack_base"}} | {"items": result})
     pickup_binding = {"0": False, "1": True}
     bound_items = {
         item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")),
@@ -197,6 +201,13 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             raise ValueError("An authored equipment slot requires a supported item")
         if "strength_bonus" in entry and (rule is None or rule.slot != WEAPON_SLOT):
             raise ValueError("An authored strength bonus requires a supported weapon")
+        if "physical_attack_bonus" in entry:
+            if attack_base is None or rule is None or rule.slot != WEAPON_SLOT:
+                raise ValueError("An authored physical attack bonus requires a base range and a supported weapon")
+            bonus = parse_physical_attack_range(entry["physical_attack_bonus"])
+            if attack_base[1] + bonus[1] > MAX_ITEM_INTEGER:
+                raise ValueError("The resulting physical attack range is out of bounds")
+            equipment[int(key)] = replace(rule, physical_attack_bonus=bonus)
     if equipment and (directory / "EquipAttr_JD.txt").is_file():
         visuals = read_selected_rows(directory, "EquipAttr", ("VisualId",), {str(item) for item in equipment})
         for key, row in visuals.items():
@@ -210,7 +221,25 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     mount_ids = {fashion_id: skin.mount_id for fashion_id, skin in skin_definitions.items() if skin.mount_id}
     equipment_set = parse_equipment_set(selection["equipment_set"], equipment) if "equipment_set" in selection else None
     return replace(profile, items=bound_items, equipment=equipment, mount_skins_enabled=bool(skin_definitions),
-                   mount_ids_by_fashion=mount_ids, equipment_set=equipment_set)
+                   mount_ids_by_fashion=mount_ids, equipment_set=equipment_set, physical_attack_base=attack_base)
+
+
+def parse_physical_attack_range(values):
+    """Validate the authored minimum and maximum physical attack values.
+
+    Args:
+        values: JSON pair of nonnegative integers in ascending order.
+
+    Returns:
+        Validated minimum and maximum.
+
+    Raises:
+        ValueError: The pair is invalid or outside the supported stat range.
+    """
+    if (not isinstance(values, list) or len(values) != 2 or any(type(value) is not int for value in values)
+            or not 0 <= values[0] <= values[1] <= MAX_ITEM_INTEGER):
+        raise ValueError("Invalid physical attack range")
+    return values[0], values[1]
 
 
 def parse_equipment_set(config, equipment):

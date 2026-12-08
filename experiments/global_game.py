@@ -4427,12 +4427,24 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Role whose stats are requested.
 
         Returns:
-            The role's property report, or None if the role is unavailable.
+            The role's property report and any authored physical attack range,
+            or None if the role is unavailable.
         """
         role = self.role(account_id, role_id)
         if role is None:
             return None
-        return role_property_report(role, self.role_view_attributes(role), self.role_live_attributes(role))
+        report = role_property_report(role, self.role_view_attributes(role), self.role_live_attributes(role))
+        if self.bag is not None and (base := self.bag.physical_attack_base) is not None:
+            with closing(self.world.connect()) as database:
+                weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
+            rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
+            effective, weapon_guid = base, None
+            if rule is not None and rule.slot == WEAPON_SLOT:
+                bonus = rule.physical_attack_bonus
+                effective = base[0] + bonus[0], base[1] + bonus[1]
+                weapon_guid = weapon.guid
+            report["physical_attack"] = {"base": base, "effective": effective, "weapon_guid": weapon_guid}
+        return report
 
     def role_live_attributes(self, role):
         """Project effective role attributes by live wire tag.

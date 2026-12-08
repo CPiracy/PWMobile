@@ -257,11 +257,24 @@ def _create_matched_party(database, leader_id, member_id):
     database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (member_id,))
 
 
-def _matchmaking_proposal(database, character_id, now, proposal_id):
+def _matchmaking_proposal(database, character_id, proposal_id):
+    """Return both entries for a proposal that belongs to the selected role.
+
+    Args:
+        database: Campaign connection with an active transaction.
+        character_id: Selected role whose membership is checked.
+        proposal_id: Proposal identifier provided by the caller.
+
+    Returns:
+        The two queue entries in their original order.
+
+    Raises:
+        RuleError: The proposal no longer exists or excludes the role.
+    """
     entries = database.execute("""
-        SELECT character_id, confirmed FROM party_match_queue
-        WHERE proposal_id = ? AND expires_at > ? ORDER BY id
-    """, (proposal_id, now)).fetchall()
+        SELECT character_id, confirmed, expires_at FROM party_match_queue
+        WHERE proposal_id = ? ORDER BY id
+    """, (proposal_id,)).fetchall()
     require(len(entries) == 2 and any(entry["character_id"] == character_id for entry in entries),
             "match_proposal_unavailable")
     return entries
@@ -279,15 +292,30 @@ def _confirm_matchmaking(database, character_id, proposal_id, entries):
 
 
 def update_matchmaking(database, character_id, account_id, now, body):
-    """Apply a queue change in the same write transaction as party membership."""
+    """Apply a queue change in the same write transaction as party membership.
+
+    A proposal can be withdrawn by either participant after its deadline.
+    Confirming readiness requires a proposal whose deadline is still in the future.
+
+    Args:
+        database: Campaign connection with an active write transaction.
+        character_id: Selected role requesting the change.
+        account_id: Account that owns the selected role.
+        now: Current time in epoch seconds.
+        body: Validated JSON object with the requested action and arguments.
+
+    Raises:
+        RuleError: The requested action cannot be applied to the current queue.
+    """
     action = body.get("action")
     if action == "ready" or (action == "cancel" and "proposal_id" in body):
         proposal_id = body.get("proposal_id")
         require(body.keys() == {"action", "proposal_id"}
                 and type(proposal_id) is int and 0 < proposal_id < 2**63,
                 "invalid_matchmaking_request", 400)
-        entries = _matchmaking_proposal(database, character_id, now, proposal_id)
+        entries = _matchmaking_proposal(database, character_id, proposal_id)
         if action == "ready":
+            require(all(entry["expires_at"] > now for entry in entries), "match_proposal_unavailable")
             _confirm_matchmaking(database, character_id, proposal_id, entries)
         else:
             _cancel_matchmaking(database, character_id)

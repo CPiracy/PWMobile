@@ -7264,6 +7264,69 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(send("GET", path, token), (200, occupied))
                 self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
 
+    def test_authored_gem_socket_follows_the_current_profile_equipment_slot(self):
+        """Keep socket identity across a slot change and block a premature installation."""
+        from dataclasses import replace
+
+        item_id, gem_id = 830201, 830202
+        old_bag = self.gem_socket_profile()
+        current_rule = replace(old_bag.equipment[item_id], slot=2, strength_bonus=0)
+        new_bag = replace(old_bag, equipment=old_bag.equipment | {item_id: current_rule})
+        fixtures = []
+        with self.serve(bag=old_bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            for name in ("Socket Relocation", "Socket Waiting"):
+                role = game.create_role("local", name, {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                self.assertTrue(game.grant_item("local", role, item_id, 1))
+                self.assertTrue(game.grant_item("local", role, gem_id, 1))
+                with self.gem_socket_client(web, game, role) as (token, client, slots):
+                    guids = {stack[1]: stack[2] for stack in slots.values()}
+                    item_guid, gem_guid = guids[item_id], guids[gem_id]
+                    client.send(11816, integer(1, item_guid))
+                    self.take(client, 10408)
+                    self.take(client, 10408)
+                    path = f"/characters/{role}/gem-socket/{item_guid}"
+                    order = {"gem_guid": gem_guid}
+                    fixtures.append((role, item_guid, path, order))
+                    if len(fixtures) == 1:
+                        self.assertEqual(request(web.server_port, "POST", path, token, order)[0], 200)
+                        self.take(client, 10408)
+                        self.assertEqual(self.gem_socket_strength(web, role, token, client), 14)
+
+        with self.serve(bag=new_bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            role, item_guid, path, order = fixtures[0]
+            installed = {"guid": item_guid, "item_id": item_id, "gem_item_id": gem_id}
+            with self.gem_socket_client(web, game, role) as (token, client, _):
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, installed))
+                self.assertEqual(request(web.server_port, "POST", path, token, order), (200, installed))
+                with self.subTest("old slot has no gem bonus"):
+                    self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
+                for action in (10657, 11816):
+                    client.send(action, integer(1, item_guid))
+                    self.take(client, 10408)
+                    self.take(client, 10408)
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 12)
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, installed))
+
+            role, item_guid, path, order = fixtures[1]
+            token, _ = self.ticket(web, TEST_KEY)
+            inventory_path = f"/characters/{role}/inventory"
+            inventory = request(web.server_port, "GET", inventory_path, token)
+            with self.subTest("old slot cannot consume a new gem"):
+                self.assertEqual(request(web.server_port, "POST", path, token, order),
+                                 (409, {"error": "gem_socket_equipment_required"}))
+                self.assertEqual(request(web.server_port, "GET", inventory_path, token), inventory)
+                self.assertEqual(request(web.server_port, "GET", path, token),
+                                 (200, {"guid": item_guid, "item_id": item_id, "gem_item_id": None}))
+            with self.gem_socket_client(web, game, role) as (token, client, _):
+                for action in (10657, 11816):
+                    client.send(action, integer(1, item_guid))
+                    self.take(client, 10408)
+                    self.take(client, 10408)
+                self.assertEqual(request(web.server_port, "POST", path, token, order),
+                                 (200, {"guid": item_guid, "item_id": item_id, "gem_item_id": gem_id}))
+                self.take(client, 10408)
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 12)
+
     def test_authored_gem_socket_rolls_back_either_missing_write_before_new_login(self):
         """Keep the original inventory and stats after either write is suppressed."""
         item_id, gem_id = 830201, 830202

@@ -16,11 +16,11 @@ SCHEMA = """
 """
 
 
-def gem_socket_state(database, role_id, guid, rule, gem_guid):
+def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot):
     """Read or fill one socket, preserving the original order for replay.
 
-    The target can be read in either pack. Installation requires it to be worn
-    and consumes one gem from the ordinary backpack in the same transaction.
+    The target can be read in either pack. Installation requires the current
+    configured equipment slot and consumes one gem in the same transaction.
 
     Args:
         database: Connection in the caller's read or write transaction.
@@ -28,6 +28,7 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid):
         guid: Instance identifier of the configured target item.
         rule: Authored target item, gem and bonus.
         gem_guid: Selected source stack GUID, or None to read the socket.
+        equipment_slot: Current worn slot from the target item's equipment rule.
     Returns:
         The slot state and any changed backpack slot.
     Raises:
@@ -35,10 +36,10 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid):
         IntegrityError: A required inventory or socket write was suppressed.
     """
     target = database.execute("""
-        SELECT 1 AS equipped FROM global_equipment
+        SELECT slot AS equipped_slot FROM global_equipment
         WHERE character_id = :role AND guid = :guid AND item_id = :item AND bound = 1 AND quantity = 1
         UNION ALL
-        SELECT 0 FROM global_bag
+        SELECT NULL FROM global_bag
         WHERE character_id = :role AND guid = :guid AND item_id = :item AND bound = 1 AND quantity = 1
     """, {"role": role_id, "guid": guid, "item": rule.item_id}).fetchone()
     require(target is not None, "gem_socket_item_unavailable", 404)
@@ -52,7 +53,7 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid):
         require(saved["gem_guid"] == gem_guid, "gem_socket_occupied")
         return state, {}
 
-    require(target["equipped"], "gem_socket_equipment_required")
+    require(target["equipped_slot"] == equipment_slot, "gem_socket_equipment_required")
     source = owned_bag_stack(database, role_id, gem_guid)
     require(source is not None and source[1].bound and source[1].item_id == rule.gem_id,
             "gem_socket_gem_unavailable")
@@ -65,13 +66,14 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid):
     return state | {"gem_item_id": rule.gem_id}, changes
 
 
-def socket_strength_bonus(database, role_id, rule):
+def socket_strength_bonus(database, role_id, rule, *, equipment_slot):
     """Get the configured private strength bonus from the committed equipment.
 
     Args:
         database: Connection used to read the role's equipment.
         role_id: Owner of the equipment.
         rule: Authored socket rule for this profile.
+        equipment_slot: Current worn slot from the target item's equipment rule.
     Returns:
         The extra strength if a matching installed gem is worn, otherwise zero.
     """
@@ -80,6 +82,6 @@ def socket_strength_bonus(database, role_id, rule):
         FROM global_equipment AS equipment
         JOIN lab_item_gem_sockets AS socket USING (guid, item_id)
         WHERE equipment.character_id = ? AND equipment.item_id = ? AND equipment.bound = 1
-              AND socket.gem_item_id = ?
-    """, (role_id, rule.item_id, rule.gem_id)).fetchone()
+              AND equipment.slot = ? AND socket.gem_item_id = ?
+    """, (role_id, rule.item_id, equipment_slot, rule.gem_id)).fetchone()
     return rule.strength_bonus if worn is not None else 0

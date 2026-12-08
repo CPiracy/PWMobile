@@ -4504,8 +4504,12 @@ class GlobalGameServer(ThreadingTCPServer):
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN")
             equipment = load_equipment(database, role["id"])
-            strength_bonus = (lab_gem_socket.socket_strength_bonus(database, role["id"], self.gem_socket)
-                              if self.gem_socket is not None else 0)
+            strength_bonus = 0
+            if self.gem_socket is not None:
+                strength_bonus = lab_gem_socket.socket_strength_bonus(
+                    database, role["id"], self.gem_socket,
+                    equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
+                )
         weapon = equipment.get(WEAPON_SLOT)
         if weapon is not None and (rule := self.bag.equipment.get(weapon.item_id)) is not None:
             strength_bonus += rule.strength_bonus
@@ -5236,7 +5240,10 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE" if gem_guid is not None else "BEGIN")
             if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
                 raise RuleError("character_not_found", 404)
-            state, changes = lab_gem_socket.gem_socket_state(database, role_id, guid, self.gem_socket, gem_guid)
+            state, changes = lab_gem_socket.gem_socket_state(
+                database, role_id, guid, self.gem_socket, gem_guid,
+                equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
+            )
         if changes and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
                 handler.publish_bag_slots(changes)

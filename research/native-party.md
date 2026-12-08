@@ -60,7 +60,7 @@ PW 1.7.6 на ревизии `c0992a29c0848de4de139a8958ceb11edcf2d38b`
 После закрытия соединения участника лидер получает прежний состав с
 состояниями `0, 2` в поле 16. После повторного входа участника в тот же
 процесс оба получают `0, 0` с тем же ID группы и порядком ролей.
-Отметку отсутствия и её снятие ещё нужно сверить на двух APK.
+Живой прогон позже подтвердил обе отметки на двух APK. [Снимки и журнал Party](world-chat.md#party-при-смене-состава-на-rtx)
 [Тест](../experiments/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
 ## Проверки
@@ -88,7 +88,20 @@ LabPartyB первым в составе. После **Leave → Confirm** на 
 [После выхода](screenshots/native-party/former-leader-left.png) ·
 [Пакеты](screenshots/native-party/protocol.jsonl)
 
-Живой отказ, повторный вход и точное правило исходного Global при
-выходе лидера из группы из двух ролей остаются открытыми. В меню
-портрета требуется отдельно подтвердить доступность приглашения.
+Правило исходного Global при выходе лидера из группы из двух ролей остаётся открытым.
 [Приёмка #9](https://github.com/CPiracy/PWMobile/issues/9)
+
+### Жизненный цикл группы в трёх Global APK
+
+8 декабря 2026 года три Global AppGallery 17990 / ASTC 3715 вошли в Tellus City (592/1) на RTX и сервере `9eb6fb5`. На отдельной SQLite все три синтетические роли начали без группы. A и B нажали **Create Party** и получили разные группы. Приглашения отправляли командой **Invite** у автора обычной реплики World. Время в таблице указано в UTC.
+
+| Время | Действие | Состояние после действия |
+| --- | --- | --- |
+| 12:52–12:53 | B и A создали группы. C снял галочку десятиминутного ограничения и нажал **Decline** у приглашения B. [Группа B](screenshots/native-party/rtx-20261208-lifecycle/b-created-party.png) · [Группа A](screenshots/native-party/rtx-20261208-lifecycle/a-created-party-confirmed.png) · [Отказ C](screenshots/native-party/rtx-20261208-lifecycle/c-decline-unchecked.png) | Клиент отправил явный отказ. У C не появилось членство, соответствующее приглашение удалено. |
+| 12:54:28–12:54:59 | C оставил приглашение A без ответа. После 30 секунд окно исчезло, приложение само отправило отказ. [Отсчёт](screenshots/native-party/rtx-20261208-lifecycle/c-expiry-countdown.png) · [После истечения](screenshots/native-party/rtx-20261208-lifecycle/c-expiry-after.png) | Членство не изменилось. Срок строки уже истёк, следующее приглашение удалило её при очистке. |
+| 12:55:49–12:56:02 | A и B отправили приглашения C с интервалом две секунды. Одно окно у C сначала показало A, затем B. C нажал **Agree** для B, прежнее окно больше не появилось. [Приглашение A](screenshots/native-party/rtx-20261208-lifecycle/c-competing-first.png) · [Приглашение B](screenshots/native-party/rtx-20261208-lifecycle/c-competing-second.png) | Обе записи были активны до ответа. После ответа C состоял только в группе B, обе записи закрыты. A по-прежнему один. B и C показали одинаковый порядок состава. [Состав A](screenshots/native-party/rtx-20261208-lifecycle/a-competing-roster.png) · [Состав B](screenshots/native-party/rtx-20261208-lifecycle/b-competing-roster-confirmed.png) · [Состав C](screenshots/native-party/rtx-20261208-lifecycle/c-competing-roster-confirmed.png) |
+| 12:57:03–12:59:07 | C вышел и повторно принял новое приглашение B в ту же группу. Затем B вышел через **Leave → Confirm**. [Выход C](screenshots/native-party/rtx-20261208-lifecycle/c-left-group.png) · [Повторное вступление](screenshots/native-party/rtx-20261208-lifecycle/c-rejoined-same-group.png) · [Лидер C](screenshots/native-party/rtx-20261208-lifecycle/c-leader-transferred.png) | Сохранился ID группы. После выхода B роль C осталась единственным участником и получила управление лидера. |
+| 12:59:58–13:00:17 | C пригласил свободного B, затем сам вышел. У B ещё было открыто окно, он нажал **Agree** до срока приглашения. [Роспуск у C](screenshots/native-party/rtx-20261208-lifecycle/c-disbanded.png) · [Старое окно B](screenshots/native-party/rtx-20261208-lifecycle/b-stale-dialog.png) · [После Agree](screenshots/native-party/rtx-20261208-lifecycle/b-stale-answer-refused.png) | Выход C удалил группу и ожидающее приглашение. Сервер получил запоздалое согласие и сохранил B и C без группы. |
+| Повторный вход | B и C получили свежие локальные билеты и заново выбрали те же роли. [B](screenshots/native-party/rtx-20261208-lifecycle/b-relogin-no-party.png) · [C](screenshots/native-party/rtx-20261208-lifecycle/c-relogin-no-party.png) | Оба APK показали **Create Party**. В SQLite осталась только независимая группа A без ожидающих приглашений. |
+
+Прогон подтверждает групповой сценарий #9. Для первого пункта #58 ещё нужен штатный способ ответить на оба конкурирующих приглашения. Текущий Global показал одно окно, и клиент отправил только одно согласие. Отказ запоздалому согласию после роспуска проверен отдельным действием в том же прогоне. [События и состояния](screenshots/native-party/rtx-20261208-lifecycle/lifecycle-evidence.json) · [#9](https://github.com/CPiracy/PWMobile/issues/9) · [#58](https://github.com/CPiracy/PWMobile/issues/58)

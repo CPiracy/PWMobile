@@ -903,6 +903,103 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(healed["items"]["tonic"], 1)
             self.assertEqual(self.command("wait")["energy"], hurt["energy"] + 1)
 
+    def test_merchant_offer_opens_daily_and_sells_one_discounted_tonic_per_role(self):
+        """Refresh a merchant offer, settle it once, and reopen it in the next UTC window."""
+        path = "/world/state?include=merchant_offer"
+
+        def storefront():
+            """Read the selected role's offer during a visit to the merchant scene."""
+            status, state = request(self.port, "GET", path, self.token)
+            self.assertEqual(status, 200, state)
+            self.assertIn("merchant_offer", state)
+            return state["merchant_offer"]
+
+        action = "buy_merchant_offer"
+        offer_id = "morning-tonic"
+        closed = {"error": "merchant_offer_closed"}
+        exhausted = {"error": "merchant_offer_limit_reached"}
+        published = {
+            "id": offer_id, "npc": "field-merchant", "item": "tonic", "price": 2, "regular_price": 3,
+            "open": False, "starts_at": 33_000, "ends_at": 33_420, "remaining": 1,
+        }
+        self.now = 32_999
+        with self.serve():
+            avatar = self.create("Morning Trader")
+            self.enter(avatar)
+            status, state = request(self.port, "GET", path, self.token)
+            self.assertEqual(status, 200, state)
+            self.assertNotIn("merchant_offer", state)
+            self.walk(1, 2, 3, 4)
+            arrival = self.command("travel", "field-path")
+            self.assertEqual(request(self.port, "GET", "/world/state", self.token), (200, {"campaign": arrival}))
+            self.assertEqual(storefront(), published)
+            self.assertEqual(self.command(action, offer_id, status=409), closed)
+            status, catalog = request(self.port, "GET", "/world/catalog")
+            self.assertEqual(status, 200, catalog)
+            self.assertEqual(catalog["items"]["tonic"]["buy"], 3)
+            self.assertEqual(catalog["merchant_offer"], {
+                "id": offer_id, "npc": "field-merchant", "item": "tonic", "price": 2,
+                "window": {"start_utc_second": 33_000, "duration_seconds": 420},
+            })
+
+            self.now += 1
+            opened = published | {"open": True}
+            self.assertEqual(storefront(), opened)
+            regular = self.command("buy", "tonic")
+            self.assertEqual((regular["coins"], regular["items"]), (2, {"tonic": 2}))
+            self.assertEqual(storefront(), opened)
+            self.assertEqual(self.command(action, "unknown", status=404), {"error": "merchant_offer_not_found"})
+
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_offer_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'morning-offer-first' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command(action, offer_id, key="morning-offer-first", status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(avatar), regular)
+            self.assertEqual(storefront(), opened)
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_offer_receipt")
+
+            discounted = self.command(action, offer_id, key="morning-offer-first")
+            self.assertEqual((discounted["coins"], discounted["items"]), (0, {"tonic": 3}))
+            self.assertEqual(storefront(), opened | {"remaining": 0})
+            self.assertEqual(self.command(action, offer_id, status=409), exhausted)
+
+            other = self.create("Other Trader")
+            self.enter(other)
+            self.assertEqual(self.command(action, offer_id, status=404), {"error": "npc_not_found"})
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.assertEqual(storefront(), opened)
+            separate = self.command(action, offer_id, key="morning-offer-first")
+            self.assertEqual((separate["coins"], separate["items"]), (3, {"tonic": 2}))
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), discounted)
+            self.assertEqual(storefront(), opened | {"remaining": 0})
+            status, replay = request(self.port, "POST", "/world/action", self.token, {
+                "character_id": avatar, "request_id": "morning-offer-first", "action": action, "target": offer_id,
+            })
+            self.assertEqual((status, replay), (200, {"event": action, "campaign": discounted}))
+
+            self.now = 33_420
+            upcoming = published | {"starts_at": 119_400, "ends_at": 119_820}
+            self.assertEqual(storefront(), upcoming)
+            self.assertEqual(self.command(action, offer_id, status=409), closed)
+            self.now = 119_399
+            self.assertEqual(self.command(action, offer_id, status=409), closed)
+            self.now += 1
+            self.assertEqual(storefront(), upcoming | {"open": True})
+            self.assertEqual(self.command(action, offer_id, status=409), {"error": "insufficient_coins"})
+            self.assertEqual(storefront()["remaining"], 1)
+            self.command("sell", "tonic")
+            self.command("sell", "tonic")
+            renewed = self.command(action, offer_id)
+            self.assertEqual((renewed["coins"], renewed["items"]), (0, {"tonic": 2}))
+            self.assertEqual(storefront()["remaining"], 0)
+
     def test_tutorial_recipe_must_be_learned_and_preserves_its_result_after_restart(self):
         """Learn and make one recipe using the selected role's coins and materials."""
         recipe = "reed-cord"

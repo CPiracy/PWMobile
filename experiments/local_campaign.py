@@ -25,6 +25,7 @@ DAILY_REWARD = CONTENT["daily_reward"]
 ACTIVENESS = CONTENT["activeness"]
 EVENT_REWARD = CONTENT["event_reward"]
 STATION_EXCHANGE = CONTENT["station_exchange"]
+MERCHANT_OFFER = CONTENT["merchant_offer"]
 ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_TRAINING = CONTENT["companion_training"]
@@ -893,12 +894,68 @@ class Campaign:
         del drops[drop_id]
 
     def buy(self, target):
+        """Buy one unit at its regular price from the field merchant.
+
+        Args:
+            target: Item identifier from the tutorial catalog.
+        Raises:
+            RuleError: The merchant, item or required coins are unavailable.
+        """
         self.reach_npc("field-merchant")
         price = CONTENT["items"].get(target, {}).get("buy")
         require(price is not None, "not_for_sale", 404)
+        self.buy_item(target, price)
+
+    def buy_item(self, item, price):
+        """Exchange coins for one catalog item in the role's campaign state.
+
+        Args:
+            item: Item identifier to add to the bag.
+            price: Number of coins to subtract.
+        Raises:
+            RuleError: The role cannot pay the price.
+        """
         require(self.data["coins"] >= price, "insufficient_coins")
         self.data["coins"] -= price
-        self.change_item(target, 1)
+        self.change_item(item, 1)
+
+    def merchant_offer_view(self):
+        """Describe the current or next discount window for the selected role.
+
+        Returns:
+            The prices, UTC interval and personal quota, or None away from the merchant's scene.
+        """
+        offer = MERCHANT_OFFER
+        if offer["npc"] not in self.visible_npcs():
+            return None
+        start, end = self.event_window(offer["window"])
+        opened = self.now < end
+        if not opened:
+            start += SECONDS_PER_DAY
+            end += SECONDS_PER_DAY
+        purchased = self.data.get("merchant_offer_purchases", {}).get(offer["id"])
+        return {
+            **{name: offer[name] for name in ("id", "npc", "item", "price")},
+            "regular_price": CONTENT["items"][offer["item"]]["buy"],
+            "open": opened, "starts_at": start, "ends_at": end,
+            "remaining": int(purchased is None or purchased < start),
+        }
+
+    def buy_merchant_offer(self, target):
+        """Buy one discounted unit and consume this role's quota for the window.
+
+        Args:
+            target: Offer identifier from the tutorial catalog.
+        Raises:
+            RuleError: The offer is unknown, closed, exhausted, or unaffordable, or the merchant is out of reach.
+        """
+        require(target == MERCHANT_OFFER["id"], "merchant_offer_not_found", 404)
+        self.reach_npc(MERCHANT_OFFER["npc"])
+        offer = self.merchant_offer_view()
+        require(offer["open"], "merchant_offer_closed")
+        require(offer["remaining"] > 0, "merchant_offer_limit_reached")
+        self.buy_item(offer["item"], offer["price"])
+        self.data.setdefault("merchant_offer_purchases", {})[target] = offer["starts_at"]
 
     def sell(self, target):
         self.reach_npc("field-merchant")
@@ -1404,6 +1461,7 @@ TARGET_ACTIONS = {
     "skill_upgrade",
     "recipe_learn", "recipe_make",
     "exchange_station_credits",
+    "buy_merchant_offer",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     "claim_activeness_reward",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,

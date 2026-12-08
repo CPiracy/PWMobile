@@ -41,6 +41,7 @@ ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_HASH_ITERATIONS = 600_000
 ACCOUNT_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/account-storage")
 REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][0-9]{0,18})")
+MERCHANT_OFFER_STATE = "/world/state?include=merchant_offer"
 
 
 class LocalAccount:
@@ -237,7 +238,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         elif self.path == "/world/guild/chat":
             self.guild_chat()
         elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward", "/world/trades",
-                           "/world/events"}:
+                           "/world/events", MERCHANT_OFFER_STATE}:
             with self.account_session() as account:
                 if account is None:
                     return
@@ -775,6 +776,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                     result = {"events": game.events_view()}
                 else:
                     result = {"campaign": game.view()}
+                    if self.path == MERCHANT_OFFER_STATE and (offer := game.merchant_offer_view()):
+                        result["merchant_offer"] = offer
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
             return

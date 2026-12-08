@@ -3781,6 +3781,108 @@ class GlobalGameTest(unittest.TestCase):
                 clock.return_value = midnight
                 purchase(client, role, 3, 6, 30)
 
+    def test_local_shop_account_daily_limit_shares_quota_and_rolls_back(self):
+        """Share only the purchase count across an account's roles and persist it until UTC midnight."""
+        scene = Scene(11, SPAWN, npcs=(SceneNpc(37, 71011, SPAWN, 1, 0),))
+        bag = {"slots": 2, "items": {"71012": {"max_stack": 10, "bound": False}}}
+        shop = {
+            "shop_id": 37, "scene_class": 11, "npc_data_id": 71011, "radius": 4,
+            "starting_balances": {"0": 60},
+            "offers": {"0": {"item_id": 71012, "buy_currency": 0, "buy_price": 5,
+                             "sell_currency": 0, "sell_price": 0, "daily_limit": 3,
+                             "daily_limit_scope": "account"}},
+        }
+        order = integer(1, 37) + integer(2, 0)
+        midnight = 1796601600
+        clock = Mock(return_value=midnight - 1)
+
+        @contextmanager
+        def enter(web, game, key, *, name=None, role=None, balance=60, quantity=0):
+            """Enter a role and check the persisted bag and wallet."""
+            _, ticket = self.ticket(web, key)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, name)
+                else:
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                if quantity:
+                    stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual((stack[1], stack[3], stack[4]), (71012, 0, quantity))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+                self.flush_commands(client)
+                yield client, role
+
+        def buy(client, role, count, quantity, balance):
+            """Check the bag and wallet packets for a successful purchase."""
+            client.send(12131, order + integer(3, count))
+            stack = dict(scalar_fields(self.take(client, 10408)[3]))
+            self.assertEqual((stack[1], stack[3], stack[4]), (71012, 0, quantity))
+            self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+
+        legacy_offer = {key: value for key, value in shop["offers"]["0"].items() if key != "daily_limit_scope"}
+        legacy_shop = shop | {"offers": {"0": legacy_offer}}
+        with self.serve(scene, bag=bag, shop=legacy_shop) as (web, game):
+            web.clock = clock
+            with enter(web, game, TEST_KEY, name="AccountBuyer") as (client, first):
+                buy(client, first, 1, 1, 55)
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            web.clock = clock
+            with enter(web, game, TEST_KEY, role=first, balance=55, quantity=1) as (client, role):
+                buy(client, role, 2, 3, 45)
+            with enter(web, game, TEST_KEY, name="AccountAlt") as (client, second):
+                client.send(12131, order + integer(3, 2))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER ignore_account_purchase BEFORE UPDATE ON global_shop_account_daily_purchases
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(12131, order + integer(3, 1))
+                self.assertIsNone(client.receive_before_disconnect())
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER ignore_account_purchase")
+            with enter(web, game, OTHER_KEY, name="IndependentBuyer") as (client, role):
+                buy(client, role, 3, 3, 45)
+
+        with self.serve(scene, bag=bag, shop=shop) as (web, game):
+            web.clock = clock
+            with enter(web, game, TEST_KEY, role=second) as (client, role):
+                client.send(12131, order + integer(3, 2))
+                self.flush_commands(client)
+                buy(client, role, 1, 1, 55)
+            with enter(web, game, TEST_KEY, role=first, balance=45, quantity=3) as (client, role):
+                client.send(12131, order + integer(3, 1))
+                self.flush_commands(client)
+                clock.return_value = midnight
+                buy(client, role, 3, 6, 30)
+            with closing(web.connect()) as database:
+                legacy_counts = database.execute("""
+                    SELECT purchased FROM global_shop_daily_purchases WHERE character_id = ?
+                """, (first,)).fetchall()
+                self.assertEqual([row["purchased"] for row in legacy_counts], [1])
+
+    def test_local_shop_rejects_invalid_daily_limit_scopes(self):
+        """Require a daily limit and a recognized scope before enabling an account quota."""
+        scene = Scene(11, SPAWN, npcs=(SceneNpc(37, 71011, SPAWN, 1, 0),))
+        bag = {"slots": 2, "items": {"71012": {"max_stack": 10, "bound": False}}}
+        offer = {"item_id": 71012, "buy_currency": 0, "buy_price": 5, "sell_currency": 0, "sell_price": 0}
+        shop = {
+            "shop_id": 37, "scene_class": 11, "npc_data_id": 71011, "radius": 4,
+            "starting_balances": {"0": 60},
+        }
+        for options in ({"daily_limit_scope": "account"}, {"daily_limit": 3, "daily_limit_scope": "guild"},
+                        {"daily_limit": 3, "daily_limit_scope": []}):
+            with (self.subTest(options=options), self.assertRaisesRegex(ValueError, "daily_limit_scope"),
+                  self.serve(scene, bag=bag, shop=shop | {"offers": {"0": offer | options}})):
+                pass
+
     def test_forger_catalog_charges_once_per_purchase_frame(self):
         """Check the Forger order, slot and silver payloads against captured TCP bytes."""
         forger = SceneNpc(2006627, 22505, (247.87, 308.01, 122.97), 1, 0)

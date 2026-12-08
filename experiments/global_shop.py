@@ -54,6 +54,16 @@ DAILY_PURCHASE_SCHEMA = """
         PRIMARY KEY (character_id, shop_id, offer_index, utc_day)
     )
 """
+ACCOUNT_DAILY_PURCHASE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_shop_account_daily_purchases (
+        account_id TEXT NOT NULL,
+        shop_id INTEGER NOT NULL,
+        offer_index INTEGER NOT NULL,
+        utc_day INTEGER NOT NULL,
+        purchased INTEGER NOT NULL CHECK (purchased > 0),
+        PRIMARY KEY (account_id, shop_id, offer_index, utc_day)
+    )
+"""
 
 
 def initialize_wallet(database, starting_balances):
@@ -112,6 +122,7 @@ class Offer:
     min_level: int = 0
     profession: int = -1
     daily_limit: int | None = None
+    daily_limit_scope: str = "role"
 
 
 @dataclass(frozen=True)
@@ -138,11 +149,11 @@ class Shop:
             npc.data_id == self.npc_data_id and dist(npc.position, position) <= self.radius for npc in scene.npcs
         )
 
-    def buy(self, database, role, bag, shop_id, offer_index, count, *, clock):
+    def buy(self, database, role, bag, shop_id, offer_index, count, *, account_id, clock):
         """Settle an eligible purchase within the caller's write transaction.
 
         The write transaction serializes purchases competing for the final
-        units of a role's daily quota.
+        units of a daily quota.
 
         Args:
             database: SQLite connection used for the transaction.
@@ -151,6 +162,7 @@ class Shop:
             shop_id: Catalog identifier.
             offer_index: Index of the requested offer within its catalog.
             count: Number of units requested.
+            account_id: Authenticated account that owns the buyer.
             clock: Callable returning Unix time in seconds.
 
         Returns:
@@ -170,10 +182,14 @@ class Shop:
         if balance < 0:
             return None
         if offer.daily_limit is not None:
-            purchase_key = role_id, shop_id, offer_index, int(clock() // 86400)
-            row = database.execute("""
-                SELECT purchased FROM global_shop_daily_purchases
-                WHERE character_id = ? AND shop_id = ? AND offer_index = ? AND utc_day = ?
+            if offer.daily_limit_scope == "account":
+                table, owner_column, owner_id = "global_shop_account_daily_purchases", "account_id", account_id
+            else:
+                table, owner_column, owner_id = "global_shop_daily_purchases", "character_id", role_id
+            purchase_key = owner_id, shop_id, offer_index, int(clock() // 86400)
+            row = database.execute(f"""
+                SELECT purchased FROM {table}
+                WHERE {owner_column} = ? AND shop_id = ? AND offer_index = ? AND utc_day = ?
             """, purchase_key).fetchone()
             purchased = (row[0] if row is not None else 0) + count
             if purchased > offer.daily_limit:
@@ -183,10 +199,10 @@ class Shop:
             return None
         save_wallet_balance(database, role_id, currency, balance)
         if offer.daily_limit is not None:
-            saved = database.execute("""
-                INSERT INTO global_shop_daily_purchases (character_id, shop_id, offer_index, utc_day, purchased)
+            saved = database.execute(f"""
+                INSERT INTO {table} ({owner_column}, shop_id, offer_index, utc_day, purchased)
                 VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (character_id, shop_id, offer_index, utc_day)
+                ON CONFLICT ({owner_column}, shop_id, offer_index, utc_day)
                 DO UPDATE SET purchased = excluded.purchased
             """, (*purchase_key, purchased))
             if saved.rowcount != 1:
@@ -335,10 +351,14 @@ def parse_offers(entries, bag, balances):
         if index not in OFFER_INDICES:
             raise ValueError("Invalid shop offer index")
         if (not isinstance(entry, dict) or not required <= entry.keys()
-                or entry.keys() - required - {"min_level", "profession", "daily_limit"}):
+                or entry.keys() - required - {"min_level", "profession", "daily_limit", "daily_limit_scope"}):
             raise ValueError("Each shop offer requires an item ID, prices and currencies")
         if "daily_limit" in entry and not positive_item_integer(entry["daily_limit"]):
             raise ValueError("Shop offer daily_limit must be a positive integer")
+        if "daily_limit_scope" in entry and (
+            "daily_limit" not in entry or entry["daily_limit_scope"] not in ("role", "account")
+        ):
+            raise ValueError("Shop offer daily_limit_scope requires daily_limit and must be role or account")
         offer = Offer(**entry)
         if (not positive_item_integer(offer.item_id) or offer.item_id not in bag.items or offer.item_id in item_ids
                 or not positive_item_integer(offer.buy_price)

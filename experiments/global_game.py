@@ -109,8 +109,8 @@ from global_personal_chat import (
     tell_chat_delivery, tell_chat_request,
 )
 from global_shop import (
-    BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN, MAX_BALANCE, SHOP_BUY,
-    SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
+    ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN,
+    MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_titles import (
@@ -1516,7 +1516,8 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
-                result = shop.buy(database, role, self.server.bag, *arguments, clock=self.server.world.clock)
+                result = shop.buy(database, role, self.server.bag, *arguments,
+                                  account_id=self.account.id, clock=self.server.world.clock)
             elif message == SHOP_SELL:
                 result = shop.sell(database, self.role_id, *arguments)
             else:
@@ -3787,9 +3788,12 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.shop is not None:
                 if self.shop.buyback:
                     database.execute(BUYBACK_SCHEMA)
-                if any(offer.daily_limit is not None for catalog in self.shop.catalogs.values()
-                       for offer in catalog.values()):
+                daily_limit_scopes = {offer.daily_limit_scope for catalog in self.shop.catalogs.values()
+                                      for offer in catalog.values() if offer.daily_limit is not None}
+                if "role" in daily_limit_scopes:
                     database.execute(DAILY_PURCHASE_SCHEMA)
+                if "account" in daily_limit_scopes:
+                    database.execute(ACCOUNT_DAILY_PURCHASE_SCHEMA)
             if self.exchange is not None:
                 database.execute(EXCHANGE_SCHEMA)
             if self.activeness is not None:

@@ -16,6 +16,7 @@ FORGE_SCENE = 592
 FORGE_SHOP = 8
 RIVER_JOURNEY = 96568
 PRICE = 50
+STARTING_SILVER = 100
 
 
 def snapshot(path, role_id):
@@ -72,8 +73,8 @@ def main():
     if not 0 <= args.entry_offset < args.server_log.stat().st_size:
         parser.error("--entry-offset must precede the current local entry")
     before = snapshot(args.state, args.role)
-    if before[0] < PRICE or any(item[0] == RIVER_JOURNEY for item in before[1].values()):
-        parser.error("Use a copied test role with at least 50 silver and no River Journey in the bag")
+    if before[0] != STARTING_SILVER or any(item[0] == RIVER_JOURNEY for item in before[1].values()):
+        parser.error(f"Use a copied test role with exactly {STARTING_SILVER} silver and no River Journey in the bag")
     entries = [event for event in events_since(args.server_log, args.entry_offset)
                if event.get("role_id") == args.role and event["event"] == "game_scene_acknowledged"]
     if not entries or entries[-1].get("scene") != FORGE_SCENE:

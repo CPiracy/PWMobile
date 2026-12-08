@@ -630,6 +630,111 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id, status=404), no_access)
             self.assertEqual(self.call("GET", path, first), upgraded)
 
+    def test_private_ground_items_restore_and_can_each_be_reclaimed_once(self):
+        """Recover two personal ground items through the original or a retried request."""
+        state = "/world/state"
+        with self.serve():
+            first, second = self.sign_in_both()
+            owner = self.create(first, "Item Owner")
+            visitor = self.create(second, "Item Visitor")
+            self.access_trail_keeper(first, owner)
+            self.access_trail_keeper(second, visitor)
+            self.action(first, owner, "buy-tonic", "buy", "tonic")
+            self.action(first, owner, "walk-to-bank", "move", [1, 0, 0])
+            self.action(first, owner, "gather", "gather", "reed-bank")
+            self.action(first, owner, "walk-to-mote", "move", [2, 0, 0])
+            self.action(first, owner, "spark", "use_skill", "field-mote", skill="spark")
+            self.action(first, owner, "walk-closer", "move", [3, 0, 0])
+            self.action(first, owner, "strike", "use_skill", "field-mote", skill="strike")
+
+            dropped = self.action(first, owner, "drop-tonic", "drop_item", "tonic")
+            tonic, = dropped["campaign"]["ground_items"]
+            self.assertEqual(tonic, {"id": tonic["id"], "item": "tonic", "position": [3, 0, 0]})
+            self.assertEqual(dropped["campaign"]["items"], {"tonic": 1, "reed": 1, "fiber": 1})
+            second_drop = self.action(first, owner, "drop-fiber", "drop_item", "fiber")["campaign"]
+            fiber, = [item for item in second_drop["ground_items"] if item["item"] == "fiber"]
+            self.assertNotEqual(fiber["id"], tonic["id"])
+            self.assertEqual(second_drop["items"], {"tonic": 1, "reed": 1})
+            self.assertEqual(self.action(first, owner, "drop-quest-item", "drop_item", "reed", status=409),
+                             {"error": "item_not_droppable"})
+            self.assertEqual(self.call("GET", state, first)["campaign"], second_drop)
+
+            for x in range(1, 4):
+                self.action(second, visitor, f"visitor-step-{x}", "move", [x, 0, 0])
+            peer = self.call("GET", state, second)["campaign"]
+            self.assertNotIn("ground_items", peer)
+            self.assertEqual(self.action(second, visitor, "try-foreign-pick", "pick_item", tonic["id"], status=404),
+                             {"error": "ground_item_not_found"})
+            self.assertEqual(self.call("GET", state, second)["campaign"], peer)
+            self.action(first, owner, "walk-one-away", "move", [4, 0, 0])
+            self.action(first, owner, "walk-two-away", "move", [5, 0, 0])
+
+        with self.serve():
+            first, _ = self.sign_in_both()
+            restored = self.enter(first, owner)["campaign"]
+            self.assertEqual(restored["position"], [5, 0, 0])
+            self.assertEqual(restored["ground_items"], [tonic, fiber])
+            self.assertEqual(self.action(first, owner, "too-far", "pick_item", tonic["id"], status=409),
+                             {"error": "ground_item_out_of_range"})
+            self.assertEqual(self.action(first, owner, "drop-tonic", "drop_item", "tonic"), dropped)
+            self.assertEqual(self.call("GET", state, first)["campaign"], restored)
+            self.action(first, owner, "return-nearby", "move", [4, 0, 0])
+            before_pick = self.call("GET", state, first)["campaign"]
+            with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_local_pickup_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'pick-tonic' BEGIN SELECT RAISE(IGNORE); END
+                """)
+                self.action(first, owner, "pick-tonic", "pick_item", tonic["id"], status=503)
+                self.assertEqual(self.call("GET", state, first)["campaign"], before_pick)
+                database.execute("DROP TRIGGER skip_local_pickup_receipt")
+
+            picked = self.action(first, owner, "pick-tonic", "pick_item", tonic["id"])
+            self.assertEqual(picked["campaign"]["items"], {"tonic": 2, "reed": 1})
+            self.assertEqual(picked["campaign"]["ground_items"], [fiber])
+            full = self.action(first, owner, "pick-fiber", "pick_item", fiber["id"])["campaign"]
+            self.assertEqual(full["items"], {"tonic": 2, "reed": 1, "fiber": 1})
+            self.assertNotIn("ground_items", full)
+
+        with self.serve():
+            first, _ = self.sign_in_both()
+            self.assertEqual(self.enter(first, owner)["campaign"], full)
+            self.assertEqual(self.action(first, owner, "pick-tonic", "pick_item", tonic["id"]), picked)
+            self.action(first, owner, "pick-again", "pick_item", tonic["id"], status=404)
+            self.assertEqual(self.call("GET", state, first)["campaign"], full)
+
+    def test_private_ground_items_stay_in_their_scene_and_instance(self):
+        """Recover the public scene's item without inheriting a closed instance's drop."""
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            role = self.create(token, "Scene Keeper")
+            self.enter(token, role)
+            outdoor, = self.action(token, role, "outdoor-drop", "drop_item", "tonic")["campaign"]["ground_items"]
+            annex = self.access_annex(token, role)
+            self.assertNotIn("ground_items", annex)
+            self.action(token, role, "pick-outside", "pick_item", outdoor["id"], status=404)
+            self.action(token, role, "daily", "claim_daily_reward", "daily-supplies")
+            indoor, = self.action(token, role, "inside-drop", "drop_item", "tonic")["campaign"]["ground_items"]
+            self.assertNotEqual(indoor["id"], outdoor["id"])
+
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            restored = self.enter(token, role)["campaign"]
+            self.assertEqual(restored["instance"]["id"], annex["instance"]["id"])
+            self.assertEqual(restored["ground_items"], [indoor])
+            first_return = self.action(token, role, "leave-annex", "travel", "annex-exit")["campaign"]
+            self.assertEqual(first_return["ground_items"], [outdoor])
+            second_annex = self.action(token, role, "new-annex", "travel", "annex-gate")["campaign"]
+            self.assertNotEqual(second_annex["instance"]["id"], annex["instance"]["id"])
+            self.assertNotIn("ground_items", second_annex)
+            self.action(token, role, "pick-old-annex", "pick_item", indoor["id"], status=404)
+            self.action(token, role, "leave-again", "travel", "annex-exit")
+            for z in range(4, 0, -1):
+                self.action(token, role, f"walk-back-{z}", "move", [0, 0, z])
+            result = self.action(token, role, "pick-outdoor", "pick_item", outdoor["id"])["campaign"]
+            self.assertEqual(result["items"], {"tonic": 1})
+            self.assertNotIn("ground_items", result)
+
     def test_parallel_creation_reserves_a_normalized_name_once(self):
         with self.serve():
             first, second = self.sign_in_both()

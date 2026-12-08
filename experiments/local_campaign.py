@@ -37,6 +37,7 @@ BRACE_DAMAGE_REDUCTION = 1
 NPC_REACH = 2
 SECONDS_PER_DAY = 86_400
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+QUEST_DELIVERY_ITEMS = frozenset(item for quest in CONTENT["quests"].values() for item in quest.get("delivery", ()))
 
 
 def distance(left, right):
@@ -426,7 +427,13 @@ class Campaign:
             self.data["last_instance"] = {"id": instance["id"], "status": status}
 
     def leave_instance(self, status):
+        """Close the current instance and clear personal drops left inside.
+
+        Args:
+            status: Final outcome for an instance that is still active.
+        """
         self.finish_instance(status)
+        self.data.get("ground_items", {}).pop(self.ground_scope(), None)
         self.data["instance"] = None
 
     def instance_return_point(self):
@@ -745,6 +752,49 @@ class Campaign:
         require(self.data["health"] < self.max_health, "health_full")
         self.data["health"] = min(self.max_health, self.data["health"] + healing)
         self.change_item(target, -1)
+
+    def ground_scope(self):
+        """Return the saved drop scope for the scene and current instance."""
+        scene, instance = self.data["scene"], self.data["instance"]
+        return f"{scene}:{instance['id']}" if instance else scene
+
+    def ground_items(self):
+        """Return the role's persisted drop records for its current scope."""
+        return self.data.get("ground_items", {}).get(self.ground_scope(), {})
+
+    def drop_item(self, item):
+        """Leave one tradeable item at the role's current position.
+
+        The campaign version identifies this drop within the role's own state.
+
+        Args:
+            item: Item identifier from the tutorial catalogue.
+
+        Raises:
+            RuleError: The role has no eligible, unequipped copy to leave.
+        """
+        count = self.data["items"].get(item, 0)
+        require(CONTENT["items"].get(item, {}).get("sell") and item not in QUEST_DELIVERY_ITEMS
+                and count > (self.data["equipment"] == item), "item_not_droppable")
+        self.change_item(item, -1)
+        drops = self.data.setdefault("ground_items", {}).setdefault(self.ground_scope(), {})
+        drops[f"drop-{self.state_version}"] = {"item": item, "position": self.data["position"].copy()}
+
+    def pick_item(self, drop_id):
+        """Return one nearby personal drop to the role's inventory.
+
+        Args:
+            drop_id: Identifier included in the role's current ground item view.
+
+        Raises:
+            RuleError: The drop is unavailable or out of reach.
+        """
+        drops = self.ground_items()
+        drop = drops.get(drop_id)
+        require(drop is not None, "ground_item_not_found", 404)
+        self.reach(drop["position"], 1, "ground_item_out_of_range")
+        self.change_item(drop["item"], 1)
+        del drops[drop_id]
 
     def buy(self, target):
         self.reach_npc("field-merchant")
@@ -1124,7 +1174,7 @@ class Campaign:
 
         The same view is used for state queries and saved action replies.
         Scheduled quests include their remaining time in seconds. Include
-        unclaimed party drops when the role can see them.
+        visible party drops and personal drops in the current scene and instance.
 
         Returns:
             The role's state, scene objects, and current instance.
@@ -1139,6 +1189,10 @@ class Campaign:
         dialogue = self.dialogue_view()
         brace_deadline = self.brace_deadline
         plot_owner = self.data.get("plot_visit_owner")
+        ground_items = [
+            {"id": drop_id, "item": drop["item"], "position": world_position(drop["position"])}
+            for drop_id, drop in self.ground_items().items()
+        ]
         return {
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
@@ -1167,6 +1221,7 @@ class Campaign:
                 for name, monster in self.active_monsters().items()
             ],
             **({"party_loot": self.party_loot} if self.party_loot else {}),
+            **({"ground_items": ground_items} if ground_items else {}),
             "nodes": [
                 {"id": name, "position": world_position(node["at"]), "available": name not in self.data["gathered"]}
                 for name, node in scene.get("nodes", {}).items()
@@ -1188,7 +1243,7 @@ TARGET_ACTIONS = {
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
     "train_companion",
-    "pick_party_loot",
+    "pick_party_loot", "drop_item", "pick_item",
 }
 NO_TARGET_ACTIONS = {"wait", "respawn", "brace", "plot_leave"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}

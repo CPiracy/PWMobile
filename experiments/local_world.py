@@ -30,7 +30,7 @@ from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, positive_item_integ
 from global_wire import close_game_socket
 
 
-LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT")
+LOCALES = ("CN", "EN", "ES", "FR", "GER", "KR", "PT", "RU")
 SESSION_SECONDS = 3600
 BODY_LIMIT = 4096
 SCENE_CHAT_HISTORY_LIMIT = 64
@@ -57,9 +57,11 @@ class LocalAccount:
         self.clear_session()
 
     def clear_session(self):
+        """Clear the account's credentials, role, locale, and game connection."""
         self.token = ""
         self.deadline = 0
         self.character_id = None
+        self.locale = "EN"
         if self.game_socket is not None:
             close_game_socket(self.game_socket)
             self.game_socket = None
@@ -886,6 +888,14 @@ class WorldHandler(BaseHTTPRequestHandler):
         return character
 
     def enter_world(self, account, character_id, locale, revision):
+        """Select an owned role and the locale for its HTTP campaign responses.
+
+        Args:
+            account: Authenticated account that owns the requested role.
+            character_id: Role to enter.
+            locale: Requested locale advertised by the HTTP service.
+            revision: Optional expected resource revision.
+        """
         if locale not in LOCALES:
             self.reply(400, {"error": "unsupported_locale"})
             return
@@ -893,8 +903,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(409, {"error": "resource_revision_mismatch", "resource_revision": campaign.REVISION})
             return
         character, game = self.read_campaign(account, character_id)
-        view = game.view()
+        view = game.view(locale=locale)
         account.character_id = character_id
+        account.locale = locale
         self.reply(200, {
             "character": dict(character),
             "locale": locale,
@@ -950,13 +961,14 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             try:
                 _, game = self.read_campaign(account, account.character_id, include_party_companions=True)
+                locale = account.locale
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
             except sqlite3.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
-        view = game.view()
+        view = game.view(locale=locale)
         if game.party_companions:
             online = self.server.online_role_ids()
             visible = [entry for entry in game.party_companions if entry["owner_id"] in online]
@@ -1325,6 +1337,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.owned_character(database, account, character_id)
             result = campaign.process(
                 database, character_id, int(self.server.clock()), body, story_timing=self.server.story_timing,
+                locale=account.locale,
             )
         self.reply(200, result)
 

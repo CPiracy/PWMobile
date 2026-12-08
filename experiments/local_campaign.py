@@ -424,8 +424,11 @@ class Campaign:
                    if not self.data["items"].get(choice.get("item"))}
         return node, choices
 
-    def dialogue_view(self):
+    def dialogue_view(self, locale):
         """Return the current dialogue text and selectable labels.
+
+        Args:
+            locale: Selected HTTP locale, with English used for missing translations.
 
         Returns:
             The dialogue view, or None when no conversation is open.
@@ -433,9 +436,11 @@ class Campaign:
         node, choices = self.dialogue_node()
         if node is None:
             return None
+        translated = node.get("locales", {}).get(locale, {})
+        labels = translated.get("choices", {})
         return self.data["dialogue"] | {
-            "text": node["text"],
-            "choices": [{"id": choice["id"], "label": choice["label"]} for choice in choices.values()],
+            "text": translated.get("text", node["text"]),
+            "choices": [{"id": key, "label": labels.get(key, choice["label"])} for key, choice in choices.items()],
         }
 
     def dialogue_close(self):
@@ -1708,7 +1713,7 @@ class Campaign:
             events.append(event)
         return events
 
-    def view(self):
+    def view(self, *, locale="EN"):
         """Return the campaign state visible to this role.
 
         The same view is used for state queries and saved action replies.
@@ -1717,6 +1722,9 @@ class Campaign:
         Include the role's costume and saved colors when present.
         Active shared objectives use the same visible NPCs as the talk action.
         An open route-note conversation can show its saved response window.
+
+        Args:
+            locale: Locale used for the current dialogue.
 
         Returns:
             The role's state, scene objects, and current instance.
@@ -1735,7 +1743,7 @@ class Campaign:
                     and distance(self.data["position"], position) <= NPC_REACH
                     and self.quest_turn_in_error(quest, definition) is None):
                 quests[quest] = quests[quest] | {"reward_choices": choices}
-        dialogue = self.dialogue_view()
+        dialogue = self.dialogue_view(locale)
         story_prompt = self.data.get("story_prompt")
         brace_deadline = self.brace_deadline
         plot_owner = self.data.get("plot_visit_owner")
@@ -2203,10 +2211,11 @@ def transfer_guild_supply(database, campaign, stock, *, deposit):
     return stock | {"quantity": quantity}
 
 
-def process(database, character_id, now, body, *, story_timing=None):
+def process(database, character_id, now, body, *, story_timing=None, locale="EN"):
     """Apply a campaign action or return its recorded response.
 
     Recheck current permission before returning a past plot entry receipt.
+    A replay keeps the dialogue text recorded on the original action.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -2214,6 +2223,7 @@ def process(database, character_id, now, body, *, story_timing=None):
         now: Current time used for campaign deadlines.
         body: Action fields, including the request identifier.
         story_timing: Optional author profile for the route-note response.
+        locale: Locale used for new dialogue responses.
 
     Returns:
         The resulting event and campaign view.
@@ -2290,7 +2300,7 @@ def process(database, character_id, now, body, *, story_timing=None):
         event = action
     save(database, character_id, campaign)
     campaign.party_loot = shared_instance.loot_view(database, campaign)
-    response = {"event": event, "campaign": campaign.view()}
+    response = {"event": event, "campaign": campaign.view(locale=locale)}
     if event == "claim_daily_reward":
         response["daily_reward"] = campaign.daily_reward_status()
     if trade_result is not None:

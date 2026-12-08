@@ -47,6 +47,8 @@
           "nodes": {
             "welcome": {
               "text": "The marker posts lead through the meadow.",
+              "locales": {"RU": {"text": "Столбики подскажут дорогу через луг.",
+                                 "choices": {"route": "Узнать дорогу", "leave": "Уйти"}}},
               "choices": [
                 {"id": "route", "label": "Ask about the route", "next": "route"},
                 {"id": "leave", "label": "Leave"}
@@ -54,6 +56,8 @@
             },
             "route": {
               "text": "I have a note with the quiet route back.",
+              "locales": {"RU": {"text": "В записке я отметил тихую тропу обратно.",
+                                 "choices": {"take-note": "Взять записку о тропе", "leave": "Уйти"}}},
               "choices": [
                 {"id": "take-note", "label": "Take the route note", "item": "trail-note"},
                 {"id": "leave", "label": "Leave"}

@@ -141,8 +141,19 @@ class LocalAccountTest(unittest.TestCase):
     def create(self, token, name):
         return self.call("POST", "/characters", token, {"name": name}, status=201)
 
-    def enter(self, token, character, *, status=200):
-        body = {"character_id": character["id"], "locale": "EN"}
+    def enter(self, token, character, *, locale="EN", status=200):
+        """Select the supplied role and language on the test HTTP session.
+
+        Args:
+            token: Test account's bearer token.
+            character: Role record from the character endpoint.
+            locale: Requested language.
+            status: Expected HTTP response status.
+
+        Returns:
+            The decoded entry response.
+        """
+        body = {"character_id": character["id"], "locale": locale}
         return self.call("POST", "/world/enter", token, body, status=status)
 
     def action(self, token, character, request_id, action, target, *, status=200, **extra):
@@ -228,6 +239,52 @@ class LocalAccountTest(unittest.TestCase):
             reopened = self.action(token, role, "reopen", "talk", "trail-keeper")["campaign"]
             self.assertEqual(reopened["dialogue"]["node"], "welcome")
             self.assertEqual([choice["id"] for choice in reopened["dialogue"]["choices"]], ["route", "leave"])
+
+    def test_dialogue_locale_changes_text_without_changing_branch_or_receipts(self):
+        """Render the saved branch in the chosen language and keep exact action replies."""
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            role = self.create(token, "Meadow Reader")
+            self.access_trail_keeper(token, role)
+            self.action(token, role, "first-talk", "talk", "trail-keeper")
+            original = self.action(token, role, "saved-route", "dialogue_choose", "route")
+            english = original["campaign"]["dialogue"]
+            self.assertEqual(english, {
+                "npc": "trail-keeper", "node": "route", "text": "I have a note with the quiet route back.",
+                "choices": [{"id": "take-note", "label": "Take the route note"}, {"id": "leave", "label": "Leave"}],
+            })
+            self.assertEqual(self.enter(token, role, locale="XX", status=400), {"error": "unsupported_locale"})
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"], original["campaign"])
+
+            switched = self.enter(token, role, locale="RU")
+            self.assertEqual(switched["locale"], "RU")
+            self.assertIn("RU", self.call("GET", "/bootstrap")["locales"])
+            russian = english | {
+                "text": "В записке я отметил тихую тропу обратно.",
+                "choices": [{"id": "take-note", "label": "Взять записку о тропе"}, {"id": "leave", "label": "Уйти"}],
+            }
+            self.assertEqual(switched["campaign"], original["campaign"] | {"dialogue": russian})
+            later = self.action(token, role, "pause-route", "wait", None)["campaign"]
+            self.assertEqual(later["dialogue"], russian)
+            self.assertEqual(self.action(token, role, "saved-route", "dialogue_choose", "route"), original)
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"], later)
+            self.assertEqual(self.enter(token, role, locale="ES")["campaign"], later | {"dialogue": english})
+
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            self.assertEqual(self.enter(token, role, locale="RU")["campaign"], later)
+            claim = self.action(token, role, "claim-translated-note", "dialogue_choose", "take-note")
+            self.assertEqual(claim["campaign"]["items"], {"tonic": 1, "trail-note": 1})
+            self.assertNotIn("dialogue", claim["campaign"])
+            self.assertEqual(self.enter(token, role, locale="EN")["campaign"], claim["campaign"])
+            self.assertEqual(self.action(token, role, "claim-translated-note", "dialogue_choose", "take-note"), claim)
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"], claim["campaign"])
+            self.enter(token, role, locale="RU")
+            reopened = self.action(token, role, "new-talk", "talk", "trail-keeper")["campaign"]
+            self.assertEqual(reopened["dialogue"]["text"], "Столбики подскажут дорогу через луг.")
+            branch = self.action(token, role, "new-route", "dialogue_choose", "route")["campaign"]
+            self.assertEqual(branch["dialogue"]["choices"], [{"id": "leave", "label": "Уйти"}])
+            self.assertEqual(branch["items"]["trail-note"], 1)
 
     def test_dialogue_reward_and_available_choices_persist_per_role(self):
         """Restore the note and show the grant only to the role that needs it."""

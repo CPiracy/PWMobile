@@ -1,0 +1,189 @@
+"""Verify timed appearances in a standalone authored profile."""
+
+from contextlib import closing, contextmanager
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from threading import RLock
+from time import monotonic
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, call
+
+from global_game import GameHandler, GlobalGameServer, Scene
+from global_inventory import UPDATE_ITEM
+from global_mount_skins import FASHION_ADD, FASHION_SYNC, MountSkin, collect_mount_skin
+from global_wire import integer, scalar_fields
+from local_world import LocalWorldServer
+
+
+ITEM_ID = 700101
+FASHION_ID = 710101
+DURATION = 37
+BAG = {
+    "slots": 2,
+    "items": {str(ITEM_ID): {
+        "max_stack": 2,
+        "bound": True,
+        "mount_skin": {"fashion_id": FASHION_ID, "color_id": 12, "duration_seconds": DURATION},
+    }},
+}
+
+
+class AuthoredMountCosmeticTest(unittest.TestCase):
+    def setUp(self):
+        """Create a fresh SQLite path and a controllable world clock."""
+        self.database = Path(self.enterContext(TemporaryDirectory())) / "world.sqlite3"
+        self.clock = Mock(return_value=2000)
+
+    @contextmanager
+    def game(self):
+        """Open an authored world on loopback with an empty synthetic scene.
+
+        Yields:
+            Game service connected to the test's persistent database.
+        """
+        with LocalWorldServer(self.database, port=0, accounts={"local": "synthetic-local-cosmetic-fixture-key"}) as world:
+            world.clock = self.clock
+            with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0)),
+                                  send_mask=b"local-test", bag=BAG) as game:
+                yield game
+
+    def handler(self, game, role_id):
+        """Attach the ordinary game handler to a role and record outgoing messages.
+
+        Args:
+            game: Open local game service.
+            role_id: Current role on the local account.
+
+        Returns:
+            A handler using real wardrobe and inventory methods.
+        """
+        handler = object.__new__(GameHandler)
+        handler.server = game
+        handler.role_id = role_id
+        handler.request = object()
+        handler.token = "cosmetic-test-session"
+        handler.account = SimpleNamespace(id="local", lock=RLock(), game_socket=handler.request,
+                                          token=handler.token, deadline=monotonic() + 60)
+        handler.scene_acknowledged = True
+        handler.next_mission_deadline = None
+        handler.copy_mount = None
+        handler.bag_slots = set()
+        handler.mail_expirations = {}
+        handler.reply = Mock()
+        handler.sync_mount_wardrobe(int(game.world.clock()))
+        return handler
+
+    def use_request(self, game, role_id, quantity):
+        """Grant a synthetic token and construct its ordinary backpack request.
+
+        Args:
+            game: Open local game service.
+            role_id: Character receiving the token.
+            quantity: Number of tokens granted to the stack.
+
+        Returns:
+            Encoded use request and stack identifier.
+        """
+        self.assertTrue(game.grant_item("local", role_id, ITEM_ID, quantity))
+        with closing(game.world.connect()) as database:
+            guid = database.execute("SELECT guid FROM global_bag WHERE character_id = ?", (role_id,)).fetchone()[0]
+        return integer(1, 0) + integer(2, guid) + integer(3, 1), guid
+
+    def test_timed_cosmetic_lifecycle(self):
+        """Spend one token and restore the original deadline until its boundary."""
+        expires = self.clock.return_value + DURATION
+        with self.game() as game:
+            role = game.create_role("local", "LinenComet", {2: 0, 3: 4}, ())["id"]
+            handler = self.handler(game, role)
+            use, guid = self.use_request(game, role, 2)
+            handler.reply.reset_mock()
+            handler.use_bag_item(use)
+            self.assertEqual([args[0] for args, _ in handler.reply.call_args_list], [UPDATE_ITEM, FASHION_ADD])
+            appearance = dict(scalar_fields(handler.reply.call_args.args[1]))[1]
+            self.assertEqual(list(scalar_fields(appearance)), [(1, FASHION_ID), (2, expires), (3, 1), (4, 100000012)])
+            handler.reply.reset_mock()
+            handler.use_bag_item(use)
+            handler.reply.assert_not_called()
+            with closing(game.world.connect()) as database:
+                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,))
+                                 .fetchone()[0], 1)
+
+        with self.game() as game:
+            self.clock.return_value = expires - 1
+            handler = self.handler(game, role)
+            message, payload = handler.reply.call_args.args
+            self.assertEqual(message, FASHION_SYNC)
+            self.assertEqual(dict(scalar_fields(payload))[1], appearance)
+            self.clock.return_value = expires
+            handler.reply.reset_mock()
+            handler.periodic_update()
+            message, payload = handler.reply.call_args_list[0].args
+            self.assertEqual(message, FASHION_SYNC)
+            self.assertNotIn(1, dict(scalar_fields(payload)))
+            self.assertNotIn(1, dict(scalar_fields(self.handler(game, role).reply.call_args.args[1])))
+            handler.use_bag_item(use)
+            new_appearance = dict(scalar_fields(handler.reply.call_args.args[1]))[1]
+            self.assertEqual(dict(scalar_fields(new_appearance))[2], expires + DURATION)
+            with closing(game.world.connect()) as database:
+                self.assertIsNone(database.execute("SELECT 1 FROM global_bag WHERE guid = ?", (guid,)).fetchone())
+
+    def test_timed_cosmetic_rollback(self):
+        """Keep the original backpack and wardrobe when the stack debit fails."""
+        with self.game() as game:
+            role = game.create_role("local", "LinenSparrow", {2: 0, 3: 4}, ())["id"]
+            handler = self.handler(game, role)
+            use, guid = self.use_request(game, role, 1)
+            with closing(game.world.connect()) as database, database:
+                database.execute(f"""
+                    CREATE TRIGGER reject_cosmetic_debit BEFORE DELETE ON global_bag WHEN OLD.guid = {guid}
+                    BEGIN SELECT RAISE(FAIL, 'test backpack debit failure'); END
+                """)
+            handler.reply.reset_mock()
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "test backpack debit failure"):
+                handler.use_bag_item(use)
+            handler.reply.assert_not_called()
+            with closing(game.world.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mount_skins").fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,))
+                                 .fetchone()[0], 1)
+
+    def test_timed_cosmetic_with_session_appearance(self):
+        """Retain a session appearance with the same ID through ownership expiry."""
+        with self.game() as game:
+            role = game.create_role("local", "LinenFinch", {2: 0, 3: 4}, ())["id"]
+            handler = self.handler(game, role)
+            session_appearance = MountSkin(FASHION_ID, 0, 3, 1).packet(deadline=self.clock.return_value + DURATION * 2)
+            handler.copy_mount = SimpleNamespace(fashion_id=FASHION_ID), session_appearance
+            use, _ = self.use_request(game, role, 1)
+            handler.reply.reset_mock()
+            handler.use_bag_item(use)
+            self.assertEqual([args[0] for args, _ in handler.reply.call_args_list], [UPDATE_ITEM])
+            handler.sync_mount_wardrobe(int(game.world.clock()))
+            self.assertEqual([value for field, value in scalar_fields(handler.reply.call_args.args[1])
+                              if field == 1], [session_appearance])
+            self.clock.return_value += DURATION
+            handler.periodic_update()
+            self.assertEqual(dict(scalar_fields(handler.reply.call_args_list[-2].args[1]))[1], session_appearance)
+            self.assertEqual(handler.sync_mount_wardrobe(int(game.world.clock())), [])
+
+    def test_legacy_wardrobe_keeps_permanent_ownership(self):
+        """Migrate a wardrobe row created before the expiration column existed."""
+        permanent = MountSkin(FASHION_ID + 1, 0, 19, 1)
+        with self.game() as game:
+            role = game.create_role("local", "LinenHeron", {2: 0, 3: 4}, ())["id"]
+            with closing(game.world.connect()) as database, database:
+                self.assertTrue(collect_mount_skin(database, role, permanent))
+                for column in ("expires_at", "riding", "auto_mount_id", "charm_value"):
+                    database.execute(f"ALTER TABLE global_mount_skins DROP COLUMN {column}")
+
+        with self.game() as game:
+            handler = self.handler(game, role)
+            message, payload = handler.reply.call_args.args
+            self.assertEqual(message, FASHION_SYNC)
+            self.assertEqual(dict(scalar_fields(payload))[1], permanent.packet())
+            handler.reply.reset_mock()
+            self.clock.return_value += DURATION * 2
+            handler.periodic_update()
+            self.assertNotIn(call(FASHION_SYNC, payload), handler.reply.call_args_list)

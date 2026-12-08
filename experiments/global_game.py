@@ -2,7 +2,7 @@
 
 from collections import Counter, deque
 from contextlib import closing, nullcontext, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from itertools import chain
 import json
@@ -736,6 +736,7 @@ class GameHandler(BaseRequestHandler):
         self.friend_presence_role = None
         self.scene_player = None
         self.selected_mount_skin = None
+        self.next_mount_skin_deadline = None
         self.scene_move_serial = 0
         self.visible_scene_players = {}
         self.scene_update_condition = Condition()
@@ -995,14 +996,18 @@ class GameHandler(BaseRequestHandler):
         close_game_socket(self.request)
 
     def periodic_update(self):
+        """Publish the session heartbeat and reconcile due character effects."""
         with self.account.lock:
             if (self.role_id is None or self.account.game_socket is not self.request
                     or not self.server.session_valid(self.account, self.token)):
                 return
             wall_time = int(time())
             if self.scene_acknowledged:
-                if self.mission_timer_due(self.server.world.clock()):
+                effect_time = self.server.world.clock()
+                if self.mission_timer_due(effect_time):
                     self.sync_missions()
+                if self.next_mount_skin_deadline is not None and effect_time >= self.next_mount_skin_deadline:
+                    self.sync_mount_wardrobe(int(effect_time))
                 self.expire_mail(wall_time)
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
@@ -1237,10 +1242,7 @@ class GameHandler(BaseRequestHandler):
                     if self.server.bag is not None:
                         self.sync_bag()
                         if self.server.bag.mount_skins_enabled:
-                            with closing(self.server.world.connect()) as database:
-                                skins = load_mount_skins(database, self.role_id)
-                            transient_fashion = self.copy_mount[1] if self.copy_mount is not None else None
-                            self.reply(FASHION_SYNC, fashion_sync(skins, transient_fashion=transient_fashion))
+                            skins = self.sync_mount_wardrobe(int(self.server.world.clock()))
                             auto_mount = next((skin.auto_mount_id for skin in skins if skin.auto_mount_id), 0)
                             if self.copy_mount is None and (
                                     auto_mount or any(item.mount_skin and item.mount_skin.auto_mount_id
@@ -2280,6 +2282,25 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots, kitbag=kitbag)
         self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, pickup is None))
 
+    def sync_mount_wardrobe(self, now):
+        """Publish the active wardrobe and track its next expiration.
+
+        Args:
+            now: Current time in seconds from the world clock.
+
+        Returns:
+            Active wardrobe entries used to publish the selected mount.
+        """
+        with closing(self.server.world.connect()) as database:
+            skins = load_mount_skins(database, self.role_id, now=now)
+        self.next_mount_skin_deadline = min((skin.expires_at for skin in skins if skin.expires_at), default=None)
+        transient_fashion = self.copy_mount[1] if self.copy_mount is not None else None
+        visible = skins
+        if transient_fashion is not None:
+            visible = [skin for skin in skins if skin.fashion_id != self.copy_mount[0].fashion_id]
+        self.reply(FASHION_SYNC, fashion_sync(visible, transient_fashion=transient_fashion))
+        return skins
+
     def use_bag_item(self, payload):
         """Publish the backpack and effect updates after a committed use.
 
@@ -2309,6 +2330,9 @@ class GameHandler(BaseRequestHandler):
         if (skin := item.mount_skin) is not None:
             record("game_mount_skin_collected", role_id=self.role_id, fashion_id=skin.fashion_id,
                    color_index=skin.color_index, auto_mount_id=skin.auto_mount_id)
+            if skin.expires_at and (self.next_mount_skin_deadline is None
+                                    or skin.expires_at < self.next_mount_skin_deadline):
+                self.next_mount_skin_deadline = skin.expires_at
             if skin.auto_mount_id:
                 if self.scene.mount_min_level is not None:
                     with self.server.connections_lock:
@@ -2320,7 +2344,9 @@ class GameHandler(BaseRequestHandler):
                 self.publish_bag_slots(slots)
             else:
                 self.publish_bag_slots(slots)
-                self.reply(FASHION_ADD, blob(1, skin.packet()))
+                if (self.copy_mount is None or self.copy_mount[1] is None
+                        or self.copy_mount[0].fashion_id != skin.fashion_id):
+                    self.reply(FASHION_ADD, blob(1, skin.packet()))
             return
         resource = item.restore_resource
         record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
@@ -2540,12 +2566,20 @@ class GameHandler(BaseRequestHandler):
                              entry_position=copy.return_position)
 
     def begin_copy_mount(self, quest, mount):
+        """Publish a session-only mount for an active copy event.
+
+        Args:
+            quest: Mission containing the active copy event.
+            mount: Temporary scene mount and appearance settings.
+        """
         with closing(self.server.world.connect()) as database:
             phase = current_copy_event(database, self.role_id, quest.mission_id)
             if phase is None or phase >= len(quest.copy_scene.events):
                 return
             owned = (self.server.bag is not None and self.server.bag.mount_skins_enabled
-                     and any(skin.fashion_id == mount.fashion_id for skin in load_mount_skins(database, self.role_id)))
+                     and any(skin.fashion_id == mount.fashion_id and not skin.expires_at
+                             for skin in load_mount_skins(database, self.role_id,
+                                                          now=int(self.server.world.clock()))))
         deadline = min(MAX_ITEM_INTEGER, int(time()) + mount.fashion_lifetime_seconds)
         appearance = None if owned else transient_mount_fashion(mount.fashion_id, deadline)
         self.copy_mount = mount, appearance
@@ -3066,6 +3100,7 @@ class GameHandler(BaseRequestHandler):
             self.role_id = None
             self.world_chat_author = None
             self.selected_mount_skin = None
+            self.next_mount_skin_deadline = None
             self.copy_mount = None
             with self.scene_update_condition:
                 self.visible_scene_players.clear()
@@ -3193,6 +3228,7 @@ class GameHandler(BaseRequestHandler):
         self.scene = scene
         self.position = position
         self.selected_mount_skin = selected_mount_skin
+        self.next_mount_skin_deadline = None
         self.airbus_boarded = False
         self.next_mission_deadline = None
         for quest in starting_missions:
@@ -4398,10 +4434,18 @@ class GlobalGameServer(ThreadingTCPServer):
         return display
 
     def role_with_mount_charm(self, role):
+        """Return the role's attributes with permanent wardrobe charm.
+
+        Args:
+            role: Stored character attributes.
+
+        Returns:
+            Character attributes enriched with the wardrobe charm value.
+        """
         value = None
         if self.bag is not None and self.bag.mount_skins_enabled:
             with closing(self.world.connect()) as database:
-                skins = load_mount_skins(database, role["id"])
+                skins = [skin for skin in load_mount_skins(database, role["id"]) if not skin.expires_at]
             if skins:
                 value = sum(skin.charm_value for skin in skins)
         return dict(role, mount_charm_value=value)
@@ -5087,11 +5131,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 return dict(role, chat_frame_expires=expires), slots, item, {}
             if (skin := item.mount_skin) is not None:
-                if not collect_mount_skin(database, role_id, skin):
+                now = int(self.world.clock())
+                if item.mount_skin_duration_seconds:
+                    skin = replace(skin, expires_at=now + item.mount_skin_duration_seconds)
+                    item = replace(item, mount_skin=skin)
+                if not collect_mount_skin(database, role_id, skin, now=now):
                     return None
                 if skin.auto_mount_id:
                     role = dict(role, mount_charm_value=sum(owned.charm_value
-                                                           for owned in load_mount_skins(database, role_id)))
+                                                           for owned in load_mount_skins(database, role_id, now=now)))
                 return role, consume_item_stack(database, role_id, slot, stack, count), item, {}
             if item.wallet_credit is not None:
                 currency, amount = item.wallet_credit

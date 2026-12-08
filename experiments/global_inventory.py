@@ -7,7 +7,7 @@ from itertools import chain
 from sqlite3 import IntegrityError
 
 from global_chat_frames import CHAT_FRAME_ITEM
-from global_mount_skins import MountSkin
+from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin
 from global_wire import blob, integer, scalar_fields
 
 
@@ -81,6 +81,7 @@ class BagItem:
     wallet_credit: tuple[int, int] | None = None
     mount_skin: MountSkin | None = None
     discardable: bool = False
+    mount_skin_duration_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,7 @@ def parse_bag(config):
     """Validate a backpack profile and its optional authored upgrade rule.
 
     Item entries can opt in to permanent discard independently of binding
-    or use effects.
+    or use effects. An authored timed appearance is a cosmetic use effect.
 
     Args:
         config: Backpack settings, a parsed profile, or None to disable the backpack.
@@ -155,7 +156,7 @@ def parse_bag(config):
         raise ValueError("Invalid backpack chat frame flag")
     items = {}
     required = {"max_stack", "bound"}
-    effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution"}
+    effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution", "mount_skin"}
     cooldown_fields = {"cooldown_id", "cooldown_ms"}
     levels = {"min_level", "max_level"}
     restorative = (required | cooldown_fields, required | cooldown_fields | levels)
@@ -173,6 +174,8 @@ def parse_bag(config):
             allowed = (required, required | levels)
         elif "grant_contribution" in effect:
             allowed = (required | {"can_batch_use"}, required | {"can_batch_use"} | levels)
+        elif "mount_skin" in effect:
+            allowed = (required, required | levels)
         item_fields = entry.keys() - {"discardable"}
         frame_item = chat_frame and item_id == CHAT_FRAME_ITEM and item_fields == required | levels
         if item_fields != required and not frame_item and (len(effect) != 1 or item_fields - effect not in allowed):
@@ -183,13 +186,25 @@ def parse_bag(config):
             raise ValueError("Invalid backpack item discard flag")
         if "can_batch_use" in entry and type(entry["can_batch_use"]) is not bool:
             raise ValueError("Invalid backpack item batch use flag")
-        if effect and not all(positive_item_integer(entry[key]) for key in effect | (entry.keys() & cooldown_fields)):
+        numeric_effects = (effect - {"mount_skin"}) | (entry.keys() & cooldown_fields)
+        if not all(positive_item_integer(entry[key]) for key in numeric_effects):
             raise ValueError("Invalid item effect amount or cooldown")
         if "min_level" in entry and (type(entry["min_level"]) is not int
                                      or not positive_item_integer(entry["max_level"])
                                      or not 0 <= entry["min_level"] <= entry["max_level"]):
             raise ValueError("Invalid backpack item level limits")
-        if effect:
+        if effect == {"mount_skin"}:
+            cosmetic = entry["mount_skin"]
+            if (not isinstance(cosmetic, dict) or cosmetic.keys() != {"fashion_id", "color_id", "duration_seconds"}
+                    or not positive_item_integer(cosmetic["fashion_id"])
+                    or type(cosmetic["color_id"]) is not int or not 0 <= cosmetic["color_id"] < FASHION_COLOR_SLOTS
+                    or not positive_item_integer(cosmetic["duration_seconds"])):
+                raise ValueError("Invalid authored timed mount appearance")
+            properties = {key: value for key, value in entry.items() if key != "mount_skin"}
+            skin = MountSkin(cosmetic["fashion_id"], 0, cosmetic["color_id"], 1)
+            items[item_id] = BagItem(**properties, mount_skin=skin,
+                                     mount_skin_duration_seconds=cosmetic["duration_seconds"])
+        elif effect:
             field, = effect
             properties = {key: value for key, value in entry.items() if key != field}
             resource = "contribution" if field == "grant_contribution" else field.removeprefix("restore_")
@@ -197,7 +212,8 @@ def parse_bag(config):
         else:
             items[item_id] = BagItem(**entry)
     refinement = parse_refinement_rule(config["refinement"], items) if "refinement" in config else None
-    return BagProfile(config["slots"], items, refinement=refinement, chat_frame=chat_frame)
+    return BagProfile(config["slots"], items, refinement=refinement, chat_frame=chat_frame,
+                      mount_skins_enabled=any(item.mount_skin for item in items.values()))
 
 
 def parse_refinement_rule(config, items):

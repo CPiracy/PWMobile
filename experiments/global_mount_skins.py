@@ -1,7 +1,8 @@
-"""Permanent mount appearances in the Global wardrobe."""
+"""Mount appearances in the local wardrobe."""
 
 from dataclasses import dataclass, replace
 from sqlite3 import IntegrityError
+from time import time
 
 from global_wire import blob, integer, scalar_fields
 
@@ -32,6 +33,7 @@ MOUNT_SKIN_SCHEMA = """
         auto_mount_id INTEGER NOT NULL DEFAULT 0,
         charm_value INTEGER NOT NULL DEFAULT 0,
         riding INTEGER NOT NULL DEFAULT 0,
+        expires_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (character_id, fashion_id)
     )
 """
@@ -46,13 +48,23 @@ class MountSkin:
     auto_mount_id: int = 0
     charm_value: int = 0
     riding: bool = False
+    expires_at: int = 0
 
     @property
     def color_compose(self):
         return 100000000 + self.color_id
 
-    def packet(self, *, deadline=-1):
-        """Encode one _FASHION entry with the selected texture."""
+    def packet(self, *, deadline=None):
+        """Encode one wardrobe entry with its selected texture and deadline.
+
+        Args:
+            deadline: Optional deadline override for a session-only appearance.
+
+        Returns:
+            Encoded wardrobe entry.
+        """
+        if deadline is None:
+            deadline = self.expires_at or -1
         ownership = integer(1, self.fashion_id) + integer(2, deadline)
         colors = b"".join(integer(3, index == self.color_index) for index in range(self.color_count))
         return ownership + colors + integer(4, self.color_compose)
@@ -142,21 +154,42 @@ def parse_mount_skin_profile(raw):
 
 
 def create_mount_skin_schema(database):
+    """Create the wardrobe and migrate existing permanent ownership.
+
+    Args:
+        database: Connection in the schema initialization transaction.
+    """
     database.execute(MOUNT_SKIN_SCHEMA)
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_mount_skins)")}
-    for column in ("auto_mount_id", "charm_value", "riding"):
+    for column in ("auto_mount_id", "charm_value", "riding", "expires_at"):
         if column not in columns:
             database.execute(f"ALTER TABLE global_mount_skins ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
 
 
-def collect_mount_skin(database, role_id, skin):
-    """Record the first ownership of a mount skin in the caller's transaction."""
+def collect_mount_skin(database, role_id, skin, *, now=None):
+    """Grant an appearance when it is absent or its previous ownership expired.
+
+    Args:
+        database: An open write transaction for the role's wardrobe.
+        role_id: Character receiving the appearance.
+        skin: Appearance and optional absolute expiration to store.
+        now: Current time in seconds, defaulting to the system clock.
+
+    Returns:
+        Whether the appearance was granted.
+    """
+    now = int(time()) if now is None else now
     collected = database.execute("""
         INSERT INTO global_mount_skins (character_id, fashion_id, color_index, color_id, color_count,
-                                        auto_mount_id, charm_value)
-        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (character_id, fashion_id) DO NOTHING
+                                        auto_mount_id, charm_value, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (character_id, fashion_id) DO UPDATE SET
+            color_index = excluded.color_index, color_id = excluded.color_id, color_count = excluded.color_count,
+            auto_mount_id = excluded.auto_mount_id, charm_value = excluded.charm_value,
+            expires_at = excluded.expires_at, riding = 0
+        WHERE global_mount_skins.expires_at != 0 AND global_mount_skins.expires_at <= ?
     """, (role_id, skin.fashion_id, skin.color_index, skin.color_id, skin.color_count,
-          skin.auto_mount_id, skin.charm_value)).rowcount == 1
+          skin.auto_mount_id, skin.charm_value, skin.expires_at, now)).rowcount == 1
     if collected and skin.auto_mount_id:
         database.execute("""
             UPDATE global_mount_skins SET auto_mount_id = 0, riding = 0
@@ -165,12 +198,23 @@ def collect_mount_skin(database, role_id, skin):
     return collected
 
 
-def load_mount_skins(database, role_id):
+def load_mount_skins(database, role_id, *, now=None):
+    """Read the character's currently owned appearances.
+
+    Args:
+        database: Connection used to read the wardrobe.
+        role_id: Character whose wardrobe is requested.
+        now: Current time in seconds, defaulting to the system clock.
+
+    Returns:
+        Active wardrobe entries ordered by appearance ID.
+    """
+    now = int(time()) if now is None else now
     return [MountSkin(*row) for row in database.execute("""
-        SELECT fashion_id, color_index, color_id, color_count, auto_mount_id, charm_value, riding
+        SELECT fashion_id, color_index, color_id, color_count, auto_mount_id, charm_value, riding, expires_at
         FROM global_mount_skins
-        WHERE character_id = ? ORDER BY fashion_id
-    """, (role_id,))]
+        WHERE character_id = ? AND (expires_at = 0 OR expires_at > ?) ORDER BY fashion_id
+    """, (role_id, now))]
 
 
 def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
@@ -191,7 +235,7 @@ def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
     Raises:
         IntegrityError: The selected appearance could not be saved.
     """
-    owned = load_mount_skins(database, role_id)
+    owned = [skin for skin in load_mount_skins(database, role_id) if not skin.expires_at]
     current = next((skin for skin in owned if skin.auto_mount_id), None)
     if current is not None:
         if current.auto_mount_id == mount_id:

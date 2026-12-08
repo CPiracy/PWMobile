@@ -8089,6 +8089,89 @@ class GlobalGameTest(unittest.TestCase):
                     saved = dict(database.execute("SELECT server_id, hp FROM global_combat_targets"))
                 self.assertEqual(saved, {8001: 0, 8002: 0})
 
+    def test_only_visible_peers_receive_an_accepted_local_skill_animation(self):
+        """Share an accepted animation with the witness while keeping combat effects personal."""
+        target, skill = 8001, 77001
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 2001, (1, 0, 0), 1, 2),))
+        other_instance = Scene(scene.class_id, scene.spawn, instance=2)
+        other_key = "isolated-observer-account-for-local-animation"
+        accounts = ACCOUNTS | {"isolated": other_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": target, "hp": 10}],
+        }
+
+        def acknowledge(client, *, has_target=True):
+            """Enter the selected room and consume its normal initial snapshots."""
+            client.send(10276, integer(1, 1))
+            if has_target:
+                self.take(client, 10870)
+            self.take(client, 11754)
+            self.take(client, 12914)
+            self.take(client, 12432)
+
+        with patch("global_game.time_ns", return_value=1_000_000_000), self.serve(
+            scene, combat=combat, game_factory=factory, accounts=accounts, starting_stats=LAB_STARTING_STATS,
+        ) as (web, game):
+            _, actor_ticket = self.ticket(web, TEST_KEY)
+            _, witness_ticket = self.ticket(web, OTHER_KEY)
+            _, other_ticket = self.ticket(web, other_key)
+            with (self.connect(game, actor_ticket) as actor, self.connect(game, witness_ticket) as witness,
+                  self.connect(game, other_ticket) as isolated):
+                self.take(isolated, 10003)
+                isolated_role = self.create(isolated, "AnimationIsolated")
+                self.read_scene(isolated, isolated_role, class_id=scene.class_id)
+                acknowledge(isolated)
+                self.flush_commands(isolated)
+                account = web.account_for_session("isolated")
+                with account.lock:
+                    handler = game.active_handler(account, isolated_role)
+                    handler.enter_scene(game.role(account.id, isolated_role), destination=other_instance)
+                self.assertEqual(self.take(isolated, 10954)[2], other_instance.instance)
+                self.assertEqual(self.take(isolated, 12507)[2], other_instance.instance)
+                acknowledge(isolated, has_target=False)
+                self.flush_commands(isolated)
+
+                self.take(actor, 10003)
+                actor_role = self.create(actor, "AnimationCaster")
+                self.read_scene(actor, actor_role, class_id=scene.class_id)
+                acknowledge(actor)
+                self.flush_commands(actor)
+                self.take(witness, 10003)
+                witness_role = self.create(witness, "AnimationWitness")
+                self.read_scene(witness, witness_role, class_id=scene.class_id)
+                acknowledge(witness)
+                self.assertEqual(self.take(actor, 12507)[4], witness_role)
+                self.assertEqual(self.take(witness, 12507)[4], actor_role)
+
+                attack = integer(1, skill) + integer(2, target)
+                actor.send(12890, attack)
+                result = self.take(actor, 10639)
+                self.assertEqual((result[1], result[2], result[3]), (skill, actor_role, target))
+                self.assertEqual(self.take(actor, 10672), {1: target, 2: 7})
+                self.assertEqual(self.take(actor, 10708), {1: target, 2: 7, 3: 3})
+                completed = self.take(actor, 10937)
+                self.assertEqual(completed, {1: actor_role, 2: 2, 3: skill})
+                self.flush_commands(actor)
+
+                witness.send(1)
+                self.assertEqual(self.take(witness, 10639), result)
+                self.assertEqual(self.take(witness, 10937), completed)
+                self.assertEqual(self.take(witness, 2), {})
+                self.flush_commands(isolated)
+
+                actor.send(12890, attack)
+                self.flush_commands(actor)
+                self.flush_commands(witness)
+                self.flush_commands(isolated)
+                with closing(web.connect()) as database:
+                    recorded = [tuple(row) for row in database.execute(
+                        "SELECT character_id, hp FROM global_combat_targets WHERE server_id = ?", (target,),
+                    )]
+                self.assertEqual(recorded, [(actor_role, 7)])
+
     def test_ordinary_combat_target_awards_experience_once_on_defeat(self):
         target = 2006667
         scene = Scene(592, (91.0257, 298.32, 94.8783), npcs=(

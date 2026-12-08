@@ -1272,6 +1272,15 @@ class GameHandler(BaseRequestHandler):
         self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 
     def use_skill(self, payload, sequence):
+        """Resolve one selected role's attack and publish its committed effects.
+
+        Only the accepted animation is shared with visible peers; health,
+        rewards and quest changes belong to the acting role's combat state.
+
+        Args:
+            payload: Encoded attack arguments from the acting role.
+            sequence: The client's current attack sequence, or None if absent.
+        """
         if sequence is None or (self.attack_sequence is not None
                                 and not 0 < (sequence - self.attack_sequence) % (2**32) < 2**31):
             return
@@ -1283,14 +1292,17 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         impacts, direction, position, progress, activeness, unlocked, return_scene, award = result
-        self.reply(USE_SKILL_RESULT, skill_result_message(skill_id, self.role_id, target_id, direction, position))
+        animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
+        self.reply(USE_SKILL_RESULT, animation)
         for npc, hp, damage in impacts:
             record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=npc.server_id, hp=hp,
                    damage=damage)
             self.reply(TARGET_HP, integer(1, npc.server_id) + integer(2, hp))
             self.reply(SHOW_DAMAGE, integer(1, npc.server_id) + integer(2, TARGET_DAMAGE_FROM_PLAYER)
                        + integer(3, damage))
-        self.reply(SKILL_FINISH, integer(1, self.role_id) + integer(2, NORMAL_FINISH) + integer(3, skill_id))
+        completed = integer(1, self.role_id) + integer(2, NORMAL_FINISH) + integer(3, skill_id)
+        self.reply(SKILL_FINISH, completed)
+        self.publish_skill_animation(animation, completed)
         for npc, hp, _ in impacts:
             if hp == 0:
                 self.reply(BROADCAST_ATTRIBUTES, integer(1, npc.server_id) + integer(6, 1))
@@ -1310,6 +1322,27 @@ class GameHandler(BaseRequestHandler):
             self.publish_experience(role, amount, advanced=advanced)
         if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             self.enter_scene(role, destination=return_scene)
+
+    def publish_skill_animation(self, animation, completed):
+        """Queue both animation events for peers that can see the acting role.
+
+        The scene reply queue checks sender and receiver visibility again when
+        sending. Personal story copies can have different targets in the same
+        room, so their NPC animations stay with the acting role.
+
+        Args:
+            animation: The already accepted skill animation payload.
+            completed: The corresponding animation completion payload.
+        """
+        with self.server.connections_lock:
+            player = self.scene_player
+            if player is None or player.scene.class_id in self.server.copy_event_quests:
+                return
+            listeners = [(peer, peer.scene_player) for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == player.room]
+        for peer, receiver in listeners:
+            peer.write_reply(USE_SKILL_RESULT, animation, expected_player=receiver, visible_player=player)
+            peer.write_reply(SKILL_FINISH, completed, expected_player=receiver, visible_player=player)
 
     def trade_at_shop(self, message, payload):
         """Resolve a nearby NPC trade before publishing its committed changes.

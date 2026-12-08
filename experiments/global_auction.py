@@ -7,7 +7,7 @@ from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item
 from global_item_data import read_selected_rows, require_rows
 from global_mail import Mail, deliver
 from global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
-from global_wire import blob, integer, scalar_fields
+from global_wire import HEADER, MAX_FRAME, blob, integer, scalar_fields
 from local_rules import require
 
 
@@ -15,6 +15,8 @@ SELL_INFO = 11352
 SELL_QUOTE = 12799
 SELL = 12061
 ASK_SELL_LIST = 12164
+ASK_HISTORY = 11627
+HISTORY_RESULT = 12867
 SELL_LIST = 12276
 SYNC_QUOTA = 12530
 LOOK = 11944
@@ -24,6 +26,8 @@ OPEN_WORLD_AUCTION = 485
 BIDDING_VIEW = 3
 PRESENTED_VIEW = 4
 PRESENTED_STATE = 4
+BOUGHT_RECORD = 1
+SOLD_RECORD = 3
 LOOK_PAGE_SIZE = 24
 OWN_LIST_SIZE = 20
 MISSING_INT = 2**64 - 1
@@ -34,6 +38,7 @@ REQUEST_FIELDS = {
     SELL_INFO: {1: 0, 2: 0},
     SELL: {1: 0, 2: 0, 3: 0, 4: 0},
     ASK_SELL_LIST: {1: 0},
+    ASK_HISTORY: {},
     LOOK: {field: 2 if field == 22 else 0 for field in range(1, 25)},
     CANCEL: {1: 0},
 }
@@ -136,7 +141,7 @@ def parse_auction(config, bag, *, tables=None):
 
 
 def arguments(message, payload):
-    """Decode fields used by the stock seller and the two World Auction views."""
+    """Decode World Auction requests, including the empty history request."""
     try:
         fields = list(scalar_fields(payload, wire_types=REQUEST_FIELDS[message]))
         values = dict(fields)
@@ -150,6 +155,8 @@ def arguments(message, payload):
         return values if values.get(2) in (BIDDING_VIEW, PRESENTED_VIEW) else None
     if message == ASK_SELL_LIST:
         return values if values.get(1, 0) == 0 else None
+    if message == ASK_HISTORY:
+        return values
     guid = values.get(1, 0)
     if not 0 < guid <= MAX_BAG_GUID:
         return None
@@ -385,16 +392,50 @@ def sale_history(database, role_id):
     Returns:
         Lot contents, price, settlement time and the role's side, newest first.
     """
-    rows = database.execute("""
+    fields = ("lot_id", "item_id", "quantity", "price", "currency", "purchased_at", "side")
+    return [{field: row[field] for field in fields} for row in _sale_rows(database, role_id)]
+
+
+def _sale_rows(database, role_id):
+    return database.execute("""
         SELECT :lot_guid_base + lots.id AS lot_id, lots.item_id, lots.quantity,
                sales.price, 'yuanbao' AS currency, sales.purchased_at,
-               CASE WHEN lots.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side
+               CASE WHEN lots.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side,
+               counterpart.id AS counterpart_id, counterpart.name AS counterpart_name
         FROM lab_auction_sales AS sales
         JOIN global_auction_lots AS lots ON lots.id = sales.lot_id
+        JOIN characters AS counterpart
+            ON counterpart.id = CASE WHEN lots.owner_id = :role_id THEN sales.buyer_id ELSE lots.owner_id END
         WHERE sales.buyer_id = :role_id OR lots.owner_id = :role_id
         ORDER BY sales.purchased_at DESC, lots.id DESC
     """, {"lot_guid_base": LOT_GUID_BASE, "role_id": role_id})
-    return [dict(row) for row in rows]
+
+
+def sale_history_message(database, role_id):
+    """Serialize the completed sales from oldest to newest for the client.
+
+    The client reads the lists backwards. Keep the newest complete entries
+    when the history exceeds the maximum size of one response.
+
+    Args:
+        database: The open SQLite connection for the world.
+        role_id: The character whose history is requested.
+
+    Returns:
+        The encoded auction history, empty if the role has no sales.
+    """
+    entries = []
+    remaining = MAX_FRAME - HEADER.size
+    for row in _sale_rows(database, role_id):
+        kind = SOLD_RECORD if row["side"] == "seller" else BOUGHT_RECORD
+        entry = (integer(1, kind) + integer(2, row["counterpart_id"])
+                 + blob(3, row["counterpart_name"].encode("utf-8"))
+                 + integer(4, row["price"]) + integer(5, row["item_id"]) + integer(7, row["purchased_at"]))
+        if len(entry) > remaining:
+            break
+        remaining -= len(entry)
+        entries.append(entry)
+    return b"".join(reversed(entries))
 
 
 def lot_message(lot, now):

@@ -1762,6 +1762,16 @@ class GameHandler(BaseRequestHandler):
             return
         profile = self.server.auction
         local_fixed_price = profile.buyout_starting_balance is not None
+        if message == global_auction.ASK_HISTORY:
+            if local_fixed_price:
+                with closing(self.server.world.connect()) as database, database:
+                    database.execute("BEGIN")
+                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                    if role is None:
+                        return
+                    history = global_auction.sale_history_message(database, self.role_id)
+                self.reply(global_auction.HISTORY_RESULT, history)
+            return
         auction_clock = self.server.world.clock if local_fixed_price else time
         if message in (global_auction.SELL_INFO, global_auction.LOOK):
             with closing(self.server.world.connect()) as database, database:

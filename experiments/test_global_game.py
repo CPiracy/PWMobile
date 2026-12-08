@@ -2111,6 +2111,89 @@ class GlobalGameTest(unittest.TestCase):
                     with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                         self.assertEqual(reenter(client), {update[1]: update for update in updates})
 
+    def test_native_auction_history_reads_only_the_selected_roles_completed_local_sales(self):
+        bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}
+        auction = {
+            "items": [2245], "starting_silver": 100, "max_lots": 1,
+            "base_min": 10, "base_max": 50, "buyout_min": 20, "buyout_max": 100,
+            "fee_rate": 3, "max_fee": 22, "step_percent": 5, "presentation_seconds": 90,
+            "buyout_starting_balance": 75,
+        }
+        third_key = "private-local-auction-history-test-key"
+        accounts = ACCOUNTS | {"third": third_key}
+        keys = (TEST_KEY, OTHER_KEY, third_key)
+        scene_config = {485: 1, 587: 0, 2147: 1}
+        now = 1796700000
+
+        def acknowledge(client):
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+
+        def history(client, entries):
+            client.send(11627)
+            client.send(1)
+            fields = [
+                (field, value) for kind, other, name, price, when in entries
+                for field, value in ((1, kind), (2, other), (3, name), (4, price), (5, 2245), (7, when))
+            ]
+            self.assertEqual(self.take(client, 12867, repeated=True), fields)
+            self.assertEqual(self.take(client, 2), {})
+
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game), ExitStack() as stack:
+            clients, roles = [], []
+            for key, name in zip(keys, ("RecordA", "RecordB", "RecordOther")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, config=scene_config)
+                client.send(11627)
+                self.flush_commands(client)
+                acknowledge(client)
+                clients.append(client)
+                roles.append(role)
+
+            a, b, outsider = clients
+            role_a, role_b, role_c = roles
+            history(outsider, [])
+
+            with closing(web.connect()) as database, database:
+                for guid, seller, buyer, price, when in (
+                    (21, role_a, role_b, 30, now + 2),
+                    (22, role_b, role_a, 25, now + 1),
+                    (23, role_b, role_c, 60, now + 3),
+                    (24, role_a, None, 45, now + 4),
+                ):
+                    lot = database.execute("""
+                        INSERT INTO global_auction_lots
+                            (owner_id, source_guid, item_id, quantity, base_price, buyout_price, listed_at, presented_until)
+                        VALUES (?, ?, 2245, 2, 10, ?, ?, ?)
+                    """, (seller, guid, price, now, now + 90)).lastrowid
+                    if buyer is not None:
+                        database.execute("""
+                            INSERT INTO lab_auction_sales (lot_id, buyer_id, price, balance_after, purchased_at)
+                            VALUES (?, ?, ?, ?, ?)
+                        """, (lot, buyer, price, 75 - price, when))
+
+            a.send(11627, integer(1, role_c))
+            self.flush_commands(a)
+            own = [(1, role_b, b"RecordB", 25, now + 1), (3, role_b, b"RecordB", 30, now + 2)]
+            history(a, own)
+            history(b, [(3, role_a, b"RecordA", 25, now + 1), (1, role_a, b"RecordA", 30, now + 2),
+                        (3, role_c, b"RecordOther", 60, now + 3)])
+            history(outsider, [(1, role_b, b"RecordB", 60, now + 3)])
+
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role_a))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role_a})
+                self.read_scene(client, role_a, config=scene_config)
+                acknowledge(client)
+                history(client, own)
+
     def test_local_auction_buyout_settles_one_concurrent_purchase_and_replays_its_receipt(self):
         """Restore one fixed-price sale and its history for both owners."""
         bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}

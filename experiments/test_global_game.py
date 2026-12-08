@@ -1920,6 +1920,68 @@ class GlobalGameTest(unittest.TestCase):
             status, replay = request(web.server_port, "POST", full_path, full_token, {"code": "LIMIT"})
             self.assertEqual((status, replay["balance_after"]), (200, limit))
 
+    def test_test_recharge_cancels_or_credits_once_across_restart(self):
+        """Keep local test purchase state and the wallet in the same transaction."""
+        catalog = {"trial-pack": 17}
+
+        def purchase(web, token, role, action, order, product=None):
+            """Post a test order action as the requested local account."""
+            body = {"action": action, "order_id": order}
+            if product is not None:
+                body["product"] = product
+            return request(web.server_port, "POST", f"/characters/{role}/wallet/test-recharges", token, body)
+
+        pending = {"order_id": "later", "product": "trial-pack", "amount": 17, "state": "pending"}
+        cancelled = pending | {"order_id": "cancel", "state": "cancelled"}
+        confirmed = pending | {"state": "confirmed", "balance_after": 17}
+        with self.serve() as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            self.assertEqual(purchase(web, token, 1, "start", "later", "trial-pack")[0], 404)
+
+        with self.serve(game_factory=partial(GlobalGameServer, test_recharges=catalog)) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TrialCredit")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 0})
+                self.assertEqual(purchase(web, other, role, "start", "later", "trial-pack")[0], 404)
+                self.assertEqual(purchase(web, token, role, "confirm", "missing")[0], 404)
+                self.assertEqual(purchase(web, token, role, "start", "cancel", "trial-pack")[0], 200)
+                self.assertEqual(purchase(web, token, role, "cancel", "cancel"), (200, cancelled))
+                self.assertEqual(purchase(web, token, role, "confirm", "cancel")[0], 409)
+                self.assertEqual(purchase(web, token, role, "start", "later", "trial-pack"), (200, pending))
+                self.assertEqual(purchase(web, token, role, "start", "later", "another-pack")[0], 409)
+                self.flush_commands(client)
+
+        with self.serve(game_factory=partial(GlobalGameServer, test_recharges={})) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 0})
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_test_checkout BEFORE UPDATE ON lab_test_recharges
+                        WHEN NEW.state = 'confirmed' BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                self.assertEqual(purchase(web, token, role, "confirm", "later")[0], 503)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER skip_test_checkout")
+                self.assertEqual(purchase(web, token, role, "start", "later", "trial-pack"), (200, pending))
+                self.assertEqual(purchase(web, token, role, "confirm", "later"), (200, confirmed))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 17})
+                self.assertEqual(purchase(web, token, role, "confirm", "later"), (200, confirmed))
+                self.assertEqual(purchase(web, token, role, "cancel", "later")[0], 409)
+                self.assertEqual(purchase(web, token, role, "confirm", "cancel")[0], 409)
+                self.flush_commands(client)
+
     def test_bound_ingot_delivery_updates_only_the_bound_wallet_and_survives_restart(self):
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)

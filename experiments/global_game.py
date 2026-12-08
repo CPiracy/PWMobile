@@ -20,6 +20,7 @@ import global_chat_frames
 import global_duels
 import global_party
 import lab_refinement
+import lab_test_recharges
 import lab_vouchers
 import local_friends
 import local_guild
@@ -3398,7 +3399,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
-                 title_luck_bonuses=None):
+                 title_luck_bonuses=None, test_recharges=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -3438,6 +3439,7 @@ class GlobalGameServer(ThreadingTCPServer):
             vouchers: Authored test wallet credits by voucher code.
             account_storage_slots: Optional capacity for the account storage API.
             title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
+            test_recharges: Authored test wallet credits by product ID, or None to disable checkout.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -3496,6 +3498,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.activeness = parse_activeness(activeness, self.bag)
         self.recharge_catalog = recharge_catalog
         self.vouchers = lab_vouchers.parse_vouchers(vouchers)
+        self.test_recharges = lab_test_recharges.parse_test_recharges(test_recharges)
         self.market = parse_market_lab(market, self.bag)
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):
@@ -3527,7 +3530,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.craft is not None and self.craft.rank_up is not None:
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
-        if self.mail is not None or self.vouchers is not None:
+        if self.mail is not None or self.vouchers is not None or self.test_recharges is not None:
             self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
         for item in bag_items.values():
             if item.wallet_credit is not None:
@@ -3705,6 +3708,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_wallet(database, self.wallet_defaults)
             if self.vouchers is not None:
                 database.execute(lab_vouchers.VOUCHER_SCHEMA)
+            if self.test_recharges is not None:
+                database.execute(lab_test_recharges.TEST_RECHARGE_SCHEMA)
             if self.depot is not None:
                 database.execute(DEPOT_SCHEMA)
             if self.account_storage_slots is not None:
@@ -4455,12 +4460,47 @@ class GlobalGameServer(ThreadingTCPServer):
             receipt, changed = lab_vouchers.redeem(
                 database, account.id, role_id, code, self.vouchers, self.wallet_defaults[BOUND_INGOTS],
             )
-        if changed and (handler := self.active_handler(account, role_id)) is not None:
-            try:
-                handler.publish_wallet({BOUND_INGOTS: receipt["balance_after"]})
-            except OSError:
-                pass
+        if changed:
+            self.publish_test_wallet_credit(account, role_id, receipt["balance_after"])
         return receipt
+
+    def apply_test_recharge(self, account, role_id, body):
+        """Apply one local checkout action and notify the role after a new credit.
+
+        Args:
+            account: Authenticated account with its session lock held by the caller.
+            role_id: Game role that owns the test order.
+            body: Validated JSON object containing the requested order action.
+
+        Returns:
+            The saved order state and any final wallet receipt.
+
+        Raises:
+            RuleError: The role, order action, or resulting balance is ineligible.
+            sqlite3.Error: The order or wallet could not be saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, changed = lab_test_recharges.apply_test_recharge(
+                database, account.id, role_id, body, self.test_recharges, self.wallet_defaults[BOUND_INGOTS],
+            )
+        if changed:
+            self.publish_test_wallet_credit(account, role_id, receipt["balance_after"])
+        return receipt
+
+    def publish_test_wallet_credit(self, account, role_id, balance):
+        """Notify the current role about a committed test wallet credit.
+
+        The stored credit remains available on the next login if delivery fails.
+
+        Args:
+            account: Authenticated owner of the updated wallet.
+            role_id: Character whose wallet changed.
+            balance: Committed balance of bound credits.
+        """
+        if (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_wallet({BOUND_INGOTS: balance})
 
     def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):
         """Commit a local auction buyout and publish both roles' updates.

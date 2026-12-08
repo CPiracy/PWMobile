@@ -4909,6 +4909,51 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(storage(second), second_before)
             self.assertEqual(storage(first, withdraw), first_before)
 
+    def test_account_storage_withdrawal_can_go_to_another_role_during_a_bag_write_failure(self):
+        """Keep a stored stack available to another role when one bag rejects it."""
+        bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False}}}
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, account_storage_slots=1))
+        with serve() as (web, game):
+            owner, _ = self.ticket(web, TEST_KEY)
+            sender = game.create_role("local", "Storage Sender", {2: 0, 3: 1}, [])["id"]
+            blocked = game.create_role("local", "Storage Blocked", {2: 0, 3: 1}, [])["id"]
+            receiver = game.create_role("local", "Storage Receiver", {2: 0, 3: 1}, [])["id"]
+            self.assertTrue(game.grant_item("local", sender, 71001, 4))
+            self.assertTrue(game.grant_item("local", blocked, 71001, 6))
+            storage = partial(self.account_storage_request, web, owner)
+            stack, = storage(sender)[1]["bag"]["items"]
+            deposit = {"action": "deposit", "guid": stack["guid"]}
+            withdraw = deposit | {"action": "withdraw"}
+            self.assertEqual(storage(sender, deposit)[0], 200)
+            blocked_before = storage(blocked)
+            receiver_before = storage(receiver)
+            self.assertEqual(receiver_before[1]["storage"]["items"], [stack])
+            self.assertEqual(receiver_before[1]["bag"]["items"], [])
+
+            with closing(web.connect()) as database:
+                database.execute(f"""
+                    CREATE TRIGGER skip_blocked_withdrawal BEFORE INSERT ON global_bag
+                    WHEN NEW.character_id = {blocked}
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(storage(blocked, withdraw), (503, {"error": "storage_unavailable"}))
+            self.assertEqual(storage(blocked), blocked_before)
+            self.assertEqual(storage(receiver), receiver_before)
+
+            empty_storage = {"capacity": 1, "items": []}
+            blocked_after = (200, blocked_before[1] | {"storage": empty_storage})
+            receiver_after = (200, {"bag": {"capacity": 2, "items": [stack]}, "storage": empty_storage})
+            self.assertEqual(storage(receiver, withdraw), receiver_after)
+            self.assertEqual(storage(blocked, withdraw), (409, {"error": "storage_transfer_unavailable"}))
+            self.assertEqual(storage(blocked), blocked_after)
+            self.assertEqual(storage(receiver), receiver_after)
+
+        with serve() as (web, _):
+            owner, _ = self.ticket(web, TEST_KEY)
+            storage = partial(self.account_storage_request, web, owner)
+            self.assertEqual(storage(blocked), blocked_after)
+            self.assertEqual(storage(receiver), receiver_after)
+
     def test_account_storage_withdrawal_can_resume_after_bag_write_failure(self):
         """Recover the same stored stack after a failed withdrawal and restart."""
         bag = {"slots": 1, "items": {"71001": {"max_stack": 10, "bound": False}}}

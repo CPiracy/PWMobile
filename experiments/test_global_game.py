@@ -10914,10 +10914,21 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 12035), config)
                         assigned = self.take(client, 10954)
                         self.assertEqual((assigned[1], assigned[2], assigned[5]), (expected_scene.class_id, 1, role))
+                        self.assertEqual(tuple(struct.unpack("<f", assigned[field])[0] for field in (6, 7, 8)),
+                                         expected_scene.spawn)
                         self.assertEqual(self.take(client, 12507).get(7), 14 if expected_riding else None)
                         snapshot = acknowledge(client, 14 if expected_riding else no_mount, owned=True)
                         self.assert_mission_entry(snapshot[0][1], 713, 3 if ignored_field else 1)
                         self.assertEqual(saved(web, role), expected)
+
+                        if ignored_field is None:
+                            client.send(10449)
+                            waiting = {1: 713, 2: 0, 3: 3}
+                            self.assertEqual(self.take(client, 11827), waiting)
+                            self.assertEqual(self.take(client, 11827), waiting)
+                            self.assertEqual(self.take(client, 10167), {})
+                            self.assertEqual(self.read_scene(client, role, level=3, include_config=False), source.spawn)
+                            self.assertEqual(saved(web, role), (11, *source.spawn, 1, 14, int(expected_riding)))
 
     def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
         from inspect_poles import PoleGrid

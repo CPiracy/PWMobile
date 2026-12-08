@@ -212,6 +212,16 @@ LabWorldA и LabWorldB. После нового тестового билета 
 [Реплика у A](screenshots/world-chat/rtx-20261208/a-world-default-after.png) ·
 [Реплика у B](screenshots/world-chat/rtx-20261208/b-world-default-after.png)
 
+В отдельном прогоне 8 декабря в Etherblade на Windows использовались Global
+17990 (`1.799.0.3715`) и `emulator-5580` с OpenGL ES 3.0 SwiftShader
+4.0.0.1. У учебной роли отсутствовали выданные рамки. В **Chat → World**
+переключили **Locked → Unlocked** и прокрутили весь список **Chat Bubble**.
+Список остался доступен для просмотра. Все альтернативы отмечены замками,
+у зелёной базовой рамки сохранилась отметка `In use`. Пробная отправка с базовой
+рамкой показала `Feature closed`, а раскрытие селектора показало `Feature
+disabled. You can't select Chat Bubbles`. [Список в состоянии Unlocked](screenshots/world-chat/windows-bubbles-20261208/unlocked-base.png) ·
+[Оповещение при открытии](screenshots/world-chat/windows-bubbles-20261208/selection-disabled.png)
+
 Штатная выдача права и выбор доступной рамки в Global остаются в приёмке.
 Подтверждённое право на `guide-service` относится к отдельному учебному
 HTTP-чату. [Стенд](local-prototype.md#чат-сцены) ·

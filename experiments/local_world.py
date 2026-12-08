@@ -210,7 +210,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 "api_version": 1, "locales": LOCALES, "world": "lab", "resource_revision": campaign.REVISION,
             })
         elif self.path == "/world/catalog":
-            self.reply(200, campaign.CONTENT)
+            self.reply(200, campaign.public_catalog())
         elif self.path == "/world/chat":
             self.scene_chat()
         elif self.path == "/world/chat/nearby":

@@ -108,6 +108,60 @@ class CampaignTest(unittest.TestCase):
         self.walk(1, 2, 3, 4, 5, 6)
         return self.command("travel", "vault-gate")
 
+    def test_tutorial_quest_turn_in_grants_only_the_selected_item_after_restart(self):
+        """Offer ready choices and persist exactly one ordinary quest turn-in."""
+        quest = "trail-inventory"
+        selection = {"quest": quest, "reward": "fiber"}
+        key = "trail-inventory-reward"
+        with self.serve():
+            status, catalog = request(self.port, "GET", "/world/catalog")
+            self.assertEqual(status, 200)
+            self.assertNotIn("choices", catalog["quests"][quest]["reward"])
+            avatar = self.create("Trail Archivist")
+            self.enter(avatar)
+            self.command("talk", "lab-guide")
+            active = self.command("accept", quest)
+            self.assertNotIn("reward_choices", active["quests"][quest])
+            self.assertEqual(self.command("turn_in", selection, status=409, key=key), {"error": "quest_incomplete"})
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.walk(1)
+            collected = self.command("gather", "reed-bank")
+            self.assertNotIn("reward_choices", collected["quests"][quest])
+            self.walk(0)
+            self.command("travel", "entry-path")
+            ready = self.enter(avatar)
+            self.assertEqual(ready["quests"][quest].get("reward_choices"), {"tonic": 2, "fiber": 3})
+
+            for target, code, error in (
+                (quest, 400, "quest_reward_choice_required"),
+                ({"quest": quest, "reward": "copper-tool"}, 404, "quest_reward_option_not_found"),
+                ({"quest": quest, "reward": 3}, 400, "invalid_target"),
+            ):
+                with self.subTest(target=target):
+                    self.assertEqual(self.command("turn_in", target, status=code, key=key), {"error": error})
+                    self.assertEqual(self.enter(avatar), ready)
+
+            awarded = self.command("turn_in", selection, key=key)
+            self.assertEqual(awarded["quests"][quest], {
+                "status": "complete", "progress": [1], "reward_choice": "fiber",
+            })
+            self.assertEqual(awarded["items"], {"tonic": 1, "fiber": 3})
+            self.assertEqual((awarded["xp"], awarded["coins"]), (ready["xp"] + 1, ready["coins"] + 2))
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), awarded)
+            self.assertEqual(self.command("turn_in", {"reward": "fiber", "quest": quest}, key=key), awarded)
+            self.assertEqual(self.command("turn_in", {"quest": quest, "reward": "tonic"}, key=key, status=409),
+                             {"error": "request_id_reused"})
+            self.assertEqual(self.command("turn_in", selection, status=409), {"error": "quest_not_active"})
+            self.assertEqual(self.enter(avatar), awarded)
+            with closing(sqlite3.connect(self.database)) as database:
+                receipts = database.execute("""
+                    SELECT response FROM campaign_requests WHERE character_id = ? AND request_id = ?
+                """, (avatar, key)).fetchall()
+            self.assertEqual([json.loads(receipt) for receipt, in receipts], [{"event": "turn_in", "campaign": awarded}])
+
     def test_brace_reduces_counterattacks_until_the_saved_deadline(self):
         with self.serve():
             avatar = self.create("Brace Explorer")

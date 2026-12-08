@@ -124,6 +124,13 @@
       "delivery": {"reed": 1},
       "reward": {"xp": 2, "coins": 1, "items": {"tonic": 1}}
     },
+    "trail-inventory": {
+      "npc": "lab-guide",
+      "requires": ["lab-meet-guide"],
+      "goals": [["gather", "reed-bank", 1]],
+      "delivery": {"reed": 1},
+      "reward": {"xp": 1, "coins": 2, "items": {}, "choices": {"tonic": 2, "fiber": 3}}
+    },
     "vault-trial": {
       "npc": "lab-guide",
       "requires": ["field-study"],

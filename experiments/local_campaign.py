@@ -45,6 +45,20 @@ ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 QUEST_DELIVERY_ITEMS = frozenset(item for quest in CONTENT["quests"].values() for item in quest.get("delivery", ()))
 
 
+def public_catalog():
+    """Return the static catalog with eligible choices left to each role's view.
+
+    Returns:
+        Catalog data for public world requests.
+    """
+    quests = CONTENT["quests"].copy()
+    for quest_id, quest in quests.items():
+        reward = quest["reward"]
+        if "choices" in reward:
+            quests[quest_id] = quest | {"reward": {name: value for name, value in reward.items() if name != "choices"}}
+    return CONTENT | {"quests": quests}
+
+
 def distance(left, right):
     return abs(left[0] - right[0]) + abs(left[1] - right[1])
 
@@ -280,32 +294,58 @@ class Campaign:
                 if (goal_event, goal_target) == (event, target):
                     state["progress"][index] = min(count, state["progress"][index] + 1)
 
-    def turn_in(self, target):
-        """Complete a ready quest and grant its configured rewards.
+    def quest_turn_in_error(self, target, quest):
+        """Report the first unmet objective or delivery rule for a quest.
 
         Args:
             target: Quest identifier from the tutorial catalog.
+            quest: Authored quest definition.
+
+        Returns:
+            An error code, or None when the quest can be handed in at its NPC.
+        """
+        if self.quest_status(target) != "active":
+            return "quest_not_active"
+        progress = self.data["quests"][target]["progress"]
+        if any(done < goal[2] for done, goal in zip(progress, quest["goals"])):
+            return "quest_incomplete"
+        if any(self.data["items"].get(item, 0) < amount for item, amount in quest.get("delivery", {}).items()):
+            return "delivery_items_missing"
+        return None
+
+    def turn_in(self, target):
+        """Complete a ready quest and grant its fixed and selected rewards.
+
+        Args:
+            target: Quest identifier, or the quest and selected item identifiers.
 
         Raises:
-            RuleError: The quest, objective, or delivery is not ready for turn-in.
+            RuleError: The quest is not ready or the reward choice is invalid.
         """
+        target, choice = target if isinstance(target, tuple) else (target, None)
         quest = self.quest_at_npc(target)
-        require(self.quest_status(target) == "active", "quest_not_active")
-        progress = self.data["quests"][target]["progress"]
-        require(all(done >= goal[2] for done, goal in zip(progress, quest["goals"])), "quest_incomplete")
-        delivery = quest.get("delivery", {})
-        require(all(self.data["items"].get(item, 0) >= amount for item, amount in delivery.items()),
-                "delivery_items_missing")
+        error = self.quest_turn_in_error(target, quest)
+        require(error is None, error)
         reward = quest["reward"]
-        for item, amount in delivery.items():
+        choices = reward.get("choices")
+        if choices is not None:
+            require(choice is not None, "quest_reward_choice_required", 400)
+            require(choice in choices, "quest_reward_option_not_found", 404)
+        else:
+            require(choice is None, "unexpected_quest_reward_choice", 400)
+        for item, amount in quest.get("delivery", {}).items():
             self.change_item(item, -amount)
-        self.data["quests"][target]["status"] = "complete"
+        state = self.data["quests"][target]
+        state["status"] = "complete"
         self.data["xp"] += reward["xp"]
         self.data["coins"] += reward["coins"]
         if credits := reward.get("station_credits"):
             self.data["station_credits"] = self.station_credits + credits
         for item, amount in reward["items"].items():
             self.change_item(item, amount)
+        if choice is not None:
+            self.change_item(choice, choices[choice])
+            state["reward_choice"] = choice
 
     def reach(self, position, radius, error):
         require(distance(self.data["position"], position) <= radius, error)
@@ -1520,23 +1560,30 @@ class Campaign:
             The role's state, scene objects, and current instance.
         """
         scene = self.scene
+        visible_npcs = self.visible_npcs()
         quests = {}
         for quest, state in self.data["quests"].items():
             quests[quest] = state
             if "deadline" in state:
                 remaining = max(0, state["deadline"] - self.now) if state["status"] == "active" else 0
                 quests[quest] = state | {"remaining": remaining}
+            definition = CONTENT["quests"].get(quest, {})
+            choices = definition.get("reward", {}).get("choices")
+            if (choices and self.data["health"] > 0 and (position := visible_npcs.get(definition["npc"])) is not None
+                    and distance(self.data["position"], position) <= NPC_REACH
+                    and self.quest_turn_in_error(quest, definition) is None):
+                quests[quest] = quests[quest] | {"reward_choices": choices}
         dialogue = self.dialogue_view()
         brace_deadline = self.brace_deadline
         plot_owner = self.data.get("plot_visit_owner")
-        npcs = self.visible_npcs()
         instance = self.data["instance"]
         shared_objectives = []
         if instance and "party_id" in instance and instance["status"] == "active" and self.data["health"]:
             shared_objectives = [
-                {"quest": objective["quest"], "action": "talk", "target": name, "position": world_position(npcs[name])}
+                {"quest": objective["quest"], "action": "talk", "target": name,
+                 "position": world_position(visible_npcs[name])}
                 for name, objective in scene.get("shared_talk", {}).items()
-                if name in npcs
+                if name in visible_npcs
             ]
         companion_progress = {"rank": self.companion_rank, "gather_reach": self.gather_reach}
         if (learned := self.data.get("companion_skill")) is not None:
@@ -1571,7 +1618,7 @@ class Campaign:
                 "damage_reduction": BRACE_DAMAGE_REDUCTION,
             }] if brace_deadline else [],
             "bounds": {"size": scene["size"], "entry_limit_x": self.entry_limit(), "walls": scene["walls"]},
-            "npcs": [{"id": name, "position": world_position(at)} for name, at in npcs.items()],
+            "npcs": [{"id": name, "position": world_position(at)} for name, at in visible_npcs.items()],
             **({"shared_objectives": shared_objectives} if shared_objectives else {}),
             "monsters": [
                 {"id": name, "position": world_position(monster["at"]), "health": self.data["monsters"][name]}
@@ -1690,6 +1737,11 @@ def parse_command(body):
                 and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
                 "invalid_target", 400)
         target = target["item"], target["color"]
+    elif action == "turn_in" and isinstance(target, dict):
+        require(target.keys() == {"quest", "reward"} and all(
+            isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()
+        ), "invalid_target", 400)
+        target = (target["quest"], target["reward"])
     elif action in TARGET_ACTIONS:
         require(isinstance(target, str) and ID_PATTERN.fullmatch(target), "invalid_target", 400)
     else:
@@ -1702,13 +1754,13 @@ def parse_command(body):
 
 
 def initialize(database):
-    """Validate skill release windows and create the campaign tables.
+    """Validate authored skill and reward rules before creating campaign storage.
 
     Args:
         database: Connection used to initialize the campaign schema.
 
     Raises:
-        ValueError: A skill or upgrade has an invalid release window.
+        ValueError: A skill has an invalid release window, or a quest has an invalid reward choice.
     """
     for skill, profile in CONTENT["skills"].items():
         for rank in (profile, *profile.get("upgrades", ())):
@@ -1716,6 +1768,13 @@ def initialize(database):
                 window = rank["release_window_seconds"]
                 if type(window) is not int or window <= 0:
                     raise ValueError(f"Skill {skill}: release_window_seconds must be a positive integer")
+    for quest_id, quest in CONTENT["quests"].items():
+        if "choices" in quest["reward"]:
+            choices = quest["reward"]["choices"]
+            if ("window" in quest or not isinstance(choices, dict) or not choices
+                    or any(item not in CONTENT["items"] or type(count) is not int or count < 1
+                           for item, count in choices.items())):
+                raise ValueError(f"Quest {quest_id}: choices require configured items and positive quantities")
     database.executescript("""
         CREATE TABLE IF NOT EXISTS campaign_state (
             character_id INTEGER PRIMARY KEY REFERENCES characters (id),

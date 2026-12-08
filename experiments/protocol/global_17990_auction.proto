@@ -1,0 +1,18 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_AUCTION_ASKRECORD (11627), client to server. The request has no fields.
+message AuctionRecordRequest {}
+
+// GC_AUCTION_RETRECORD (12867), server to client.
+// The repeated arrays are parallel; field 6 is reserved by the client.
+message AuctionRecordResponse {
+  repeated int32 types = 1 [packed = false];
+  repeated uint64 target_guids = 2 [packed = false];
+  repeated string target_names = 3;
+  repeated int32 prices = 4 [packed = false];
+  repeated int32 item_ids = 5 [packed = false];
+  optional int32 reserved_value = 6;
+  repeated uint64 record_times = 7 [packed = false];
+}

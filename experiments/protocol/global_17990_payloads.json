@@ -351,6 +351,16 @@
       }
     }
   },
+  "11627": {
+    "message": "AuctionRecordRequest",
+    "direction": "client_to_server",
+    "cases": {
+      "record_button": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
   "11967": {
     "message": "SkillLevelUp",
     "direction": "client_to_server",
@@ -459,6 +469,32 @@
         "body_hex": ["08 01"],
         "fields": {
           "item_guid": 1
+        }
+      }
+    }
+  },
+  "12867": {
+    "message": "AuctionRecordResponse",
+    "direction": "server_to_client",
+    "cases": {
+      "two_completed_sales": {
+        "body_hex": [
+          "08 01 10 e9 07 1a 05 42 75 79 65 72 20 1e 28 c5",
+          "11 38 81 e2 cf aa 06 08 03 10 d2 0f 1a 06 53 65",
+          "6c 6c 65 72 20 19 28 c5 11 38 82 e2 cf aa 06"
+        ],
+        "encoded_hex": [
+          "08 01 08 03 10 e9 07 10 d2 0f 1a 05 42 75 79 65",
+          "72 1a 06 53 65 6c 6c 65 72 20 1e 20 19 28 c5 11",
+          "28 c5 11 38 81 e2 cf aa 06 38 82 e2 cf aa 06"
+        ],
+        "fields": {
+          "types": [1, 3],
+          "target_guids": [1001, 2002],
+          "target_names": ["Buyer", "Seller"],
+          "prices": [30, 25],
+          "item_ids": [2245, 2245],
+          "record_times": [1700000001, 1700000002]
         }
       }
     }

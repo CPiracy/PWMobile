@@ -1,6 +1,7 @@
 """Keep a group's dungeon state in one durable instance."""
 
 import json
+import secrets
 from sqlite3 import IntegrityError
 
 from local_party import members, party_for
@@ -8,6 +9,11 @@ from local_rules import require
 
 
 def initialize(database):
+    """Create the shared instance and loot tables.
+
+    Args:
+        database: SQLite connection used to initialize the local world.
+    """
     database.executescript("""
         CREATE TABLE IF NOT EXISTS party_instances (
             id TEXT PRIMARY KEY NOT NULL,
@@ -20,6 +26,14 @@ def initialize(database):
         );
         CREATE UNIQUE INDEX IF NOT EXISTS active_instance_by_party
             ON party_instances (party_id) WHERE status = 'active';
+        CREATE TABLE IF NOT EXISTS party_loot (
+            id TEXT PRIMARY KEY NOT NULL,
+            instance_id TEXT NOT NULL REFERENCES party_instances (id) ON DELETE CASCADE,
+            item TEXT NOT NULL,
+            x INTEGER NOT NULL,
+            z INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS loot_by_instance ON party_loot (instance_id);
     """)
 
 
@@ -136,7 +150,7 @@ def read_combat(database, game, shared):
 
 
 def publish_combat(database, game, target):
-    """Publish the result of a participant's successful attack.
+    """Publish a successful attack and create any configured drop on defeat.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -144,17 +158,68 @@ def publish_combat(database, game, target):
         target: Target identifier of the completed attack.
 
     Raises:
-        IntegrityError: The shared combat result could not be saved.
+        IntegrityError: The shared combat result or drop could not be saved.
     """
     instance = game.data["instance"]
     if instance and "party_id" in instance:
         status = "cleared" if instance["status"] == "cleared" else "active"
         monsters = game.data["monsters"]
+        defeated = not monsters[target]
+        monster = game.scene["monsters"][target]
         if status == "cleared":
             game.shared_respawns.clear()
-        elif not monsters[target] and (delay := game.scene["monsters"][target].get("respawn_seconds")) is not None:
+        elif defeated and (delay := monster.get("respawn_seconds")) is not None:
             game.shared_respawns[target] = game.now + delay
         save_combat(database, game, instance["phase"], status, monsters)
+        if defeated and (item := monster.get("party_loot")) is not None:
+            x, z = monster["at"]
+            inserted = database.execute("""
+                INSERT INTO party_loot (id, instance_id, item, x, z) VALUES (?, ?, ?, ?, ?)
+            """, (secrets.token_hex(8), instance["id"], item, x, z))
+            if inserted.rowcount != 1:
+                raise IntegrityError("Could not save the party loot")
+
+
+def loot_view(database, game):
+    """List unclaimed drops visible to the living member of a current party instance.
+
+    The caller refreshes membership and instance state before reading.
+
+    Args:
+        database: SQLite connection in the caller's transaction.
+        game: Refreshed campaign for the role viewing the scene.
+
+    Returns:
+        Drop IDs, item IDs, and world positions for the current instance.
+    """
+    instance = game.data["instance"]
+    if not instance or "party_id" not in instance or game.now >= instance["deadline"] or not game.data["health"]:
+        return []
+    rows = database.execute("""
+        SELECT id, item, x, z FROM party_loot WHERE instance_id = ? ORDER BY id
+    """, (instance["id"],))
+    return [{"id": row["id"], "item": row["item"], "position": [row["x"], 0, row["z"]]} for row in rows]
+
+
+def pick_loot(database, game, drop_id):
+    """Move one unclaimed party drop into the selected member's bag.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        game: Refreshed campaign for the role picking up the item.
+        drop_id: Identifier published by the server for this drop.
+
+    Raises:
+        local_rules.RuleError: The drop is unavailable or out of reach.
+        IntegrityError: The drop was not removed from the instance.
+    """
+    drop = next((entry for entry in loot_view(database, game) if entry["id"] == drop_id), None)
+    require(drop is not None, "party_loot_not_found", 404)
+    x, _, z = drop["position"]
+    game.reach((x, z), 1, "party_loot_out_of_range")
+    if database.execute("DELETE FROM party_loot WHERE id = ?", (drop_id,)).rowcount != 1:
+        raise IntegrityError("Could not remove the party loot")
+    game.change_item(drop["item"], 1)
 
 
 def synchronize(database, character_id, game):

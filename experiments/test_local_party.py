@@ -859,6 +859,74 @@ class PartyTest(unittest.TestCase):
             self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
             self.assertEqual(returned["last_instance"], leaving["last_instance"])
 
+    def test_shared_combat_drop_is_claimed_once_and_survives_restart(self):
+        """Create one visible drop and serialize two competing pickups."""
+        approach = ([1, 0, 0], [2, 0, 0], [3, 0, 0], [3, 0, 1])
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
+            self.act("south", "invite", self.roles["west"])
+            invitation = next(invite for invite in self.party("west")["invitations"]
+                              if invite["party_id"] == party_id)
+            self.act("west", "accept", invitation["id"])
+            shared = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.command("west", "party_travel", "annex-gate")
+            other = self.command("south", "party_travel", "annex-gate")["instance"]
+            self.assertNotEqual(shared["id"], other["id"])
+            before = {name: self.world(name)["items"] for name in ACCOUNTS}
+            starting_xp = self.world("north")["xp"]
+            for step in approach:
+                self.command("north", "move", step)
+            hit = self.command("north", "use_skill", "annex-scout", skill="strike")
+            self.assertNotIn("party_loot", hit)
+            victory = self.command("north", "use_skill", "annex-scout", skill="strike", request_id="scout-victory")
+            drop, = victory["party_loot"]
+            self.assertEqual((drop["item"], drop["position"]), ("fiber", [3, 0, 2]))
+            self.assertEqual((victory["xp"], victory["items"]), (starting_xp + 1, before["north"]))
+            self.assertEqual(self.world("west")["party_loot"], [drop])
+            for step in approach:
+                self.command("south", "move", step)
+            self.assertNotIn("party_loot", self.world("south"))
+            denied = self.command("south", "pick_party_loot", drop["id"], status=404)
+            self.assertEqual(denied, {"error": "party_loot_not_found"})
+            denied = self.command("west", "pick_party_loot", drop["id"], status=409)
+            self.assertEqual(denied, {"error": "party_loot_out_of_range"})
+            self.assertEqual(self.world("west")["party_loot"], [drop])
+            self.assertEqual(self.command("north", "use_skill", "annex-scout", skill="strike",
+                                          request_id="scout-victory"), victory)
+            self.assertEqual(self.world("west")["party_loot"], [drop])
+
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            self.assertEqual(self.world("west")["party_loot"], [drop])
+            for step in approach:
+                self.command("west", "move", step)
+            players = ("north", "west")
+            bodies = {name: {
+                "character_id": self.roles[name], "action": "pick_party_loot",
+                "target": drop["id"], "request_id": "shared-drop",
+            } for name in players}
+            outcomes = together(*(
+                lambda player=name: request(self.port, "POST", "/world/action", self.tokens[player], bodies[player])
+                for name in players
+            ))
+            self.assertEqual(sorted(status for status, _ in outcomes), [200, 404])
+            winner, receipt = next((name, result) for name, (status, result) in zip(players, outcomes)
+                                   if status == 200)
+            expected = before[winner] | {"fiber": before[winner].get("fiber", 0) + 1}
+            self.assertEqual(receipt["campaign"]["items"], expected)
+
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+                restored = self.world(name)
+                self.assertEqual(restored["items"], expected if name == winner else before[name])
+                self.assertNotIn("party_loot", restored)
+            self.assertEqual(self.call(winner, "POST", "/world/action", bodies[winner]), receipt)
+            self.command(winner, "pick_party_loot", drop["id"], status=404)
+            self.assertEqual(self.world(winner)["items"], expected)
+
     def test_late_member_sees_shared_target_respawn_at_the_same_deadline_after_restart(self):
         """Restore one shared target without awarding anything before the next defeat."""
         scout = {"id": "annex-scout", "position": [3, 0, 2], "health": 6}

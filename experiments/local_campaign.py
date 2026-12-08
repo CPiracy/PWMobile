@@ -56,9 +56,17 @@ def require_position(scene, position, entry_limit=None):
 
 class Campaign:
     def __init__(self, now, data=None, guided=False):
+        """Load a saved campaign or initialize a role at the entry point.
+
+        Args:
+            now: Current time in Unix seconds.
+            data: Saved campaign state, if the role has entered before.
+            guided: Whether the role has already met the guide.
+        """
         self.now = now
         self.guided = guided
         self.shared_respawns = {}
+        self.party_loot = []
         if data is not None:
             self.data = data
             return
@@ -1063,7 +1071,8 @@ class Campaign:
         """Return the campaign state visible to this role.
 
         The same view is used for state queries and saved action replies.
-        Scheduled quests also include their remaining time in seconds.
+        Scheduled quests include their remaining time in seconds. Include
+        unclaimed party drops when the role can see them.
 
         Returns:
             The role's state, scene objects, and current instance.
@@ -1102,6 +1111,7 @@ class Campaign:
                 {"id": name, "position": world_position(monster["at"]), "health": self.data["monsters"][name]}
                 for name, monster in self.active_monsters().items()
             ],
+            **({"party_loot": self.party_loot} if self.party_loot else {}),
             "nodes": [
                 {"id": name, "position": world_position(node["at"]), "available": name not in self.data["gathered"]}
                 for name, node in scene.get("nodes", {}).items()
@@ -1122,6 +1132,7 @@ TARGET_ACTIONS = {
     "recipe_learn", "recipe_make",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
+    "pick_party_loot",
 }
 NO_TARGET_ACTIONS = {"wait", "respawn", "brace"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
@@ -1252,7 +1263,8 @@ def save(database, character_id, campaign):
 def refresh(database, character_id, now):
     """Load a campaign and persist any elapsed time limits.
 
-    Check quest deadlines before applying shared instance events.
+    Check quest deadlines before applying shared instance events, then load
+    the drops visible from the resulting state.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -1268,6 +1280,7 @@ def refresh(database, character_id, now):
     changed = game.respawn_due_monsters() or changed
     if game.expire() or changed:
         save(database, character_id, game)
+    game.party_loot = shared_instance.loot_view(database, game)
     return game
 
 
@@ -1436,6 +1449,8 @@ def process(database, character_id, now, body):
             require(guild.membership(database, character_id) is not None, "guild_membership_required", 403)
         if action == "party_travel":
             shared_instance.enter(database, character_id, campaign, target)
+        elif action == "pick_party_loot":
+            shared_instance.pick_loot(database, campaign, target)
         elif action in trade.ACTIONS:
             trade_result = apply_trade(database, character_id, campaign, action, target)
         elif stock is not None:
@@ -1449,6 +1464,7 @@ def process(database, character_id, now, body):
                 share_talk(database, character_id, campaign, target)
         event = action
     save(database, character_id, campaign)
+    campaign.party_loot = shared_instance.loot_view(database, campaign)
     response = {"event": event, "campaign": campaign.view()}
     if event == "claim_daily_reward":
         response["daily_reward"] = campaign.daily_reward_status()

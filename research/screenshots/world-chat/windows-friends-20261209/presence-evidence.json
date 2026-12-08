@@ -1,0 +1,18 @@
+{
+  "date_msk": "2026-12-09",
+  "client_build": 17990,
+  "astc_revision": 3715,
+  "scene": 592,
+  "instance": 1,
+  "server_base": "4620c16b6298e0cb84685f09a2edf83487fca2fb",
+  "live_global_game_sha256": "f716caee644ee02ece98e6065326b9855dc8989396b24885bca13d371b91748b",
+  "observer_role": 1,
+  "friend_role": 2,
+  "observations": [
+    {"time_msk": "00:23:36", "message_id": 10615, "state": 0},
+    {"time_msk": "00:27:13", "message_id": 10889, "update_type": 0, "state": 1},
+    {"time_msk": "00:28:04", "message_id": 10889, "update_type": 0, "state": 0}
+  ],
+  "observer_kept_friend_list_open": true,
+  "observer_reconnected_between_updates": false
+}

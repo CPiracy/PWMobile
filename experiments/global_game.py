@@ -167,6 +167,7 @@ FULL_FRIEND_LIST = 10615
 FRIEND_ADDED = 12714
 REMOVE_FRIEND = 12920
 FRIEND_REMOVED = 10800
+FRIEND_LIST_UPDATE = 10889
 WORLD_CHAT_CHANNEL = 1
 TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
@@ -516,7 +517,7 @@ def scene_message(scene, role):
     )
 
 
-def friend_info(role):
+def friend_info(role, *, online=None):
     """Encode a role entry for Global's friendship and application lists.
 
     The client reads an empty reward-status entry along with the relationship.
@@ -524,13 +525,38 @@ def friend_info(role):
 
     Args:
         role: The saved character to include in a relationship update.
+        online: Presence of a confirmed friend, or None for an application.
 
     Returns:
         The encoded OneFriendInfo payload.
     """
-    attributes = b"".join(integer(tag, role[key]) for tag, key in ((3, "level"), (4, "profession"), (12, "sex"))
-                          if role[key] is not None)
+    values = ((3, role["level"]), (4, role["profession"]), (6, online), (12, role["sex"]))
+    attributes = b"".join(integer(tag, value) for tag, value in values if value is not None)
     return integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + attributes + blob(18, integer(1, 0))
+
+
+def confirmed_friend_roles(database, role_id):
+    """Load stable entries for the selected role's confirmed friends.
+
+    Args:
+        database: Connection to the local game database.
+        role_id: ID of the character whose friend list is visible.
+
+    Returns:
+        Friend records ordered by character ID, with optional native attributes.
+    """
+    return database.execute("""
+        SELECT c.id, c.name, g.sex, g.profession,
+               CASE WHEN g.character_id IS NOT NULL THEN COALESCE(s.level, 1) END AS level
+        FROM local_friendships AS link
+        JOIN characters AS c ON c.id = CASE
+            WHEN link.first_id = :role THEN link.second_id ELSE link.first_id
+        END
+        LEFT JOIN global_roles AS g ON g.character_id = c.id
+        LEFT JOIN global_role_stats AS s ON s.character_id = c.id
+        WHERE link.accepted = 1 AND (link.first_id = :role OR link.second_id = :role)
+        ORDER BY c.id
+    """, {"role": role_id}).fetchall()
 
 
 def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None):
@@ -704,6 +730,7 @@ class GameHandler(BaseRequestHandler):
         self.scene_acknowledged = False
         self.role_selection_pending = False
         self.entry_friend_list = None
+        self.friend_presence_role = None
         self.scene_player = None
         self.selected_mount_skin = None
         self.scene_move_serial = 0
@@ -764,6 +791,7 @@ class GameHandler(BaseRequestHandler):
                 with self.account.lock:
                     if self.account.game_socket is self.request:
                         self.account.game_socket = None
+                self.set_friend_presence(None)
                 if departing_player is not None:
                     self.server.refresh_team(departing_player.role["id"])
 
@@ -1237,6 +1265,8 @@ class GameHandler(BaseRequestHandler):
                 self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
                 self.server.refresh_team(self.role_id)
             if first_ack:
+                if role is not None:
+                    self.set_friend_presence(self.role_id)
                 self.refresh_entry_friend_list()
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
@@ -2659,9 +2689,8 @@ class GameHandler(BaseRequestHandler):
                 if mode == 2:
                     local_friends.decline(database, author["id"], target)
                 elif mode == 0:
-                    account = self.server.world.account_for_session(recipient["account_id"])
-                    peer = self.server.active_handler(account, target) if account is not None else None
-                    if peer is None or peer.role_selection_pending:
+                    peer = self.server.active_friend_handler(recipient["account_id"], target)
+                    if peer is None:
                         return
                     local_friends.apply(database, author["id"], self.account.id, {"action": "invite", "target": target})
                 else:
@@ -2682,23 +2711,22 @@ class GameHandler(BaseRequestHandler):
         elif mode == 0:
             peer.send_friend_updates(target, (FRIEND_APPLICATION, blob(1, friend_info(author))))
         else:
+            peer = self.server.active_friend_handler(recipient["account_id"], target)
             self.send_friend_updates(author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)),
-                                     (FRIEND_ADDED, integer(1, 1) + blob(2, friend_info(inviter))))
-            account = self.server.world.account_for_session(recipient["account_id"])
-            peer = self.server.active_handler(account, target) if account is not None else None
+                                     accepted_friend=(1, inviter))
             if peer is not None:
-                peer.send_friend_updates(target, (FRIEND_ADDED, integer(1, 3) + blob(2, friend_info(author))),
-                                         covered_by_entry=True)
+                peer.send_friend_updates(target, accepted_friend=(3, author), covered_by_entry=True)
 
-    def send_friend_updates(self, role_id, *updates, covered_by_entry=False):
+    def send_friend_updates(self, role_id, *updates, accepted_friend=None, covered_by_entry=False):
         """Queue committed friendship updates for the active role.
 
-        Bind the updates to the ready scene player. A later role selection
-        must not show the previous character's relationship list.
+        Bind the updates to the ready scene player and resolve accepted
+        friends' presence in the same queue order as presence changes.
 
         Args:
             role_id: The intended recipient's character ID.
             *updates: Ordered pairs of native message ID and encoded payload.
+            accepted_friend: Optional pair of acceptance type and friend role.
             covered_by_entry: Whether the entry refresh can deliver the committed update.
         """
         with self.send_lock:
@@ -2708,6 +2736,11 @@ class GameHandler(BaseRequestHandler):
                 with suppress(OSError):
                     for message, body in updates:
                         self.write_reply(message, body, expected_player=self.scene_player)
+                    if accepted_friend is not None:
+                        mode, friend = accepted_friend
+                        online = self.server.friend_presence_handler(friend["id"]) is not None
+                        body = integer(1, mode) + blob(2, friend_info(friend, online=online))
+                        self.write_reply(FRIEND_ADDED, body, expected_player=self.scene_player)
 
     def remove_friend(self, payload):
         """Remove the selected role's confirmed friendship before acknowledging it.
@@ -2804,6 +2837,7 @@ class GameHandler(BaseRequestHandler):
         result = creation_result(role, adjusted_fields, appearance)
         with self.send_lock:
             self.role_selection_pending = True
+        self.set_friend_presence(None)
         self.set_scene_player(None)
         self.reply(CREATE_ROLE_RESULT, result)
         record("game_role_created", role_id=role["id"], profession=role["profession"])
@@ -2829,6 +2863,8 @@ class GameHandler(BaseRequestHandler):
                 database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
         with self.send_lock:
             self.role_selection_pending = True
+        if self.friend_presence_role != role_id:
+            self.set_friend_presence(None)
         self.set_scene_player(None)
         self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
         record("game_role_selected", role_id=role_id)
@@ -2846,25 +2882,18 @@ class GameHandler(BaseRequestHandler):
             The full friend-list payload, including an empty snapshot if needed.
         """
         with closing(self.server.world.connect()) as database:
-            friends = database.execute("""
-                SELECT c.id, c.name, g.sex, g.profession,
-                       CASE WHEN g.character_id IS NOT NULL THEN COALESCE(s.level, 1) END AS level
-                FROM local_friendships AS link
-                JOIN characters AS c ON c.id = CASE
-                    WHEN link.first_id = :role THEN link.second_id ELSE link.first_id
-                END
-                LEFT JOIN global_roles AS g ON g.character_id = c.id
-                LEFT JOIN global_role_stats AS s ON s.character_id = c.id
-                WHERE link.accepted = 1 AND (link.first_id = :role OR link.second_id = :role)
-                ORDER BY c.id
-            """, {"role": role_id})
-            return b"".join(blob(1, friend_info(friend)) for friend in friends)
+            friends = confirmed_friend_roles(database, role_id)
+        payload = bytearray()
+        for friend in friends:
+            peer = self.server.friend_presence_handler(friend["id"])
+            payload.extend(blob(1, friend_info(friend, online=peer is not None)))
+        return bytes(payload)
 
     def refresh_entry_friend_list(self):
         """Publish friendship changes committed while the selected role entered.
 
-        Read after the scene player is ready. Holding the send lock orders this
-        snapshot against incremental notifications from other roles.
+        Read after registering this role's presence, so a change after the
+        snapshot can still reach it. The send lock orders both updates.
         """
         with self.send_lock:
             if self.entry_friend_list is not None:
@@ -2872,6 +2901,60 @@ class GameHandler(BaseRequestHandler):
                 if latest != self.entry_friend_list:
                     self.write_reply(FULL_FRIEND_LIST, latest)
                 self.entry_friend_list = None
+
+    def set_friend_presence(self, role_id):
+        """Notify confirmed friends when this session enters or leaves a role.
+
+        Keep presence across scene changes. Publish after committing the role
+        change and release the sender lock before notifying other sessions.
+
+        Args:
+            role_id: Role that has entered the game, or None when leaving it.
+        """
+        with self.send_lock:
+            previous = self.friend_presence_role
+            if previous == role_id:
+                return
+            self.friend_presence_role = role_id
+        for changed in (previous, role_id):
+            if changed is None:
+                continue
+            try:
+                role = self.server.role(self.account.id, changed)
+                if role is None:
+                    continue
+                with closing(self.server.world.connect()) as database:
+                    friends = confirmed_friend_roles(database, changed)
+                for friend in friends:
+                    observer = self.server.friend_presence_handler(friend["id"])
+                    if observer is not None:
+                        observer.send_presence_update(friend["id"], role)
+            except sqlite3.Error as error:
+                record("game_friend_presence_failed", role_id=changed, error=type(error).__name__)
+
+    def send_presence_update(self, observer_id, friend):
+        """Refresh one relationship while its observer still owns the session.
+
+        Resolve the latest presence under the observer's send lock so that a
+        delayed notification cannot restore an older online state.
+
+        Args:
+            observer_id: The intended recipient's character ID.
+            friend: Saved role attributes to include in the updated entry.
+        """
+        with self.send_lock:
+            if self.server.friend_presence_handler(observer_id) is not self:
+                return
+            first, second = sorted((observer_id, friend["id"]))
+            with closing(self.server.world.connect()) as database:
+                confirmed = database.execute("""
+                    SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
+                """, (first, second)).fetchone()
+            if confirmed is not None:
+                online = self.server.friend_presence_handler(friend["id"]) is not None
+                body = integer(1, 0) + blob(2, friend_info(friend, online=online))
+                with suppress(OSError):
+                    self.write_reply(FRIEND_LIST_UPDATE, body)
 
     def return_to_role_list(self):
         """Return to the list and update the departing role's party presence.
@@ -2892,6 +2975,7 @@ class GameHandler(BaseRequestHandler):
                 self.visible_scene_players.clear()
                 self.scene_moves.clear()
         self.set_scene_player(None)
+        self.set_friend_presence(None)
         self.reply(QUIT_GAME_RESULT, integer(1, QUIT_TO_ROLE_LIST))
         if had_scene_player:
             self.server.refresh_team(role_id)
@@ -4168,6 +4252,34 @@ class GlobalGameServer(ThreadingTCPServer):
             return next((handler for handler in self.connections if handler.account is account
                          and handler.request is account.game_socket and handler.role_id == role_id
                          and handler.scene_acknowledged and self.session_valid(account, handler.token)), None)
+
+    def active_friend_handler(self, account_id, role_id):
+        """Find the confirmed session used to report a friend's online state.
+
+        Args:
+            account_id: Account that owns the requested role.
+            role_id: Exact role shown in the relationship list.
+
+        Returns:
+            The active handler, or None while the role is selecting or offline.
+        """
+        account = self.world.account_for_session(account_id)
+        handler = self.active_handler(account, role_id) if account is not None else None
+        return handler if handler is not None and not handler.role_selection_pending else None
+
+    def friend_presence_handler(self, role_id):
+        """Find the role's valid game session across scene changes.
+
+        Args:
+            role_id: ID present in a confirmed friendship.
+
+        Returns:
+            The session with a completed role entry, or None if offline.
+        """
+        with self.connections_lock:
+            return next((handler for handler in self.connections if handler.friend_presence_role == role_id
+                         and handler.request is handler.account.game_socket
+                         and self.session_valid(handler.account, handler.token)), None)
 
     def redeem_voucher(self, account, role_id, code):
         """Save a voucher receipt and publish a new credit after commit.

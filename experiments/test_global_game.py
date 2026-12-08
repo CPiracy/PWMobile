@@ -12755,7 +12755,7 @@ class GlobalGameTest(unittest.TestCase):
                 packet = self.take(client, 12714)
                 self.assertEqual(packet[1], mode)
                 self.assertEqual(dict(scalar_fields(packet[2])),
-                                 {1: friend["id"], 2: friend["name"].encode(), 3: 1, 4: 4, 12: 0,
+                                 {1: friend["id"], 2: friend["name"].encode(), 3: 1, 4: 4, 6: 1, 12: 0,
                                   18: integer(1, 0)})
             b.send(12433, accept)
             for client in (a, b, c):
@@ -12805,6 +12805,9 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(a, 12714)[1], 3)
                         b.send(10004, text(1, "QueuedAlternate") + integer(2, 0) + integer(3, 1)
                                + integer(4, 17) + integer(5, 23) + integer(6, 31) + integer(7, 42) + integer(7, 131))
+                        update = self.take(a, 10889)
+                        departed = dict(scalar_fields(update[2]))
+                        self.assertEqual((update[1], departed[1], departed[6]), (0, role_b, 0))
                         self.assertEqual(self.take(a, 10528), {1: role_b})
                         resume.set()
                         self.take(b, 2)
@@ -12933,8 +12936,8 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(1)
                 friends = self.take(client, 10615, repeated=True)
                 self.assertEqual([(tag, dict(scalar_fields(entry))) for tag, entry in friends], [
-                    (1, {1: accepted, 2: b"FriendListKnown", 3: 1, 4: 4, 12: 0, 18: integer(1, 0)}),
-                    (1, {1: web_friend["id"], 2: b"FriendListWeb", 18: integer(1, 0)}),
+                    (1, {1: accepted, 2: b"FriendListKnown", 3: 1, 4: 4, 6: 0, 12: 0, 18: integer(1, 0)}),
+                    (1, {1: web_friend["id"], 2: b"FriendListWeb", 6: 0, 18: integer(1, 0)}),
                 ])
                 self.assertEqual(client.receive(), (2, b""))
                 client.send(10276, integer(1, 1))
@@ -12978,12 +12981,15 @@ class GlobalGameTest(unittest.TestCase):
                     if commit_before_ack:
                         b.send(12433, accept)
                         self.assertEqual(self.take(b, 11407), {1: inviter})
-                        self.assertEqual(self.take(b, 12714)[1], 1)
+                        update = self.take(b, 12714)
+                        self.assertEqual(update[1], 1)
+                        self.assertEqual(dict(scalar_fields(update[2]))[6], 0)
                         self.flush_commands(b)
                         a.send(10276, integer(1, 1))
                         self.assertEqual(self.take(a, 12507)[4], recipient)
                         (tag, friend), = self.take(a, 10615, repeated=True)
-                        self.assertEqual((tag, dict(scalar_fields(friend))[1]), (1, recipient))
+                        fields = dict(scalar_fields(friend))
+                        self.assertEqual((tag, fields[1], fields[6]), (1, recipient, 1))
                     else:
                         opened, resume = Event(), Event()
                         apply = local_friends.apply
@@ -13017,6 +13023,159 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual([tuple(link) for link in stored], [(inviter, 1)])
                     a.send(1)
                     self.assertEqual(a.receive(), (2, b""))
+
+    def test_native_friend_presence_updates_observer_as_entry_refresh_completes(self):
+        """Keep the last entry snapshot current while another friend enters."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        paused, resume = Event(), Event()
+        refresh = GameHandler.refresh_entry_friend_list
+
+        def pause_after_refresh(handler):
+            refresh(handler)
+            if handler.role_id == observer_role:
+                paused.set()
+                self.assertTrue(resume.wait(5))
+
+        with self.serve(game_factory=factory) as (web, game), ExitStack() as stack:
+            game.next_heartbeat = float("inf")
+            peers = []
+            for key, name in ((TEST_KEY, "PresenceEntryObserver"), (OTHER_KEY, "PresenceEntryFriend")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role)
+                self.assertEqual(self.take_body(client, 10615), b"")
+                peers.append((client, role))
+            (observer, observer_role), (friend, friend_role) = peers
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO local_friendships VALUES (?, ?, ?, 1)",
+                                 (*sorted((observer_role, friend_role)), observer_role))
+
+            with patch.object(GameHandler, "refresh_entry_friend_list", pause_after_refresh):
+                observer.send(10276, integer(1, 1))
+                try:
+                    self.assertTrue(paused.wait(5))
+                    snapshot = self.take(observer, 10615)
+                    self.assertEqual(dict(scalar_fields(snapshot[1]))[6], 0)
+                    friend.send(10276, integer(1, 1))
+                    friend.send(1)
+                    self.assertEqual({friend.receive()[0] for _ in range(3)}, {2, 10615, 12507})
+                    self.assertIsNotNone(game.friend_presence_handler(friend_role))
+                finally:
+                    resume.set()
+                observer.send(1)
+                received = dict(observer.receive() for _ in range(2))
+                self.assertEqual(set(received), {10889, 12507})
+                update = dict(scalar_fields(received[10889]))
+                self.assertEqual(dict(scalar_fields(update[2]))[6], 1)
+
+    def test_native_friend_presence_notifies_connected_role_on_entry_and_disconnect(self):
+        """Publish the current friend's presence without reconnecting the observer."""
+        factory = partial(GlobalGameServer, scene_players=True)
+
+        def verify_update(client, actor_message, role, online):
+            """Check both the presence update and its accompanying scene notification.
+
+            Args:
+                client: Connected TCP client for the observing friend.
+                actor_message: Scene packet for the appearance or departure.
+                role: Character ID of the friend whose status changes.
+                online: Expected wire value for the friend's presence.
+            """
+            frames = dict(client.receive() for _ in range(2))
+            self.assertEqual(set(frames), {actor_message, 10889})
+            update = dict(scalar_fields(frames[10889]))
+            self.assertEqual(update[1], 0)
+            friend = dict(scalar_fields(update[2]))
+            self.assertEqual((friend[1], friend[2], friend[6]), (role, b"PresencePeer", online))
+
+        with self.serve(game_factory=factory) as (web, game):
+            game.next_heartbeat = float("inf")
+            _, observer_ticket = self.ticket(web, TEST_KEY)
+            _, friend_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, observer_ticket) as observer:
+                self.take(observer, 10003)
+                observer_role = self.create(observer, "PresenceObserver")
+                self.read_scene(observer, observer_role)
+                self.assertEqual(self.take_body(observer, 10615), b"")
+                with self.connect(game, friend_ticket) as friend:
+                    self.take(friend, 10003)
+                    friend_role = self.create(friend, "PresencePeer")
+                    self.read_scene(friend, friend_role)
+                    self.assertEqual(self.take_body(friend, 10615), b"")
+                    with closing(web.connect()) as database, database:
+                        database.execute("INSERT INTO local_friendships VALUES (?, ?, ?, 1)",
+                                         (*sorted((observer_role, friend_role)), observer_role))
+                    observer.send(10276, integer(1, 1))
+                    snapshot = self.take(observer, 10615)
+                    self.assertEqual(dict(scalar_fields(snapshot[1]))[6], 0)
+                    self.flush_commands(observer)
+
+                    friend.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(friend, 12507)[4], observer_role)
+                    snapshot = self.take(friend, 10615)
+                    self.assertEqual(dict(scalar_fields(snapshot[1]))[6], 1)
+                    verify_update(observer, 12507, friend_role, 1)
+                verify_update(observer, 10528, friend_role, 0)
+
+    def test_native_friend_acceptance_does_not_restore_stale_presence(self):
+        """Keep the departure state when an inviter leaves during acceptance."""
+        from global_game import friend_info
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        selection_encoded, departure_started, resume = Event(), Event(), Event()
+        original_presence = GameHandler.send_presence_update
+
+        def pause_encoded_inviter(role, *, online=None):
+            info = friend_info(role, online=online)
+            if role["id"] == inviter_role and online:
+                selection_encoded.set()
+                self.assertTrue(resume.wait(5))
+            return info
+
+        def observe_departure(handler, observer_id, friend):
+            if observer_id == acceptor_role and friend["id"] == inviter_role:
+                departure_started.set()
+            return original_presence(handler, observer_id, friend)
+
+        with self.serve(game_factory=factory) as (web, game):
+            game.next_heartbeat = float("inf")
+            _, acceptor_ticket = self.ticket(web, TEST_KEY)
+            _, inviter_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, acceptor_ticket) as acceptor:
+                self.take(acceptor, 10003)
+                acceptor_role = self.create(acceptor, "PresenceAcceptor")
+                self.read_scene(acceptor, acceptor_role)
+                self.assertEqual(self.take_body(acceptor, 10615), b"")
+                acceptor.send(10276, integer(1, 1))
+                self.flush_commands(acceptor)
+                with patch("global_game.friend_info", pause_encoded_inviter), patch.object(
+                    GameHandler, "send_presence_update", observe_departure,
+                ):
+                    try:
+                        with self.connect(game, inviter_ticket) as inviter:
+                            self.take(inviter, 10003)
+                            inviter_role = self.create(inviter, "PresenceInviter")
+                            self.read_scene(inviter, inviter_role)
+                            self.assertEqual(self.take_body(inviter, 10615), b"")
+                            inviter.send(10276, integer(1, 1))
+                            self.take(inviter, 12507)
+                            self.take(acceptor, 12507)
+                            self.flush_commands(inviter)
+                            inviter.send(12433, integer(1, acceptor_role) + integer(2, 0))
+                            self.take(acceptor, 10149)
+                            acceptor.send(12433, integer(1, inviter_role) + integer(2, 1))
+                            self.assertTrue(selection_encoded.wait(5))
+                        self.assertTrue(departure_started.wait(5))
+                    finally:
+                        resume.set()
+                    acceptor.send(1)
+                    frames = [acceptor.receive() for _ in range(5)]
+                    self.assertEqual({message for message, _ in frames}, {2, 10528, 10889, 11407, 12714})
+                    updates = [(message, dict(scalar_fields(dict(scalar_fields(body))[2]))[6])
+                               for message, body in frames if message in (10889, 12714)]
+                    self.assertEqual(updates[-1][1], 0, updates)
 
     def test_native_remove_friend_deletes_only_confirmed_relationship_and_survives_restart(self):
         """Verify native removal, rollback, and durable relationship state.
@@ -13070,6 +13229,9 @@ class GlobalGameTest(unittest.TestCase):
                 (tag, entry), = self.take(a, 10615, repeated=True)
                 self.assertEqual((tag, dict(scalar_fields(entry))[1]), (1, role_b))
                 self.flush_commands(a)
+                update = self.take(b, 10889)
+                arrived = dict(scalar_fields(update[2]))
+                self.assertEqual((update[1], arrived[1], arrived[6]), (0, role_a, 1))
 
                 c.send(12920, integer(1, role_b))
                 self.flush_commands(c)
@@ -13172,14 +13334,24 @@ class GlobalGameTest(unittest.TestCase):
                             roles.append(self.create(client, name))
                         self.read_scene(client, roles[index], config={223: 1, 587: 0, 592: 0, 733: 0})
                         snapshot = self.take(client, 10615, repeated=True)
-                        friends = [(tag, dict(scalar_fields(entry))[1]) for tag, entry in snapshot]
-                        self.assertEqual(friends, [(1, roles[1 - index])] if restart and index < 2 else [])
+                        friends = []
+                        for tag, entry in snapshot:
+                            fields = dict(scalar_fields(entry))
+                            friends.append((tag, fields[1], fields[6]))
+                        expected_friends = [(1, roles[1 - index], index)] if restart and index < 2 else []
+                        self.assertEqual(friends, expected_friends)
                         status, _ = request(web.server_port, "POST", "/world/enter", token,
                                             {"character_id": roles[index], "locale": "EN"})
                         self.assertEqual(status, 200)
                         client.send(10276, integer(1, 1))
-                    for client, role in zip((a, b, c), roles):
-                        self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {role})
+                        self.assertEqual({self.take(client, 12507)[4] for _ in range(index)}, set(roles[:index]))
+                        self.flush_commands(client)
+                        for previous in (a, b, c)[:index]:
+                            self.assertEqual(self.take(previous, 12507)[4], roles[index])
+                            if restart and index == 1:
+                                update = self.take(previous, 10889)
+                                arrived = dict(scalar_fields(update[2]))
+                                self.assertEqual((update[1], arrived[1], arrived[6]), (0, roles[index], 1))
 
                     role_a, role_b, role_c = roles
                     owner, contact = {"id": role_a, "name": names[0]}, {"id": role_b, "name": names[1]}

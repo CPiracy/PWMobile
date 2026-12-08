@@ -2,7 +2,7 @@
 
 from sqlite3 import IntegrityError
 
-from global_inventory import Stack, load_bag
+from global_inventory import EQUIPPED_CONTAINER_SLOT, Stack, load_bag, owned_bag_stack
 from global_wire import scalar_fields
 
 
@@ -22,6 +22,63 @@ EQUIPMENT_SCHEMA = f"""
         UNIQUE (character_id, slot)
     )
 """
+
+
+EQUIPPED_CONTAINER_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_equipped_container (
+        guid INTEGER PRIMARY KEY CHECK (guid > 0),
+        container_guid INTEGER NOT NULL REFERENCES global_equipment (guid) ON DELETE CASCADE,
+        slot INTEGER NOT NULL CHECK (slot >= 0),
+        item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
+        bound INTEGER NOT NULL CHECK (bound IN (0, 1)),
+        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
+        UNIQUE (container_guid, slot)
+    )
+"""
+
+
+def load_equipped_container(database, container_guid):
+    """Load the stacks belonging to one equipped container instance."""
+    return {slot: Stack(item_id, guid, bool(bound), quantity)
+            for slot, item_id, guid, bound, quantity in database.execute("""
+                SELECT slot, item_id, guid, bound, quantity FROM global_equipped_container
+                WHERE container_guid = ? ORDER BY slot
+            """, (container_guid,))}
+
+
+def move_container_stack(database, profile, role_id, container_guid, guid, *, deposit):
+    """Move a whole stack to a free slot within the caller's write transaction."""
+    contents = load_equipped_container(database, container_guid)
+    if deposit:
+        source = owned_bag_stack(database, role_id, guid)
+        if source is None or source[1].item_id not in profile.items or source[1].item_id in profile.equipment:
+            return None
+        slot, stack = source
+        occupied, capacity = contents, profile.container.slots
+        origin = ("global_bag", "character_id", role_id)
+        destination = ("global_equipped_container", "container_guid", container_guid)
+    else:
+        source = next(((slot, stack) for slot, stack in contents.items() if stack.guid == guid), None)
+        if source is None:
+            return None
+        slot, stack = source
+        occupied, capacity = load_bag(database, role_id), profile.slots
+        origin = ("global_equipped_container", "container_guid", container_guid)
+        destination = ("global_bag", "character_id", role_id)
+
+    free_slot = next((index for index in range(capacity) if index not in occupied), None)
+    if free_slot is None:
+        return None
+    table, owner_column, owner_id = origin
+    removed = database.execute(f"DELETE FROM {table} WHERE {owner_column} = ? AND guid = ?", (owner_id, guid))
+    table, owner_column, owner_id = destination
+    saved = database.execute(f"""
+        INSERT INTO {table} (guid, {owner_column}, slot, item_id, bound, quantity)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (guid, owner_id, free_slot, stack.item_id, stack.bound, stack.quantity))
+    if removed.rowcount != 1 or saved.rowcount != 1:
+        raise IntegrityError("Could not move the validated container stack")
+    return {slot: None} if deposit else {free_slot: stack}
 
 
 def equipment_guid(payload, *, equip):
@@ -92,6 +149,10 @@ def move_equipment(database, profile, role, guid, *, equip):
         if replaced is not None and destination_slot != WEAPON_SLOT:
             return None
     else:
+        if source_slot == EQUIPPED_CONTAINER_SLOT and database.execute(
+            "SELECT 1 FROM global_equipped_container WHERE container_guid = ? LIMIT 1", (guid,),
+        ).fetchone():
+            return None
         occupied = load_bag(database, role_id)
         destination_slot = next((slot for slot in range(profile.slots) if slot not in occupied), None)
         if destination_slot is None:

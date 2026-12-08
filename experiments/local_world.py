@@ -40,6 +40,7 @@ ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_HASH_ITERATIONS = 600_000
 ACCOUNT_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/account-storage")
+EQUIPPED_CONTAINER_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/equipped-container")
 REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][0-9]{0,18})")
 PUBLIC_PARCEL_ROUTE = re.compile(r"/world/plots/public/([A-Za-z0-9_-]{1,64})")
 MERCHANT_OFFER_STATE = "/world/state?include=merchant_offer"
@@ -222,6 +223,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.auction_history(int(match[1]))
         elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]))
+        elif match := EQUIPPED_CONTAINER_ROUTE.fullmatch(self.path):
+            self.equipped_container(int(match[1]))
         elif match := REFINEMENT_ROUTE.fullmatch(self.path):
             self.refinement(int(match[1]), int(match[2]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/titles", self.path):
@@ -525,6 +528,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]), write=True)
             return
+        if match := EQUIPPED_CONTAINER_ROUTE.fullmatch(self.path):
+            self.equipped_container(int(match[1]), write=True)
+            return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory", self.path):
             self.split_inventory_stack(int(match[1]))
             return
@@ -537,6 +543,35 @@ class WorldHandler(BaseHTTPRequestHandler):
         with self.account_session() as account:
             if account is not None and (body := self.read_body()) is not None:
                 self.apply_request(account, body)
+
+    def equipped_container(self, role_id, *, write=False):
+        """Serve the local authored container snapshot and whole-stack operations."""
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "equipped_container_unavailable"})
+                return
+            operation = None
+            if write:
+                body = self.read_body()
+                if body is None:
+                    return
+                action, guid = body.get("action"), body.get("guid")
+                if (body.keys() != {"action", "guid"} or action not in ("equip", "unequip", "deposit", "withdraw")
+                        or type(guid) is not int or not 0 < guid <= MAX_BAG_GUID):
+                    self.reply(400, {"error": "invalid_equipped_container_request"})
+                    return
+                operation = (action, guid)
+            try:
+                state = game.equipped_container_state(account, role_id, operation=operation)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+            else:
+                self.reply(200, state)
 
     def account_storage(self, role_id, *, write=False):
         """Serve an authenticated storage snapshot or stack transfer.

@@ -20,6 +20,7 @@ DISCARD_ITEM = 10310
 UPDATE_COOLDOWN = 10241
 BACKPACK = 0
 KITBAG = 9
+EQUIPPED_CONTAINER_SLOT = 24
 KITBAG_SLOTS = 40
 DEFAULT_BACKPACK_SLOTS = 40
 MAX_ITEM_INTEGER = 2**31 - 1
@@ -112,6 +113,12 @@ class RefinementRule:
 
 
 @dataclass(frozen=True)
+class EquippedContainer:
+    item_id: int
+    slots: int
+
+
+@dataclass(frozen=True)
 class BagProfile:
     slots: int
     items: dict[int, BagItem]
@@ -121,6 +128,7 @@ class BagProfile:
     mount_ids_by_fashion: dict[int, int] = field(default_factory=dict)
     chat_frame: bool = False
     equipment_set: EquipmentSetRule | None = None
+    container: EquippedContainer | None = None
 
 
 @dataclass(frozen=True)
@@ -155,7 +163,7 @@ def parse_bag(config):
     """
     if config is None or isinstance(config, BagProfile):
         return config
-    if not isinstance(config, dict) or config.keys() - {"refinement", "chat_frame"} != {"slots", "items"}:
+    if not isinstance(config, dict) or config.keys() - {"refinement", "chat_frame", "container"} != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
         raise ValueError("Invalid backpack capacity or item catalogue")
@@ -220,8 +228,18 @@ def parse_bag(config):
         else:
             items[item_id] = BagItem(**entry)
     refinement = parse_refinement_rule(config["refinement"], items) if "refinement" in config else None
-    return BagProfile(config["slots"], items, refinement=refinement, chat_frame=chat_frame,
-                      mount_skins_enabled=any(item.mount_skin for item in items.values()))
+    container = None
+    equipment = {}
+    if "container" in config:
+        rule = config["container"]
+        if (not isinstance(rule, dict) or rule.keys() != {"item_id", "slots"}
+                or not all(map(positive_item_integer, rule.values()))
+                or items.get(rule["item_id"]) != BagItem(1, True)):
+            raise ValueError("An equipped container needs a bound single-stack item and a positive capacity")
+        container = EquippedContainer(**rule)
+        equipment[container.item_id] = EquipmentRule(EQUIPPED_CONTAINER_SLOT, 0, MAX_ITEM_INTEGER, -1)
+    return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,
+                      mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container)
 
 
 def parse_refinement_rule(config, items):

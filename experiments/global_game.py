@@ -49,8 +49,8 @@ from global_depot import (
     depot_item_guid, load_account_storage, load_depot, move_account_storage, move_depot,
 )
 from global_equipment import (
-    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
-    equipment_guid, load_equipment, move_equipment, weapon_visual_id,
+    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
+    equipment_guid, load_equipped_container, load_equipment, move_container_stack, move_equipment, weapon_visual_id,
 )
 from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
 from global_ground_items import (
@@ -61,8 +61,8 @@ from global_homestead import (
     FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, empty_map_reply,
 )
 from global_inventory import (
-    BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM, KITBAG, KITBAG_SCHEMA,
-    KITBAG_SLOTS,
+    BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
+    EQUIPPED_CONTAINER_SLOT, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
@@ -2136,26 +2136,30 @@ class GameHandler(BaseRequestHandler):
             if change is not None:
                 refined = self.refinement_guids(change[2:], database=database)
         if change is not None:
-            source, destination, stack, replaced = change
-            equip_slot = destination if equip else source
-            record("game_equipment_changed", role_id=self.role_id, guid=guid,
-                   operation="equip" if equip else "unequip", slot=equip_slot)
-            if not equip:
-                self.publish_equipment_slot(source, None)
-                self.publish_bag_slots({destination: stack}, refined=refined)
-            elif replaced is None:
-                self.publish_bag_slots({source: None})
-                self.publish_equipment_slot(destination, stack, refined=guid in refined)
-            if equip_slot == WEAPON_SLOT:
-                visual = weapon_visual_id(self.server.bag, stack.item_id)
-                if visual is not None or replaced is not None:
-                    active_visual = visual if equip and visual is not None else NO_WEAPON_VISUAL
-                    self.reply(BROADCAST_ATTRIBUTES, encode_attributes({
-                        1: self.role_id, BROADCAST_WEAPON_VISUAL: active_visual,
-                    }))
-            if replaced is not None:
-                self.publish_equipment_slot(destination, stack, refined=guid in refined)
-                self.publish_bag_slots({source: replaced}, refined=refined)
+            self.publish_equipment_change(change, equip=equip, refined=refined)
+
+    def publish_equipment_change(self, change, *, equip, refined=frozenset()):
+        """Publish the result of a committed equipment transaction."""
+        source, destination, stack, replaced = change
+        equip_slot = destination if equip else source
+        record("game_equipment_changed", role_id=self.role_id, guid=stack.guid,
+               operation="equip" if equip else "unequip", slot=equip_slot)
+        if not equip:
+            self.publish_equipment_slot(source, None)
+            self.publish_bag_slots({destination: stack}, refined=refined)
+        elif replaced is None:
+            self.publish_bag_slots({source: None})
+            self.publish_equipment_slot(destination, stack, refined=stack.guid in refined)
+        if equip_slot == WEAPON_SLOT:
+            visual = weapon_visual_id(self.server.bag, stack.item_id)
+            if visual is not None or replaced is not None:
+                active_visual = visual if equip and visual is not None else NO_WEAPON_VISUAL
+                self.reply(BROADCAST_ATTRIBUTES, encode_attributes({
+                    1: self.role_id, BROADCAST_WEAPON_VISUAL: active_visual,
+                }))
+        if replaced is not None:
+            self.publish_equipment_slot(destination, stack, refined=stack.guid in refined)
+            self.publish_bag_slots({source: replaced}, refined=refined)
 
     def refine_equipment(self, payload):
         """Handle the authored first refinement at its configured NPC.
@@ -3737,6 +3741,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)
                 database.execute(EQUIPMENT_SCHEMA)
+                database.execute(EQUIPPED_CONTAINER_SCHEMA)
                 if self.bag.refinement is not None:
                     database.execute(lab_refinement.SCHEMA)
                 if self.bag.mount_skins_enabled:
@@ -5129,6 +5134,50 @@ class GlobalGameServer(ThreadingTCPServer):
                     handler.publish_equipment_slot(slot, stack, refined=True)
                 else:
                     handler.publish_bag_slots(changes | {slot: stack}, refined={guid})
+        return state
+
+    def equipped_container_state(self, account, role_id, *, operation=None):
+        """Read or change the owned role's configured container under the account lock."""
+        if self.bag is None or self.bag.container is None:
+            raise RuleError("equipped_container_unavailable", 404)
+        rule = self.bag.container
+        equipment_change = bag_change = None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN" if operation is None else "BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
+            if role is None:
+                raise RuleError("character_not_found", 404)
+            equipped = load_equipment(database, role_id).get(EQUIPPED_CONTAINER_SLOT)
+            if equipped is not None and equipped.item_id != rule.item_id:
+                equipped = None
+            if operation is not None:
+                action, guid = operation
+                if action == "equip":
+                    source = owned_bag_stack(database, role_id, guid)
+                    if source is not None and source[1].item_id == rule.item_id:
+                        equipment_change = move_equipment(database, self.bag, role, guid, equip=True)
+                        if equipment_change is not None:
+                            equipped = equipment_change[2]
+                elif action == "unequip":
+                    if equipped is not None and equipped.guid == guid:
+                        equipment_change = move_equipment(database, self.bag, role, guid, equip=False)
+                        if equipment_change is not None:
+                            equipped = None
+                elif action in ("deposit", "withdraw") and equipped is not None:
+                    bag_change = move_container_stack(database, self.bag, role_id, equipped.guid, guid,
+                                                      deposit=action == "deposit")
+                if equipment_change is None and bag_change is None:
+                    raise RuleError("equipped_container_operation_unavailable", 409)
+            state = {"bag": pack_view(self.bag.slots, load_bag(database, role_id)), "container": None}
+            if equipped is not None:
+                contents = load_equipped_container(database, equipped.guid)
+                state["container"] = {"guid": equipped.guid, **pack_view(rule.slots, contents)}
+        if operation is not None and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                if equipment_change is not None:
+                    handler.publish_equipment_change(equipment_change, equip=action == "equip")
+                else:
+                    handler.publish_bag_slots(bag_change)
         return state
 
     def account_storage_state(self, account, role_id, *, transfer=None):

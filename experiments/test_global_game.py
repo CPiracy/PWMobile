@@ -6631,7 +6631,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_first_native_refinement_consumes_the_selected_material_once(self):
-        """Apply one ordinary upgrade at the configured NPC to the selected weapon instance."""
+        """Retry a rolled-back native upgrade after reconnect and spend only the selected stack."""
         from dataclasses import replace
 
         from global_inventory import EquipmentRule, parse_bag
@@ -6691,6 +6691,20 @@ class GlobalGameTest(unittest.TestCase):
                 path = f"/characters/{role}/refinement/{weapon_guid}"
                 before = {"guid": weapon_guid, "item_id": weapon, "level": 0}
                 self.assertEqual(request(web.server_port, "GET", path, token), (200, before))
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_refinement BEFORE INSERT ON lab_item_refinements
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10180, body)
+                self.assertIsNone(client.receive_before_disconnect())
+
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, before))
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_refinement")
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(enter(client, 3), [first_stone, second_stone, (1, 0, bag_weapon[2])])
                 client.send(10180, body)
                 self.assertEqual(self.take_body(client, 10171), bytes.fromhex("08 01 10 01"))
                 self.assertEqual(slot(client), (*second_stone[:2], {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))

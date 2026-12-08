@@ -54,6 +54,25 @@ Global AppGallery 17990 использует `World = 1`. Канал `BigWorld =
 
 6 декабря 2026 года LabPartyA и LabPartyB на двух Global AppGallery 17990 / ASTC 3715 вошли в одну группу в Tellus City и обменялись репликами «Hi» и «Yes» во вкладке Party. Каждый APK показал обе реплики и имена авторов. В журнале оба запроса `10879` и четыре доставки `12560` используют канал `2`. Изоляцию третьей роли, выход, повторное вступление и восстановление подтверждает TCP-тест. [Кадр LabPartyA](screenshots/native-party/party-chat-a.png) · [Кадр LabPartyB](screenshots/native-party/party-chat-b.png) · [Пакеты](screenshots/native-party/party-chat.ndjson) · [Приёмка #8](https://github.com/CPiracy/PWMobile/issues/8).
 
+### Party при смене состава на RTX
+
+8 декабря 2026 года три Global AppGallery 17990 / ASTC 3715 вошли в Tellus City (592/1) на локальном сервере `9eb6fb5`. Перед запуском стенд подготовил синтетические роли LabGroupA, LabGroupB и LabGroupC. A и B уже состояли в одной обычной группе с лидером A. Дальнейшие приглашение, принятие и выход выполнены через меню клиентов. Все времена в таблице указаны в UTC.
+
+| Время | Действие | Кто получил новую реплику |
+| --- | --- | --- |
+| 12:24:09 и 12:24:46 | A отправил `Lab party hello from A`, B ответил `Lab party reply from B`. Оба APK показали оба текста, имена и порядок. [История A](screenshots/native-party/rtx-20261208-party/a-party-after-leave-before-new.png) · [B](screenshots/native-party/rtx-20261208-party/b-party-roundtrip.png) | A, B |
+| 12:28:28 | C вошёл в тот же мир и отправил контрольную реплику в World. При `Lab members only` от A вкладка Party у C оставалась пустой. [World у A](screenshots/native-party/rtx-20261208-party/a-world-c-author.png) · [Party у B](screenshots/native-party/rtx-20261208-party/b-party-members-only.png) · [Party у C](screenshots/native-party/rtx-20261208-party/c-party-still-private.png) | A, B |
+| 12:30:06 | C принял приглашение A. Состав у A показал три роли. C увидел `Lab C joined our party` от B. [Приглашение](screenshots/native-party/rtx-20261208-party/c-party-invitation.png) · [Состав](screenshots/native-party/rtx-20261208-party/a-party-window-three.png) · [Сообщение у C](screenshots/native-party/rtx-20261208-party/c-party-receives-after-join.png) | A, B, C |
+| 12:31:47 | A вышел через **My Party → Leave → Confirm**. B стал лидером. C получил `Lab after leader leaves`, а в истории открытой вкладки Party у A остались прежние реплики. [Выход A](screenshots/native-party/rtx-20261208-party/a-party-isolated-history.png) · [Лидер B](screenshots/native-party/rtx-20261208-party/b-party-new-leader.png) · [Сообщение у C](screenshots/native-party/rtx-20261208-party/c-party-after-leader-change.png) | B, C |
+| 12:32:27 | После остановки приложения C его портрет у B стал серым, а членство сохранилось. B отправил `Lab C is disconnected`. [Состав у B](screenshots/native-party/rtx-20261208-party/b-roster-c-offline.png) | B |
+| 12:37:07 | C выбрал прежнюю роль при новом входе. У B восстановилась отметка присутствия C, а C получил новую реплику `Lab C is back in party`. [Состав у B](screenshots/native-party/rtx-20261208-party/b-party-reentry-ready.png) · [Сообщение у C](screenshots/native-party/rtx-20261208-party/c-party-reentry-received.png) | B, C |
+
+Обезличенный журнал сверяет адресатов каждой реплики по успешным записям в игровые соединения. Границы доставки Party на исходном сервере Global в этом прогоне не сравнивались. [События прогона](screenshots/native-party/rtx-20261208-party/party-evidence.json) · [Приёмка #8](https://github.com/CPiracy/PWMobile/issues/8)
+
+### Область других каналов
+
+В этих кадрах видна вкладка Nearby. На учебном HTTP проверена отдельная доставка по сцене и экземпляру, включая личную фазу `lab-annex`. Для Nearby ещё нужен штатный сценарий отправки из Global APK с подтверждёнными адресатами и границей области. Для Guild проверен отдельный учебный HTTP-канал. Нативный прогон Guild, допуск и получатели BigWorld, правила игнорирования и отображение ошибок остаются открытыми. [Чат сцены](local-prototype.md#чат-сцены) · [Чат учебной гильдии](local-prototype.md#чат-учебной-гильдии)
+
 ## Личный текстовый чат Social/FriendChat
 
 `FriendChatLogic.SendChatPacket` (`0x2DCD578`) передаёт серверу GUID выбранной роли и текст. В Global AppGallery 17990 для этого есть отдельная пара сообщений.

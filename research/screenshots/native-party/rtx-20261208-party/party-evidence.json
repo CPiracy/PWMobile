@@ -1,0 +1,116 @@
+{
+  "scene_entries": [
+    {
+      "utc": "2026-12-08T12:21:14+00:00",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "utc": "2026-12-08T12:23:23+00:00",
+      "role_id": 2,
+      "scene": 592
+    },
+    {
+      "utc": "2026-12-08T12:27:00+00:00",
+      "role_id": 3,
+      "scene": 592
+    },
+    {
+      "utc": "2026-12-08T12:35:15+00:00",
+      "role_id": 3,
+      "scene": 592
+    }
+  ],
+  "roster_updates": [
+    {
+      "utc": "2026-12-08T12:29:30+00:00",
+      "role_id": 1,
+      "updated_role_ids": [
+        3
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:29:43+00:00",
+      "role_id": 3,
+      "updated_role_ids": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:31:05+00:00",
+      "role_id": 1,
+      "updated_role_ids": [
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "party": [
+    {
+      "utc": "2026-12-08T12:24:09+00:00",
+      "sender_id": 1,
+      "text": "Lab party hello from A",
+      "written_to": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:24:46+00:00",
+      "sender_id": 2,
+      "text": "Lab party reply from B",
+      "written_to": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:28:28+00:00",
+      "sender_id": 1,
+      "text": "Lab members only",
+      "written_to": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:30:06+00:00",
+      "sender_id": 2,
+      "text": "Lab C joined our party",
+      "written_to": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:31:47+00:00",
+      "sender_id": 2,
+      "text": "Lab after leader leaves",
+      "written_to": [
+        2,
+        3
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:32:27+00:00",
+      "sender_id": 2,
+      "text": "Lab C is disconnected",
+      "written_to": [
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:37:07+00:00",
+      "sender_id": 2,
+      "text": "Lab C is back in party",
+      "written_to": [
+        2,
+        3
+      ]
+    }
+  ]
+}

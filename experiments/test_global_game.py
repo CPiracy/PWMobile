@@ -2310,7 +2310,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 10892)[19], 0)
 
     def test_native_world_auction_buyout_settles_only_the_displayed_fixed_price(self):
-        """Replay the committed buyout without charging again or sending another letter."""
+        """Settle one displayed quote for two competing native buyers."""
         item = 78031
         bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False}}}
         auction = {
@@ -2321,13 +2321,16 @@ class GlobalGameTest(unittest.TestCase):
         }
         config = {485: 1, 587: 0, 2147: 1}
         look = integer(1, 0) + integer(2, 4) + integer(4, 100)
-        with self.serve(bag=bag, auction=auction, accounts=ACCOUNTS) as (web, game), ExitStack() as stack:
-            _, seller_ticket = self.ticket(web, TEST_KEY)
-            _, buyer_ticket = self.ticket(web, OTHER_KEY)
-            seller = stack.enter_context(self.connect(game, seller_ticket))
-            buyer = stack.enter_context(self.connect(game, buyer_ticket))
+        third_key = "third-account-test-key-for-native-auction"
+        keys = (TEST_KEY, OTHER_KEY, third_key)
+        accounts = ACCOUNTS | {"third": third_key}
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game), ExitStack() as stack:
+            clients = []
             roles = []
-            for client, name in ((seller, "FixedSeller"), (buyer, "FixedBuyer")):
+            for key, name in zip(keys, ("FixedSeller", "FixedBuyer", "FixedRival")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                clients.append(client)
                 self.take(client, 10003)
                 role = self.create(client, name)
                 roles.append(role)
@@ -2335,7 +2338,8 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432)[12], 75)
-            seller_role, buyer_role = roles
+            seller, buyer, rival = clients
+            seller_role = roles[0]
             self.assertTrue(game.grant_item("local", seller_role, item, 2))
             stack_id = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
             seller.send(12061, integer(1, stack_id) + integer(2, 10) + integer(3, 30))
@@ -2348,6 +2352,13 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(displayed[19], 1)
             listing = dict(scalar_fields(displayed[18]))
             lot_id, price = listing[1], listing[7]
+            self.assertEqual(dict(scalar_fields(listing[4]))[1], item)
+            rival.send(11944, look)
+            other_display = self.take(rival, 10892)
+            self.assertEqual(other_display[19], 1)
+            other_lot = dict(scalar_fields(other_display[18]))
+            self.assertEqual((other_lot[1], other_lot[7], dict(scalar_fields(other_lot[4]))[1]),
+                             (lot_id, price, item))
 
             def quote(*, mode=1, amount=price, item_id=item):
                 return integer(1, mode) + integer(2, lot_id) + integer(3, amount) + integer(5, item_id)
@@ -2373,37 +2384,58 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT count(*) FROM lab_auction_sales").fetchone()[0], 0)
                 database.execute("DROP TRIGGER skip_buyout_receipt")
 
-            buyer.send(12500, quote())
-            self.assertEqual(self.take(buyer, 12432), {1: buyer_role, 12: 45})
-            delivered = self.take(buyer, 10041)
-            attachment = dict(scalar_fields(delivered[16]))
-            self.assertEqual((attachment[1], attachment[4]), (item, 2))
-            self.assertEqual(self.take(buyer, 10550), {1: lot_id})
-            self.assertEqual(self.take(seller, 12432), {1: seller_role, 12: 105})
-            buyer.send(12500, quote())
-            self.assertEqual(self.take(buyer, 10550), {1: lot_id})
-            self.flush_commands(buyer)
-            self.flush_commands(seller)
-            buyer.send(11944, look)
-            self.assertEqual(self.take(buyer, 10892)[19], 0)
+            barrier = Barrier(2)
+            settle = game.buy_out_auction
 
-        with self.serve(bag=bag, auction=auction, accounts=ACCOUNTS) as (web, game):
-            _, buyer_ticket = self.ticket(web, OTHER_KEY)
-            with self.connect(game, buyer_ticket) as buyer:
-                self.take(buyer, 10003)
-                buyer.send(11271, integer(1, buyer_role))
-                self.take(buyer, 12354)
-                self.read_scene(buyer, buyer_role, config=config)
-                buyer.send(10276, integer(1, 1))
-                self.take(buyer, 11606)
-                self.assertEqual(self.take(buyer, 12432)[12], 45)
-                self.assertEqual(self.take(buyer, 10041)[1], delivered[1])
+            def settle_together(*args, **kwargs):
+                """Wait for both native handlers before starting either settlement."""
+                barrier.wait(timeout=3)
+                return settle(*args, **kwargs)
+
+            with patch.object(game, "buy_out_auction", new=settle_together):
                 buyer.send(12500, quote())
-                self.assertEqual(self.take(buyer, 10550), {1: lot_id})
-                self.flush_commands(buyer)
+                rival.send(12500, quote())
+                self.assertEqual(self.take(seller, 12432), {1: seller_role, 12: 105})
             with closing(web.connect()) as database:
                 (sale,) = database.execute("SELECT buyer_id, price FROM lab_auction_sales").fetchall()
-                self.assertEqual(tuple(sale), (buyer_role, price))
+                winner_role, saved_price = sale
+            self.assertIn(winner_role, roles[1:])
+            self.assertEqual(saved_price, price)
+            winner, loser = (buyer, rival) if winner_role == roles[1] else (rival, buyer)
+            self.assertEqual(self.take(winner, 12432), {1: winner_role, 12: 45})
+            delivered = self.take(winner, 10041)
+            attachment = dict(scalar_fields(delivered[16]))
+            self.assertEqual((attachment[1], attachment[4]), (item, 2))
+            self.assertEqual(self.take(winner, 10550), {1: lot_id})
+            self.flush_commands(loser)
+            winner.send(12500, quote())
+            self.assertEqual(self.take(winner, 10550), {1: lot_id})
+            self.flush_commands(winner)
+            self.flush_commands(seller)
+            for client in (winner, loser):
+                client.send(11944, look)
+                self.assertEqual(self.take(client, 10892)[19], 0)
+
+        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game):
+            balances = {seller_role: 105, winner_role: 45}
+            for key, role in zip(keys, roles):
+                _, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.read_scene(client, role, config=config)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    self.assertEqual(self.take(client, 12432)[12], balances.get(role, 75))
+                    if role == winner_role:
+                        self.assertEqual(self.take(client, 10041), delivered)
+                        client.send(12500, quote())
+                        self.assertEqual(self.take(client, 10550), {1: lot_id})
+                    self.flush_commands(client)
+            with closing(web.connect()) as database:
+                (sale,) = database.execute("SELECT buyer_id, price FROM lab_auction_sales").fetchall()
+                self.assertEqual(tuple(sale), (winner_role, price))
 
     def test_local_auction_returns_only_unsold_expired_lots_on_refresh(self):
         """Return an unsold lot at the deadline without refunding a completed sale.

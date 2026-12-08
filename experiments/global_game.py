@@ -4466,13 +4466,25 @@ class GlobalGameServer(ThreadingTCPServer):
             The private display values derived from the committed equipment.
         """
         display = self.role_with_mount_charm(role)
-        if (role["strength"] is None or self.bag is None
-                or not any(rule.strength_bonus for rule in self.bag.equipment.values())):
+        if role["strength"] is None or self.bag is None:
+            return display
+        set_rule = self.bag.equipment_set
+        if set_rule is None and not any(rule.strength_bonus for rule in self.bag.equipment.values()):
             return display
         with closing(self.world.connect()) as database:
-            weapon = load_equipment(database, role["id"]).get(WEAPON_SLOT)
+            equipment = load_equipment(database, role["id"])
+        strength_bonus = 0
+        weapon = equipment.get(WEAPON_SLOT)
         if weapon is not None and (rule := self.bag.equipment.get(weapon.item_id)) is not None:
-            display["strength"] = min(MAX_STAT, role["strength"] + rule.strength_bonus)
+            strength_bonus = rule.strength_bonus
+        if set_rule is not None:
+            pieces = sum(
+                stack.item_id in set_rule.item_ids and self.bag.equipment[stack.item_id].slot == slot
+                for slot, stack in equipment.items()
+            )
+            if pieces >= set_rule.pieces:
+                strength_bonus += set_rule.strength_bonus
+        display["strength"] = min(MAX_STAT, role["strength"] + strength_bonus)
         return display
 
     def role_with_mount_charm(self, role):

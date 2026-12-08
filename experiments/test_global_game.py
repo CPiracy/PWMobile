@@ -6731,6 +6731,132 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(strength_view(client, web, token), baseline)
                 self.assertEqual(game.role("local", role)["strength"], 7)
 
+    def test_authored_set_strength_tracks_worn_pieces_and_reconnects(self):
+        """Apply the set strength only while at least two matching pieces are worn."""
+        from global_item_data import backpack_from_tables
+
+        self.equipment_catalog()
+        with (self.directory / "CommonItem_JD.txt").open("a", encoding="utf-8") as table:
+            table.write("71004\t1\t0\t1\t999\t-1\t0\t-1\t-1\t1\t1\t0\t0\n")
+        bag = backpack_from_tables(self.directory, {"slots": 3, "items": {
+            "71001": {"bound": True, "strength_bonus": 3},
+            "71003": {"bound": False, "equipment_slot": 1},
+            "71004": {"bound": False},
+        }, "equipment_set": {"item_ids": [71001, 71003], "pieces": 2, "strength_bonus": 5}})
+
+        def strength_view(client, web, token):
+            """Read and compare both private projections for the selected role."""
+            client.send(12356)
+            view = dict(scalar_fields(self.take(client, 10333)[1]))
+            status, diagnostic = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+            self.assertEqual(status, 200)
+            self.assertEqual(diagnostic["messages"]["10333"]["fields"]["13"]["value"], view[13])
+            return view
+
+        def acknowledge(client):
+            """Load the initial snapshots of the three item instances."""
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            stacks = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(3)]
+            self.take(client, 12432)
+            return {stack[1]: stack[2] for stack in stacks}
+
+        def change(client, opcode, item_id, *, swap=False):
+            """Move an instance and wait for both updated slots."""
+            client.send(opcode, integer(1, guids[item_id]))
+            if swap:
+                self.take(client, 10716)
+            self.take(client, 10408)
+            self.take(client, 10408)
+
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TrainingSet")
+                self.read_scene(client, role)
+                for item in (71001, 71003, 71004):
+                    self.assertTrue(game.grant_item("local", role, item, 1))
+                guids = acknowledge(client)
+                baseline = strength_view(client, web, token)
+                self.assertEqual(baseline[13], 7)
+                change(client, 11816, 71001)
+                self.assertEqual(strength_view(client, web, token), baseline | {13: 10})
+                change(client, 11816, 71003)
+                self.assertEqual(strength_view(client, web, token), baseline | {13: 15})
+                self.assertEqual(game.role("local", role)["strength"], 7)
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                self.assertEqual(acknowledge(client), guids)
+                self.assertEqual(strength_view(client, web, token), baseline | {13: 15})
+                with closing(web.connect()) as database:
+                    equipment = database.execute(
+                        "SELECT slot, item_id, guid FROM global_equipment WHERE character_id = ? ORDER BY slot",
+                        (role,),
+                    ).fetchall()
+                    self.assertEqual([tuple(row) for row in equipment], [
+                        (0, 71001, guids[71001]), (1, 71003, guids[71003]),
+                    ])
+                change(client, 11816, 71004, swap=True)
+                self.assertEqual(strength_view(client, web, token), baseline)
+                change(client, 11816, 71001, swap=True)
+                self.assertEqual(strength_view(client, web, token), baseline | {13: 15})
+                change(client, 10657, 71003)
+                self.assertEqual(strength_view(client, web, token), baseline | {13: 10})
+                self.assertEqual(game.role("local", role)["strength"], 7)
+
+    def test_authored_set_strength_ignores_a_piece_in_its_old_slot(self):
+        """Keep a saved piece in its previous slot out of the new set count."""
+        from global_item_data import backpack_from_tables
+
+        old_bag = self.equipment_catalog()
+        new_bag = backpack_from_tables(self.directory, {"slots": 2, "items": {
+            "71001": {"bound": True}, "71003": {"bound": False, "equipment_slot": 1},
+        }, "equipment_set": {"item_ids": [71001, 71003], "pieces": 2, "strength_bonus": 5}})
+        with self.serve(bag=old_bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Slot Migrant")
+                self.read_scene(client, role)
+                for _ in range(2):
+                    self.assertTrue(game.grant_item("local", role, 71003, 1))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                guids = [dict(scalar_fields(self.take(client, 10408)[3]))[2] for _ in range(2)]
+                self.take(client, 12432)
+                client.send(11816, integer(1, guids[0]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+
+        with self.serve(bag=new_bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.take(client, 12432)
+                client.send(11816, integer(1, guids[1]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                path = f"/characters/{role}/client-properties"
+                status, diagnostic = request(web.server_port, "GET", path, token)
+                self.assertEqual(status, 200)
+                self.assertEqual(diagnostic["messages"]["10333"]["fields"]["13"]["value"], 7)
+                self.assertEqual(game.role("local", role)["strength"], 7)
+
     def test_weapon_visual_follows_equipment_and_reconnects(self):
         (self.directory / "EquipAttr_JD.txt").write_text(
             "Id\tVisualId\n71001\t1801\n71003\t2402\n", encoding="utf-8"

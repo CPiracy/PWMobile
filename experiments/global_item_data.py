@@ -4,8 +4,8 @@ import csv
 from dataclasses import replace
 
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
-from global_equipment import WEAPON_SLOT
-from global_inventory import EquipmentRule, parse_bag, positive_item_integer
+from global_equipment import MAX_EQUIPMENT_SLOT, WEAPON_SLOT
+from global_inventory import EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
 
 
@@ -51,7 +51,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     Args:
         directory: Directory containing the selected item tables.
         selection: Capacity, item bindings and optional discard, strength,
-            refinement and chat frame settings.
+            equipment set, refinement and chat frame settings.
         mount_skins: Optional profile for mount appearance definitions.
 
     Returns:
@@ -61,13 +61,14 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         ValueError: The selection, item data, or optional profile is invalid.
     """
     skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
-    if not isinstance(selection, dict) or selection.keys() - {"refinement", "chat_frame"} != {"slots", "items"}:
+    optional = {"refinement", "chat_frame", "equipment_set"}
+    if not isinstance(selection, dict) or selection.keys() - optional != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]
     if not isinstance(items, dict) or any(
         not isinstance(key, str) or not key.isascii() or not key.isdecimal()
         or key.startswith("0") or not isinstance(entry, dict)
-        or entry.keys() - {"strength_bonus", "discardable"} != {"bound"} or type(entry["bound"]) is not bool
+        or entry.keys() - {"strength_bonus", "discardable", "equipment_slot"} != {"bound"} or type(entry["bound"]) is not bool
         for key, entry in items.items()
     ):
         raise ValueError("Table-backed items require canonical IDs and a bound flag")
@@ -167,7 +168,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                     "min_level": minimum, "max_level": maximum,
                 }
         result[key] = item
-    profile = parse_bag(selection | {"items": result})
+    profile = parse_bag({key: value for key, value in selection.items() if key != "equipment_set"} | {"items": result})
     pickup_binding = {"0": False, "1": True}
     bound_items = {
         item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")),
@@ -184,11 +185,18 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         minimum = int(row["MinLevelRequire"])
         maximum = int(row["MaxLevelRequire"])
         profession = int(row["ProfessionRequire"])
+        slot = items[key].get("equipment_slot", WEAPON_SLOT)
+        if type(slot) is not int or not 0 <= slot <= MAX_EQUIPMENT_SLOT:
+            raise ValueError("An authored equipment slot is out of range")
         if 0 <= minimum <= maximum and profession >= -1:
-            equipment[int(key)] = EquipmentRule(WEAPON_SLOT, minimum, maximum, profession,
+            equipment[int(key)] = EquipmentRule(slot, minimum, maximum, profession,
                                                 strength_bonus=items[key].get("strength_bonus", 0))
-    if any("strength_bonus" in entry and int(key) not in equipment for key, entry in items.items()):
-        raise ValueError("An authored strength bonus requires a supported weapon")
+    for key, entry in items.items():
+        rule = equipment.get(int(key))
+        if "equipment_slot" in entry and rule is None:
+            raise ValueError("An authored equipment slot requires a supported item")
+        if "strength_bonus" in entry and (rule is None or rule.slot != WEAPON_SLOT):
+            raise ValueError("An authored strength bonus requires a supported weapon")
     if equipment and (directory / "EquipAttr_JD.txt").is_file():
         visuals = read_selected_rows(directory, "EquipAttr", ("VisualId",), {str(item) for item in equipment})
         for key, row in visuals.items():
@@ -200,5 +208,31 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             item_id = int(key)
             equipment[item_id] = replace(equipment[item_id], visual_id=visual_id)
     mount_ids = {fashion_id: skin.mount_id for fashion_id, skin in skin_definitions.items() if skin.mount_id}
+    equipment_set = parse_equipment_set(selection["equipment_set"], equipment) if "equipment_set" in selection else None
     return replace(profile, items=bound_items, equipment=equipment, mount_skins_enabled=bool(skin_definitions),
-                   mount_ids_by_fashion=mount_ids)
+                   mount_ids_by_fashion=mount_ids, equipment_set=equipment_set)
+
+
+def parse_equipment_set(config, equipment):
+    """Validate one authored set against the supported equipment slots.
+
+    Args:
+        config: Member IDs, required piece count and additional strength.
+        equipment: Equipment rules for the selected item IDs.
+
+    Returns:
+        The set rule with canonical member IDs.
+
+    Raises:
+        ValueError: The rule is invalid or too few member slots can be worn together.
+    """
+    if not isinstance(config, dict) or config.keys() != {"item_ids", "pieces", "strength_bonus"}:
+        raise ValueError("An authored equipment set requires member IDs, a threshold and a strength bonus")
+    item_ids, pieces, bonus = config["item_ids"], config["pieces"], config["strength_bonus"]
+    if (not isinstance(item_ids, list)
+            or any(not positive_item_integer(item) or item not in equipment for item in item_ids)
+            or len(set(item_ids)) != len(item_ids) or type(pieces) is not int
+            or not 2 <= pieces <= len({equipment[item].slot for item in item_ids})
+            or not positive_item_integer(bonus)):
+        raise ValueError("Invalid authored equipment set members, threshold or strength bonus")
+    return EquipmentSetRule(frozenset(item_ids), pieces, bonus)

@@ -95,6 +95,13 @@ class EquipmentRule:
 
 
 @dataclass(frozen=True)
+class EquipmentSetRule:
+    item_ids: frozenset[int]
+    pieces: int
+    strength_bonus: int
+
+
+@dataclass(frozen=True)
 class RefinementRule:
     item_id: int
     material_id: int
@@ -113,6 +120,7 @@ class BagProfile:
     refinement: RefinementRule | None = None
     mount_ids_by_fashion: dict[int, int] = field(default_factory=dict)
     chat_frame: bool = False
+    equipment_set: EquipmentSetRule | None = None
 
 
 @dataclass(frozen=True)

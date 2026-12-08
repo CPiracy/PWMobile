@@ -206,3 +206,22 @@ def apply(database, character_id, account_id, body, *, confirmed_removal_only=Fa
             AND (accepted = 1 OR ? = 0)
         """, (first, second, confirmed_removal_only))
     require(changed.rowcount == 1, "friendship_not_found", 404)
+
+
+def decline(database, recipient_id, sender_id):
+    """Delete an unaccepted application addressed to the acting character.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        recipient_id: ID of the character declining the application.
+        sender_id: ID of the character who sent the application.
+
+    Raises:
+        local_rules.RuleError: No matching pending application was deleted.
+    """
+    first, second = sorted((recipient_id, sender_id))
+    deleted = database.execute("""
+        DELETE FROM local_friendships
+        WHERE first_id = ? AND second_id = ? AND sender_id = ? AND accepted = 0
+    """, (first, second, sender_id))
+    require(deleted.rowcount == 1, "friendship_not_found", 404)

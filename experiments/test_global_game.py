@@ -12631,6 +12631,82 @@ class GlobalGameTest(unittest.TestCase):
                     (link,) = database.execute("SELECT first_id, second_id, accepted FROM local_friendships").fetchall()
                     self.assertEqual(tuple(link), (role_a, role_b, 1))
 
+    def test_native_decline_friend_removes_only_the_recipients_pending_application(self):
+        """Clear the addressed application after commit and preserve accepted friends."""
+        third_key = "third-account-key-for-friend-decline"
+        accounts = ACCOUNTS | {"third": third_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+
+        def verify_links(web, expected):
+            """Assert that the stored relationship rows match the expected pairs.
+
+            Args:
+                web: Local HTTP server providing the shared database connection.
+                expected: Ordered pairs, sender IDs, and acceptance flags.
+            """
+            with closing(web.connect()) as database:
+                rows = database.execute("""
+                    SELECT first_id, second_id, sender_id, accepted FROM local_friendships
+                    ORDER BY first_id, second_id
+                """)
+                self.assertEqual(list(map(tuple, rows)), expected)
+
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            sessions = []
+            for key, name in ((TEST_KEY, "DeclineSender"), (OTHER_KEY, "DeclineRecipient"),
+                              (third_key, "DeclineOther")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name, profession=4)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                for peer, peer_role in sessions:
+                    self.assertEqual(self.take(client, 12507)[4], peer_role)
+                    self.assertEqual(self.take(peer, 12507)[4], role)
+                self.flush_commands(client)
+                sessions.append((client, role))
+
+            (a, sender), (b, recipient), (c, other) = sessions
+            friend = (*sorted((sender, other)), sender, 1)
+            pending = (*sorted((sender, recipient)), sender, 0)
+            before = sorted([friend, pending])
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO local_friendships VALUES (?, ?, ?, ?)", friend)
+            a.send(12433, integer(1, recipient) + integer(2, 0))
+            self.take(b, 10149)
+
+            decline = integer(1, sender) + integer(2, 2) + text(4, "") + integer(5, 1)
+            a.send(12433, integer(1, recipient) + integer(2, 2))
+            c.send(12433, integer(1, recipient) + integer(2, 2))
+            c.send(12433, decline)
+            for client in (a, b, c):
+                self.flush_commands(client)
+            verify_links(web, before)
+
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_friend_decline BEFORE DELETE ON local_friendships
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            b.send(12433, decline)
+            self.flush_commands(b)
+            verify_links(web, before)
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_friend_decline")
+
+            b.send(12433, decline)
+            b.send(1)
+            self.assertEqual(self.take_body(b, 11407), integer(1, sender))
+            self.assertEqual(self.take_body(b, 2), b"")
+            b.send(12433, decline)
+            for client in (a, b, c):
+                self.flush_commands(client)
+            verify_links(web, [friend])
+
+        with self.serve(accounts=accounts) as (web, _):
+            verify_links(web, [friend])
+
     def test_native_remove_friend_deletes_only_confirmed_relationship_and_survives_restart(self):
         """Verify native removal, rollback, and durable relationship state.
 

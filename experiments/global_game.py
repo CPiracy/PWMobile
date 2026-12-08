@@ -2627,10 +2627,9 @@ class GameHandler(BaseRequestHandler):
         return None
 
     def change_friend_application(self, payload):
-        """Invite or accept a friend through the existing relationship rules.
+        """Invite a friend or respond to an incoming application.
 
-        Persist the pending or confirmed relationship before updating either
-        character's list.
+        Commit the relationship change before notifying the affected characters.
 
         Args:
             payload: Encoded request containing the other role and add mode.
@@ -2641,7 +2640,7 @@ class GameHandler(BaseRequestHandler):
             return
         values = dict(fields)
         target, mode = values.get(1, 0), values.get(2)
-        if (len(values) != len(fields) or not 0 < target < 2**63 or mode not in (0, 1)
+        if (len(values) != len(fields) or not 0 < target < 2**63 or mode not in (0, 1, 2)
                 or values.get(4, b"") or values.get(5, 1) != 1):
             return
         try:
@@ -2651,18 +2650,21 @@ class GameHandler(BaseRequestHandler):
                 recipient = database.execute("SELECT account_id FROM characters WHERE id = ?", (target,)).fetchone()
                 if author is None or recipient is None:
                     return
-                account = self.server.world.account_for_session(recipient["account_id"])
-                peer = self.server.active_handler(account, target) if account is not None else None
-                if mode == 0:
-                    if peer is None or peer.role_selection_pending:
-                        return
+                if mode == 2:
+                    local_friends.decline(database, author["id"], target)
                 else:
-                    inviter = database.execute(ROLE_COLUMNS + " AND c.id = ?",
-                                               (recipient["account_id"], target)).fetchone()
-                    if inviter is None:
-                        return
-                action = "invite" if mode == 0 else "accept"
-                local_friends.apply(database, author["id"], self.account.id, {"action": action, "target": target})
+                    account = self.server.world.account_for_session(recipient["account_id"])
+                    peer = self.server.active_handler(account, target) if account is not None else None
+                    if mode == 0:
+                        if peer is None or peer.role_selection_pending:
+                            return
+                    else:
+                        inviter = database.execute(ROLE_COLUMNS + " AND c.id = ?",
+                                                   (recipient["account_id"], target)).fetchone()
+                        if inviter is None:
+                            return
+                    action = "invite" if mode == 0 else "accept"
+                    local_friends.apply(database, author["id"], self.account.id, {"action": action, "target": target})
         except RuleError:
             return
         except sqlite3.Error as error:
@@ -2670,14 +2672,15 @@ class GameHandler(BaseRequestHandler):
                    error=type(error).__name__)
             return
 
-        friend = friend_info(author)
-        if mode == 0:
-            peer.send_friend_updates(target, (FRIEND_APPLICATION, blob(1, friend)))
+        if mode == 2:
+            self.send_friend_updates(author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)))
+        elif mode == 0:
+            peer.send_friend_updates(target, (FRIEND_APPLICATION, blob(1, friend_info(author))))
         else:
             self.send_friend_updates(author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)),
                                      (FRIEND_ADDED, integer(1, 1) + blob(2, friend_info(inviter))))
             if peer is not None:
-                peer.send_friend_updates(target, (FRIEND_ADDED, integer(1, 3) + blob(2, friend)))
+                peer.send_friend_updates(target, (FRIEND_ADDED, integer(1, 3) + blob(2, friend_info(author))))
 
     def send_friend_updates(self, role_id, *updates):
         """Queue committed friendship updates for the active role.

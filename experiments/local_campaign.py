@@ -27,6 +27,7 @@ STATION_EXCHANGE = CONTENT["station_exchange"]
 ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_TRAINING = CONTENT["companion_training"]
+CRAFT_TRAINING = CONTENT["craft_training"]
 COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
 GUILD_STORAGE_ITEM = CONTENT["guild_storage_item"]
 GUILD_TRAINING_COST = CONTENT["guild_training_cost"]
@@ -565,24 +566,38 @@ class Campaign:
         self.data["coins"] -= cost
         self.data["learned_recipes"] = [*learned, target]
 
+    @property
+    def craft_view(self):
+        """Report craft experience and the rank reached by the selected character."""
+        experience = self.data.get("craft_experience", 0)
+        rank = 1 + sum(experience >= threshold for threshold in CRAFT_TRAINING["rank_thresholds"])
+        return {"rank": rank, "experience": experience}
+
     def recipe_make(self, target):
-        """Consume the configured materials and add the output to the bag.
+        """Consume the recipe's materials and record its output and practice.
+
+        Rank is derived from completed practice so material use and advancement
+        are saved in the same action and cannot get out of step on replay.
 
         Args:
             target: Recipe identifier from the tutorial catalog.
 
         Raises:
-            RuleError: The recipe is unknown, unlearned, or missing materials.
+            RuleError: The recipe is unknown, inaccessible, or missing materials.
         """
         recipe = self.configured_recipe(target)
         require("learning_cost" not in recipe or target in self.data.get("learned_recipes", ()),
                 "recipe_not_learned")
+        craft = self.craft_view
+        require(craft["rank"] >= recipe.get("min_rank", 1), "recipe_rank_required")
         materials = recipe["materials"]
         require(all(self.data["items"].get(item, 0) >= amount for item, amount in materials.items()),
                 "recipe_materials_missing")
         for item, amount in materials.items():
             self.change_item(item, -amount)
         self.change_item(recipe["item"], recipe["quantity"])
+        if points := CRAFT_TRAINING["practice_recipes"].get(target):
+            self.data["craft_experience"] = craft["experience"] + points
 
     def active_monsters(self):
         """List live targets in the current phase of the selected campaign.
@@ -1284,6 +1299,7 @@ class Campaign:
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
             )},
             "station_credits": self.station_credits,
+            "craft": self.craft_view,
             "quests": quests,
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),

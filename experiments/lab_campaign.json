@@ -129,11 +129,14 @@
       "reward": {"xp": 4, "coins": 1, "items": {}, "station_credits": 2}
     }
   },
+  "craft_training": {"rank_thresholds": [1], "practice_recipes": {"reed-cord": 1}},
   "recipes": {
-    "reed-cord": {"learning_cost": 3, "materials": {"reed": 1}, "item": "fiber", "quantity": 1}
+    "reed-cord": {"learning_cost": 3, "materials": {"reed": 1}, "item": "fiber", "quantity": 1},
+    "wayfarer-mix": {"min_rank": 2, "materials": {"fiber": 1}, "item": "wayfarer-elixir", "quantity": 1}
   },
   "items": {
     "tonic": {"heal": 5, "buy": 3, "sell": 1},
+    "wayfarer-elixir": {"heal": 8, "sell": 2},
     "copper-tool": {"power": 2},
     "reed": {"sell": 1},
     "fiber": {"sell": 2},

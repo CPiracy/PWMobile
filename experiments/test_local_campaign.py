@@ -856,6 +856,39 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(maker), made)
             self.assertEqual(self.command("recipe_make", recipe, key="make-cord"), made)
 
+    def test_crafting_practice_unlocks_an_elixir_that_can_be_made_once_and_used(self):
+        """Use a persisted craft rank to make and consume an earned recovery item."""
+        recipe, item = "wayfarer-mix", "wayfarer-elixir"
+        with self.serve():
+            avatar = self.create("Field Mixer")
+            self.enter(avatar)
+            self.command("recipe_make", recipe, status=409)
+            self.walk(1, 2, 3)
+            self.command("talk", "lab-guide")
+            self.command("recipe_learn", "reed-cord")
+            self.command("travel", "field-path")
+            self.walk(1)
+            self.command("gather", "reed-bank")
+            trained = self.command("recipe_make", "reed-cord", key="practice-craft")
+            self.assertEqual(trained["craft"], {"rank": 2, "experience": 1})
+            self.assertEqual(trained["items"], {"tonic": 1, "fiber": 1})
+            self.assertEqual(self.command("recipe_make", "reed-cord", key="practice-craft"), trained)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar)["craft"], trained["craft"])
+            self.assertEqual(self.command("recipe_make", "reed-cord", key="practice-craft"), trained)
+            made = self.command("recipe_make", recipe, key="make-elixir")
+            self.assertEqual(made["items"], {"tonic": 1, item: 1})
+            self.assertEqual(made["craft"], trained["craft"])
+            self.assertEqual(self.command("recipe_make", recipe, key="make-elixir"), made)
+            self.command("recipe_make", recipe, status=409)
+            self.walk(2, 3)
+            wounded = self.command("wait")
+            self.assertLess(wounded["health"], wounded["max_health"])
+            healed = self.command("use_item", item)
+            self.assertEqual((healed["health"], healed["items"]), (wounded["max_health"], {"tonic": 1}))
+            self.assertEqual(healed["craft"], trained["craft"])
+
     def test_failed_command_receipt_rolls_back_the_game_state(self):
         with self.serve():
             avatar = self.create("Keeper")

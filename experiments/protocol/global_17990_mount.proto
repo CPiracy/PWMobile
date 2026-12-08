@@ -1,0 +1,14 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Original Global 17990 client payload for CG_MOUNT_MARK (12139).
+message MountMark {
+  optional int32 mount_id = 1;
+}
+
+// Local payload for the successful GC_MOUNT_MARK_RET (12373).
+message MountMarkResult {
+  optional int32 mount_id = 1;
+  optional int32 result = 2;
+}

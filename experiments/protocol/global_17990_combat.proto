@@ -1,0 +1,9 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Original Global 17990 client payload for CG_ASK_RELIVE (12399).
+message AskRelive {
+  optional int32 type = 1;
+  optional bool is_relive_by_impact = 2;
+}

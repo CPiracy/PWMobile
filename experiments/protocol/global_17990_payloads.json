@@ -378,6 +378,31 @@
       }
     }
   },
+  "12139": {
+    "message": "MountMark",
+    "direction": "client_to_server",
+    "cases": {
+      "select_owned_gale": {
+        "body_hex": ["08 0e"],
+        "fields": {
+          "mount_id": 14
+        }
+      }
+    }
+  },
+  "12373": {
+    "message": "MountMarkResult",
+    "direction": "server_to_client",
+    "cases": {
+      "selected_gale": {
+        "body_hex": ["08 0e 10 00"],
+        "fields": {
+          "mount_id": 14,
+          "result": 0
+        }
+      }
+    }
+  },
   "12384": {
     "message": "SkillWash",
     "direction": "client_to_server",
@@ -385,6 +410,24 @@
       "reset_request": {
         "body_hex": [],
         "fields": {}
+      }
+    }
+  },
+  "12399": {
+    "message": "AskRelive",
+    "direction": "client_to_server",
+    "cases": {
+      "city_relive_synthetic": {
+        "body_hex": ["08 02"],
+        "fields": {
+          "type": 2
+        }
+      },
+      "near_relive_synthetic": {
+        "body_hex": ["08 05"],
+        "fields": {
+          "type": 5
+        }
       }
     }
   },

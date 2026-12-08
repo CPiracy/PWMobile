@@ -21,8 +21,16 @@ class LocalRoundTest(unittest.TestCase):
         self.now = 10_000
 
     @contextmanager
-    def serve(self):
-        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as server:
+    def serve(self, **options):
+        """Start the HTTP world with the test clock and optional round profile.
+
+        Args:
+            **options: Keyword arguments for the local world server.
+
+        Yields:
+            Control after all test accounts have signed in.
+        """
+        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, **options) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
             worker = Thread(target=server.serve_forever)
@@ -92,6 +100,7 @@ class LocalRoundTest(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as database:
             database.execute("ALTER TABLE local_rounds DROP COLUMN finish_on_marker")
             database.execute("ALTER TABLE local_rounds DROP COLUMN left_by")
+            database.execute("ALTER TABLE local_rounds DROP COLUMN season_id")
         with self.serve():
             for account, role in roles.items():
                 self.enter(account, role)
@@ -348,3 +357,116 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.rounds("second"), finished)
             self.assertEqual(self.rounds("outsider"), [])
             self.assertEqual(self.rounds("first"), finished)
+
+
+    def test_season_rollover_counts_the_last_old_and_first_new_round_once(self):
+        """Show complementary private tallies across rollover and repeated reconnects."""
+        windows = [{"starts_at": 9_900, "ends_at": 10_005}, {"starts_at": 10_005, "ends_at": 10_100}]
+        old = {"id": "9900:10005", **windows[0]}
+        new = {"id": "10005:10100", **windows[1]}
+        empty = {"wins": 0, "losses": 0, "draws": 0}
+        win = empty | {"wins": 1}
+        loss = empty | {"losses": 1}
+        with self.serve(round_seasons=windows):
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            pending = self.act("first", "invite", target=roles["second"]["id"], seasonal=True, status=201)["round"]
+            self.assertEqual(pending["season_id"], old["id"])
+            self.assertEqual(self.rounds("second"), [pending])
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.assertEqual(started["deadline"], 10_005)
+            old_mark = {"round_id": started["id"], "marker": started["marker"]}
+            self.now = 10_004
+            self.act("first", "score", **old_mark)
+            for account in ("first", "second"):
+                self.assertEqual(self.call("GET", ROUTE, self.tokens[account])["season"],
+                                 {"current": old | empty, "last_finished": None})
+
+        self.now = 10_005
+        with self.serve(round_seasons=windows):
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.act("second", "score", **old_mark, status=409), {"error": "round_finished"})
+            first, second = [self.call("GET", ROUTE, self.tokens[name]) for name in ("first", "second")]
+            self.assertEqual(first["rounds"], second["rounds"])
+            self.assertEqual(first["rounds"][0]["result"], {"winner_id": roles["first"]["id"], "draw": False})
+            self.assertEqual(first["season"], {"current": new | empty, "last_finished": old | win})
+            self.assertEqual(second["season"], {"current": new | empty, "last_finished": old | loss})
+            pending = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
+                               finish_on_marker=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.assertEqual((started["season_id"], started["deadline"]), (new["id"], 10_035))
+            new_mark = {"round_id": started["id"], "marker": started["marker"]}
+            self.act("second", "score", **new_mark)
+
+        with self.serve(round_seasons=windows):
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.act("second", "score", **new_mark, status=409), {"error": "round_finished"})
+            self.assertEqual(self.rounds("first"), self.rounds("second"))
+            for account, current, previous in (("first", loss, win), ("second", win, loss),
+                                               ("outsider", empty, empty)):
+                expected = {"current": new | current, "last_finished": old | previous}
+                for _ in range(2):
+                    self.assertEqual(self.call("GET", ROUTE, self.tokens[account])["season"], expected)
+            self.assertEqual(self.rounds("outsider"), [])
+            reserve = self.call("POST", "/characters", self.tokens["first"], {"name": "First reserve"}, status=201)
+            self.enter("first", reserve)
+            self.assertEqual(self.act("first", "invite", target=roles["first"]["id"], seasonal=True, status=404),
+                             {"error": "character_not_found"})
+            reserve_view = self.call("GET", ROUTE, self.tokens["first"])
+            self.assertEqual(reserve_view, {"rounds": [], "season": {"current": new | empty,
+                                                                  "last_finished": old | empty}})
+
+    def test_seasonal_invitation_requires_an_active_window_at_invite_and_accept(self):
+        """Restrict the opt-in invitation while keeping ordinary rounds available."""
+        with self.serve():
+            first = self.enter("first")
+            second = self.enter("second")
+            target = second["id"]
+            self.assertEqual(self.act("first", "invite", target=target, seasonal=True, status=409),
+                             {"error": "round_season_unavailable"})
+            self.assertEqual(self.call("GET", ROUTE, self.tokens["first"]), {"rounds": []})
+
+        windows = [{"starts_at": 10_001, "ends_at": 10_005}, {"starts_at": 10_005, "ends_at": 10_100}]
+        with self.serve(round_seasons=windows):
+            self.enter("first", first)
+            self.enter("second", second)
+            self.assertEqual(self.act("first", "invite", target=target, seasonal=True, status=409),
+                             {"error": "round_season_unavailable"})
+            self.now = 10_001
+            old = self.act("first", "invite", target=target, seasonal=True, status=201)["round"]
+            self.now = 10_005
+            self.assertEqual(self.act("second", "accept", round_id=old["id"], status=409),
+                             {"error": "round_season_unavailable"})
+            ordinary = self.act("first", "invite", target=target, finish_on_marker=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=ordinary["id"])["round"]
+            self.assertNotIn("season_id", started)
+            self.act("first", "score", round_id=started["id"], marker=started["marker"])
+            tally = self.call("GET", ROUTE, self.tokens["first"])["season"]
+            self.assertEqual((tally["current"]["wins"], tally["last_finished"]["wins"]), (0, 0))
+
+    def test_due_seasonal_round_is_counted_by_the_first_read_after_the_deadline(self):
+        """Record a deadline draw once when either participant reconnects to read."""
+        windows = [{"starts_at": 10_000, "ends_at": 10_030}]
+        with self.serve(round_seasons=windows):
+            self.enter("first")
+            second = self.enter("second")
+            pending = self.act("first", "invite", target=second["id"], seasonal=True, status=201)["round"]
+            self.act("second", "accept", round_id=pending["id"])
+            self.now = 10_030
+            for account in ("second", "first", "second"):
+                view = self.call("GET", ROUTE, self.tokens[account])
+                self.assertEqual(view["rounds"][0]["result"], {"winner_id": None, "draw": True})
+                self.assertEqual(view["season"], {
+                    "current": None,
+                    "last_finished": {"id": "10000:10030", **windows[0], "wins": 0, "losses": 0, "draws": 1},
+                })
+
+    def test_rejects_malformed_and_overlapping_season_windows(self):
+        """Reject windows whose UTC bounds cannot identify one unambiguous season."""
+        for windows in ([], {}, [{"starts_at": 1, "ends_at": 1}],
+                        [{"starts_at": True, "ends_at": 10}], [{"starts_at": 1, "ends_at": 2**63}],
+                        [{"starts_at": 3, "ends_at": 5}, {"starts_at": 1, "ends_at": 4}]):
+            with self.subTest(windows=windows), self.assertRaises(ValueError):
+                with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, round_seasons=windows):
+                    pass

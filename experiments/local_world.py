@@ -1148,9 +1148,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                     self.owned_character(database, account, character_id)
                     now = int(self.server.clock())
                     if body is None:
-                        status, result = 200, rounds.snapshot(database, character_id, now)
+                        status, result = 200, rounds.snapshot(database, character_id, now, self.server.round_seasons)
                     else:
-                        status, result = rounds.apply(database, character_id, account.id, now, body)
+                        status, result = rounds.apply(database, character_id, account.id, now, body,
+                                                      self.server.round_seasons)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1295,7 +1296,7 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 class LocalWorldServer(ThreadingHTTPServer):
     def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False,
-                 partnership_proposal_seconds=None):
+                 partnership_proposal_seconds=None, round_seasons=None):
         """Configure the local HTTP world and its state.
 
         Args:
@@ -1306,9 +1307,10 @@ class LocalWorldServer(ThreadingHTTPServer):
             accounts: Configured account identifiers and access keys.
             allow_registration: Whether clients can register additional accounts.
             partnership_proposal_seconds: Optional lifetime in seconds for new partnership proposals.
+            round_seasons: Optional authored UTC windows for seasonal tutorial rounds.
 
         Raises:
-            ValueError: The account setup or proposal lifetime is invalid.
+            ValueError: The configured accounts, proposal lifetime, or round seasons are invalid.
         """
         if partnership_proposal_seconds is not None and (
             type(partnership_proposal_seconds) is not int or not 1 <= partnership_proposal_seconds < 2**31
@@ -1317,6 +1319,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.state = state
         self.allow_registration = allow_registration
         self.partnership_proposal_seconds = partnership_proposal_seconds
+        self.round_seasons = rounds.configure_seasons(round_seasons)
         self.configured_accounts = (
             account_profiles(access_key, accounts) if access_key is not None or accounts is not None else {}
         )
@@ -1459,6 +1462,12 @@ class LocalWorldServer(ThreadingHTTPServer):
 
 
 def main(argv=None, *, game_factory=None):
+    """Start the configured local HTTP world and optional game listener.
+
+    Args:
+        argv: Command-line arguments, or None to read the process arguments.
+        game_factory: Optional factory for the game listener.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path, help="SQLite database file")
     parser.add_argument("--port", type=int, default=8060, help="loopback TCP port")
@@ -1466,6 +1475,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--allow-registration", action="store_true", help="accept new local password-based accounts")
     parser.add_argument("--partnership-proposal-seconds", type=int,
                         help="lifetime in seconds of new local partnership proposals")
+    parser.add_argument("--round-seasons", type=Path, help="JSON file with UTC windows for seasonal tutorial rounds")
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
     parser.add_argument("--game-port", type=int, help="loopback game TCP port for Global 1.799.0")
@@ -1548,9 +1558,14 @@ def main(argv=None, *, game_factory=None):
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(args.tls_cert, args.tls_key)
         accounts = read_account_file(args.accounts_file) if args.accounts_file else None
+        round_seasons = None
+        if args.round_seasons is not None:
+            round_seasons = json.loads(args.round_seasons.read_text(encoding="utf-8-sig"))
+            if round_seasons is None:
+                raise ValueError("--round-seasons requires a nonempty JSON array")
         server = LocalWorldServer(
             args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
-            allow_registration=args.allow_registration,
+            allow_registration=args.allow_registration, round_seasons=round_seasons,
             partnership_proposal_seconds=args.partnership_proposal_seconds,
         )
     except (OSError, ValueError, sqlite3.Error) as error:

@@ -4064,7 +4064,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(slot, max_capacity)
 
     def test_bank_clerk_moves_a_whole_stack_and_restores_the_depot_after_restart(self):
-        from global_depot import DepotProfile
+        from global_depot import DepotProfile, load_depot
+        from global_inventory import Stack, load_bag
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         near = (186.93, 300.01, 182.04)
@@ -4130,8 +4131,12 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role, class_id=other.class_id, include_config=False)
                 acknowledge(client, merchant)
                 slot(client, "depot_stored_stack")
-                client.send(12535, withdrawal)
-                self.flush_commands(client)
+                for _ in range(2):
+                    client.send(12535, withdrawal)
+                    self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(load_bag(database, role), {})
+                        self.assertEqual(load_depot(database, role), {0: Stack(6000, 1, True, 4)})
                 self.assertTrue(game.transfer_role("local", role, alternate.class_id))
                 self.read_scene(client, role, class_id=alternate.class_id, include_config=False)
                 acknowledge(client, alternate_bank)
@@ -4140,6 +4145,64 @@ class GlobalGameTest(unittest.TestCase):
                 slot(client, "depot_cleared_slot")
                 slot(client, "depot_bag_stack")
                 client.send(12535, withdrawal)
+                self.flush_commands(client)
+
+    def test_depot_withdrawal_with_a_full_backpack_preserves_both_stacks_after_relogin(self):
+        """Preserve both stacks when a full backpack blocks a Depot withdrawal.
+
+        Check the persisted rows and restore both slots through a fresh login.
+        An unchanged socket alone does not establish that the database is intact.
+        """
+        from global_depot import DepotProfile, load_depot
+        from global_inventory import Stack, item_message, load_bag
+
+        bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
+        scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
+        bag = {"slots": 1, "items": {"6000": {"max_stack": 5, "bound": True},
+                                    "6100": {"max_stack": 5, "bound": False}}}
+        factory = partial(GlobalGameServer, depot=DepotProfile(1, frozenset({6000}), {3419: 2}))
+
+        def acknowledge(client):
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], bank.server_id)
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 0})
+
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "FullBackpack")
+                self.read_scene(client, role, class_id=6)
+                acknowledge(client)
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 3})
+                self.assertTrue(game.grant_item("local", role, 6000, 4))
+                payload = self.take(client, 10408)
+                stored = Stack(6000, dict(scalar_fields(payload[3]))[2], True, 4)
+                client.send(10404, integer(1, stored.guid))
+                self.assertEqual(self.take_body(client, 10408), item_message(0, None))
+                self.assertEqual(self.take_body(client, 10408), item_message(0, stored, pack_type=3))
+                self.assertTrue(game.grant_item("local", role, 6100, 2))
+                payload = self.take(client, 10408)
+                carried = Stack(6100, dict(scalar_fields(payload[3]))[2], False, 2)
+                self.assertNotEqual(carried.guid, stored.guid)
+
+                client.send(12535, integer(1, stored.guid))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(load_bag(database, role), {0: carried})
+                    self.assertEqual(load_depot(database, role), {0: stored})
+
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, class_id=6)
+                acknowledge(client)
+                self.assertEqual(self.take_body(client, 10408), item_message(0, carried))
+                self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 3})
+                self.assertEqual(self.take_body(client, 10408), item_message(0, stored, pack_type=3))
                 self.flush_commands(client)
 
     def account_storage_request(self, web, token, role, body=None):

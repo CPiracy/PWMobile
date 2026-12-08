@@ -11086,7 +11086,7 @@ class GlobalGameTest(unittest.TestCase):
                         resume.set()
 
     def test_friend_and_tell_keep_routes_separate_and_stop_on_disconnect(self):
-        """Keep both addressed routes isolated to the same pair until TCP disconnect."""
+        """Reject absent recipients and deliver a new send after the same role returns."""
         third_key = "third-account-key-for-addressed-chat-close"
         accounts = ACCOUNTS | {"third": third_key}
         factory = partial(GlobalGameServer, scene_players=True)
@@ -11102,32 +11102,70 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(10276, integer(1, 1))
                 for client, role in zip((a, b, c), roles):
                     self.assertEqual({self.take(client, 12507)[4] for _ in range(2)}, set(roles) - {role})
-                role_a, role_b, _ = roles
+                role_a, role_b, role_c = roles
 
-                def send_both(content):
-                    a.send(10371, text(1, content) + integer(2, role_b))
-                    a.send(10879, text(1, content) + integer(2, 9) + integer(5, role_b) + text(6, "ChatRecipient"))
+                def send_both(content, recipient=role_b, name="ChatRecipient"):
+                    """Send the same text through both locally supported private chats.
 
-                send_both("Same recipient")
-                for client in (b, a):
+                    Args:
+                        content: Text to send from the ready sender.
+                        recipient: Identifier selected for the two messages.
+                        name: Recipient label supplied by the sender.
+                    """
+                    a.send(10371, text(1, content) + integer(2, recipient))
+                    a.send(10879, text(1, content) + integer(2, 9) + integer(5, recipient) + text(6, name))
+
+                def receive_both(client, content):
+                    """Verify distinct deliveries carrying the same server identities.
+
+                    Args:
+                        client: The recipient or the original sender waiting for an echo.
+                        content: Expected text in both messages.
+                    """
                     self.assertEqual(self.take(client, 10557), {
                         1: role_a, 2: b"ChatSender", 4: 1, 5: 0,
-                        11: role_b, 12: b"ChatRecipient", 21: b"Same recipient",
+                        11: role_b, 12: b"ChatRecipient", 21: content.encode(),
                     })
                     tell = self.take(client, 12560)
                     self.assertEqual(set(tell), {1, 2, 5, 6})
-                    self.assertEqual((tell[1], tell[2]), (b"Same recipient", 9))
+                    self.assertEqual((tell[1], tell[2]), (content.encode(), 9))
                     self.assertEqual(dict(scalar_fields(tell[5])), {1: role_a, 2: b"ChatSender", 3: 1, 4: 0, 5: 1})
                     self.assertEqual(dict(scalar_fields(tell[6])), {1: role_b, 2: b"ChatRecipient", 3: 1, 4: 0, 5: 1})
+
+                send_both("No such recipient", role_c + 100, "UnknownContact")
+                for client in (a, b, c):
+                    self.flush_commands(client)
+                send_both("Same recipient")
+                for client in (b, a):
+                    receive_both(client, "Same recipient")
                 for client in (a, b, c):
                     self.flush_commands(client)
 
                 b.socket.shutdown(socket.SHUT_RDWR)
                 for client in (a, c):
                     self.assertEqual(self.take(client, 10528), {1: role_b})
-                send_both("After disconnect")
+                offline_text = "After disconnect"
+                send_both(offline_text)
                 self.flush_commands(a)
                 self.flush_commands(c)
+
+                _, replacement_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, replacement_ticket) as replacement:
+                    self.take(replacement, 10003)
+                    replacement.send(11271, integer(1, role_b))
+                    self.assertEqual(self.take(replacement, 12354), {1: 0, 2: role_b})
+                    self.read_scene(replacement, role_b, config={223: 1, 587: 0, 592: 0, 733: 0})
+                    replacement.send(10276, integer(1, 1))
+                    self.assertEqual({self.take(replacement, 12507)[4] for _ in range(2)}, {role_a, role_c})
+                    for client in (a, c):
+                        self.assertEqual(self.take(client, 12507)[4], role_b)
+                    self.flush_commands(replacement)
+
+                    send_both(offline_text)
+                    for client in (replacement, a):
+                        receive_both(client, offline_text)
+                    for client in (a, replacement, c):
+                        self.flush_commands(client)
 
     def test_private_chat_block_persists_and_preserves_friendship(self):
         """Filter both private chat routes while keeping friendship and third-party chat."""

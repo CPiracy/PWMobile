@@ -1,5 +1,6 @@
 {
   "revision": "lab-3",
+  "public_parcels": ["lab-public-parcel"],
   "daily_reward": {"id": "daily-supplies", "item": "tonic", "quantity": 1},
   "activeness": {
     "goals": {"visit": "lab-field", "gather": "reed-bank"},

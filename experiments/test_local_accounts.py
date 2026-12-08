@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from local_campaign import CONTENT
 from local_world import LocalWorldServer, SESSION_SECONDS, read_account_file
 from test_local_world import TEST_KEY, request
 
@@ -404,6 +405,60 @@ class LocalAccountTest(unittest.TestCase):
             )
             self.assertEqual(first_scene["campaign"], cleared)
             self.assertEqual(second_scene["campaign"], right_state)
+
+    def test_public_parcel_claim_has_one_winner_across_accounts_and_restarts(self):
+        """Verify exclusive entry and idempotent claims after the world restarts."""
+        keys = (TEST_KEY, OTHER_KEY)
+        accounts = ("local", "second")
+        path = "/world/plots/public/lab-public-parcel"
+        claimed = {"parcel_id": "lab-public-parcel"}
+        missing = {"error": "public_parcel_not_found"}
+        unavailable = {"error": "public_parcel_unavailable"}
+
+        with self.serve():
+            tokens = self.sign_in_both()
+            self.assertEqual(self.call("GET", path, tokens[0], status=404), missing)
+            outcomes = together(
+                lambda: request(self.port, "POST", path, tokens[0], {}),
+                lambda: request(self.port, "POST", path, tokens[1], {}),
+            )
+            self.assertCountEqual(outcomes, [(200, claimed), (409, unavailable)])
+            winner = outcomes.index((200, claimed))
+            self.assertEqual(self.call("GET", path, tokens[winner]), claimed)
+            self.assertEqual(self.call("GET", path, tokens[1 - winner], status=404), missing)
+
+        with self.serve():
+            owner = self.login(keys[winner], accounts[winner])
+            other = self.login(keys[1 - winner], accounts[1 - winner])
+            self.assertEqual(self.call("GET", path, owner), claimed)
+            self.assertEqual(self.call("POST", path, owner, {}), claimed)
+            self.assertEqual(self.call("POST", path, other, {}, status=409), unavailable)
+            self.assertEqual(self.call("GET", path, other, status=404), missing)
+
+    def test_public_parcel_claim_limits_an_account_to_one_configured_parcel(self):
+        """Keep the rejected second parcel unclaimed for another player."""
+        meadow = "/world/plots/public/meadow"
+        orchard = "/world/plots/public/orchard"
+        with patch.dict(CONTENT, {"public_parcels": ["meadow", "orchard"]}), self.serve():
+            first, second = self.sign_in_both()
+            self.enter(first, self.create(first, "Meadow Explorer"))
+            self.assertEqual(self.call("POST", meadow, first, {}), {"parcel_id": "meadow"})
+            self.enter(first, self.create(first, "Orchard Explorer"))
+            self.assertEqual(self.call("POST", orchard, first, {}, status=409),
+                             {"error": "public_parcel_unavailable"})
+            self.assertEqual(self.call("POST", orchard, second, {}), {"parcel_id": "orchard"})
+
+    def test_personal_plot_stays_accessible_without_public_parcels(self):
+        """Open a personal plot with the public catalog disabled."""
+        path = "/world/plots/public/lab-public-parcel"
+        with patch.dict(CONTENT, {"public_parcels": []}), self.serve():
+            token = self.login(TEST_KEY, "local")
+            owner = self.create(token, "Personal Plot Owner")
+            self.enter(token, owner)
+            self.action(token, owner, "enter-personal-plot", "plot_enter", owner["id"])
+            self.assertEqual(self.call("GET", "/world/plots/current", token),
+                             {"owner_id": owner["id"], "size": [3, 2], "objects": []})
+            self.assertEqual(self.call("POST", path, token, {}, status=404), {"error": "public_parcel_not_found"})
 
     def test_plot_placement_and_upgrade_spend_coins_once_and_restore(self):
         """Build and upgrade on a saved role's plot using its existing coins."""

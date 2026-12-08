@@ -41,6 +41,7 @@ ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_HASH_ITERATIONS = 600_000
 ACCOUNT_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/account-storage")
 REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][0-9]{0,18})")
+PUBLIC_PARCEL_ROUTE = re.compile(r"/world/plots/public/([A-Za-z0-9_-]{1,64})")
 MERCHANT_OFFER_STATE = "/world/state?include=merchant_offer"
 
 
@@ -246,6 +247,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                     self.list_characters(account)
                 else:
                     self.current_world(account)
+        elif match := PUBLIC_PARCEL_ROUTE.fullmatch(self.path):
+            self.public_parcel(match[1])
         elif self.path == "/world/plots/current":
             self.plot_snapshot()
         elif match := re.fullmatch(r"/world/plots/([1-9][0-9]{0,18})", self.path):
@@ -264,6 +267,32 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "storage_unavailable"})
             return
         self.reply(200, {"characters": characters})
+
+    def public_parcel(self, parcel_id, *, claim=False):
+        """Claim a configured public parcel or enter as its owner.
+
+        Args:
+            parcel_id: Catalog identifier of the public parcel.
+            claim: Whether to record the first owner's claim.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            if claim and self.read_body() is None:
+                return
+            try:
+                with closing(self.server.connect()) as database, database:
+                    if claim:
+                        database.execute("BEGIN IMMEDIATE")
+                        result = campaign.claim_public_parcel(database, account.id, parcel_id)
+                    else:
+                        result = campaign.enter_public_parcel(database, account.id, parcel_id)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+            else:
+                self.reply(200, result)
 
     def plot_snapshot(self, owner_id=None):
         """Return a layout to a selected owner or allowed guest role.
@@ -438,6 +467,9 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Route local account and world mutations."""
+        if match := PUBLIC_PARCEL_ROUTE.fullmatch(self.path):
+            self.public_parcel(match[1], claim=True)
+            return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/titles", self.path):
             self.role_titles(int(match[1]), update=True)
             return

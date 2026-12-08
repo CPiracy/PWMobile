@@ -1567,6 +1567,10 @@ def initialize(database):
             character_id INTEGER PRIMARY KEY REFERENCES characters (id),
             state TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS campaign_public_parcel_claims (
+            parcel_id TEXT PRIMARY KEY NOT NULL,
+            account_id TEXT NOT NULL UNIQUE
+        );
         CREATE TABLE IF NOT EXISTS campaign_requests (
             character_id INTEGER NOT NULL REFERENCES characters (id),
             request_id TEXT NOT NULL,
@@ -1855,3 +1859,65 @@ def process(database, character_id, now, body):
     if recorded.rowcount != 1:
         raise IntegrityError("Could not save campaign action receipt")
     return response
+
+
+def _owns_public_parcel(database, account_id, parcel_id):
+    """Return whether the parcel is assigned to the authenticated player.
+
+    Args:
+        database: Connection to the campaign state database.
+        account_id: Stable identity of the authenticated player.
+        parcel_id: Configured public parcel identifier.
+
+    Returns:
+        True when the player's claim exists.
+    """
+    return database.execute("""
+        SELECT 1 FROM campaign_public_parcel_claims WHERE parcel_id = ? AND account_id = ?
+    """, (parcel_id, account_id)).fetchone() is not None
+
+
+def claim_public_parcel(database, account_id, parcel_id):
+    """Assign a configured parcel to the first player who claims it.
+
+    A player can hold one public parcel across all characters. The database
+    constraints enforce that limit and exclusive ownership in the same write.
+    A repeat claim by the owner succeeds without changing the assignment.
+
+    Args:
+        database: Connection holding the campaign write transaction.
+        account_id: Stable identity of the authenticated player.
+        parcel_id: Requested public parcel identifier.
+
+    Returns:
+        The claimed parcel identifier in the response object.
+
+    Raises:
+        RuleError: The parcel is unavailable or the player already has a claim.
+    """
+    require(parcel_id in CONTENT.get("public_parcels", ()), "public_parcel_not_found", 404)
+    database.execute("""
+        INSERT INTO campaign_public_parcel_claims (parcel_id, account_id) VALUES (?, ?)
+        ON CONFLICT DO NOTHING
+    """, (parcel_id, account_id))
+    require(_owns_public_parcel(database, account_id, parcel_id), "public_parcel_unavailable")
+    return {"parcel_id": parcel_id}
+
+
+def enter_public_parcel(database, account_id, parcel_id):
+    """Return a configured public parcel only to its current owner.
+
+    Args:
+        database: Connection to the campaign state database.
+        account_id: Stable identity of the authenticated player.
+        parcel_id: Requested public parcel identifier.
+
+    Returns:
+        The parcel identifier in the response object.
+
+    Raises:
+        RuleError: The parcel is unavailable to this player.
+    """
+    require(parcel_id in CONTENT.get("public_parcels", ()) and _owns_public_parcel(database, account_id, parcel_id),
+            "public_parcel_not_found", 404)
+    return {"parcel_id": parcel_id}

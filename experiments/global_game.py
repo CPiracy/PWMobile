@@ -67,8 +67,8 @@ from global_inventory import (
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
     item_message, item_use_arguments,
-    load_bag, load_cooldowns, merge_stacks, owned_bag_stack, parse_bag, positive_item_integer, reserve_bag_guids,
-    resize_message, sort_bag, split_stack, stack_request_guid,
+    load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
+    reserve_bag_guids, resize_message, sort_bag, split_stack, stack_request_guid,
 )
 from global_item_combine import ITEM_COMBINE, combine_bound_items, item_combine_recipe_id, parse_item_combine
 from global_mail import (
@@ -5065,19 +5065,21 @@ class GlobalGameServer(ThreadingTCPServer):
                      if (item := self.bag.items.get(stack.item_id)) is not None and item.restore_resource == restore}
         return pack_view(self.bag.slots, slots)
 
-    def split_inventory_stack(self, account, role_id, request_id, guid, quantity, destination_slot):
-        """Split one stack and save the owner's receipt in the same transaction.
+    def change_inventory_stack(self, account, role_id, request_id, guid, destination_slot, *, split_quantity=None):
+        """Move or split a stack and save its receipt in the same transaction.
+
+        Preserve the existing command format for replaying saved split receipts.
 
         Args:
             account: Authenticated account owning the role, with its lock held.
             role_id: Role whose backpack contains the source and destination.
             request_id: Identifier for replaying the recorded response.
             guid: Identifier of the source stack.
-            quantity: Number of units to separate.
-            destination_slot: Requested zero-based slot for the new stack.
+            destination_slot: Requested zero-based slot for the stack.
+            split_quantity: Number of units to separate, or None for a whole-stack move.
 
         Returns:
-            The backpack snapshot at the time of the split.
+            The backpack snapshot at the time of the operation.
 
         Raises:
             RuleError: The backpack, role, request or destination is unavailable.
@@ -5085,7 +5087,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if self.bag is None:
             raise RuleError("inventory_unavailable", 404)
-        command = json.dumps([guid, quantity, destination_slot])
+        moving = split_quantity is None
+        command = json.dumps(["move", guid, destination_slot] if moving else [guid, split_quantity, destination_slot])
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
@@ -5097,16 +5100,19 @@ class GlobalGameServer(ThreadingTCPServer):
                 if receipt["command"] != command:
                     raise RuleError("request_id_reused", 409)
                 return json.loads(receipt["response"])
-            changes = split_stack(database, role_id, self.bag, guid, quantity, destination_slot)
+            if moving:
+                changes = move_bag_stack(database, role_id, self.bag, guid, destination_slot)
+            else:
+                changes = split_stack(database, role_id, self.bag, guid, split_quantity, destination_slot)
             if changes is None:
-                raise RuleError("inventory_split_unavailable", 409)
+                raise RuleError("inventory_move_unavailable" if moving else "inventory_split_unavailable", 409)
             state = pack_view(self.bag.slots, load_bag(database, role_id))
             recorded = database.execute("""
                 INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
                 VALUES (?, ?, ?, ?)
             """, (role_id, request_id, command, json.dumps(state)))
             if recorded.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save backpack split receipt")
+                raise sqlite3.IntegrityError("Could not save backpack operation receipt")
 
         if handler := self.active_handler(account, role_id):
             with suppress(OSError):

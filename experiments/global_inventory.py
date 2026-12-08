@@ -582,6 +582,37 @@ def can_allocate_bag_guids(database, count):
                             (MAX_BAG_GUID - count,)).fetchone() is None
 
 
+def move_bag_stack(database, role_id, profile, guid, destination_slot):
+    """Move a complete owned backpack stack to an empty slot.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Owner of the source and destination slots.
+        profile: Profile supplying the ordinary backpack capacity.
+        guid: Identifier of the stack to move.
+        destination_slot: Requested zero-based slot for the stack.
+
+    Returns:
+        Source and destination updates, or None on refusal.
+
+    Raises:
+        IntegrityError: A validated slot write did not affect exactly one row.
+    """
+    if not 0 <= destination_slot < profile.slots or (origin := owned_bag_stack(database, role_id, guid)) is None:
+        return None
+    source_slot, stack = origin
+    if source_slot >= profile.slots or database.execute("""
+        SELECT 1 FROM global_bag WHERE character_id = ? AND slot = ?
+    """, (role_id, destination_slot)).fetchone() is not None:
+        return None
+    saved = database.execute("""
+        UPDATE global_bag SET slot = ? WHERE character_id = ? AND guid = ?
+    """, (destination_slot, role_id, guid))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the backpack stack position")
+    return {source_slot: None, destination_slot: stack}
+
+
 def split_stack(database, role_id, profile, guid, quantity, destination_slot):
     """Split an owned backpack stack into one empty slot in the caller's transaction.
 

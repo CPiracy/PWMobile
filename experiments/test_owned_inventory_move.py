@@ -1,0 +1,165 @@
+"""Verify whole-stack moves through the authored owned-inventory API."""
+
+from contextlib import closing, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import Mock
+
+from global_game import GlobalGameServer, Scene
+from global_inventory import Stack
+from local_world import LocalWorldServer
+from test_local_world import request
+
+
+ACCOUNTS = {
+    "local": "local-synthetic-inventory-fixture-key",
+    "other": "foreign-synthetic-inventory-fixture-key",
+}
+BAG = {"slots": 4, "items": {"78031": {"max_stack": 10, "bound": True},
+                            "78032": {"max_stack": 10, "bound": False}}}
+
+
+class OwnedInventoryMoveTest(unittest.TestCase):
+    def setUp(self):
+        """Allocate a fresh world database for each HTTP scenario."""
+        self.database = Path(self.enterContext(TemporaryDirectory())) / "inventory.sqlite3"
+
+    @contextmanager
+    def serve(self):
+        """Run the HTTP endpoint with the local backpack service.
+
+        Yields:
+            The HTTP world and its inventory service.
+        """
+        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as world:
+            with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0)),
+                                  send_mask=b"local-test", bag=BAG) as game:
+                world.game = game
+                worker = Thread(target=world.serve_forever)
+                worker.start()
+                try:
+                    yield world, game
+                finally:
+                    world.shutdown()
+                    worker.join()
+
+    def owner(self, world, account="local"):
+        """Open an authenticated HTTP session for a test account.
+
+        Args:
+            world: Running local HTTP service.
+            account: Configured test account key.
+
+        Returns:
+            The issued bearer token.
+        """
+        status, response = request(world.server_port, "POST", "/session", ACCOUNTS[account])
+        self.assertEqual(status, 201, response)
+        return response["token"]
+
+    def inventory(self, world, token, role, body=None):
+        """Read or mutate the ordinary backpack selected by the inventory path.
+
+        Args:
+            world: Running local HTTP service.
+            token: Bearer token authenticating the caller.
+            role: Character selected in the request path.
+            body: Mutation command, or None for a read-only snapshot.
+
+        Returns:
+            HTTP status and JSON response.
+        """
+        method = "GET" if body is None else "POST"
+        return request(world.server_port, method, f"/characters/{role}/inventory", token, body)
+
+    def test_move_retains_the_stack_notifies_only_its_active_role_and_replays_after_restart(self):
+        """Move a bound stack between explicit slots without changing its identity."""
+        with self.serve() as (world, game):
+            owner, foreign = self.owner(world), self.owner(world, "other")
+            role = game.create_role("local", "Woven Satchel", {2: 0, 3: 1}, ())["id"]
+            sibling = game.create_role("local", "Spare Satchel", {2: 0, 3: 1}, ())["id"]
+            outsider = game.create_role("other", "Other Satchel", {2: 0, 3: 1}, ())["id"]
+            self.assertTrue(game.grant_item("local", role, 78031, 5))
+            self.assertTrue(game.grant_item("local", role, 78032, 1))
+            self.assertTrue(game.grant_item("local", sibling, 78032, 2))
+            self.assertTrue(game.grant_item("other", outsider, 78031, 2))
+            _, before = self.inventory(world, owner, role)
+            stack, neighbour = before["items"]
+            _, outsider_bag = self.inventory(world, foreign, outsider)
+            _, sibling_bag = self.inventory(world, owner, sibling)
+            command = {"action": "move", "request_id": "move-whole", "guid": stack["guid"],
+                       "destination_slot": 3}
+            after = before | {"items": [neighbour, stack | {"slot": 3}]}
+            self.assertEqual(self.inventory(world, foreign, role, command)[0], 404)
+            for other_bag in (outsider_bag, sibling_bag):
+                other_guid = other_bag["items"][0]["guid"]
+                self.assertEqual(self.inventory(world, owner, role, command | {"guid": other_guid}),
+                                 (409, {"error": "inventory_move_unavailable"}))
+            self.assertEqual(self.inventory(world, owner, role), (200, before))
+
+            account = world.account_for_session("local")
+            connection = object()
+            peer = Mock(account=account, request=connection, role_id=sibling, scene_acknowledged=True, token=owner)
+            with account.lock, game.connections_lock:
+                account.game_socket = connection
+                game.connections.add(peer)
+            try:
+                self.assertEqual(self.inventory(world, owner, role, command), (200, after))
+                peer.publish_bag_slots.assert_not_called()
+                with account.lock:
+                    peer.role_id = role
+                next_move = command | {"request_id": "move-again", "destination_slot": 2}
+                current = before | {"items": [neighbour, stack | {"slot": 2}]}
+                self.assertEqual(self.inventory(world, owner, role, next_move), (200, current))
+                peer.publish_bag_slots.assert_called_once_with({3: None, 2: Stack(78031, stack["guid"], True, 5)})
+                self.assertEqual(self.inventory(world, owner, role, command), (200, after))
+                self.assertEqual(peer.publish_bag_slots.call_count, 1)
+            finally:
+                with account.lock, game.connections_lock:
+                    game.connections.remove(peer)
+                    account.game_socket = None
+            self.assertEqual(self.inventory(world, foreign, outsider), (200, outsider_bag))
+            self.assertEqual(self.inventory(world, owner, sibling), (200, sibling_bag))
+
+        with self.serve() as (world, _):
+            owner = self.owner(world)
+            self.assertEqual(self.inventory(world, owner, role, command), (200, after))
+            self.assertEqual(self.inventory(world, owner, role, command | {"destination_slot": 2}),
+                             (409, {"error": "request_id_reused"}))
+            split = command | {"action": "split", "quantity": 1}
+            self.assertEqual(self.inventory(world, owner, role, split), (409, {"error": "request_id_reused"}))
+            self.assertEqual(self.inventory(world, owner, role), (200, current))
+
+    def test_refused_or_skipped_moves_leave_the_backpack_intact(self):
+        """Keep both stacks intact after invalid slots and SQLite write failures."""
+        with self.serve() as (world, game):
+            owner = self.owner(world)
+            role = game.create_role("local", "Square Satchel", {2: 0, 3: 1}, ())["id"]
+            self.assertTrue(game.grant_item("local", role, 78031, 3))
+            self.assertTrue(game.grant_item("local", role, 78032, 2))
+            _, before = self.inventory(world, owner, role)
+            stack, neighbour = before["items"]
+            command = {"action": "move", "request_id": "retry-move", "guid": stack["guid"],
+                       "destination_slot": 2}
+            for slot, code, error in ((-1, 400, "invalid_inventory_move"), (0, 409, "inventory_move_unavailable"),
+                                      (1, 409, "inventory_move_unavailable"), (4, 409, "inventory_move_unavailable")):
+                with self.subTest(slot=slot):
+                    self.assertEqual(self.inventory(world, owner, role, command | {"destination_slot": slot}),
+                                     (code, {"error": error}))
+                    self.assertEqual(self.inventory(world, owner, role), (200, before))
+
+            for write in ("UPDATE OF slot ON global_bag WHEN NEW.slot = 2",
+                          "INSERT ON global_bag_split_receipts WHEN NEW.request_id = 'retry-move'"):
+                with self.subTest(write=write), closing(world.connect()) as database, database:
+                    database.execute(f"CREATE TRIGGER skip_move BEFORE {write} BEGIN SELECT RAISE(IGNORE); END")
+                    try:
+                        self.assertEqual(self.inventory(world, owner, role, command),
+                                         (503, {"error": "storage_unavailable"}))
+                        self.assertEqual(self.inventory(world, owner, role), (200, before))
+                    finally:
+                        database.execute("DROP TRIGGER skip_move")
+
+            after = before | {"items": [neighbour, stack | {"slot": 2}]}
+            self.assertEqual(self.inventory(world, owner, role, command), (200, after))

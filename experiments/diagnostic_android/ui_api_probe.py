@@ -3,10 +3,12 @@
 
 import argparse
 from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import count
 import json
 from pathlib import Path
 import re
+import socket
 import subprocess
 from threading import Thread
 from time import monotonic, sleep
@@ -64,12 +66,20 @@ class Android:
     def metadata(self):
         """Identify the emulator and record the installed test input.
 
+        Confirm that the dedicated ADB server is already listening, since adb
+        normally starts a new server when its first connection fails.
+
         Returns:
             Device, display, ADB, and installed APK identifiers for the report.
 
         Raises:
             ProbeError: The emulator or the diagnostic APK could not be verified.
         """
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=1):
+                pass
+        except OSError as error:
+            raise ProbeError(f"Start the dedicated ADB server on port {self.port}") from error
         if self.call("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
             raise ProbeError("Select an Android emulator for this disposable test")
         package_lines = self.call("shell", "pm", "path", PACKAGE).decode().splitlines()
@@ -92,13 +102,14 @@ class Android:
 class BootstrapHandler(BaseHTTPRequestHandler):
     """Serve a different synthetic marker on each ordinary localhost request."""
 
+    timeout = 2
+
     def do_GET(self):
         """Return a new marker for each request to the diagnostic endpoint."""
         if self.path != "/bootstrap":
             self.send_error(404)
             return
-        self.server.visits += 1
-        body = json.dumps({"fixture": "local", "visit": self.server.visits}).encode("ascii")
+        body = json.dumps({"fixture": "local", "visit": next(self.server.visits)}).encode("ascii")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -122,8 +133,8 @@ def bootstrap_fixture():
     Yields:
         The automatically assigned loopback port.
     """
-    with HTTPServer(("127.0.0.1", 0), BootstrapHandler) as server:
-        server.visits = 0
+    with ThreadingHTTPServer(("127.0.0.1", 0), BootstrapHandler) as server:
+        server.visits = count(1)
         worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
         worker.start()
         try:
@@ -365,6 +376,8 @@ def run_probe(device, output, timeout):
                 checks.append(row)
         except ProbeError as error:
             checks.append({"name": "launch", "status": "failed", "detail": str(error)})
+        except KeyboardInterrupt:
+            checks.append({"name": "cancelled", "status": "failed", "detail": "Interrupted before all checks completed"})
         finally:
             cleanup = {"name": "cleanup", "status": "passed"}
             errors = []
@@ -448,6 +461,8 @@ def main(argv=None):
         checks = run_probe(device, args.out, args.timeout)
     except ProbeError as error:
         checks = [{"name": "preflight", "status": "failed", "detail": str(error)}]
+    except KeyboardInterrupt:
+        checks = [{"name": "cancelled", "status": "failed", "detail": "Interrupted before the probe started"}]
     write_report(args.out, metadata, checks)
     print(f"Android API probe {args.serial}: " + ", ".join(f"{row['name']} {row['status']}" for row in checks))
     return int(any(row["status"] == "failed" for row in checks))

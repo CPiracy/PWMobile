@@ -2,12 +2,14 @@
 
 import json
 from pathlib import Path
+import socket
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from urllib.request import urlopen
 from xml.etree import ElementTree
 
-from diagnostic_android.ui_api_probe import PACKAGE, parse_layout, run_probe, write_report
+from diagnostic_android.ui_api_probe import PACKAGE, bootstrap_fixture, main, parse_layout, run_probe, write_report
 
 
 def layout(result="", *, enabled=True, package=PACKAGE):
@@ -94,6 +96,36 @@ class FakeDevice:
 
 
 class AndroidUiProbeTest(unittest.TestCase):
+    def test_requires_an_existing_adb_server_before_invoking_adb(self):
+        """Report an absent ADB listener without the client's automatic startup."""
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "results"
+            with patch("socket.create_connection", side_effect=ConnectionRefusedError), patch("subprocess.run") as adb:
+                result = main(["--adb-port", "5065", "--serial", "emulator-5624", "--out", str(output)])
+            checks = json.loads((output / "summary.json").read_text(encoding="utf-8"))["checks"]
+        self.assertNotEqual(result, 0)
+        self.assertIn("Start the dedicated ADB server", checks[0]["detail"])
+        adb.assert_not_called()
+
+    def test_interrupt_records_a_failure_and_cleans_up_the_current_phase(self):
+        """Retain the cancellation and cleanup results after an interrupted UI read."""
+        device = FakeDevice()
+        with TemporaryDirectory() as directory, patch("diagnostic_android.ui_api_probe.check_view", side_effect=KeyboardInterrupt):
+            try:
+                rows = run_probe(device, Path(directory), timeout=0.25)
+            except KeyboardInterrupt:
+                self.fail("The interrupted check must be reported")
+        self.assertEqual([(row["name"], row["status"]) for row in rows],
+                         [("cancelled", "failed"), ("cleanup", "passed")])
+        self.assertFalse(device.running)
+        self.assertIsNone(device.target)
+
+    def test_incomplete_http_request_does_not_block_an_independent_request(self):
+        """Keep the fixture responsive while another loopback peer sends partial headers."""
+        with bootstrap_fixture() as port, socket.create_connection(("127.0.0.1", port), timeout=1):
+            with urlopen(f"http://127.0.0.1:{port}/bootstrap", timeout=0.5) as response:
+                self.assertEqual(json.load(response), {"fixture": "local", "visit": 1})
+
     def test_selects_an_enabled_button_only_in_the_authorized_package(self):
         """Ignore a disabled button and nodes owned by another package."""
         button, texts = parse_layout(layout("17 мс\nHTTP 200"), PACKAGE)

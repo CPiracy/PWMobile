@@ -187,6 +187,109 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.act(winner, "score", **mark, status=409), {"error": "round_finished"})
             self.assertEqual(self.rounds("first"), [finished])
 
+    def test_ball_turns_keep_one_shared_position_and_commit_the_first_point_once(self):
+        """Share the ball across roles and persist one goal without applying stale moves."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            target = roles["second"]["id"]
+            pending = self.act("first", "invite", target=target, mode="ball", status=201)["round"]
+            self.assertEqual(pending.get("mode"), "ball")
+            self.assertEqual(pending["ball"], {"position": 0, "version": 0, "turn_id": None})
+            self.assertEqual(self.rounds("second"), [pending])
+            self.assertEqual(self.rounds("outsider"), [])
+            round_id = pending["id"]
+            move = {"round_id": round_id, "direction": 1, "version": 0}
+            self.assertEqual(self.act("first", "move_ball", **move, status=409), {"error": "round_not_started"})
+            started = self.act("second", "accept", round_id=round_id)["round"]
+            self.assertIsNone(started["marker"])
+            self.assertEqual(started["ball"], {"position": 0, "version": 0, "turn_id": roles["first"]["id"]})
+            self.assertEqual(self.rounds("first"), [started])
+            self.assertEqual(self.act("outsider", "move_ball", **move, status=404), {"error": "round_not_found"})
+            self.assertEqual(self.act("second", "move_ball", **move, status=409),
+                             {"error": "round_ball_not_your_turn"})
+            self.assertEqual(self.act("first", "move_ball", **(move | {"direction": True}), status=400),
+                             {"error": "invalid_round_ball_event"})
+            self.assertEqual(self.act("first", "score", round_id=round_id, marker=f"marker-{round_id}", status=409),
+                             {"error": "round_marker_unavailable"})
+            advanced = self.act("first", "move_ball", **move)["round"]
+            self.assertEqual(advanced["ball"], {"position": 1, "version": 1, "turn_id": roles["second"]["id"]})
+            self.assertEqual(self.act("first", "move_ball", **move, status=409), {"error": "round_ball_stale"})
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.rounds("first"), [advanced])
+            self.assertEqual(self.rounds("second"), [advanced])
+            near = self.act("second", "move_ball", **(move | {"version": 1}))["round"]
+            self.assertEqual(near["ball"], {"position": 2, "version": 2, "turn_id": roles["first"]["id"]})
+            goal = move | {"version": 2}
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_ball_goal BEFORE UPDATE OF first_score ON local_rounds
+                    WHEN NEW.first_score = 1 BEGIN SELECT RAISE(IGNORE); END
+                """)
+                try:
+                    self.assertEqual(self.act("first", "move_ball", **goal, status=503),
+                                     {"error": "storage_unavailable"})
+                    self.assertEqual(self.rounds("first"), [near])
+                    self.assertEqual(self.rounds("second"), [near])
+                finally:
+                    database.execute("DROP TRIGGER skip_ball_goal")
+            body = {"action": "move_ball", **goal}
+            results = together(
+                lambda: request(self.port, "POST", ROUTE, self.tokens["first"], body),
+                lambda: request(self.port, "POST", ROUTE, self.tokens["first"], body),
+            )
+            self.assertCountEqual([status for status, _ in results], [200, 409])
+            finished = next(response["round"] for status, response in results if status == 200)
+            self.assertEqual(finished["ball"], {"position": 0, "version": 3, "turn_id": None})
+            self.assertEqual(finished["result"], {"winner_id": roles["first"]["id"], "draw": False})
+            self.assertEqual([player["score"] for player in finished["players"]], [1, 0])
+            self.assertEqual(self.rounds("first"), [finished])
+            self.assertEqual(self.rounds("second"), [finished])
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.rounds("first"), [finished])
+            self.assertEqual(self.rounds("second"), [finished])
+            self.assertEqual(self.act("first", "move_ball", **goal, status=409), {"error": "round_finished"})
+
+    def test_ball_respects_deadline_and_preserves_a_legacy_marker_invitation(self):
+        """Migrate older rounds and prevent a ball move at the exact deadline."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ("first", "second")}
+            target = roles["second"]["id"]
+            marker = self.act("first", "invite", target=target, status=201)["round"]
+        with closing(sqlite3.connect(self.database)) as database, database:
+            columns = {row[1] for row in database.execute("PRAGMA table_info(local_rounds)")}
+            for column in ("ball_version", "ball_position"):
+                if column in columns:
+                    database.execute(f"ALTER TABLE local_rounds DROP COLUMN {column}")
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.rounds("second"), [marker])
+            self.assertEqual(self.act("first", "invite", target=target, mode="ball",
+                                      finish_on_marker=True, status=400), {"error": "invalid_round_mode"})
+            ball = self.act("first", "invite", target=target, mode="ball", status=201)["round"]
+            self.act("second", "accept", round_id=ball["id"])
+            for version, account in enumerate(("first", "second", "first")):
+                played = self.act(account, "move_ball", round_id=ball["id"], direction=-1, version=version)["round"]
+            self.assertEqual([player["score"] for player in played["players"]], [0, 1])
+            self.assertEqual(played["result"], {"winner_id": target, "draw": False})
+            self.assertEqual(played["ball"], {"position": 0, "version": 3, "turn_id": None})
+
+            ball = self.act("first", "invite", target=target, mode="ball", status=201)["round"]
+            started = self.act("second", "accept", round_id=ball["id"])["round"]
+            self.now = started["deadline"]
+            moved = self.act("first", "move_ball", round_id=ball["id"], direction=-1, version=0, status=409)
+            self.assertEqual(moved, {"error": "round_finished"})
+            finished = self.rounds("second")[-1]
+            self.assertEqual(finished["result"], {"winner_id": None, "draw": True})
+            self.assertEqual(finished["ball"], {"position": 0, "version": 0, "turn_id": None})
+
     def test_deadline_precedes_the_first_marker(self):
         """Close a goal round with a draw when its first event is at the deadline."""
         with self.serve():
@@ -358,6 +461,31 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.rounds("outsider"), [])
             self.assertEqual(self.rounds("first"), finished)
 
+
+    def test_seasonal_ball_goal_contributes_to_only_its_original_window(self):
+        """Preserve a scored ball round through the seasonal boundary."""
+        windows = [{"starts_at": 10_000, "ends_at": 10_004}, {"starts_at": 10_004, "ends_at": 10_100}]
+        with self.serve(round_seasons=windows):
+            roles = {account: self.enter(account) for account in ("first", "second")}
+            pending = self.act("first", "invite", target=roles["second"]["id"], mode="ball", seasonal=True,
+                               status=201)["round"]
+            playing = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.assertEqual((playing["season_id"], playing["deadline"]), ("10000:10004", 10_004))
+            self.now = 10_003
+            for version, account in enumerate(("first", "second", "first")):
+                finished = self.act(account, "move_ball", round_id=pending["id"], direction=1, version=version)["round"]
+            self.assertEqual(finished["result"], {"winner_id": roles["first"]["id"], "draw": False})
+
+        self.now = 10_004
+        with self.serve(round_seasons=windows):
+            for account, role in roles.items():
+                self.enter(account, role)
+                state = self.call("GET", ROUTE, self.tokens[account])
+                self.assertEqual(state["rounds"], [finished])
+                self.assertEqual(state["season"]["current"]["wins"], 0)
+                previous = state["season"]["last_finished"]
+                expected_results = (int(account == "first"), int(account == "second"))
+                self.assertEqual((previous["wins"], previous["losses"]), expected_results)
 
     def test_season_rollover_counts_the_last_old_and_first_new_round_once(self):
         """Show complementary private tallies across rollover and repeated reconnects."""

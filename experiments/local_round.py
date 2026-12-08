@@ -1,4 +1,4 @@
-"""Run the original two-character marker challenge in the local tutorial profile."""
+"""Run timed two-character rounds in the tutorial world."""
 
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
@@ -7,6 +7,8 @@ from local_rules import require
 
 
 ROUND_SECONDS = 30
+BALL_EDGE = 3
+BALL_POSITION_SQL = f"INTEGER NOT NULL DEFAULT 0 CHECK (ball_position BETWEEN {1 - BALL_EDGE} AND {BALL_EDGE - 1})"
 
 
 @dataclass(frozen=True)
@@ -102,7 +104,7 @@ def initialize(database):
     Args:
         database: SQLite connection used to initialize the local world.
     """
-    database.executescript("""
+    database.executescript(f"""
         CREATE TABLE IF NOT EXISTS local_rounds (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             first_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
@@ -114,6 +116,8 @@ def initialize(database):
             finish_on_marker INTEGER NOT NULL DEFAULT 0 CHECK (finish_on_marker IN (0, 1)),
             left_by INTEGER CHECK (left_by IS NULL OR (finished = 1 AND left_by IN (first_id, second_id))),
             season_id TEXT,
+            ball_version INTEGER CHECK (ball_version >= 0),
+            ball_position {BALL_POSITION_SQL},
             CHECK (first_id <> second_id),
             CHECK (deadline IS NOT NULL OR (first_score = 0 AND second_score = 0 AND finished = 0))
         );
@@ -135,6 +139,40 @@ def initialize(database):
             """)
         if "season_id" not in columns:
             database.execute("ALTER TABLE local_rounds ADD COLUMN season_id TEXT")
+        if "ball_version" not in columns:
+            database.execute("ALTER TABLE local_rounds ADD COLUMN ball_version INTEGER CHECK (ball_version >= 0)")
+        if "ball_position" not in columns:
+            database.execute(f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
+
+
+def ball_turn(row):
+    """Return the participant allowed to move the ball at this version.
+
+    Args:
+        row: Round record with a ball version.
+
+    Returns:
+        The character ID for the current turn.
+    """
+    return row["second_id"] if row["ball_version"] % 2 else row["first_id"]
+
+
+def ball_snapshot(row, status):
+    """Include the shared ball state for the authored ball mode.
+
+    Args:
+        row: An authorized round record.
+        status: Current lifecycle status.
+
+    Returns:
+        Ball-mode fields, or an empty mapping for a marker round.
+    """
+    if row["ball_version"] is None:
+        return {}
+    return {"mode": "ball", "ball": {
+        "position": row["ball_position"], "version": row["ball_version"],
+        "turn_id": ball_turn(row) if status == "active" else None,
+    }}
 
 
 def view(row, now):
@@ -167,8 +205,9 @@ def view(row, now):
         "id": row["id"], "status": status, "deadline": deadline, "remaining": remaining,
         "players": [{"character_id": row["first_id"], "score": row["first_score"]},
                     {"character_id": row["second_id"], "score": row["second_score"]}],
-        "marker": f"marker-{row['id']}" if status == "active" else None,
+        "marker": f"marker-{row['id']}" if status == "active" and row["ball_version"] is None else None,
         "result": result,
+        **ball_snapshot(row, status),
         **({"finish_on_marker": True} if row["finish_on_marker"] else {}),
         **({"season_id": row["season_id"]} if row["season_id"] is not None else {}),
     }
@@ -258,6 +297,44 @@ def active(database, row, now):
     return False
 
 
+def move_ball(database, row, character_id, now, body):
+    """Move the ball one cell and settle the first boundary reached.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        row: Round already verified for this actor.
+        character_id: Character submitting the move.
+        now: Current server time in seconds.
+        body: JSON object with the direction and expected move version.
+
+    Returns:
+        True for a recorded move, or False when play has finished.
+
+    Raises:
+        local_rules.RuleError: The move, participant, or expected version is ineligible.
+        IntegrityError: The move or goal was not saved.
+    """
+    direction, version = body.get("direction"), body.get("version")
+    require(body.keys() == {"action", "round_id", "direction", "version"}
+            and type(direction) is int and direction in (-1, 1)
+            and type(version) is int and 0 <= version < 2**63, "invalid_round_ball_event", 400)
+    require(row["ball_version"] is not None, "round_ball_unavailable")
+    if not active(database, row, now):
+        return False
+    require(version == row["ball_version"], "round_ball_stale")
+    require(character_id == ball_turn(row), "round_ball_not_your_turn")
+    position = row["ball_position"] + direction
+    first_score, second_score = int(position == BALL_EDGE), int(position == -BALL_EDGE)
+    goal = first_score or second_score
+    saved = database.execute("""
+        UPDATE local_rounds SET ball_version = ?, ball_position = ?, first_score = ?, second_score = ?, finished = ?
+        WHERE id = ? AND ball_version = ? AND finished = 0
+    """, (version + 1, 0 if goal else position, first_score, second_score, goal, row["id"], version))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save ball move")
+    return True
+
+
 def score(database, row, character_id, now, body):
     """Award one point for the active round's marker or finalize a due round.
 
@@ -279,6 +356,7 @@ def score(database, row, character_id, now, body):
     """
     require(body.keys() == {"action", "round_id", "marker"} and isinstance(body["marker"], str),
             "invalid_round_event", 400)
+    require(row["ball_version"] is None, "round_marker_unavailable")
     if not active(database, row, now):
         return False
     require(body["marker"] == f"marker-{row['id']}", "round_marker_not_found", 404)
@@ -294,7 +372,7 @@ def score(database, row, character_id, now, body):
 
 
 def apply(database, character_id, account_id, now, body, seasons=()):
-    """Apply a round invitation, acceptance, marker event, or voluntary departure.
+    """Handle an invitation, a turn, or a voluntary departure from a round.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
@@ -313,12 +391,15 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         IntegrityError: The round update was not saved.
     """
     action = body.get("action")
-    require(action in ("invite", "accept", "score", "leave"), "invalid_round_action", 400)
+    require(action in ("invite", "accept", "score", "leave", "move_ball"), "invalid_round_action", 400)
     if action == "invite":
         target = body.get("target")
+        mode = body.get("mode")
         finish_on_marker = body.get("finish_on_marker", False)
         seasonal = body.get("seasonal", False)
-        require(type(finish_on_marker) is bool and type(seasonal) is bool, "invalid_round_mode", 400)
+        require(type(finish_on_marker) is bool and type(seasonal) is bool and mode in (None, "ball")
+                and not (mode == "ball" and finish_on_marker),
+                "invalid_round_mode", 400)
         require(type(target) is int and 0 < target < 2**63 and target != character_id,
                 "invalid_round_target", 400)
         other = database.execute("SELECT 1 FROM characters WHERE id = ? AND account_id <> ?",
@@ -327,8 +408,10 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         season = active_season(seasons, now) if seasonal else None
         require(not seasonal or season is not None, "round_season_unavailable")
         round_id = database.execute("""
-            INSERT INTO local_rounds (first_id, second_id, finish_on_marker, season_id) VALUES (?, ?, ?, ?)
-        """, (character_id, target, finish_on_marker, season.id if season is not None else None)).lastrowid
+            INSERT INTO local_rounds (first_id, second_id, finish_on_marker, season_id, ball_version)
+            VALUES (?, ?, ?, ?, ?)
+        """, (character_id, target, finish_on_marker, season.id if season is not None else None,
+              0 if mode == "ball" else None)).lastrowid
         return 201, {"round": view(owned_round(database, character_id, round_id), now)}
 
     round_id = body.get("round_id")
@@ -351,6 +434,8 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         """, (character_id, round_id))
         if updated.rowcount != 1:
             raise IntegrityError("Could not save round departure")
-    elif not score(database, row, character_id, now, body):
-        return 409, {"error": "round_finished"}
+    else:
+        play = move_ball if action == "move_ball" else score
+        if not play(database, row, character_id, now, body):
+            return 409, {"error": "round_finished"}
     return 200, {"round": view(owned_round(database, character_id, round_id), now)}

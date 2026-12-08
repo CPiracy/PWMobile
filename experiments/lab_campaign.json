@@ -22,6 +22,7 @@
   "costume_dye": {"item": "survey-coat", "consumable": "clothing-dye", "colors": ["indigo", "ochre"]},
   "guild_storage_item": "tonic",
   "guild_training_cost": 4,
+  "guild_training_rank_two": {"hall_ids": [], "cost": 2},
   "scenes": {
     "lab-entry": {
       "size": [8, 6],

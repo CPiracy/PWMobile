@@ -860,16 +860,28 @@ class Campaign:
         self.data["health"] = self.max_health
         self.data["energy"] = self.max_energy
 
-    def train_at_guild(self):
-        """Buy this role's single training rank with campaign coins.
+    def train_at_guild(self, hall_id=None):
+        """Buy the next personal training rank with campaign coins.
+
+        The current hall limits new purchases, while earned energy stays with
+        the character even after changing guilds.
+
+        Args:
+            hall_id: Identifier of the current guild, if resolved by the caller.
 
         Raises:
-            RuleError: The role is already trained or cannot afford the cost.
+            RuleError: The hall cannot teach the next rank or coins are insufficient.
         """
-        require(self.guild_training_rank == 0, "guild_training_cap")
-        require(self.data["coins"] >= GUILD_TRAINING_COST, "insufficient_coins")
-        self.data["coins"] -= GUILD_TRAINING_COST
-        self.data["guild_training_rank"] = 1
+        rank = self.guild_training_rank
+        cost = GUILD_TRAINING_COST
+        if rank:
+            second_rank = CONTENT.get("guild_training_rank_two", {})
+            require(rank == 1 and hall_id in second_rank.get("hall_ids", ()), "guild_training_cap")
+            cost = second_rank.get("cost")
+            require(type(cost) is int and cost > 0, "invalid_guild_training_cost")
+        require(self.data["coins"] >= cost, "insufficient_coins")
+        self.data["coins"] -= cost
+        self.data["guild_training_rank"] = rank + 1
 
     def equip(self, target):
         """Wear an owned item in its costume or combat equipment slot.
@@ -1386,7 +1398,7 @@ class Campaign:
         """
         require(self.data.pop("plot_visit_owner", None) is not None, "plot_not_entered", 404)
 
-    def apply(self, action, target, skill):
+    def apply(self, action, target, skill, *, training_hall_id=None):
         """Apply an action to this character's campaign.
 
         Character actions require a living role, apart from respawn.
@@ -1395,6 +1407,7 @@ class Campaign:
             action: Validated action name.
             target: Action-specific argument.
             skill: Skill identifier for a combat request.
+            training_hall_id: Current guild identifier for a training purchase.
 
         Returns:
             The target identifier when an actual combat hit needs publication.
@@ -1432,7 +1445,7 @@ class Campaign:
         elif action in COMPANION_ACTIONS:
             self.change_companion(action, target)
         elif action == "guild_train":
-            self.train_at_guild()
+            self.train_at_guild(training_hall_id)
         else:
             getattr(self, action)(target)
 
@@ -1918,6 +1931,7 @@ def process(database, character_id, now, body):
     if expired and action != "trade_cancel":
         event = "instance_timeout"
     else:
+        training_hall_id = None
         current_version = campaign.state_version + int(changed)
         require(expected_version is None or expected_version == current_version, "stale_world_state")
         if action == "plot_guest":
@@ -1926,7 +1940,9 @@ def process(database, character_id, now, body):
             require(database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone() is not None,
                     "character_not_found", 404)
         elif action == "guild_train":
-            require(guild.membership(database, character_id) is not None, "guild_membership_required", 403)
+            current_guild = guild.membership(database, character_id)
+            require(current_guild is not None, "guild_membership_required", 403)
+            training_hall_id = current_guild["id"]
         if action == "party_travel":
             shared_instance.enter(database, character_id, campaign, target)
         elif action == "pick_party_loot":
@@ -1936,7 +1952,7 @@ def process(database, character_id, now, body):
         elif stock is not None:
             stock = transfer_guild_supply(database, campaign, stock, deposit=action == "guild_deposit")
         else:
-            monster = campaign.apply(action, target, skill)
+            monster = campaign.apply(action, target, skill, training_hall_id=training_hall_id)
             if monster is not None:
                 shared_instance.publish_combat(database, campaign, monster)
             elif action == "talk":

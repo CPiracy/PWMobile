@@ -1,0 +1,193 @@
+{
+  "events": [
+    {
+      "event": "game_scene_acknowledged",
+      "time": "2026-12-08T13:20:35+00:00",
+      "role_id": 2,
+      "scene": 592
+    },
+    {
+      "event": "lab_equipment_request",
+      "time": "2026-12-08T13:22:23+00:00",
+      "role_id": 2,
+      "equip": false,
+      "guid": 202
+    },
+    {
+      "event": "lab_bag_use_request",
+      "time": "2026-12-08T13:22:52+00:00",
+      "role_id": 2,
+      "arguments": [
+        100,
+        1
+      ]
+    },
+    {
+      "event": "game_item_used",
+      "time": "2026-12-08T13:22:52+00:00",
+      "role_id": 2,
+      "guid": 100,
+      "slots": [
+        0
+      ],
+      "hp": 1200
+    },
+    {
+      "event": "lab_equipment_request",
+      "time": "2026-12-08T13:23:13+00:00",
+      "role_id": 2,
+      "equip": false,
+      "guid": 202
+    },
+    {
+      "event": "game_equipment_changed",
+      "time": "2026-12-08T13:23:13+00:00",
+      "role_id": 2,
+      "guid": 202,
+      "operation": "unequip",
+      "slot": 0
+    },
+    {
+      "event": "game_scene_acknowledged",
+      "time": "2026-12-08T13:26:49+00:00",
+      "role_id": 2,
+      "scene": 592
+    }
+  ],
+  "states": [
+    {
+      "utc": "2026-12-08T13:17:09.411371+00:00",
+      "label": "fixture-created",
+      "bag_count": 60,
+      "bag_digest": "26dc123328e23b5577691a431d4ffc2565dddedd5bccd0eacf231e5a639141b4",
+      "bag_slot_0": [
+        0,
+        6000,
+        100,
+        1,
+        1
+      ],
+      "equipment": [
+        [
+          0,
+          96568,
+          202,
+          1,
+          1
+        ]
+      ],
+      "hp": [
+        200,
+        1500
+      ]
+    },
+    {
+      "utc": "2026-12-08T13:21:10.736006+00:00",
+      "label": "before-unequip",
+      "bag_count": 60,
+      "bag_digest": "26dc123328e23b5577691a431d4ffc2565dddedd5bccd0eacf231e5a639141b4",
+      "bag_slot_0": [
+        0,
+        6000,
+        100,
+        1,
+        1
+      ],
+      "equipment": [
+        [
+          0,
+          96568,
+          202,
+          1,
+          1
+        ]
+      ],
+      "hp": [
+        200,
+        1500
+      ]
+    },
+    {
+      "utc": "2026-12-08T13:22:23.486698+00:00",
+      "label": "after-full-unequip",
+      "bag_count": 60,
+      "bag_digest": "26dc123328e23b5577691a431d4ffc2565dddedd5bccd0eacf231e5a639141b4",
+      "bag_slot_0": [
+        0,
+        6000,
+        100,
+        1,
+        1
+      ],
+      "equipment": [
+        [
+          0,
+          96568,
+          202,
+          1,
+          1
+        ]
+      ],
+      "hp": [
+        200,
+        1500
+      ]
+    },
+    {
+      "utc": "2026-12-08T13:22:52.692935+00:00",
+      "label": "after-pill",
+      "bag_count": 59,
+      "bag_digest": "e82564532bd8e1ee968f8fb8a8352174c69fc1005c79aee11b862db2eaa9bad8",
+      "bag_slot_0": null,
+      "equipment": [
+        [
+          0,
+          96568,
+          202,
+          1,
+          1
+        ]
+      ],
+      "hp": [
+        1200,
+        1500
+      ]
+    },
+    {
+      "utc": "2026-12-08T13:23:13.982192+00:00",
+      "label": "after-free-unequip",
+      "bag_count": 60,
+      "bag_digest": "54fa87f70489103a48cf4ff53b486a7ae478441baa12cf8dd3fa949f42cfc6f8",
+      "bag_slot_0": [
+        0,
+        96568,
+        202,
+        1,
+        1
+      ],
+      "equipment": [],
+      "hp": [
+        1200,
+        1500
+      ]
+    },
+    {
+      "utc": "2026-12-08T13:27:22.234004+00:00",
+      "label": "after-relogin",
+      "bag_count": 60,
+      "bag_digest": "54fa87f70489103a48cf4ff53b486a7ae478441baa12cf8dd3fa949f42cfc6f8",
+      "bag_slot_0": [
+        0,
+        96568,
+        202,
+        1,
+        1
+      ],
+      "equipment": [],
+      "hp": [
+        1200,
+        1500
+      ]
+    }
+  ]
+}

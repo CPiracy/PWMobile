@@ -357,6 +357,19 @@ TCP-регрессия `test_equipment_transfer_survives_lost_reply_and_reconnec
 
 В этом прогоне аватар в окне Bag показан с пустыми руками при заполненном оружейном слоте. Отображение модели проверено отдельным прогоном ниже. Для остальных типов экипировки и сопоставления отказов с оригинальным Global нужны отдельные прогоны. [Экипировка #16](https://github.com/CPiracy/PWMobile/issues/16) · [Потеря ответа #55](https://github.com/CPiracy/PWMobile/issues/55)
 
+### Снятие оружия при полной Bag на RTX
+
+8 декабря 2026 года на Global AppGallery 17990 / ASTC 3715 и сервере `2e18d7a` проверили одну роль LabEquipFull первого уровня в Tellus City (592/1). На отдельной SQLite у подходящей роли Blade Soul уже был надет привязанный River Journey с GUID 202. Синтетическая Bag содержала одну Healing Pill в первой ячейке и 59 отдельных камней. Использован один `emulator-5610`, KVM и Google SwiftShader с OpenGL ES 3.0.
+
+| Действие | Результат |
+| --- | --- |
+| Открыть карточку River Journey при `60/60` и нажать **Unequip** | Первое нажатие **Unequip** передало запрос для GUID 202. Сервер оставил оба контейнера без изменений. В сохранённом кадре отдельная ошибка не видна. Та же вещь осталась на оружейном слоте. [До попытки](screenshots/inventory/rtx-20261208-full-bag/full-bag-weapon-card.png) · [После попытки](screenshots/inventory/rtx-20261208-full-bag/full-bag-refusal.png) |
+| В Bag нажать **Use** у единственной Healing Pill | Сумка показала `59/60`, освободилась только первая ячейка. HP выросли с 200 до 1200 из 1500. [Свободная ячейка](screenshots/inventory/rtx-20261208-full-bag/bag-one-free.png) |
+| Повторить **Unequip** | Сервер вернул тот же ID 96568, GUID 202, привязку и количество в первую ячейку, оружейный слот очистился. Сумка снова показала `60/60`. [Результат](screenshots/inventory/rtx-20261208-full-bag/unequip-first-cell.png) |
+| Выполнить новый вход в ту же роль | Первая ячейка Bag по-прежнему содержит River Journey, слот оружия пуст. SQLite подтвердила прежний GUID и снимок сумки. [После входа](screenshots/inventory/rtx-20261208-full-bag/relogin-unequipped.png) |
+
+На том же коммите прошли два штатных TCP-теста сохранения и отката переноса. Правило отказа исходного Global и снятие других видов экипировки остаются отдельными проверками. [События и снимки SQLite](screenshots/inventory/rtx-20261208-full-bag/unequip-evidence.json) · [#16](https://github.com/CPiracy/PWMobile/issues/16)
+
 ### Замена занятого оружейного слота
 
 В сохранённой трассе Global AppGallery 17990 / ASTC 3715 Blade Soul вошла с Bronze Sword (111000) в EquipPack 1, слот 0. Купленный River Journey (96568) занял слот 5 Bag. В 10:35:47.985 UTC команда 11816 передала GUID River Journey с `emblemattrtrans=false`. Сервер изменил визуал на 203 через 10716, затем 10408 поместил River Journey в слот 0 EquipPack и Bronze Sword в слот 5 Bag. Оба экземпляра сохранили GUID и привязку.

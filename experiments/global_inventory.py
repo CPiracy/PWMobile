@@ -87,6 +87,7 @@ class EquipmentRule:
     max_level: int
     profession: int
     visual_id: int | None = None
+    strength_bonus: int = 0
 
 
 @dataclass(frozen=True)

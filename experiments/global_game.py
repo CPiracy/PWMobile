@@ -1991,7 +1991,7 @@ class GameHandler(BaseRequestHandler):
                 level_fields = gate.view_fields(database, role["id"])
         elif (limits := self.server.level_limits) is not None:
             level_fields = {35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level}
-        self.reply(SELF_ROLE_VIEW, role_view_message(self.server.role_with_mount_charm(role), level_fields))
+        self.reply(SELF_ROLE_VIEW, role_view_message(self.server.role_with_display_stats(role), level_fields))
 
     def sync_attributes(self, role):
         if role is not None and (attributes := live_attributes(role)) is not None:
@@ -3704,7 +3704,26 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def client_properties(self, account_id, role_id):
         role = self.role(account_id, role_id)
-        return role_property_report(self.role_with_mount_charm(role)) if role is not None else None
+        return role_property_report(self.role_with_display_stats(role)) if role is not None else None
+
+    def role_with_display_stats(self, role):
+        """Apply authored equipment bonuses to the private stat projection.
+
+        Args:
+            role: Stored role with its base attributes.
+
+        Returns:
+            The private display values derived from the committed equipment.
+        """
+        display = self.role_with_mount_charm(role)
+        if (role["strength"] is None or self.bag is None
+                or not any(rule.strength_bonus for rule in self.bag.equipment.values())):
+            return display
+        with closing(self.world.connect()) as database:
+            weapon = load_equipment(database, role["id"]).get(WEAPON_SLOT)
+        if weapon is not None and (rule := self.bag.equipment.get(weapon.item_id)) is not None:
+            display["strength"] = min(MAX_STAT, role["strength"] + rule.strength_bonus)
+        return display
 
     def role_with_mount_charm(self, role):
         value = None

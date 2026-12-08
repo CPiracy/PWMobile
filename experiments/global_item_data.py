@@ -49,7 +49,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
 
     Args:
         directory: Directory containing the selected item tables.
-        selection: Capacity, eligible items, and optional authored refinement.
+        selection: Capacity, eligible items with optional weapon strength bonuses,
+            and optional authored refinement.
         mount_skins: Optional profile for mount appearance definitions.
 
     Returns:
@@ -65,7 +66,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     if not isinstance(items, dict) or any(
         not isinstance(key, str) or not key.isascii() or not key.isdecimal()
         or key.startswith("0") or not isinstance(entry, dict)
-        or entry.keys() != {"bound"} or type(entry["bound"]) is not bool
+        or entry.keys() - {"strength_bonus"} != {"bound"} or type(entry["bound"]) is not bool
         for key, entry in items.items()
     ):
         raise ValueError("Table-backed items require canonical IDs and a bound flag")
@@ -110,6 +111,8 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     result = {}
     table_effects = {}
     for key, entry in items.items():
+        if "strength_bonus" in entry and not positive_item_integer(entry["strength_bonus"]):
+            raise ValueError("An authored weapon strength bonus must be a positive integer")
         row = common[key]
         item = {"max_stack": int(row["MaxStackSize"]), "bound": entry["bound"]}
         if key in restorative:
@@ -171,7 +174,10 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         maximum = int(row["MaxLevelRequire"])
         profession = int(row["ProfessionRequire"])
         if 0 <= minimum <= maximum and profession >= -1:
-            equipment[int(key)] = EquipmentRule(WEAPON_SLOT, minimum, maximum, profession)
+            equipment[int(key)] = EquipmentRule(WEAPON_SLOT, minimum, maximum, profession,
+                                                strength_bonus=items[key].get("strength_bonus", 0))
+    if any("strength_bonus" in entry and int(key) not in equipment for key, entry in items.items()):
+        raise ValueError("An authored strength bonus requires a supported weapon")
     if equipment and (directory / "EquipAttr_JD.txt").is_file():
         visuals = read_selected_rows(directory, "EquipAttr", ("VisualId",), {str(item) for item in equipment})
         for key, row in visuals.items():

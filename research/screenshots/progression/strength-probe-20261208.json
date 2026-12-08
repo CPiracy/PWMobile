@@ -1,0 +1,245 @@
+{
+  "server_patch_base": "523fe7cd4b247ae44542db276e4d998587ae4878",
+  "server_patch_sha256": "a33183032f2082a387ba30daa39d255ed0e56fc22fa5e80bb7509c372f01d864",
+  "client": "Global 17990 / ASTC 3715",
+  "renderer": "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)",
+  "role_fields": [
+    "level",
+    "experience",
+    "hp",
+    "max_hp",
+    "mp",
+    "max_mp",
+    "base_strength"
+  ],
+  "slot_fields": [
+    "slot",
+    "item_id",
+    "guid",
+    "quantity",
+    "bound"
+  ],
+  "states": {
+    "level2": {
+      "role": [
+        2,
+        102,
+        384,
+        384,
+        355,
+        355,
+        7
+      ],
+      "bag": [
+        [
+          0,
+          96568,
+          1,
+          1,
+          1
+        ]
+      ],
+      "equipment": []
+    },
+    "level3": {
+      "role": [
+        3,
+        2,
+        427,
+        427,
+        383,
+        383,
+        7
+      ],
+      "bag": [
+        [
+          0,
+          96568,
+          1,
+          1,
+          1
+        ]
+      ],
+      "equipment": []
+    },
+    "equipped": {
+      "role": [
+        3,
+        2,
+        427,
+        427,
+        383,
+        383,
+        7
+      ],
+      "bag": [],
+      "equipment": [
+        [
+          0,
+          96568,
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    "removed": {
+      "role": [
+        3,
+        2,
+        427,
+        427,
+        383,
+        383,
+        7
+      ],
+      "bag": [
+        [
+          0,
+          96568,
+          1,
+          1,
+          1
+        ]
+      ],
+      "equipment": []
+    }
+  },
+  "frames_utc": {
+    "strength-probe-level2.png": "2026-12-08 13:00:23.401672116 +0000",
+    "strength-probe-base.png": "2026-12-08 13:01:07.606196492 +0000",
+    "strength-probe-equipped.png": "2026-12-08 13:02:21.464422924 +0000",
+    "strength-probe-removed.png": "2026-12-08 13:03:52.675070122 +0000"
+  },
+  "events": [
+    {
+      "time": "2026-12-08T12:59:03+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 1,
+      "scene": 592,
+      "instance": 1,
+      "position": [
+        92.389999,
+        299.579987,
+        107.190002
+      ]
+    },
+    {
+      "time": "2026-12-08T12:59:09+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-08T13:00:21+00:00",
+      "event": "weapon_probe_view",
+      "level": 2,
+      "hp": 384,
+      "max_hp": 384,
+      "mp": 355,
+      "max_mp": 355,
+      "experience": 102,
+      "strength": 7
+    },
+    {
+      "time": "2026-12-08T13:00:21+00:00",
+      "event": "weapon_probe_view",
+      "level": 2,
+      "hp": 384,
+      "max_hp": 384,
+      "mp": 355,
+      "max_mp": 355,
+      "experience": 102,
+      "strength": 7
+    },
+    {
+      "time": "2026-12-08T13:01:03+00:00",
+      "event": "game_level_advanced",
+      "role_id": 1,
+      "level": 3,
+      "experience": 2
+    },
+    {
+      "time": "2026-12-08T13:01:05+00:00",
+      "event": "weapon_probe_view",
+      "level": 3,
+      "hp": 427,
+      "max_hp": 427,
+      "mp": 383,
+      "max_mp": 383,
+      "experience": 2,
+      "strength": 7
+    },
+    {
+      "time": "2026-12-08T13:01:05+00:00",
+      "event": "weapon_probe_view",
+      "level": 3,
+      "hp": 427,
+      "max_hp": 427,
+      "mp": 383,
+      "max_mp": 383,
+      "experience": 2,
+      "strength": 7
+    },
+    {
+      "time": "2026-12-08T13:02:15+00:00",
+      "event": "game_equipment_changed",
+      "role_id": 1,
+      "guid": 1,
+      "operation": "equip",
+      "slot": 0
+    },
+    {
+      "time": "2026-12-08T13:02:19+00:00",
+      "event": "weapon_probe_view",
+      "level": 3,
+      "hp": 427,
+      "max_hp": 427,
+      "mp": 383,
+      "max_mp": 383,
+      "experience": 2,
+      "strength": 10
+    },
+    {
+      "time": "2026-12-08T13:02:19+00:00",
+      "event": "weapon_probe_view",
+      "level": 3,
+      "hp": 427,
+      "max_hp": 427,
+      "mp": 383,
+      "max_mp": 383,
+      "experience": 2,
+      "strength": 10
+    },
+    {
+      "time": "2026-12-08T13:03:46+00:00",
+      "event": "game_equipment_changed",
+      "role_id": 1,
+      "guid": 1,
+      "operation": "unequip",
+      "slot": 0
+    },
+    {
+      "time": "2026-12-08T13:03:50+00:00",
+      "event": "weapon_probe_view",
+      "level": 3,
+      "hp": 427,
+      "max_hp": 427,
+      "mp": 383,
+      "max_mp": 383,
+      "experience": 2,
+      "strength": 7
+    },
+    {
+      "time": "2026-12-08T13:03:50+00:00",
+      "event": "weapon_probe_view",
+      "level": 3,
+      "hp": 427,
+      "max_hp": 427,
+      "mp": 383,
+      "max_mp": 383,
+      "experience": 2,
+      "strength": 7
+    }
+  ]
+}

@@ -5950,6 +5950,70 @@ class GlobalGameTest(unittest.TestCase):
         }}
         return backpack_from_tables(self.directory, selection)
 
+    def test_authored_weapon_strength_follows_equip_and_unequip_without_changing_base_stats(self):
+        """Report the configured equipped weapon bonus in both private stat views."""
+        from global_item_data import backpack_from_tables
+
+        self.equipment_catalog()
+        bag = backpack_from_tables(self.directory, {"slots": 2, "items": {
+            "71001": {"bound": True, "strength_bonus": 3}, "71003": {"bound": False},
+        }})
+
+        def strength_view(client, web, token):
+            client.send(12356)
+            view = dict(scalar_fields(self.take(client, 10333)[1]))
+            status, diagnostic = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+            self.assertEqual(status, 200)
+            self.assertEqual(diagnostic["messages"]["10333"]["fields"]["13"]["value"], view[13])
+            return view
+
+        def acknowledge(client):
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            stacks = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(2)]
+            self.take(client, 12432)
+            return {stack[1]: stack[2] for stack in stacks}
+
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TrainingWeapon")
+                self.read_scene(client, role)
+                for item in (71001, 71003):
+                    self.assertTrue(game.grant_item("local", role, item, 1))
+                guids = acknowledge(client)
+                baseline = strength_view(client, web, token)
+                self.assertEqual(baseline[13], 7)
+                client.send(11816, integer(1, guids[71001]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                with_bonus = baseline | {13: 10}
+                self.assertEqual(strength_view(client, web, token), with_bonus)
+                self.assertEqual(game.role("local", role)["strength"], 7)
+                self.assertEqual(request(web.server_port, "GET", f"/characters/{role}/client-properties", other)[0], 404)
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                self.assertEqual(acknowledge(client), guids)
+                self.assertEqual(strength_view(client, web, token), with_bonus)
+                client.send(10657, integer(1, guids[71001]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(strength_view(client, web, token), baseline)
+                client.send(11816, integer(1, guids[71003]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(strength_view(client, web, token), baseline)
+                self.assertEqual(game.role("local", role)["strength"], 7)
+
     def test_weapon_visual_follows_equipment_and_reconnects(self):
         (self.directory / "EquipAttr_JD.txt").write_text(
             "Id\tVisualId\n71001\t1801\n71003\t2402\n", encoding="utf-8"

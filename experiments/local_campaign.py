@@ -1491,6 +1491,7 @@ class Campaign:
         Scheduled quests include their remaining time in seconds. Include
         visible party drops and personal drops in the current scene and instance.
         Include the role's costume and saved colors when present.
+        Active shared objectives use the same visible NPCs as the talk action.
 
         Returns:
             The role's state, scene objects, and current instance.
@@ -1505,6 +1506,15 @@ class Campaign:
         dialogue = self.dialogue_view()
         brace_deadline = self.brace_deadline
         plot_owner = self.data.get("plot_visit_owner")
+        npcs = self.visible_npcs()
+        instance = self.data["instance"]
+        shared_objectives = []
+        if instance and "party_id" in instance and instance["status"] == "active" and self.data["health"]:
+            shared_objectives = [
+                {"quest": objective["quest"], "action": "talk", "target": name, "position": world_position(npcs[name])}
+                for name, objective in scene.get("shared_talk", {}).items()
+                if name in npcs
+            ]
         ground_items = [
             {"id": drop_id, "item": drop["item"], "position": world_position(drop["position"])}
             for drop_id, drop in self.ground_items().items()
@@ -1535,7 +1545,8 @@ class Campaign:
                 "damage_reduction": BRACE_DAMAGE_REDUCTION,
             }] if brace_deadline else [],
             "bounds": {"size": scene["size"], "entry_limit_x": self.entry_limit(), "walls": scene["walls"]},
-            "npcs": [{"id": name, "position": world_position(at)} for name, at in self.visible_npcs().items()],
+            "npcs": [{"id": name, "position": world_position(at)} for name, at in npcs.items()],
+            **({"shared_objectives": shared_objectives} if shared_objectives else {}),
             "monsters": [
                 {"id": name, "position": world_position(monster["at"]), "health": self.data["monsters"][name]}
                 for name, monster in self.active_monsters().items()

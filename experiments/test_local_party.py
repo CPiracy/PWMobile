@@ -890,6 +890,46 @@ class PartyTest(unittest.TestCase):
                         restored = self.enter(player)["campaign"]
                         self.assertEqual(restored["quests"]["annex-survey"]["progress"], expected)
 
+    def test_annex_survey_projects_only_the_current_shared_objective(self):
+        """Show the actionable report to each eligible role across membership changes."""
+        quest = "annex-survey"
+        objectives = [{
+            "quest": quest, "action": "talk", "target": "annex-coordinator", "position": [0, 0, 2],
+        }]
+        with self.serve():
+            party_id, instance_id = self.begin_annex_survey()
+            north, west = self.world("north"), self.world("west")
+            self.assertEqual(north["quests"][quest]["progress"], [1, 0])
+            self.assertEqual(west["quests"][quest]["progress"], [0, 0])
+            self.assertEqual(north.get("shared_objectives"), objectives)
+            self.assertNotIn("shared_objectives", west)
+
+            advanced = self.command("west", "talk", "annex-surveyor")
+            self.assertEqual(advanced.get("shared_objectives"), objectives)
+            self.leave("west", party_id)
+            left = self.world("west")
+            self.assertIsNone(left["instance"])
+            self.assertNotIn("shared_objectives", left)
+            self.assertEqual(left["quests"][quest]["progress"], [1, 0])
+            self.assertEqual(self.world("north").get("shared_objectives"), objectives)
+
+            self.assertEqual(self.join_party("north", "west"), party_id)
+            self.assertNotIn("shared_objectives", self.world("west"))
+            rejoined = self.command("west", "party_travel", "annex-gate")
+            self.assertEqual(rejoined["instance"]["id"], instance_id)
+            self.assertEqual(rejoined.get("shared_objectives"), objectives)
+
+        with self.serve():
+            for player in ("north", "west"):
+                restored = self.enter(player)["campaign"]
+                self.assertEqual(restored["instance"]["id"], instance_id)
+                self.assertEqual(restored.get("shared_objectives"), objectives)
+            objective, = objectives
+            report = self.command("west", objective["action"], objective["target"])
+            for state in (report, self.world("north")):
+                self.assertEqual(state["quests"][quest]["progress"], [1, 1])
+                self.assertNotIn("shared_objectives", state)
+
     def test_scheduled_quest_restores_claimed_and_expired_roles_at_the_boundary(self):
         """Close a timed quest at the saved deadline and reopen it next day."""
         day = 86_400

@@ -438,6 +438,20 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 
 В локальном профиле один цикл списывает привязанные материалы и выдаёт привязанный результат в обычной Bag. SQLite сохраняет оба изменения одновременно. TCP-проверка сверяет полную сумку, отказ записи, повтор одного номера кадра, новую операцию, поля результата и повторный вход. В живом Global 17990 / ASTC 3715 на Windows SwiftShader LabCombine запустил один Combine из Bag. Штатный 12104 передал формулу 12, количество 1 и useunbind=false. Три привязанных 5000 сменились одним привязанным 5001 в том же слоте. Подсказка Lv.2 Crimson Stone показала PATK +35, а SQLite подтвердила новый GUID 8 и исходный расход. [До объединения](screenshots/inventory/labcombine-recipe.png) · [Результат](screenshots/inventory/labcombine-crimson-lv2.png) · [Приёмка #172](https://github.com/CPiracy/PWMobile/issues/172). Маршрут выдачи Combine в Knapsack, серверные требования культивации, смешанные материалы, пакетный режим и наследование времени торговли требуют отдельных проверок. В Classic 1.7.6 `ProduceItem` тоже берёт материалы и продукт из серверной формулы, с отдельной проверкой платы рецепта. [Производство в Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L14363-L14533)
 
+## Фильтры Bag в исходном Global
+
+8 декабря 2026 года исходный Global AppGallery 17990 на Conquest проверен на существующей гостевой роли после повторного входа. Одну и ту же сумку открывали без изменения предметов.
+
+| Экран | Наблюдение |
+| --- | --- |
+| Bag → All | 14/40, в списке расходники, коробки и оружие. [Кадр](screenshots/inventory/original-bag-filters/all.png) |
+| Bag → Recent | 0/40 сразу после повторного входа. [Кадр](screenshots/inventory/original-bag-filters/recent.png) |
+| Knapsack | Отдельный раздел с 0/40. [Кадр](screenshots/inventory/original-bag-filters/knapsack.png) |
+| Bag → категория | Воронка открывает список категорий от All до Skill. [Кадр](screenshots/inventory/original-bag-filters/categories.png) |
+| Bag → EQPT | В отфильтрованном списке 4/40. Удержание Guardian P-Axe открывает сравнение с надетым оружием. Кнопка Source открывает четыре источника предмета. [Кадр](screenshots/inventory/original-bag-filters/equipment-source.png) |
+
+Для полной приёмки нужно заполнить `Recent` и `Knapsack` на оригинале, затем сравнить с локальным Global отбор и обновление вкладок после покупки, использования и переноса. [Тикет #49](https://github.com/CPiracy/PWMobile/issues/49)
+
 ## Knapsack и Depot
 
 ### Подготовленный Knapsack после входа

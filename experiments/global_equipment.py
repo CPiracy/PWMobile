@@ -1,5 +1,7 @@
 """Persistent movement between the Global backpack and equipment pack."""
 
+from sqlite3 import IntegrityError
+
 from global_inventory import Stack, load_bag
 from global_wire import scalar_fields
 
@@ -52,7 +54,22 @@ def load_equipment(database, role_id):
 
 
 def move_equipment(database, profile, role, guid, *, equip):
-    """Transfer a whole item and any replaced weapon inside the caller's write transaction."""
+    """Transfer a whole item and return any replaced weapon to its backpack slot.
+
+    Args:
+        database: Connection in the caller's write transaction.
+        profile: Backpack capacity and equipment eligibility rules.
+        role: Owner whose level and profession govern equipment eligibility.
+        guid: Identifier of the item to transfer.
+        equip: Whether to equip the item or return it to the backpack.
+
+    Returns:
+        Source slot, destination slot, moved stack, and optional replaced stack,
+        or None if the transfer is refused.
+
+    Raises:
+        IntegrityError: A validated write did not affect exactly one row.
+    """
     source, destination = "global_bag", "global_equipment"
     if not equip:
         source, destination = destination, source
@@ -79,15 +96,23 @@ def move_equipment(database, profile, role, guid, *, equip):
         if destination_slot is None:
             return None
 
-    database.execute(f"DELETE FROM {source} WHERE character_id = ? AND guid = ?", (role_id, guid))
+    removed = database.execute(f"DELETE FROM {source} WHERE character_id = ? AND guid = ?", (role_id, guid))
+    if removed.rowcount != 1:
+        raise IntegrityError("Could not remove the equipment transfer source item")
     if replaced is not None:
-        database.execute("DELETE FROM global_equipment WHERE guid = ?", (replaced.guid,))
-        database.execute("""
+        removed = database.execute("DELETE FROM global_equipment WHERE guid = ?", (replaced.guid,))
+        if removed.rowcount != 1:
+            raise IntegrityError("Could not remove the replaced equipment item")
+        inserted = database.execute("""
             INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity)
             VALUES (?, ?, ?, ?, ?, ?)
         """, (replaced.guid, role_id, source_slot, replaced.item_id, replaced.bound, replaced.quantity))
-    database.execute(f"""
+        if inserted.rowcount != 1:
+            raise IntegrityError("Could not return the replaced equipment item to the backpack")
+    inserted = database.execute(f"""
         INSERT INTO {destination} (guid, character_id, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?, ?)
     """, (guid, role_id, destination_slot, item_id, bound, quantity))
+    if inserted.rowcount != 1:
+        raise IntegrityError("Could not store the equipment transfer destination item")
     return source_slot, destination_slot, Stack(item_id, guid, bool(bound), quantity), replaced

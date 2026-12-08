@@ -228,6 +228,8 @@ LabWorldA и LabWorldB. После нового тестового билета 
 disabled. You can't select Chat Bubbles`. [Список в состоянии Unlocked](screenshots/world-chat/windows-bubbles-20261208/unlocked-base.png) ·
 [Оповещение при открытии](screenshots/world-chat/windows-bubbles-20261208/selection-disabled.png)
 
+В проверенном Google Play `patch.obb` версии 252 таблица `Tab_ChatFrameStyleJD_Data` содержит 19 строк. Для контрольной рамки 3 в `UnlockItem` указан предмет 142201. Тот же ID присутствует в `CommonItem` и `UsableItem`. `ChatFrameStyleItem.CheckHaveUnlockItem` по `0x2B9BA8C` ищет его в BackPack, а `OnClickUseOK` по `0x2B9BF78` передаёт GUID найденного предмета в `PlayerUserItem`. `ChatTool.SendChatPacket` по `0x4E36CE0` берёт `PlayerData.ChatFrameStyleId` и передаёт его в тег 9 запроса `10879`. Это даёт офлайн-источник для подготовки исходного состояния. [Проверка комплекта Google Play](clients.md)
+
 Штатная выдача права и выбор доступной рамки в Global остаются в приёмке.
 Подтверждённое право на `guide-service` относится к отдельному учебному
 HTTP-чату. [Стенд](local-prototype.md#чат-сцены) ·

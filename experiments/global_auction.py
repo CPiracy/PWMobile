@@ -22,6 +22,9 @@ SYNC_QUOTA = 12530
 LOOK = 11944
 LOOK_RESULT = 10892
 CANCEL = 10280
+BUY = 12500
+BUY_RESULT = 10550
+WORLD_TYPE = 1
 OPEN_WORLD_AUCTION = 485
 BIDDING_VIEW = 3
 PRESENTED_VIEW = 4
@@ -41,6 +44,7 @@ REQUEST_FIELDS = {
     ASK_HISTORY: {},
     LOOK: {field: 2 if field == 22 else 0 for field in range(1, 25)},
     CANCEL: {1: 0},
+    BUY: {1: 0, 2: 0, 3: 0, 5: 0},
 }
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_auction_lots (
@@ -157,6 +161,9 @@ def arguments(message, payload):
         return values if values.get(1, 0) == 0 else None
     if message == ASK_HISTORY:
         return values
+    if message == BUY:
+        return values if (values.get(1) == WORLD_TYPE and LOT_GUID_BASE < values.get(2, 0) <= MAX_BAG_GUID
+                          and positive_item_integer(values.get(3)) and positive_item_integer(values.get(5))) else None
     guid = values.get(1, 0)
     if not 0 < guid <= MAX_BAG_GUID:
         return None
@@ -309,7 +316,7 @@ def return_listing(database, lot, now, message):
     return mail
 
 
-def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
+def buy_out(database, account_id, role_id, lot_guid, price, now, initial, *, item_id=None):
     """Settle an authored fixed-price purchase or replay the buyer's receipt.
 
     The caller wraps the sale, both balances and the buyer's letter in a
@@ -323,6 +330,7 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
         price: Buyout price confirmed by the buyer.
         now: Current time in Unix seconds.
         initial: Default balance for wallets with no recorded credit or debit.
+        item_id: Item shown in the native client quote, if supplied.
 
     Returns:
         The receipt, new item letter, and seller account, role and final
@@ -341,6 +349,9 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
     require(owned is not None, "character_not_found", 404)
 
     lot_id = lot_guid - LOT_GUID_BASE
+    if item_id is not None:
+        listing = database.execute("SELECT item_id FROM global_auction_lots WHERE id = ?", (lot_id,)).fetchone()
+        require(listing is not None and listing["item_id"] == item_id, "auction_lot_unavailable", 404)
     previous = database.execute("""
         SELECT buyer_id, price, balance_after FROM lab_auction_sales WHERE lot_id = ?
     """, (lot_id,)).fetchone()

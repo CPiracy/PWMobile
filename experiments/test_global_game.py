@@ -2306,6 +2306,102 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(11944, integer(1, 0) + integer(2, 4) + integer(4, 100))
                     self.assertEqual(self.take(client, 10892)[19], 0)
 
+    def test_native_world_auction_buyout_settles_only_the_displayed_fixed_price(self):
+        """Replay the committed buyout without charging again or sending another letter."""
+        item = 78031
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False}}}
+        auction = {
+            "items": [item], "starting_silver": 100, "max_lots": 1,
+            "base_min": 10, "base_max": 50, "buyout_min": 20, "buyout_max": 100,
+            "fee_rate": 3, "max_fee": 22, "step_percent": 5, "presentation_seconds": 90,
+            "buyout_starting_balance": 75,
+        }
+        config = {485: 1, 587: 0, 2147: 1}
+        look = integer(1, 0) + integer(2, 4) + integer(4, 100)
+        with self.serve(bag=bag, auction=auction, accounts=ACCOUNTS) as (web, game), ExitStack() as stack:
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            seller = stack.enter_context(self.connect(game, seller_ticket))
+            buyer = stack.enter_context(self.connect(game, buyer_ticket))
+            roles = []
+            for client, name in ((seller, "FixedSeller"), (buyer, "FixedBuyer")):
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432)[12], 75)
+            seller_role, buyer_role = roles
+            self.assertTrue(game.grant_item("local", seller_role, item, 2))
+            stack_id = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+            seller.send(12061, integer(1, stack_id) + integer(2, 10) + integer(3, 30))
+            self.take(seller, 10408)
+            self.take(seller, 12432)
+            self.take(seller, 12530)
+            self.take(seller, 12276)
+            buyer.send(11944, look)
+            displayed = self.take(buyer, 10892)
+            self.assertEqual(displayed[19], 1)
+            listing = dict(scalar_fields(displayed[18]))
+            lot_id, price = listing[1], listing[7]
+
+            def quote(*, mode=1, amount=price, item_id=item):
+                return integer(1, mode) + integer(2, lot_id) + integer(3, amount) + integer(5, item_id)
+
+            seller.send(12500, quote())
+            for payload in (quote(amount=price - 1), quote(item_id=item + 1), quote(mode=2),
+                            quote() + integer(4, 0), quote() + integer(3, price)):
+                buyer.send(12500, payload)
+            self.flush_commands(seller)
+            self.flush_commands(buyer)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT count(*) FROM lab_auction_sales").fetchone()[0], 0)
+
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_buyout_receipt BEFORE INSERT ON lab_auction_sales
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            buyer.send(12500, quote())
+            self.flush_commands(buyer)
+            self.flush_commands(seller)
+            with closing(web.connect()) as database, database:
+                self.assertEqual(database.execute("SELECT count(*) FROM lab_auction_sales").fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_buyout_receipt")
+
+            buyer.send(12500, quote())
+            self.assertEqual(self.take(buyer, 12432), {1: buyer_role, 12: 45})
+            delivered = self.take(buyer, 10041)
+            attachment = dict(scalar_fields(delivered[16]))
+            self.assertEqual((attachment[1], attachment[4]), (item, 2))
+            self.assertEqual(self.take(buyer, 10550), {1: lot_id})
+            self.assertEqual(self.take(seller, 12432), {1: seller_role, 12: 105})
+            buyer.send(12500, quote())
+            self.assertEqual(self.take(buyer, 10550), {1: lot_id})
+            self.flush_commands(buyer)
+            self.flush_commands(seller)
+            buyer.send(11944, look)
+            self.assertEqual(self.take(buyer, 10892)[19], 0)
+
+        with self.serve(bag=bag, auction=auction, accounts=ACCOUNTS) as (web, game):
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, buyer_ticket) as buyer:
+                self.take(buyer, 10003)
+                buyer.send(11271, integer(1, buyer_role))
+                self.take(buyer, 12354)
+                self.read_scene(buyer, buyer_role, config=config)
+                buyer.send(10276, integer(1, 1))
+                self.take(buyer, 11606)
+                self.assertEqual(self.take(buyer, 12432)[12], 45)
+                self.assertEqual(self.take(buyer, 10041)[1], delivered[1])
+                buyer.send(12500, quote())
+                self.assertEqual(self.take(buyer, 10550), {1: lot_id})
+                self.flush_commands(buyer)
+            with closing(web.connect()) as database:
+                (sale,) = database.execute("SELECT buyer_id, price FROM lab_auction_sales").fetchall()
+                self.assertEqual(tuple(sale), (buyer_role, price))
+
     def test_local_auction_returns_only_unsold_expired_lots_on_refresh(self):
         """Return an unsold lot at the deadline without refunding a completed sale.
 
@@ -2468,6 +2564,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([entry[1] for entry in look(buyer, item=2245)], [lot_guid])
                 self.assertEqual(look(buyer, item=2301), [])
                 self.assertEqual(look(buyer, public=3), [])
+                buyer.send(12500, integer(1, 1) + integer(2, lot_guid) + integer(3, 30) + integer(5, 2245))
+                self.flush_commands(buyer)
+                self.assertEqual([entry[1] for entry in look(buyer, item=2245)], [lot_guid])
                 cancel = integer(1, lot_guid)
                 buyer.send(10280, cancel)
                 self.flush_commands(buyer)

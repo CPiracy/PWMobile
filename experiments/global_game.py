@@ -1804,6 +1804,19 @@ class GameHandler(BaseRequestHandler):
             return
         profile = self.server.auction
         local_fixed_price = profile.buyout_starting_balance is not None
+        if message == global_auction.BUY:
+            if not local_fixed_price:
+                return
+            try:
+                receipt = self.server.buy_out_auction(self.account, self.role_id, request[2], request[3],
+                                                      item_id=request[5])
+            except RuleError:
+                return
+            except sqlite3.Error as error:
+                record("game_auction_buyout_failed", role_id=self.role_id, error=type(error).__name__)
+                return
+            self.reply(global_auction.BUY_RESULT, integer(1, receipt["lot_id"]))
+            return
         if message == global_auction.ASK_HISTORY:
             if local_fixed_price:
                 with closing(self.server.world.connect()) as database, database:
@@ -4117,7 +4130,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 pass
         return receipt
 
-    def buy_out_auction(self, account, role_id, lot_id, price):
+    def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):
         """Commit a local auction buyout and publish both roles' updates.
 
         Args:
@@ -4125,6 +4138,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Buyer role in that account.
             lot_id: Public identifier of the auction lot.
             price: Price that the buyer confirmed.
+            item_id: Item named in the native client quote, if supplied.
 
         Returns:
             A saved receipt for the settled purchase.
@@ -4137,7 +4151,7 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE")
             receipt, mail, payout = global_auction.buy_out(
                 database, account.id, role_id, lot_id, price, int(self.world.clock()),
-                self.wallet_defaults[YUANBAO],
+                self.wallet_defaults[YUANBAO], item_id=item_id,
             )
         if mail is not None and (handler := self.active_handler(account, role_id)) is not None:
             try:

@@ -988,6 +988,91 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(respawned["scene"], "lab-entry")
             self.assertIsNone(respawned["instance"])
 
+    def test_costume_dye_survives_retry_unequip_and_restart(self):
+        """Keep the color on the unique costume and spend one dye per request."""
+        indigo = {"item": "survey-coat", "color": "indigo"}
+        ochre = {"item": "survey-coat", "color": "ochre"}
+        with self.serve():
+            avatar = self.create("Dye Explorer")
+            self.enter(avatar)
+            self.finish_field()
+            self.walk(3, 4)
+            self.command("travel", "field-path")
+            self.command("buy", "survey-coat")
+            self.assertEqual(self.command("buy", "survey-coat", status=409), {"error": "costume_already_owned"})
+            for _ in range(3):
+                self.command("buy", "clothing-dye")
+            worn = self.command("equip", "survey-coat")
+            self.assertEqual(worn["costume"], "survey-coat")
+            self.assertEqual(worn["equipment"], "copper-tool")
+            self.assertEqual(worn["items"]["clothing-dye"], 3)
+
+            dyed = self.command("dye_costume", indigo, key="indigo-dye")
+            self.assertEqual(dyed["costume_colors"], {"survey-coat": "indigo"})
+            self.assertEqual(dyed["items"]["clothing-dye"], 2)
+            self.assertEqual(self.command("dye_costume", indigo, key="indigo-dye"), dyed)
+            recolored = self.command("dye_costume", ochre, key="ochre-dye")
+            self.assertEqual(recolored["costume_colors"], {"survey-coat": "ochre"})
+            self.assertEqual(recolored["items"]["clothing-dye"], 1)
+            self.assertEqual(
+                self.command("dye_costume", indigo, key="ochre-dye", status=409),
+                {"error": "request_id_reused"},
+            )
+            taken_off = self.command("unequip_costume")
+            self.assertNotIn("costume", taken_off)
+            self.assertEqual(taken_off["costume_colors"], {"survey-coat": "ochre"})
+            self.assertEqual(taken_off["equipment"], "copper-tool")
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), taken_off)
+            self.assertEqual(self.command("dye_costume", indigo, key="indigo-dye"), dyed)
+            restored = self.command("equip", "survey-coat")
+            self.assertEqual(restored["costume_colors"], {"survey-coat": "ochre"})
+            self.assertEqual(restored["items"]["clothing-dye"], 1)
+            self.assertEqual(restored["items"]["survey-coat"], 1)
+            self.assertEqual(restored["equipment"], "copper-tool")
+
+    def test_costume_dye_rejects_invalid_targets_and_keeps_role_state_private(self):
+        """Reject invalid or unavailable dye uses without altering saved state."""
+        indigo = {"item": "survey-coat", "color": "indigo"}
+        with self.serve():
+            avatar = self.create("Dye Owner")
+            other = self.create("Dye Observer")
+            initial = self.enter(avatar)
+            self.assertEqual(
+                self.command("dye_costume", indigo, status=409), {"error": "costume_not_worn"},
+            )
+            self.assertEqual(self.enter(avatar), initial)
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.command("buy", "survey-coat")
+            before = self.command("equip", "survey-coat")
+            self.assertEqual(
+                self.command("dye_costume", indigo, status=409), {"error": "dye_item_required"},
+            )
+            self.assertEqual(self.enter(avatar), before)
+            before = self.command("buy", "clothing-dye")
+            for target, status, error in (
+                ({"item": "copper-tool", "color": "indigo"}, 409, "costume_not_worn"),
+                ({"item": "survey-coat", "color": "unknown"}, 409, "dye_color_unavailable"),
+                ({"item": "survey-coat", "color": ["indigo"]}, 400, "invalid_target"),
+            ):
+                with self.subTest(target=target):
+                    self.assertEqual(self.command("dye_costume", target, status=status), {"error": error})
+                    self.assertEqual(self.enter(avatar), before)
+
+            observer = self.enter(other)
+            self.assertEqual(request(self.port, "POST", "/world/action", self.token, {
+                "character_id": avatar, "request_id": "wrong-role-dye", "action": "dye_costume", "target": indigo,
+            }), (409, {"error": "enter_world_first"}))
+            self.assertEqual(self.enter(other), observer)
+            self.assertEqual(self.enter(avatar), before)
+
+            after = self.command("dye_costume", indigo)
+            self.assertEqual(after["items"], {"tonic": 1, "survey-coat": 1})
+            self.assertEqual(after["costume_colors"], {"survey-coat": "indigo"})
+            self.assertNotIn("costume_colors", self.enter(other))
+
     def test_inventory_trade_and_resource_use(self):
         with self.serve():
             avatar = self.create("Trader")

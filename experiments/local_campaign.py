@@ -30,6 +30,7 @@ ACHIEVEMENT = CONTENT["achievement"]
 COMPANION = CONTENT["companion"]
 COMPANION_TRAINING = CONTENT["companion_training"]
 CRAFT_TRAINING = CONTENT["craft_training"]
+COSTUME_DYE = CONTENT.get("costume_dye")
 COMPANION_ACTIONS = {"claim_companion", "summon_companion", "dismiss_companion"}
 GUILD_STORAGE_ITEM = CONTENT["guild_storage_item"]
 GUILD_TRAINING_COST = CONTENT["guild_training_cost"]
@@ -871,8 +872,51 @@ class Campaign:
         self.data["guild_training_rank"] = 1
 
     def equip(self, target):
-        require(self.data["items"].get(target) and "power" in CONTENT["items"][target], "item_not_equippable")
-        self.data["equipment"] = target
+        """Wear an owned item in its costume or combat equipment slot.
+
+        Args:
+            target: Item identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The role does not own the item or cannot equip it.
+        """
+        require(self.data["items"].get(target), "item_not_equippable")
+        if COSTUME_DYE is not None and target == COSTUME_DYE["item"]:
+            self.data["costume"] = target
+        else:
+            require("power" in CONTENT["items"][target], "item_not_equippable")
+            self.data["equipment"] = target
+
+    def unequip_costume(self):
+        """Take off the costume and keep its color with the owned item.
+
+        Raises:
+            RuleError: The role is not wearing a costume.
+        """
+        require("costume" in self.data, "costume_not_worn")
+        del self.data["costume"]
+
+    def dye_costume(self, target):
+        """Consume one configured colorant and save the worn costume's color.
+
+        The action receipt and both changes are saved in the caller's
+        transaction. The color follows the role's unique costume by item ID.
+
+        Args:
+            target: Tutorial costume identifier and requested color.
+
+        Raises:
+            RuleError: The costume, color, or colorant is unavailable.
+        """
+        item, color = target
+        rule = COSTUME_DYE
+        require(rule is not None and item == rule["item"] and self.data.get("costume") == item,
+                "costume_not_worn")
+        require(color in rule["colors"], "dye_color_unavailable")
+        colorant = rule["consumable"]
+        require(self.data["items"].get(colorant), "dye_item_required")
+        self.change_item(colorant, -1)
+        self.data.setdefault("costume_colors", {})[item] = color
 
     def use_item(self, target):
         healing = CONTENT["items"].get(target, {}).get("heal")
@@ -934,16 +978,19 @@ class Campaign:
         del drops[drop_id]
 
     def buy(self, target):
-        """Buy one unit at its regular price from the field merchant.
+        """Buy an item at its regular price, keeping the costume unique.
 
         Args:
             target: Item identifier from the tutorial catalog.
         Raises:
-            RuleError: The merchant, item or required coins are unavailable.
+            RuleError: The merchant, item or required coins are unavailable,
+                or the role already owns the costume.
         """
         self.reach_npc("field-merchant")
         price = CONTENT["items"].get(target, {}).get("buy")
         require(price is not None, "not_for_sale", 404)
+        if COSTUME_DYE is not None and target == COSTUME_DYE["item"]:
+            require(target not in self.data["items"], "costume_already_owned")
         self.buy_item(target, price)
 
     def buy_item(self, item, price):
@@ -1378,6 +1425,8 @@ class Campaign:
             self.dialogue_close()
         elif action == "plot_leave":
             self.plot_leave()
+        elif action == "unequip_costume":
+            self.unequip_costume()
         elif action in PLOT_BUILD_ACTIONS:
             self.build_plot_object(target, upgrade=action == "plot_upgrade")
         elif action in COMPANION_ACTIONS:
@@ -1428,6 +1477,7 @@ class Campaign:
         The same view is used for state queries and saved action replies.
         Scheduled quests include their remaining time in seconds. Include
         visible party drops and personal drops in the current scene and instance.
+        Include the role's costume and saved colors when present.
 
         Returns:
             The role's state, scene objects, and current instance.
@@ -1450,6 +1500,7 @@ class Campaign:
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
             )},
+            **{name: self.data[name] for name in ("costume", "costume_colors") if name in self.data},
             "station_credits": self.station_credits,
             "craft": self.craft_view,
             "quests": quests,
@@ -1504,7 +1555,9 @@ TARGET_ACTIONS = {
     "train_companion",
     "pick_party_loot", "drop_item", "pick_item",
 }
-NO_TARGET_ACTIONS = {"wait", "respawn", "brace", "plot_leave", "skill_interrupt", "dialogue_close"}
+NO_TARGET_ACTIONS = {
+    "wait", "respawn", "brace", "plot_leave", "skill_interrupt", "dialogue_close", "unequip_costume",
+}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
 PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_enter"}
 
@@ -1566,7 +1619,8 @@ def parse_command(body):
     if "state_version" in body:
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
     supported_actions = (
-        TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS | {"guild_train"}
+        TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS
+        | {"guild_train", "dye_costume"}
     )
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
@@ -1581,6 +1635,11 @@ def parse_command(body):
     elif action == "exchange_station_credits":
         require(type(target) is int and 1 <= target <= STATION_EXCHANGE["max_credits"],
                 "invalid_station_credit_amount", 400)
+    elif action == "dye_costume":
+        require(isinstance(target, dict) and target.keys() == {"item", "color"}
+                and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
+                "invalid_target", 400)
+        target = target["item"], target["color"]
     elif action in TARGET_ACTIONS:
         require(isinstance(target, str) and ID_PATTERN.fullmatch(target), "invalid_target", 400)
     else:

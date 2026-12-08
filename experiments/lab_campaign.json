@@ -19,6 +19,7 @@
   "companion": {"id": "field-scout", "name": "Field Scout", "requires": "lab-meet-guide"},
   "chat_frames": {"guide-service": {"requires": "lab-meet-guide"}},
   "companion_training": {"material": "fiber", "quantity": 1, "max_rank": 2, "gather_reach_bonus_per_rank": 1},
+  "costume_dye": {"item": "survey-coat", "consumable": "clothing-dye", "colors": ["indigo", "ochre"]},
   "guild_storage_item": "tonic",
   "guild_training_cost": 4,
   "scenes": {
@@ -150,6 +151,8 @@
     "tonic": {"heal": 5, "buy": 3, "sell": 1},
     "wayfarer-elixir": {"heal": 8, "sell": 2},
     "copper-tool": {"power": 2},
+    "survey-coat": {"buy": 1},
+    "clothing-dye": {"buy": 1},
     "reed": {"sell": 1},
     "fiber": {"sell": 2},
     "vault-shard": {"sell": 3},

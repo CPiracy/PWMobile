@@ -78,6 +78,7 @@ class CombatTarget:
     requires_mission: int | None = None
     requires_defeated: tuple[int, ...] = ()
     experience: int = 0
+    practice_counter_damage: int = 0
 
     def available(self, health):
         return all(health.get(server_id) == 0 for server_id in self.requires_defeated)
@@ -125,6 +126,22 @@ def parse_attack_effect(row):
 
 
 def parse_combat(profile, scenes, missions):
+    """Build the attack, target, and skill bar definitions for a local profile.
+
+    Check target dependencies before play so a missing scene, missing target,
+    or circular prerequisite cannot make a configured encounter unreachable.
+
+    Args:
+        profile: Optional JSON combat settings.
+        scenes: Available scenes keyed by class ID.
+        missions: Available missions keyed by mission ID.
+
+    Returns:
+        The attack, target, and skill bar mappings.
+
+    Raises:
+        ValueError: A definition or reference is invalid.
+    """
     if profile is None:
         return {}, {}, {}
     required = {"attacks", "targets"}
@@ -154,13 +171,16 @@ def parse_combat(profile, scenes, missions):
     targets = {}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
-                or entry.keys() - {"requires_mission", "requires_defeated", "experience"}
+                or entry.keys() - {"requires_mission", "requires_defeated", "experience", "practice_counter_damage"}
                 != {"scene_class", "server_id", "hp"}
                 or not all(positive_item_integer(entry[key]) for key in ("scene_class", "server_id", "hp"))):
             raise ValueError("Invalid combat target profile")
         experience = entry.get("experience", 0)
         if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
             raise ValueError("Invalid combat target experience")
+        counter = entry.get("practice_counter_damage", 0)
+        if type(counter) is not int or not 0 <= counter <= MAX_ITEM_INTEGER:
+            raise ValueError("Invalid practice counter damage")
         scene_class, server_id = entry["scene_class"], entry["server_id"]
         scene = scenes.get(scene_class)
         if scene is None or all(npc.server_id != server_id for npc in scene.npcs):
@@ -175,7 +195,7 @@ def parse_combat(profile, scenes, missions):
         if (not isinstance(predecessors, list) or not all(map(positive_item_integer, predecessors))
                 or len(predecessors) != len(set(predecessors))):
             raise ValueError("Invalid combat target prerequisites")
-        targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience)
+        targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter)
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]

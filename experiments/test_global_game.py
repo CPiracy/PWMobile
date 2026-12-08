@@ -8274,6 +8274,70 @@ class GlobalGameTest(unittest.TestCase):
                     )]
                 self.assertEqual(recorded, [(actor_role, 7)])
 
+    def test_practice_target_counters_surviving_hits_and_allows_healing(self):
+        """Check nonlethal practice, cooldown replays, healing, and persisted HP."""
+        target, skill = 8001, 77001
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 2001, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": target, "hp": 10,
+                         "practice_counter_damage": 25}],
+        }
+        attack = integer(1, skill) + integer(2, target)
+        serve = partial(self.serve, scene, combat=combat, bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS)
+        with patch("global_game.time_ns", return_value=1_000_000_000) as clock, serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PracticeCounter")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                for message in (10870, 11754, 12914, 11606):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[2], 49)
+                self.assertTrue(game.grant_item("local", role, 6000, 1))
+                guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+
+                for target_hp, role_hp in ((7, 24), (4, 1), (1, 24)):
+                    client.send(12890, attack)
+                    self.take(client, 10639)
+                    self.assertEqual(self.take(client, 10672), {1: target, 2: target_hp})
+                    self.take(client, 10708)
+                    self.take(client, 10937)
+                    self.assertEqual(self.take(client, 12432)[2], role_hp)
+                    client.send(12890, attack)
+                    self.flush_commands(client)
+                    self.assertEqual(game.role("local", role)["hp"], role_hp)
+                    if role_hp == 1:
+                        client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                        self.take(client, 10408)
+                        self.assertEqual(self.take(client, 12432)[2], 49)
+                        self.take(client, 10241)
+                    clock.return_value += 1_000_000_000
+
+                client.send(12890, attack)
+                self.take(client, 10639)
+                self.assertEqual(self.take(client, 10672), {1: target, 2: 0})
+                for message in (10708, 10937, 10716, 10528):
+                    self.take(client, message)
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["hp"], 24)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                for message in (11754, 12914, 11606):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[2], 24)
+                client.send(12890, attack)
+                self.flush_commands(client)
+
     def test_ordinary_combat_target_awards_experience_once_on_defeat(self):
         target = 2006667
         scene = Scene(592, (91.0257, 298.32, 94.8783), npcs=(

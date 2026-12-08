@@ -4100,6 +4100,46 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(storage(second), second_before)
             self.assertEqual(storage(first, withdraw), first_before)
 
+    def test_account_storage_withdrawal_can_resume_after_bag_write_failure(self):
+        """Recover the same stored stack after a failed withdrawal and restart."""
+        bag = {"slots": 1, "items": {"71001": {"max_stack": 10, "bound": False}}}
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, account_storage_slots=1))
+        with serve() as (web, game):
+            owner, _ = self.ticket(web, TEST_KEY)
+            first = game.create_role("local", "Storage Owner", {2: 0, 3: 1}, [])["id"]
+            second = game.create_role("local", "Storage Partner", {2: 0, 3: 1}, [])["id"]
+            self.assertTrue(game.grant_item("local", first, 71001, 4))
+            storage = partial(self.account_storage_request, web, owner)
+            stack, = storage(first)[1]["bag"]["items"]
+            deposit = {"action": "deposit", "guid": stack["guid"]}
+            withdraw = deposit | {"action": "withdraw"}
+            empty = {"capacity": 1, "items": []}
+            occupied = {"capacity": 1, "items": [stack]}
+            stored = (200, {"bag": empty, "storage": occupied})
+            self.assertEqual(storage(first, deposit), stored)
+            self.assertEqual(storage(second), stored)
+
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_withdrawal BEFORE INSERT ON global_bag
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            failure = storage(second, withdraw)
+            self.assertEqual([storage(first), storage(second)], [stored, stored])
+            self.assertEqual(failure[0], 503)
+
+        with serve() as (web, _):
+            owner, _ = self.ticket(web, TEST_KEY)
+            storage = partial(self.account_storage_request, web, owner)
+            self.assertEqual([storage(first), storage(second)], [stored, stored])
+            with closing(web.connect()) as database:
+                database.execute("DROP TRIGGER skip_withdrawal")
+            received = (200, {"bag": occupied, "storage": empty})
+            self.assertEqual(storage(second, withdraw), received)
+            self.assertEqual(storage(second, withdraw)[0], 409)
+            self.assertEqual(storage(first), (200, {"bag": empty, "storage": empty}))
+            self.assertEqual(storage(second), received)
+
     def test_depot_deposits_clear_only_the_selected_backpack_or_knapsack_slot(self):
         from global_depot import depot_from_tables, load_depot
         from global_inventory import add_items, load_bag, parse_bag

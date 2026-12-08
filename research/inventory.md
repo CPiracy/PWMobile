@@ -554,6 +554,15 @@ GUID, привязка и количество стака.
 
 Локальный HTTP-тест переносит непривязанный стак из сумки первой роли на склад аккаунта. После перезапуска обе роли владельца видят тот же стак, а роль другого аккаунта видит свой пустой склад. При конкурентном снятии стак возвращается ровно в одну сумку с прежним GUID и количеством. Повторный запуск подтверждает состояние обеих сумок. При заполнении приёмника или сбое записи исходный стак сохраняется. [Контракт локального API](../experiments/README.md#общий-склад-локального-аккаунта)
 
+##### Снятие после сбоя записи в сумку
+
+Контрольный сбой вставки в `global_bag` вернул HTTP 503. Обе роли увидели исходный стак на общем складе, сумка получателя осталась пустой. После перезапуска проверка сняла стак один раз с прежним GUID и количеством, повтор вернул HTTP 409. Тест использует свой HTTP-стенд и временную SQLite.
+
+```bash
+cd experiments
+python3 -B -m unittest -v test_global_game.GlobalGameTest.test_account_storage_withdrawal_can_resume_after_bag_write_failure
+```
+
 #### Ручное помещение из Knapsack
 
 В Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader LabPotion открыл Depot через Bank Clerk в Archosaur City. После переключения Knapsack → Depot в правой панели появился один привязанный Crimson Stone. Штатный 10404 очистил pack 0 / slot 60 и положил 5000 в pack 3 / slot 0. GUID 7, привязка и количество сохранились. [Исходный Knapsack](screenshots/inventory/labpotion-depot-from-knapsack.png) · [После переноса](screenshots/inventory/labpotion-depot-knapsack-deposited.png)

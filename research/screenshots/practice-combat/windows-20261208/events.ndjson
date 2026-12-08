@@ -1,0 +1,9 @@
+{"time": "2026-12-08T13:08:42+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 6}
+{"time": "2026-12-08T13:08:42+00:00", "event": "role_health", "role_id": 1, "hp": 49, "max_hp": 49}
+{"time": "2026-12-08T13:10:25+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95101, "target_id": 2006667, "hp": 53, "damage": 27}
+{"time": "2026-12-08T13:10:25+00:00", "event": "role_health", "role_id": 1, "hp": 24, "max_hp": 49}
+{"time": "2026-12-08T13:10:26+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95201, "target_id": 2006667, "hp": 26, "damage": 27}
+{"time": "2026-12-08T13:10:26+00:00", "event": "role_health", "role_id": 1, "hp": 1, "max_hp": 49}
+{"time": "2026-12-08T13:10:27+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95301, "target_id": 2006667, "hp": 0, "damage": 26}
+{"time": "2026-12-08T13:12:17+00:00", "event": "game_item_used", "role_id": 1, "guid": 562, "slots": [0], "hp": 49}
+{"time": "2026-12-08T13:12:17+00:00", "event": "role_health", "role_id": 1, "hp": 49, "max_hp": 49}

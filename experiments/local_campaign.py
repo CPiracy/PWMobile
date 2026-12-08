@@ -477,6 +477,62 @@ class Campaign:
         self.change_item(node["item"], 1)
         self.record("gather", target)
 
+    def configured_recipe(self, target):
+        """Find a recipe using materials and output from the tutorial catalog.
+
+        Args:
+            target: Recipe identifier from the action.
+
+        Returns:
+            The recipe definition.
+
+        Raises:
+            RuleError: The recipe or a referenced item is unknown.
+        """
+        recipe = CONTENT.get("recipes", {}).get(target)
+        require(recipe is not None, "recipe_not_found", 404)
+        items = CONTENT["items"]
+        require(recipe["item"] in items and recipe["materials"].keys() <= items.keys(),
+                "recipe_item_not_found", 404)
+        return recipe
+
+    def recipe_learn(self, target):
+        """Learn one recipe for this role after meeting the tutorial guide.
+
+        Args:
+            target: Recipe identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The recipe cannot be learned or the role lacks access or coins.
+        """
+        cost = self.configured_recipe(target).get("learning_cost")
+        require(cost is not None, "recipe_not_teachable", 404)
+        require(self.guided, "recipe_learning_locked")
+        learned = self.data.get("learned_recipes", [])
+        require(target not in learned, "recipe_already_learned")
+        require(self.data["coins"] >= cost, "insufficient_coins")
+        self.data["coins"] -= cost
+        self.data["learned_recipes"] = [*learned, target]
+
+    def recipe_make(self, target):
+        """Consume the configured materials and add the output to the bag.
+
+        Args:
+            target: Recipe identifier from the tutorial catalog.
+
+        Raises:
+            RuleError: The recipe is unknown, unlearned, or missing materials.
+        """
+        recipe = self.configured_recipe(target)
+        require("learning_cost" not in recipe or target in self.data.get("learned_recipes", ()),
+                "recipe_not_learned")
+        materials = recipe["materials"]
+        require(all(self.data["items"].get(item, 0) >= amount for item, amount in materials.items()),
+                "recipe_materials_missing")
+        for item, amount in materials.items():
+            self.change_item(item, -amount)
+        self.change_item(recipe["item"], recipe["quantity"])
+
     def active_monsters(self):
         """List live targets in the current phase of the selected campaign.
 
@@ -1041,12 +1097,14 @@ class Campaign:
             "instance": self.instance_view(),
             "skill_bar": skill_bar.view(self.data),
             "achievement": self.achievement_view(),
+            **({"learned_recipes": self.data["learned_recipes"]} if "learned_recipes" in self.data else {}),
         }
 
 
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
     "skill_upgrade",
+    "recipe_learn", "recipe_make",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
 }

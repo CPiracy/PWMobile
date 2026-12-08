@@ -115,6 +115,9 @@
       "reward": {"xp": 4, "coins": 1, "items": {}}
     }
   },
+  "recipes": {
+    "reed-cord": {"learning_cost": 3, "materials": {"reed": 1}, "item": "fiber", "quantity": 1}
+  },
   "items": {
     "tonic": {"heal": 5, "buy": 3, "sell": 1},
     "copper-tool": {"power": 2},

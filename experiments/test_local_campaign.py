@@ -628,6 +628,56 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(healed["items"]["tonic"], 1)
             self.assertEqual(self.command("wait")["energy"], hurt["energy"] + 1)
 
+    def test_tutorial_recipe_must_be_learned_and_preserves_its_result_after_restart(self):
+        """Learn and make one recipe using the selected role's coins and materials."""
+        recipe = "reed-cord"
+        with self.serve():
+            maker = self.create("CordMaker")
+            visitor = self.create("CordVisitor")
+            initial = self.enter(maker)
+            self.assertEqual(self.command("recipe_learn", recipe, status=409), {"error": "recipe_learning_locked"})
+            self.assertEqual(self.enter(maker), initial)
+            status, catalog = request(self.port, "GET", "/world/catalog")
+            self.assertEqual(status, 200)
+            self.assertEqual(catalog["recipes"][recipe], {
+                "learning_cost": 3, "materials": {"reed": 1}, "item": "fiber", "quantity": 1,
+            })
+            self.command("talk", "lab-guide")
+            self.walk(1, 2, 3)
+            self.command("travel", "field-path")
+            self.walk(1)
+            harvested = self.command("gather", "reed-bank")
+            self.assertEqual(self.command("recipe_make", recipe, status=409), {"error": "recipe_not_learned"})
+            self.assertEqual(self.enter(maker), harvested)
+            learned = self.command("recipe_learn", recipe, key="learn-cord")
+            self.assertEqual((learned["learned_recipes"], learned["coins"], learned["items"]),
+                             ([recipe], harvested["coins"] - 3, harvested["items"]))
+            self.assertEqual(self.command("recipe_learn", recipe, key="learn-cord"), learned)
+            self.assertEqual(self.command("recipe_learn", recipe, status=409), {"error": "recipe_already_learned"})
+
+        with self.serve():
+            self.assertEqual(self.enter(maker), learned)
+            made = self.command("recipe_make", recipe, key="make-cord")
+            self.assertEqual((made["coins"], made["items"]), (learned["coins"], {"tonic": 1, "fiber": 1}))
+            self.assertEqual(self.command("recipe_make", recipe, status=409), {"error": "recipe_materials_missing"})
+            self.assertEqual(self.enter(maker), made)
+            self.assertNotIn("learned_recipes", self.enter(visitor))
+            self.command("talk", "lab-guide")
+            self.walk(1, 2, 3)
+            self.command("travel", "field-path")
+            self.command("buy", "tonic")
+            self.walk(1)
+            other = self.command("gather", "reed-bank")
+            self.assertEqual(self.command("recipe_learn", recipe, key="learn-cord", status=409),
+                             {"error": "insufficient_coins"})
+            self.assertEqual(self.command("recipe_make", recipe, key="make-cord", status=409),
+                             {"error": "recipe_not_learned"})
+            self.assertEqual(self.enter(visitor), other)
+
+        with self.serve():
+            self.assertEqual(self.enter(maker), made)
+            self.assertEqual(self.command("recipe_make", recipe, key="make-cord"), made)
+
     def test_failed_command_receipt_rolls_back_the_game_state(self):
         with self.serve():
             avatar = self.create("Keeper")

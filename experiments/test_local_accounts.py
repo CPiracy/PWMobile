@@ -199,6 +199,36 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(denied, {"error": "dialogue_not_open"})
             self.assertNotIn("trail-note", self.call("GET", "/world/state", token)["campaign"]["items"])
 
+    def test_dialogue_close_rejects_delayed_choice_and_reopens_at_start(self):
+        """Close a branch without claiming its reward or changing quest progress."""
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            role = self.create(token, "Reader")
+            self.enter(token, role)
+            self.action(token, role, "greet-guide", "talk", "lab-guide")
+            self.action(token, role, "accept-log", "accept", "field-log")
+            self.access_trail_keeper(token, role)
+            self.action(token, role, "welcome", "talk", "trail-keeper")
+            branch = self.action(token, role, "route", "dialogue_choose", "route")["campaign"]
+            self.assertEqual(branch["quests"]["field-log"]["progress"], [1])
+            self.assertEqual(branch["items"], {"tonic": 1})
+            self.assertIn("take-note", [choice["id"] for choice in branch["dialogue"]["choices"]])
+
+            closed = self.call("POST", "/world/action", token, {
+                "character_id": role["id"], "request_id": "close-route", "action": "dialogue_close",
+            })["campaign"]
+            self.assertNotIn("dialogue", closed)
+            self.assertEqual(closed["items"], branch["items"])
+            self.assertEqual(closed["quests"], branch["quests"])
+
+            delayed = self.action(token, role, "delayed-choice", "dialogue_choose", "take-note", status=409)
+            self.assertEqual(delayed, {"error": "dialogue_not_open"})
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"], closed)
+
+            reopened = self.action(token, role, "reopen", "talk", "trail-keeper")["campaign"]
+            self.assertEqual(reopened["dialogue"]["node"], "welcome")
+            self.assertEqual([choice["id"] for choice in reopened["dialogue"]["choices"]], ["route", "leave"])
+
     def test_dialogue_reward_and_available_choices_persist_per_role(self):
         """Restore the note and show the grant only to the role that needs it."""
         with self.serve():

@@ -374,6 +374,10 @@ class Campaign:
             "choices": [{"id": choice["id"], "label": choice["label"]} for choice in choices.values()],
         }
 
+    def dialogue_close(self):
+        """Dismiss the open dialogue without applying a choice."""
+        self.data.pop("dialogue", None)
+
     def dialogue_choose(self, target):
         """Apply an offered choice in a conversation with a reachable NPC.
 
@@ -1351,6 +1355,8 @@ class Campaign:
             self.wait()
         elif action == "brace":
             self.brace()
+        elif action == "dialogue_close":
+            self.dialogue_close()
         elif action == "plot_leave":
             self.plot_leave()
         elif action in PLOT_BUILD_ACTIONS:
@@ -1479,7 +1485,7 @@ TARGET_ACTIONS = {
     "train_companion",
     "pick_party_loot", "drop_item", "pick_item",
 }
-NO_TARGET_ACTIONS = {"wait", "respawn", "brace", "plot_leave", "skill_interrupt"}
+NO_TARGET_ACTIONS = {"wait", "respawn", "brace", "plot_leave", "skill_interrupt", "dialogue_close"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
 PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_enter"}
 

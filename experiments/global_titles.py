@@ -2,13 +2,15 @@
 
 from sqlite3 import IntegrityError
 
-from global_wire import integer
+from global_wire import integer, scalar_fields
 from local_rules import require
 
 
 SYNC_TITLE_INFO = 11489
 UPDATE_TITLE = 12951
 BROADCAST_CURRENT_TITLE = 10574
+EQUIP_TITLE = 11173
+UNEQUIP_TITLE = 11849
 
 TITLE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_role_titles (
@@ -67,6 +69,27 @@ def selected_title(database, role_id, titles=()):
     if row is not None:
         return row[0]
     return titles[-1][0] if titles else None
+
+
+def title_choice_request(message, payload):
+    """Read a native request to select or hide a displayed title.
+
+    Args:
+        message: Equip or unequip request ID.
+        payload: Unmasked request body.
+
+    Returns:
+        The choice accepted by the shared title operation, or None for malformed input.
+    """
+    if message == UNEQUIP_TITLE:
+        return {"title_id": None} if not payload else None
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (IndexError, ValueError):
+        return None
+    if len(fields) == 1 and fields[0][1] > 0:
+        return {"title_id": fields[0][1]}
+    return None
 
 
 def title_state(database, account_id, role_id, body):

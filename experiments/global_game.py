@@ -109,8 +109,9 @@ from global_shop import (
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_titles import (
-    BROADCAST_CURRENT_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, TITLE_SELECTION_SCHEMA, UPDATE_TITLE,
-    award_title, current_title, load_titles, selected_title, title_info, title_state, title_update,
+    BROADCAST_CURRENT_TITLE, EQUIP_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, TITLE_SELECTION_SCHEMA, UNEQUIP_TITLE,
+    UPDATE_TITLE, award_title, current_title, load_titles, selected_title, title_choice_request, title_info,
+    title_state, title_update,
 )
 from global_token_shop import (
     OPEN_TOKEN_SHOP, TOKEN_COUNT_SCHEMA, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS, TOKEN_SHOP_REQUEST, TOKEN_SHOP_STATE,
@@ -1008,6 +1009,12 @@ class GameHandler(BaseRequestHandler):
             return
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(transform(body, self.nonce))
+            return
+        if message in (EQUIP_TITLE, UNEQUIP_TITLE):
+            if (self.scene_acknowledged
+                    and (choice := title_choice_request(message, transform(body, self.nonce))) is not None):
+                with suppress(RuleError):
+                    self.server.role_title_state(self.account, self.role_id, choice)
             return
         if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
             self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)

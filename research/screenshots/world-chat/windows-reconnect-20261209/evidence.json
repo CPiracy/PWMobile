@@ -1,0 +1,167 @@
+{
+  "source_commit": "650d2bb6d9bfb1d2d2df8deb7cb788ca9cf90303",
+  "source_matches_git_archive_sha256": {
+    "experiments/global_game.py": "c3f2dd28dfc5bb5b185c522efa116d4165bf7c21dce0dd30607a86ed2b798fd5",
+    "experiments/local_world.py": "b2ef370622290387cd3e12ad7dc0b28a72fbe043de781f480980ef53f6f2fe01",
+    "experiments/global_wire.py": "40ebf5ed445f0e7452054c9dccde6e5fe82c92df5759513e434d40bf26271ba5",
+    "experiments/serve_resources.py": "bc57788f23c36c707daea5e1b97ed7eda2ad5a5f237657e7b568c9211b842906"
+  },
+  "apk": {
+    "build": 17990,
+    "version": "1.799.0",
+    "resources_astc": 3715,
+    "sha256": "7125a4187f1121c89169ad8f193b37870883e5fa0e1ccd753d8becd7b1f04d93"
+  },
+  "roles": {
+    "1": {
+      "fixture": "LabFriendAlpha",
+      "avd": "emulator-5580"
+    },
+    "2": {
+      "fixture": "LabFriendBeta",
+      "avd": "emulator-5582"
+    }
+  },
+  "scene_acknowledgements": [
+    {
+      "time": "2026-12-09T01:15:44+03:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-09T01:19:19+03:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-09T01:29:22+03:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 592
+    }
+  ],
+  "friendship": {
+    "packet_metadata": [
+      {
+        "time": "2026-12-09T01:15:26+03:00",
+        "event": "friend_lab_delivery",
+        "role_id": 1,
+        "message_id": 10615,
+        "entries": 1,
+        "friends": [
+          2
+        ],
+        "state_fields": [
+          true
+        ],
+        "state_values": [
+          0
+        ]
+      },
+      {
+        "time": "2026-12-09T01:19:00+03:00",
+        "event": "friend_lab_delivery",
+        "role_id": 2,
+        "message_id": 10615,
+        "entries": 1,
+        "friends": [
+          1
+        ],
+        "state_fields": [
+          true
+        ],
+        "state_values": [
+          1
+        ]
+      },
+      {
+        "time": "2026-12-09T01:22:23+03:00",
+        "event": "friend_lab_delivery",
+        "role_id": 1,
+        "message_id": 10800,
+        "entries": 1,
+        "field_1": 2
+      },
+      {
+        "time": "2026-12-09T01:22:23+03:00",
+        "event": "friend_lab_delivery",
+        "role_id": 2,
+        "message_id": 10800,
+        "entries": 1,
+        "field_1": 1
+      },
+      {
+        "time": "2026-12-09T01:29:08+03:00",
+        "event": "friend_lab_delivery",
+        "role_id": 2,
+        "message_id": 10615,
+        "entries": 0,
+        "friends": [],
+        "state_fields": [],
+        "state_values": []
+      }
+    ],
+    "sqlite_before": [
+      [
+        1,
+        2,
+        1,
+        1
+      ]
+    ],
+    "sqlite_after": [],
+    "capture_times": {
+      "delete_click_started_msk": "2026-12-09T01:22:22.953231+03:00",
+      "delete_click_completed_msk": "2026-12-09T01:22:23.055126+03:00",
+      "screenshots": [
+        {
+          "file": "friend-b-first-after.png",
+          "capture_started_msk": "2026-12-09T01:22:23.065287+03:00",
+          "capture_completed_msk": "2026-12-09T01:22:23.647955+03:00"
+        },
+        {
+          "file": "friend-a-first-after.png",
+          "capture_started_msk": "2026-12-09T01:22:23.092651+03:00",
+          "capture_completed_msk": "2026-12-09T01:22:23.644784+03:00"
+        },
+        {
+          "file": "friend-b-still-open.png",
+          "capture_started_msk": "2026-12-09T01:22:25.653355+03:00",
+          "capture_completed_msk": "2026-12-09T01:22:26.136023+03:00"
+        }
+      ]
+    }
+  },
+  "whisper_packet_metadata": [
+    {
+      "time": "2026-12-09T01:27:02+03:00",
+      "event": "frame_lab_request",
+      "role_id": 1,
+      "message_id": 10879,
+      "channel": 9
+    },
+    {
+      "time": "2026-12-09T01:31:07+03:00",
+      "event": "frame_lab_request",
+      "role_id": 1,
+      "message_id": 10879,
+      "channel": 9
+    },
+    {
+      "time": "2026-12-09T01:31:07+03:00",
+      "event": "frame_lab_delivery",
+      "role_id": 2,
+      "message_id": 12560,
+      "channel": 9
+    },
+    {
+      "time": "2026-12-09T01:31:07+03:00",
+      "event": "frame_lab_delivery",
+      "role_id": 1,
+      "message_id": 12560,
+      "channel": 9
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+"""Verify first-order bonuses on the local synthetic checkout endpoint."""
+
+from contextlib import closing, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+
+from global_game import GlobalGameServer, Scene
+from global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
+from local_world import LocalWorldServer
+from test_local_world import request
+
+
+ACCOUNTS = {
+    "local": "local-synthetic-checkout-fixture-key",
+    "other": "foreign-synthetic-checkout-fixture-key",
+}
+PRODUCTS = {"paper-pack": 17}
+PROFILE = {"products": PRODUCTS, "first_bonus": 9}
+
+
+class TestRechargeBonusTest(unittest.TestCase):
+    def setUp(self):
+        """Allocate one test database that can be reopened across runs."""
+        self.database = Path(self.enterContext(TemporaryDirectory())) / "checkout.sqlite3"
+
+    @contextmanager
+    def serve(self, profile):
+        """Run the local HTTP endpoint with the requested test catalog.
+
+        Args:
+            profile: Synthetic checkout catalog for this server run.
+
+        Yields:
+            The HTTP world and its wallet service.
+        """
+        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS) as world:
+            with GlobalGameServer(world, 0, Scene(731, (1.0, 2.0, 3.0)),
+                                  send_mask=b"local-test", test_recharges=profile) as game:
+                world.game = game
+                worker = Thread(target=world.serve_forever)
+                worker.start()
+                try:
+                    yield world, game
+                finally:
+                    world.shutdown()
+                    worker.join()
+
+    def token(self, world, account="local"):
+        """Get a bearer token for one configured test account.
+
+        Args:
+            world: Running local HTTP service.
+            account: Test account name.
+
+        Returns:
+            The bearer token for the configured account.
+        """
+        status, response = request(world.server_port, "POST", "/session", ACCOUNTS[account])
+        self.assertEqual(status, 201, response)
+        return response["token"]
+
+    def order(self, world, token, role, action, order_id):
+        """Execute a test order request through the existing wallet route.
+
+        Args:
+            world: Running local HTTP service.
+            token: Bearer token authenticating the caller.
+            role: Character selected by the request path.
+            action: Order action.
+            order_id: Identifier to use for this test order.
+
+        Returns:
+            HTTP status and JSON response.
+        """
+        body = {"action": action, "order_id": order_id}
+        if action == "start":
+            body["product"] = "paper-pack"
+        return request(world.server_port, "POST", f"/characters/{role}/wallet/test-recharges", token, body)
+
+    def test_first_confirmation_is_account_wide_and_receipt_survives_restart(self):
+        """Credit one account bonus and keep the original receipt when its catalog changes."""
+        with self.serve(PROFILE) as (world, game):
+            owner, foreign = self.token(world), self.token(world, "other")
+            first = game.create_role("local", "Paper Receiver", {2: 0, 3: 1}, ())["id"]
+            second = game.create_role("local", "Next Receiver", {2: 0, 3: 1}, ())["id"]
+            outsider = game.create_role("other", "Other Receiver", {2: 0, 3: 1}, ())["id"]
+            pending = {"order_id": "paper-order", "product": "paper-pack", "amount": 17, "state": "pending"}
+            self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, pending))
+            self.assertEqual(self.order(world, owner, first, "cancel", "paper-order"),
+                             (200, pending | {"state": "cancelled"}))
+            self.assertEqual(self.order(world, owner, first, "confirm", "paper-order")[0], 409)
+            self.assertEqual(self.order(world, owner, second, "start", "paper-order"), (200, pending))
+            self.assertEqual(self.order(world, foreign, second, "confirm", "paper-order")[0], 404)
+
+        with self.serve(PROFILE) as (world, _):
+            owner, foreign = self.token(world), self.token(world, "other")
+            credited = pending | {"state": "confirmed", "first_bonus": 9, "balance_after": 26}
+            self.assertEqual(self.order(world, owner, second, "confirm", "paper-order"), (200, credited))
+            self.assertEqual(self.order(world, owner, second, "confirm", "paper-order"), (200, credited))
+            self.assertEqual(self.order(world, owner, first, "start", "next-order")[0], 200)
+            self.assertEqual(self.order(world, foreign, outsider, "start", "paper-order")[0], 200)
+            self.assertEqual(self.order(world, foreign, outsider, "confirm", "paper-order"), (200, credited))
+
+        with self.serve({"products": {}, "first_bonus": 13}) as (world, _):
+            owner = self.token(world)
+            self.assertEqual(self.order(world, owner, second, "confirm", "paper-order"), (200, credited))
+            ordinary = pending | {"order_id": "next-order", "state": "confirmed", "balance_after": 17}
+            self.assertEqual(self.order(world, owner, first, "confirm", "next-order"), (200, ordinary))
+            with closing(world.connect()) as database:
+                self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 17)
+                self.assertEqual(wallet_balance(database, second, BOUND_INGOTS, 0), 26)
+
+    def test_failed_write_leaves_order_pending_and_first_bonus_available(self):
+        """Roll back the whole credit before another role takes the first bonus."""
+        with self.serve(PROFILE) as (world, game):
+            owner = self.token(world)
+            first = game.create_role("local", "Blocked Receiver", {2: 0, 3: 1}, ())["id"]
+            second = game.create_role("local", "Spare Receiver", {2: 0, 3: 1}, ())["id"]
+            pending = {"order_id": "paper-order", "product": "paper-pack", "amount": 17, "state": "pending"}
+            self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, pending))
+            self.assertEqual(self.order(world, owner, second, "start", "paper-order"), (200, pending))
+            with closing(world.connect()) as database, database:
+                save_wallet_balance(database, first, BOUND_INGOTS, MAX_BALANCE - 17)
+            self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"),
+                             (409, {"error": "wallet_balance_limit"}))
+            self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, pending))
+            with closing(world.connect()) as database, database:
+                self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), MAX_BALANCE - 17)
+                save_wallet_balance(database, first, BOUND_INGOTS, 0)
+            for write in ("UPDATE ON global_wallet", "UPDATE ON lab_test_recharges WHEN NEW.state = 'confirmed'"):
+                with self.subTest(write=write), closing(world.connect()) as database, database:
+                    database.execute(f"CREATE TRIGGER skip_credit BEFORE {write} BEGIN SELECT RAISE(IGNORE); END")
+                    try:
+                        self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"),
+                                         (503, {"error": "storage_unavailable"}))
+                        self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, pending))
+                        self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 0)
+                    finally:
+                        database.execute("DROP TRIGGER skip_credit")
+
+        with self.serve(PROFILE) as (world, _):
+            owner = self.token(world)
+            self.assertEqual(self.order(world, owner, second, "confirm", "paper-order"),
+                             (200, pending | {"state": "confirmed", "first_bonus": 9, "balance_after": 26}))
+            self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"),
+                             (200, pending | {"state": "confirmed", "balance_after": 17}))
+
+    def test_legacy_checkout_history_migrates_and_keeps_its_receipt(self):
+        """Keep old confirmations eligible for replay and ineligible for a first bonus."""
+        with self.serve(PRODUCTS) as (world, game):
+            owner, other = self.token(world), self.token(world, "other")
+            prior = game.create_role("local", "Prior Receiver", {2: 0, 3: 1}, ())["id"]
+            sibling = game.create_role("local", "Same Account", {2: 0, 3: 1}, ())["id"]
+            fresh = game.create_role("other", "Fresh Receiver", {2: 0, 3: 1}, ())["id"]
+            self.assertEqual(self.order(world, owner, prior, "start", "paper-order")[0], 200)
+            self.assertEqual(self.order(world, other, fresh, "start", "paper-order")[0], 200)
+            legacy = {"order_id": "paper-order", "product": "paper-pack", "amount": 17,
+                      "state": "confirmed", "balance_after": 17}
+            self.assertEqual(self.order(world, owner, prior, "confirm", "paper-order"), (200, legacy))
+            with closing(world.connect()) as database, database:
+                columns = {row["name"] for row in database.execute("PRAGMA table_info(lab_test_recharges)")}
+                if "first_bonus" in columns:
+                    database.execute("ALTER TABLE lab_test_recharges DROP COLUMN first_bonus")
+
+        with self.serve(PROFILE) as (world, _):
+            owner, other = self.token(world), self.token(world, "other")
+            self.assertEqual(self.order(world, owner, prior, "confirm", "paper-order"), (200, legacy))
+            self.assertEqual(self.order(world, owner, sibling, "start", "paper-order")[0], 200)
+            self.assertEqual(self.order(world, owner, sibling, "confirm", "paper-order"), (200, legacy))
+            self.assertEqual(self.order(world, other, fresh, "confirm", "paper-order"),
+                             (200, legacy | {"first_bonus": 9, "balance_after": 26}))

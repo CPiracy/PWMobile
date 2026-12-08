@@ -3495,7 +3495,7 @@ class GlobalGameServer(ThreadingTCPServer):
             vouchers: Authored test wallet credits by voucher code.
             account_storage_slots: Optional capacity for the account storage API.
             title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
-            test_recharges: Authored test wallet credits by product ID, or None to disable checkout.
+            test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
 
@@ -3780,7 +3780,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.vouchers is not None:
                 database.execute(lab_vouchers.VOUCHER_SCHEMA)
             if self.test_recharges is not None:
-                database.execute(lab_test_recharges.TEST_RECHARGE_SCHEMA)
+                lab_test_recharges.create_test_recharge_schema(database)
             if self.depot is not None:
                 database.execute(DEPOT_SCHEMA)
             if self.account_storage_slots is not None:

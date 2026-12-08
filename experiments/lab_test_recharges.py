@@ -1,5 +1,6 @@
 """Manage synthetic local checkout orders and wallet receipts."""
 
+from dataclasses import dataclass
 import re
 from sqlite3 import IntegrityError
 
@@ -16,10 +17,30 @@ TEST_RECHARGE_SCHEMA = """
         amount INTEGER NOT NULL CHECK (amount > 0),
         state TEXT NOT NULL CHECK (state IN ('pending', 'cancelled', 'confirmed')),
         balance_after INTEGER CHECK (balance_after >= amount),
+        first_bonus INTEGER NOT NULL DEFAULT 0 CHECK (first_bonus >= 0),
         PRIMARY KEY (character_id, order_id),
         CHECK ((state = 'confirmed') = (balance_after IS NOT NULL))
     )
 """
+
+
+@dataclass(frozen=True)
+class TestRechargeCatalog:
+    products: dict[str, int]
+    first_bonus: int = 0
+
+
+def create_test_recharge_schema(database):
+    """Initialize checkout storage and preserve receipts from older profiles.
+
+    Args:
+        database: SQLite connection in the caller's schema transaction.
+    """
+    database.execute(TEST_RECHARGE_SCHEMA)
+    if "first_bonus" not in {row[1] for row in database.execute("PRAGMA table_info(lab_test_recharges)")}:
+        database.execute("""
+            ALTER TABLE lab_test_recharges ADD COLUMN first_bonus INTEGER NOT NULL DEFAULT 0 CHECK (first_bonus >= 0)
+        """)
 
 
 def parse_test_recharges(config):
@@ -29,38 +50,51 @@ def parse_test_recharges(config):
     products are retired.
 
     Args:
-        config: Mapping of product identifiers to positive credits, or None.
+        config: Flat product catalog, or a catalog with products and an optional first bonus.
 
     Returns:
-        A copy of the validated catalog, or None if disabled.
+        The validated checkout profile, or None if disabled.
 
     Raises:
-        ValueError: The catalog, identifier, or credit is invalid.
+        ValueError: The catalog, identifier, credit, or bonus is invalid.
     """
     if config is None:
         return None
-    if not isinstance(config, dict) or any(
+    if not isinstance(config, dict):
+        raise ValueError("Invalid local test recharge catalog")
+    products = config
+    bonus = 0
+    if isinstance(config.get("products"), dict):
+        if config.keys() - {"products", "first_bonus"}:
+            raise ValueError("Invalid local test recharge catalog")
+        products = config["products"]
+        if "first_bonus" in config:
+            bonus = config["first_bonus"]
+            if type(bonus) is not int or not 1 <= bonus <= MAX_BALANCE:
+                raise ValueError("Invalid local test recharge first bonus")
+    if any(
         not isinstance(product, str) or not IDENTIFIER.fullmatch(product)
         or type(amount) is not int or not 1 <= amount <= MAX_BALANCE
-        for product, amount in config.items()
+        for product, amount in products.items()
     ):
         raise ValueError("Invalid local test recharge catalog")
-    return dict(config)
+    return TestRechargeCatalog(dict(products), bonus)
 
 
 def apply_test_recharge(database, account_id, role_id, request, catalog, initial):
     """Start, cancel or complete an order for the role's test wallet.
 
     Record the product credit at order creation so catalog changes do not
-    affect in-flight orders. Persist the final state and credit in the same
-    caller-owned write transaction. Replay the saved result after a retry.
+    affect in-flight orders. Evaluate the configured first bonus when the
+    account confirms an order. Persist both credits with the final state in
+    the caller's write transaction and replay the recorded result on retry.
 
     Args:
         database: SQLite connection in the caller's write transaction.
         account_id: Identity from the authenticated local session.
         role_id: Game role that owns the order and wallet.
         request: Action, order identifier, and product when starting an order.
-        catalog: Current synthetic product credits.
+        catalog: Current synthetic product credits and first-bonus amount.
         initial: Default wallet balance before the role receives a credit.
 
     Returns:
@@ -82,12 +116,12 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     """, (role_id, account_id)).fetchone() is not None, "character_not_found", 404)
 
     order = database.execute("""
-        SELECT order_id, product, amount, state, balance_after FROM lab_test_recharges
+        SELECT order_id, product, amount, state, balance_after, first_bonus FROM lab_test_recharges
         WHERE character_id = ? AND order_id = ?
     """, (role_id, order_id)).fetchone()
     if order is None:
         require(action == "start", "test_recharge_not_found", 404)
-        amount = catalog.get(product)
+        amount = catalog.products.get(product)
         require(amount is not None, "test_recharge_product_not_found", 404)
         inserted = database.execute("""
             INSERT INTO lab_test_recharges (character_id, order_id, product, amount, state)
@@ -102,6 +136,8 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     receipt = {"order_id": order_id, "product": order["product"], "amount": order["amount"], "state": order["state"]}
     if order["balance_after"] is not None:
         receipt["balance_after"] = order["balance_after"]
+    if order["first_bonus"]:
+        receipt["first_bonus"] = order["first_bonus"]
     if action == "start":
         return receipt, False
 
@@ -110,15 +146,23 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     if order["state"] == state:
         return receipt, False
     balance = None
+    first_bonus = 0
     if action == "confirm":
-        balance = wallet_balance(database, role_id, BOUND_INGOTS, initial) + order["amount"]
+        if catalog.first_bonus and database.execute("""
+            SELECT 1 FROM characters JOIN lab_test_recharges ON lab_test_recharges.character_id = characters.id
+            WHERE characters.account_id = ? AND lab_test_recharges.state = 'confirmed' LIMIT 1
+        """, (account_id,)).fetchone() is None:
+            first_bonus = catalog.first_bonus
+        balance = wallet_balance(database, role_id, BOUND_INGOTS, initial) + order["amount"] + first_bonus
         require(balance <= MAX_BALANCE, "wallet_balance_limit")
         save_wallet_balance(database, role_id, BOUND_INGOTS, balance)
         receipt["balance_after"] = balance
+        if first_bonus:
+            receipt["first_bonus"] = first_bonus
     updated = database.execute("""
-        UPDATE lab_test_recharges SET state = ?, balance_after = ?
+        UPDATE lab_test_recharges SET state = ?, balance_after = ?, first_bonus = ?
         WHERE character_id = ? AND order_id = ? AND state = 'pending'
-    """, (state, balance, role_id, order_id))
+    """, (state, balance, first_bonus, role_id, order_id))
     if updated.rowcount != 1:
         raise IntegrityError("Could not finalize test recharge order")
     receipt["state"] = state

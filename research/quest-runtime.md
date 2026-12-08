@@ -141,6 +141,21 @@ TCP-тест использует авторское задание 8189 и пр
 
 В классическом PW 1.7.6 `OnTaskCheckAward` требует подходящую активную задачу и тип сдачи у NPC. `RecursiveCheckAward` сверяет свободные слоты перед выдачей и передаёт ошибку при нехватке места. При успехе сервер вызывает `RecursiveAward` и уведомляет клиент о завершении. Для сравнения использован локальный исходник `c0992a29c0848de4de139a8958ceb11edcf2d38b`. [Допуск](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskServer.cpp#L782) · [Проверка сумки](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskProcess.cpp#L893) · [Завершение](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskProcess.cpp#L2200)
 
+### Сдача 5604 с полной сумкой в APK
+
+8 декабря 2026 года в Global AppGallery 17990 / ASTC 3715 с английской локалью проверена сдача Earthguard Chief на `90d842d`. Локальная копия LabQuestCapacity стартовала в Tellus City `592/1` у точки уже выполненной цели. В отдельной SQLite подготовлены стадия 2 у 5604, три предшествующие сдачи, 94 EXP на уровне 2, 200/384 HP и 60 занятых ячеек Bag. Единственная Healing Pill лежала в Bag 0, Gale: Amber отсутствовала. Прогон использовал `emulator-5622` и Google SwiftShader. [Полная сумка](screenshots/quest-runtime/turn-in-full-bag/full-bag.png)
+
+Выбор Earthguard Chief в трекере открыл сюжетную реплику Chief. Сервер остановлен до первого Continue. Предметы, баланс, опыт и стадия при разрыве совпали с исходным снимком. После перезапуска и входа сервер один раз вернул выполненную стадию 2, а трекер снова открыл тот же диалог. [Диалог после входа](screenshots/quest-runtime/turn-in-full-bag/dialog-after-rejoin.png)
+
+| UTC | Действие | Результат |
+|---|---|---|
+| 13:32:42 | Continue в сюжетном диалоге при Bag 60/60 | Один запрос `12895`, ответ `12550` для 5604 с результатом 0. Стадия 2, все 60 предметов, опыт и серебро сохранились. [Трекер после отказа](screenshots/quest-runtime/turn-in-full-bag/refused-full-bag.png) |
+| 13:33:23 | Bag → Healing Pill → Use | Один запрос `10894` убрал GUID 1 из Bag 0 и поднял HP до 384. Bag показала 59/60, стадия 2 сохранилась. [Свободная ячейка](screenshots/quest-runtime/turn-in-full-bag/one-cell-free.png) |
+| 13:34:06 | Повторить путь через трекер и Continue | Один запрос `12895`, ответ `12550` с результатом 1. Стадия стала 3, роль получила 93 EXP и 134 серебра, достигла уровня 3 с остатком 82 EXP. Привязанная Gale: Amber ×1 заняла Bag 0 с GUID 61. |
+| После второго перезапуска | Войти в ту же роль и открыть Bag | Снимки перед выключением и после входа побайтно совпали. В активном списке 5604 отсутствовало, в Bag сохранилась одна Gale: Amber с тем же GUID. [Награда после входа](screenshots/quest-runtime/turn-in-full-bag/reward-after-restart.png) |
+
+Локальная приёмка #14 опирается на этот проход и ранее проверенный повтор принятия Lost Sword после отмены. Отдельная TCP-регрессия повторяет отклонение уже сданной цели. Порядок первой выдачи 105, полное сопоставление его реплик и фазы, реакция исходного сервера при полной сумке и повтор обязательной цели на другой локали остаются открытыми. [События и контрольные состояния](screenshots/quest-runtime/turn-in-full-bag/observations.json) · [Отмена и новое принятие](#пакетный-прогон-трекера) · [#14](https://github.com/CPiracy/PWMobile/issues/14)
+
 ## Кандидаты на штатную предметную награду
 
 Во встроенном Global 17990 JD проверены 3 667 записей `MisBase` и 3 522 записи `MisBonus` из `assets/ResData/common/table.data`. После связи по `BonusID` найдены 0 заданий с положительными ID и количеством в `ItemID/ItemNum`, 77 в `ProItemID/ProNum` и 596 в `ToolID/ToolNum`. У 105, 254 и 321 все три группы слотов пусты. Правило исходного зачёта `MisDelivery[384]` по-прежнему требует наблюдения. [Декодер таблиц](../experiments/inspect_dungeon_catalog.py) · [Задания #47](https://github.com/CPiracy/PWMobile/issues/47) и [#53](https://github.com/CPiracy/PWMobile/issues/53)

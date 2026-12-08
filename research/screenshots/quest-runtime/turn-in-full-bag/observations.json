@@ -1,0 +1,322 @@
+{
+  "server_base": "90d842dee430db38932b5d715b3aebf2b2a347ac",
+  "client": "Global AppGallery 17990 / ASTC 3715 / EN",
+  "renderer": "------------RE GLES------------",
+  "android": "emulator-5622",
+  "dialog_interrupted_utc": "2026-12-08T13:30:42Z",
+  "snapshot_hash_sha256": {
+    "before": "97276f84ce68b42e453ebf58c49960c3242302f9ace5c7f2638ca829b67e474f",
+    "after-specific-interrupt": "97276f84ce68b42e453ebf58c49960c3242302f9ace5c7f2638ca829b67e474f",
+    "after-specific-rejoin": "97276f84ce68b42e453ebf58c49960c3242302f9ace5c7f2638ca829b67e474f",
+    "after-full-live": "97276f84ce68b42e453ebf58c49960c3242302f9ace5c7f2638ca829b67e474f",
+    "after-heal": "621a0e3fd797afeb8765f1ff3b859358b0d3cc073f29cda31e5c00b27a10b133",
+    "reward-before-restart": "a29877d3c88456962bb00a73d5a31f64ad390cbdb2399e1e4990171b8a52c255",
+    "reward-after-restart": "a29877d3c88456962bb00a73d5a31f64ad390cbdb2399e1e4990171b8a52c255"
+  },
+  "snapshot_fields": {
+    "role": [
+      "level",
+      "experience",
+      "hp",
+      "max_hp"
+    ],
+    "bag": [
+      "slot",
+      "item_id",
+      "guid",
+      "quantity",
+      "bound"
+    ]
+  },
+  "stages": {
+    "before": {
+      "role": [
+        2,
+        94,
+        200,
+        384
+      ],
+      "missions": [
+        [
+          110,
+          3
+        ],
+        [
+          5602,
+          3
+        ],
+        [
+          5603,
+          3
+        ],
+        [
+          5604,
+          2
+        ]
+      ],
+      "wallet": [],
+      "occupied": 60,
+      "bag_slot_0": [
+        0,
+        6000,
+        1,
+        1,
+        1
+      ]
+    },
+    "freed": {
+      "role": [
+        2,
+        94,
+        384,
+        384
+      ],
+      "missions": [
+        [
+          110,
+          3
+        ],
+        [
+          5602,
+          3
+        ],
+        [
+          5603,
+          3
+        ],
+        [
+          5604,
+          2
+        ]
+      ],
+      "wallet": [],
+      "occupied": 59,
+      "bag_slot_0": null
+    },
+    "reward": {
+      "role": [
+        3,
+        82,
+        427,
+        427
+      ],
+      "missions": [
+        [
+          110,
+          3
+        ],
+        [
+          5602,
+          3
+        ],
+        [
+          5603,
+          3
+        ],
+        [
+          5604,
+          3
+        ]
+      ],
+      "wallet": [
+        [
+          0,
+          134
+        ]
+      ],
+      "occupied": 60,
+      "bag_slot_0": [
+        0,
+        20136,
+        61,
+        1,
+        1
+      ]
+    },
+    "after_rejoin": {
+      "role": [
+        3,
+        82,
+        427,
+        427
+      ],
+      "missions": [
+        [
+          110,
+          3
+        ],
+        [
+          5602,
+          3
+        ],
+        [
+          5603,
+          3
+        ],
+        [
+          5604,
+          3
+        ]
+      ],
+      "wallet": [
+        [
+          0,
+          134
+        ]
+      ],
+      "occupied": 60,
+      "bag_slot_0": [
+        0,
+        20136,
+        61,
+        1,
+        1
+      ]
+    }
+  },
+  "events": {
+    "world-02-specific-interrupt": [
+      {
+        "time": "2026-12-08T13:29:50+00:00",
+        "event": "game_scene_assigned",
+        "role_id": 1,
+        "scene": 592,
+        "instance": 1,
+        "position": [
+          147.27000427246094,
+          301.1099853515625,
+          145.1199951171875
+        ]
+      },
+      {
+        "time": "2026-12-08T13:29:54+00:00",
+        "event": "game_scene_acknowledged",
+        "role_id": 1,
+        "scene": 592
+      },
+      {
+        "time": "2026-12-08T13:29:54+00:00",
+        "event": "quest_capacity_active",
+        "missions": [
+          [
+            5604,
+            2
+          ]
+        ]
+      }
+    ],
+    "world-03-award": [
+      {
+        "time": "2026-12-08T13:31:44+00:00",
+        "event": "game_scene_assigned",
+        "role_id": 1,
+        "scene": 592,
+        "instance": 1,
+        "position": [
+          147.27000427246094,
+          301.1099853515625,
+          145.1199951171875
+        ]
+      },
+      {
+        "time": "2026-12-08T13:31:49+00:00",
+        "event": "game_scene_acknowledged",
+        "role_id": 1,
+        "scene": 592
+      },
+      {
+        "time": "2026-12-08T13:31:49+00:00",
+        "event": "quest_capacity_active",
+        "missions": [
+          [
+            5604,
+            2
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T13:32:42+00:00",
+        "event": "quest_capacity_request",
+        "message": 12895,
+        "length": 3
+      },
+      {
+        "time": "2026-12-08T13:32:42+00:00",
+        "event": "quest_capacity_result",
+        "fields": {
+          "1": 5604,
+          "2": 0
+        }
+      },
+      {
+        "time": "2026-12-08T13:33:23+00:00",
+        "event": "quest_capacity_request",
+        "message": 10894,
+        "length": 6
+      },
+      {
+        "time": "2026-12-08T13:33:23+00:00",
+        "event": "game_item_used",
+        "role_id": 1,
+        "guid": 1,
+        "slots": [
+          0
+        ],
+        "hp": 384
+      },
+      {
+        "time": "2026-12-08T13:34:06+00:00",
+        "event": "quest_capacity_request",
+        "message": 12895,
+        "length": 3
+      },
+      {
+        "time": "2026-12-08T13:34:06+00:00",
+        "event": "game_mission_turned_in",
+        "role_id": 1,
+        "mission_id": 5604,
+        "npc_data_id": null
+      },
+      {
+        "time": "2026-12-08T13:34:06+00:00",
+        "event": "game_level_advanced",
+        "role_id": 1,
+        "level": 3,
+        "experience": 82
+      },
+      {
+        "time": "2026-12-08T13:34:06+00:00",
+        "event": "quest_capacity_result",
+        "fields": {
+          "1": 5604,
+          "2": 1
+        }
+      }
+    ],
+    "world-04-rejoin": [
+      {
+        "time": "2026-12-08T13:36:32+00:00",
+        "event": "game_scene_assigned",
+        "role_id": 1,
+        "scene": 592,
+        "instance": 1,
+        "position": [
+          147.27000427246094,
+          301.1099853515625,
+          145.1199951171875
+        ]
+      },
+      {
+        "time": "2026-12-08T13:36:37+00:00",
+        "event": "game_scene_acknowledged",
+        "role_id": 1,
+        "scene": 592
+      },
+      {
+        "time": "2026-12-08T13:36:37+00:00",
+        "event": "quest_capacity_active",
+        "missions": []
+      }
+    ]
+  }
+}

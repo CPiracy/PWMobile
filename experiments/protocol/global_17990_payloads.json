@@ -235,6 +235,18 @@
       }
     }
   },
+  "10550": {
+    "message": "AuctionBuyResult",
+    "direction": "server_to_client",
+    "cases": {
+      "replay_committed_world_purchase": {
+        "body_hex": ["08 81 80 80 80 80 20"],
+        "fields": {
+          "auction_guid": 1099511627777
+        }
+      }
+    }
+  },
   "11306": {
     "message": "MissionSyncList",
     "direction": "server_to_client",
@@ -457,6 +469,21 @@
         "fields": {
           "object_id": 1,
           "silver_coin": 0
+        }
+      }
+    }
+  },
+  "12500": {
+    "message": "AuctionBidRequest",
+    "direction": "client_to_server",
+    "cases": {
+      "displayed_world_buyout": {
+        "body_hex": ["08 01 10 81 80 80 80 80 20 18 1e 28 cf e1 04"],
+        "fields": {
+          "auction_type": 1,
+          "auction_guid": 1099511627777,
+          "bid_price": 30,
+          "item_id": 78031
         }
       }
     }

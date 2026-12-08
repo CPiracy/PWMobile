@@ -16,3 +16,17 @@ message AuctionRecordResponse {
   optional int32 reserved_value = 6;
   repeated uint64 record_times = 7 [packed = false];
 }
+
+// Original Global 17990 client payload for CG_REQ_AUCTION_BID (12500).
+message AuctionBidRequest {
+  optional int32 auction_type = 1;
+  optional uint64 auction_guid = 2;
+  optional int32 bid_price = 3;
+  optional int32 activity_type = 4;
+  optional int32 item_id = 5;
+}
+
+// Local payload for the successful GC_AUCTION_RETBUY (10550).
+message AuctionBuyResult {
+  optional uint64 auction_guid = 1;
+}

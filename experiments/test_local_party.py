@@ -431,6 +431,117 @@ class PartyTest(unittest.TestCase):
             self.act("south", "accept", invite["id"], status=409)
             self.assertIsNone(self.party("south")["party"])
 
+    def test_join_request_is_private_and_supports_rejoining_after_a_decline(self):
+        """Restore a pending request and admit only the applicant the leader approves."""
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            created = self.act("north", "invite", self.roles["west"])["party"]
+            party_id = created["id"]
+            invitation, = self.party("west")["invitations"]
+            first = self.act("west", "accept", invitation["id"])
+            self.leave("west", party_id)
+
+            pending, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            self.assertEqual(pending["applicant_id"], self.roles["west"])
+            self.assertEqual(pending["party_id"], party_id)
+            self.assertEqual(self.act("west", "apply_to_join", party_id)["join_requests"], [pending])
+            self.assertEqual(self.party("north")["join_requests"], [pending])
+            self.assertNotIn("join_requests", self.party("south"))
+            self.act("south", "accept_join_request", pending["id"], status=409)
+            self.assertIsNone(self.party("west")["party"])
+            self.assertEqual(self.party("north")["join_requests"], [pending])
+
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            self.assertEqual(self.party("west")["join_requests"], [pending])
+            self.now = pending["expires_at"]
+            self.act("north", "accept_join_request", pending["id"], status=409)
+            self.assertNotIn("join_requests", self.party("west"))
+            declined, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            self.assertNotEqual(declined["id"], pending["id"])
+            self.act("north", "decline_join_request", declined["id"])
+            self.assertIsNone(self.party("west")["party"])
+            renewed, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            self.act("north", "accept_join_request", declined["id"], status=409)
+            self.assertEqual(self.party("west")["join_requests"], [renewed])
+            self.act("north", "invite", self.roles["west"])
+            parallel_invite, = self.party("west")["invitations"]
+            joined = self.act("north", "accept_join_request", renewed["id"])["party"]
+            self.assertEqual(joined, first["party"])
+            self.act("west", "accept", parallel_invite["id"], status=409)
+            self.assertEqual(self.party("west")["invitations"], [])
+
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            rejoined = self.party("west")
+            self.assertEqual(rejoined["party"], joined)
+            self.assertNotEqual(rejoined["membership_id"], first["membership_id"])
+            self.assertNotIn("join_requests", rejoined)
+            self.assertEqual(self.party("north")["party"], joined)
+
+    def test_only_the_current_leader_may_decide_a_join_request(self):
+        """Keep a pending request available to the new leader and preserve its accepted member."""
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
+            invitation, = self.party("west")["invitations"]
+            original_request, = self.act("west", "apply_to_join", party_id)["join_requests"]
+            self.act("west", "accept", invitation["id"])
+            self.act("north", "accept_join_request", original_request["id"], status=409)
+            self.assertNotIn("join_requests", self.party("north"))
+            pending, = self.act("south", "apply_to_join", party_id)["join_requests"]
+            self.assertNotIn("join_requests", self.party("west"))
+            self.act("west", "decline_join_request", pending["id"], status=409)
+            self.leave("north", party_id)
+            self.assertNotIn("join_requests", self.party("north"))
+            self.act("north", "decline_join_request", pending["id"], status=409)
+            self.assertEqual(self.party("west")["join_requests"], [pending])
+            self.act("west", "accept_join_request", pending["id"])
+            admitted = self.party("south")
+            self.assertEqual(admitted["party"]["leader_id"], self.roles["west"])
+            self.assertEqual(admitted["party"], self.party("west")["party"])
+            self.act("north", "decline_join_request", pending["id"], status=409)
+            self.assertEqual(self.party("south"), admitted)
+
+    def test_join_request_and_invitation_cannot_admit_one_role_to_two_parties(self):
+        """Resolve competing applications and invitations with one membership."""
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            north = self.act("north", "invite", self.roles["west"])["party"]
+            south = self.act("south", "invite", self.roles["west"])["party"]
+            competing = next(invite for invite in self.party("west")["invitations"]
+                             if invite["party_id"] == south["id"])
+            pending, = self.act("west", "apply_to_join", north["id"])["join_requests"]
+            self.assertEqual(self.act("south", "accept_join_request", pending["id"], status=409),
+                             {"error": "join_request_not_pending"})
+            self.assertEqual(self.party("north")["join_requests"], [pending])
+            application, invited = together(
+                lambda: request(self.port, "POST", "/world/party", self.tokens["north"], {
+                    "character_id": self.roles["north"], "action": "accept_join_request", "target": pending["id"],
+                }),
+                lambda: request(self.port, "POST", "/world/party", self.tokens["west"], {
+                    "character_id": self.roles["west"], "action": "accept", "target": competing["id"],
+                }),
+            )
+            self.assertEqual(sorted([application[0], invited[0]]), [200, 409])
+            accepted = application[1]["party"] if application[0] == 200 else invited[1]["party"]
+            membership = self.party("west")
+            self.assertEqual(membership["party"], accepted)
+            self.assertEqual(membership["invitations"], [])
+            self.assertNotIn("join_requests", membership)
+            self.assertNotIn("join_requests", self.party("north"))
+            self.assertEqual(self.party("north")["outgoing_invitations"], [])
+            self.assertEqual(self.party("south")["outgoing_invitations"], [])
+            loser = "south" if accepted["id"] == north["id"] else "north"
+            self.assertEqual(len(self.party(loser)["party"]["members"]), 1)
+            refused = self.act("west", "apply_to_join", self.party(loser)["party"]["id"], status=409)
+            self.assertEqual(refused, {"error": "already_in_party"})
+
     def test_concurrent_invitations_admit_a_character_to_only_one_group(self):
         with self.serve():
             for name in ACCOUNTS:

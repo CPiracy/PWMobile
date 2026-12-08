@@ -13,6 +13,11 @@ INVITE_SECONDS = 300
 
 
 def initialize(database):
+    """Create and migrate the tables for parties, matchmaking, and admission.
+
+    Args:
+        database: SQLite connection used to initialize the local world.
+    """
     database.executescript("""
         CREATE TABLE IF NOT EXISTS parties (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,6 +44,14 @@ def initialize(database):
             expires_at INTEGER NOT NULL,
             UNIQUE (invitee_id, party_id)
         );
+        CREATE TABLE IF NOT EXISTS party_join_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            party_id INTEGER NOT NULL REFERENCES parties (id) ON DELETE CASCADE,
+            applicant_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL,
+            UNIQUE (party_id, applicant_id)
+        );
+        CREATE INDEX IF NOT EXISTS party_join_requests_by_applicant ON party_join_requests (applicant_id);
     """)
     with database:
         database.execute("BEGIN IMMEDIATE")
@@ -71,7 +84,7 @@ def members(database, party_id):
 
 
 def snapshot(database, character_id, now):
-    """Return membership and active invitations visible to the selected character.
+    """Return the selected character's membership and pending admissions.
 
     Args:
         database: SQLite connection in the caller's transaction.
@@ -80,7 +93,8 @@ def snapshot(database, character_id, now):
 
     Returns:
         Party membership and incoming invitations, plus outgoing invitations
-        when the character is the party leader.
+        when the character leads a party. Active join requests are included
+        when the character submitted them or leads their party.
     """
     party = party_for(database, character_id)
     invitations = database.execute("""
@@ -90,21 +104,29 @@ def snapshot(database, character_id, now):
         ORDER BY party_invites.id
     """, (character_id, now))
     result = {"party": None, "invitations": [dict(row) for row in invitations]}
+    led_party_id = None
     if party is not None:
         party = dict(party)
         result["membership_id"] = party.pop("membership_id")
         result["party"] = {**party, "members": [dict(row) for row in members(database, party["id"])]}
         if party["leader_id"] == character_id:
+            led_party_id = party["id"]
             result["outgoing_invitations"] = [dict(row) for row in database.execute("""
                 SELECT id, invitee_id, expires_at FROM party_invites
                 WHERE party_id = ? AND expires_at > ?
                 ORDER BY id
-            """, (party["id"], now))]
+            """, (led_party_id, now))]
+    requests = [dict(row) for row in database.execute("""
+        SELECT id, party_id, applicant_id, expires_at FROM party_join_requests
+        WHERE (applicant_id = ? OR party_id = ?) AND expires_at > ? ORDER BY id
+    """, (character_id, led_party_id, now))]
+    if requests:
+        result["join_requests"] = requests
     return result
 
 
 def join(database, character_id, party_id):
-    """Save membership before removing the character's matchmaking entry.
+    """Save membership before closing matchmaking entries and join requests.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -120,6 +142,7 @@ def join(database, character_id, party_id):
     if joined.rowcount != 1:
         raise sqlite3.IntegrityError("Could not save party membership")
     _cancel_matchmaking(database, character_id)
+    database.execute("DELETE FROM party_join_requests WHERE applicant_id = ?", (character_id,))
 
 
 def create(database, leader_id):
@@ -304,6 +327,59 @@ def cancel_invite(database, leader_id, invite_id, now):
     require(cancelled.rowcount == 1, "invitation_not_pending")
 
 
+def request_join(database, character_id, party_id, now):
+    """Save an application without changing either role's membership.
+
+    A repeated request keeps its pending ID and expiry.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        character_id: Applicant's selected character.
+        party_id: Existing party the character wants to join.
+        now: Current Unix time in seconds.
+    Raises:
+        local_rules.RuleError: The character already belongs to a party, or
+            the requested party does not exist.
+    """
+    require(party_for(database, character_id) is None, "already_in_party")
+    require(database.execute("SELECT 1 FROM parties WHERE id = ?", (party_id,)).fetchone() is not None,
+            "party_not_found", 404)
+    database.execute("DELETE FROM party_join_requests WHERE applicant_id = ? AND expires_at <= ?",
+                     (character_id, now))
+    database.execute("""
+        INSERT INTO party_join_requests (party_id, applicant_id, expires_at) VALUES (?, ?, ?)
+        ON CONFLICT (party_id, applicant_id) DO NOTHING
+    """, (party_id, character_id, now + INVITE_SECONDS))
+
+
+def respond_to_join_request(database, leader_id, request_id, now, accept):
+    """Resolve a pending application on behalf of the current party leader.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        leader_id: Character submitting the decision.
+        request_id: Identifier of the original application.
+        now: Current Unix time in seconds.
+        accept: Whether to admit the applicant.
+    Raises:
+        local_rules.RuleError: The decision is no longer available to the leader.
+        sqlite3.IntegrityError: The membership was not written.
+    """
+    party = party_for(database, leader_id)
+    require(party is not None and party["leader_id"] == leader_id, "leader_required")
+    application = database.execute("""
+        SELECT applicant_id FROM party_join_requests WHERE id = ? AND party_id = ? AND expires_at > ?
+    """, (request_id, party["id"], now)).fetchone()
+    require(application is not None, "join_request_not_pending")
+    if accept:
+        applicant_id = application["applicant_id"]
+        require(party_for(database, applicant_id) is None, "already_in_party")
+        join(database, applicant_id, party["id"])
+        database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (applicant_id,))
+    else:
+        database.execute("DELETE FROM party_join_requests WHERE id = ?", (request_id,))
+
+
 def leave(database, character_id, party_id, membership_id):
     """Leave a party within the caller's transaction.
 
@@ -349,8 +425,10 @@ def apply(database, character_id, body, now):
         local_rules.RuleError: The action, target, or party state is invalid.
     """
     action, target = body.get("action"), body.get("target")
-    require(isinstance(action, str) and action in {"invite", "accept", "decline", "cancel_invite", "leave"},
-            "unknown_action", 400)
+    require(isinstance(action, str) and action in {
+        "invite", "accept", "decline", "cancel_invite", "leave",
+        "apply_to_join", "accept_join_request", "decline_join_request",
+    }, "unknown_action", 400)
     require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
     if action == "invite":
         invite(database, character_id, target, now)
@@ -358,5 +436,9 @@ def apply(database, character_id, body, now):
         cancel_invite(database, character_id, target, now)
     elif action == "leave":
         leave(database, character_id, target, body.get("membership_id"))
+    elif action == "apply_to_join":
+        request_join(database, character_id, target, now)
+    elif action in {"accept_join_request", "decline_join_request"}:
+        respond_to_join_request(database, character_id, target, now, accept=action == "accept_join_request")
     else:
         respond(database, character_id, target, now, accept=action == "accept")

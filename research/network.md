@@ -88,6 +88,14 @@ TCP-тест проверяет две роли одного аккаунта с
 
 [Подтверждение](screenshots/batch-2026-12-07-late/fixed-a-characters.png) · [Модель второй роли](screenshots/batch-2026-12-07-late/fixed-b-list.png) · [Первая роль после возврата](screenshots/batch-2026-12-07-late/fixed-a-restored.png) · [Приёмка #35](https://github.com/CPiracy/PWMobile/issues/35) · [TCP-тест](../experiments/test_global_game.py)
 
+#### Доступность удаления отдельной роли
+
+8 декабря 2026 года на оригинальном Global AppGallery 1.799.0 (17990, ASTC 3715) проверен список уже созданных гостевых ролей в Conquest. Выбор разных занятых слотов менял выделение и модель. Удержание слота оставило список открытым с Enter, Back и созданием в свободном слоте. После Back и нового Start восстановились те же три роли, их имена и уровни 4, 8 и 4. [Выбранная роль](screenshots/character-selection-35/original-selected.png) · [Список после нового входа](screenshots/character-selection-35/original-reentry.png)
+
+На обоих кадрах ADB `emulator-5592`, OpenGL ES 3.0 SwiftShader 4.0.0.1. В исследованных `RoleSelectItem`, `RoleChooseWindow` и `LoginController` подтверждены выбор, вход и создание. В ответе на вопрос именно об отдельных персонажах издатель Android-версии прямо указал отсутствие такой операции. Ответ от 8 июня 2022 года согласуется с проверкой целевого APK. Удаление отдельной созданной роли и его отложенная отмена неприменимы к этому профилю. [Ответ издателя](https://play.google.com/store/apps/details/Perfect_World_Mobile?hl=bs&id=com.pwrd.pwm)
+
+В [#35](https://github.com/CPiracy/PWMobile/issues/35) применимый сценарий смены ролей подтверждён живым локальным A → B → A. TCP-регрессия `test_role_switch_restores_each_owned_role_snapshot` повторно проверила сохранение раздельного состояния, включая внешний вид, координаты и прогресс. [Регрессия](../experiments/test_global_game.py)
+
 ### Поля внешности
 
 При входе `GC_CREATE_PLAYER_Handler` копирует три ID превращений в параметры модели без проверки присутствия поля. Если ID обычного превращения равен 0, `Obj_Char.InitModel` выбирает ветку превращения, ищет запись 0 и доходит до выхода из метода до загрузки штатного тела. С тремя ID `-1` тот же APK отрисовал обычную модель того же персонажа на Etherblade.

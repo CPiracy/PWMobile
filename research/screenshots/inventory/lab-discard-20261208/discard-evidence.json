@@ -1,0 +1,150 @@
+{
+  "bag_states": {
+    "before": {
+      "bag": [
+        [
+          0,
+          80,
+          562,
+          1,
+          1
+        ],
+        [
+          1,
+          300120,
+          563,
+          0,
+          3
+        ],
+        [
+          2,
+          6000,
+          564,
+          1,
+          1
+        ]
+      ],
+      "ground": 0
+    },
+    "cancelled": {
+      "bag": [
+        [
+          0,
+          80,
+          562,
+          1,
+          1
+        ],
+        [
+          1,
+          300120,
+          563,
+          0,
+          3
+        ],
+        [
+          2,
+          6000,
+          564,
+          1,
+          1
+        ]
+      ],
+      "ground": 0
+    },
+    "after-chest": {
+      "bag": [
+        [
+          0,
+          80,
+          562,
+          1,
+          1
+        ],
+        [
+          2,
+          6000,
+          564,
+          1,
+          1
+        ]
+      ],
+      "ground": 0
+    },
+    "after-crystal": {
+      "bag": [
+        [
+          2,
+          6000,
+          564,
+          1,
+          1
+        ]
+      ],
+      "ground": 0
+    },
+    "reentry": {
+      "bag": [
+        [
+          2,
+          6000,
+          564,
+          1,
+          1
+        ]
+      ],
+      "ground": 0
+    }
+  },
+  "events": [
+    {
+      "time": "2026-12-08T13:28:43+00:00",
+      "event": "game_role_selected",
+      "role_id": 1
+    },
+    {
+      "time": "2026-12-08T13:31:34+00:00",
+      "event": "fresh_request",
+      "role_id": 1,
+      "message_id": 10310,
+      "fields": {
+        "1": 563
+      }
+    },
+    {
+      "time": "2026-12-08T13:31:34+00:00",
+      "event": "game_bag_discarded",
+      "role_id": 1,
+      "guid": 563,
+      "slot": 1,
+      "quantity": 3
+    },
+    {
+      "time": "2026-12-08T13:32:03+00:00",
+      "event": "fresh_request",
+      "role_id": 1,
+      "message_id": 10310,
+      "fields": {
+        "1": 562
+      }
+    },
+    {
+      "time": "2026-12-08T13:32:03+00:00",
+      "event": "game_bag_discarded",
+      "role_id": 1,
+      "guid": 562,
+      "slot": 0,
+      "quantity": 1
+    },
+    {
+      "time": "2026-12-08T13:33:48+00:00",
+      "event": "game_role_returned_to_list",
+      "role_id": 1
+    },
+    {
+      "time": "2026-12-08T13:35:02+00:00",
+      "event": "game_role_selected",
+      "role_id": 1
+    }
+  ]
+}

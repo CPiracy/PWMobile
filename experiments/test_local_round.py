@@ -195,3 +195,47 @@ class LocalRoundTest(unittest.TestCase):
                              ("finished", [0, 0]))
             self.assertEqual(finished["result"], {"winner_id": None, "draw": True})
             self.assertEqual(self.rounds("second"), [finished])
+
+    def test_deadline_rolls_back_if_writing_one_due_result_is_skipped(self):
+        """Keep both rounds unsettled until all due results can be saved."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            rounds = []
+            for _ in range(2):
+                pending = self.act("first", "invite", target=roles["second"]["id"], status=201)["round"]
+                rounds.append(self.act("second", "accept", round_id=pending["id"])["round"])
+            first, second = rounds
+            self.act("first", "score", round_id=first["id"], marker=first["marker"])
+            self.now = second["deadline"]
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute(f"""
+                    CREATE TRIGGER skip_deadline_outcome BEFORE UPDATE OF finished ON local_rounds
+                    WHEN OLD.id = {second['id']}
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            unavailable = {"error": "storage_unavailable"}
+            with self.subTest(operation="read due rounds"):
+                self.assertEqual(self.call("GET", ROUTE, self.tokens["first"], status=503), unavailable)
+            with self.subTest(operation="respond to a late marker"):
+                self.assertEqual(self.act("second", "score", round_id=second["id"],
+                                          marker=second["marker"], status=503), unavailable)
+            with closing(sqlite3.connect(self.database)) as database:
+                stored = database.execute("""
+                    SELECT id, first_score, second_score, finished FROM local_rounds ORDER BY id
+                """).fetchall()
+                self.assertEqual(stored, [(first["id"], 1, 0, 0), (second["id"], 0, 0, 0)])
+                database.execute("DROP TRIGGER skip_deadline_outcome")
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.act("second", "score", round_id=second["id"],
+                                      marker=second["marker"], status=409), {"error": "round_finished"})
+            finished = self.rounds("first")
+            self.assertEqual([round_["status"] for round_ in finished], ["finished", "finished"])
+            self.assertEqual([round_["result"] for round_ in finished], [
+                {"winner_id": roles["first"]["id"], "draw": False}, {"winner_id": None, "draw": True},
+            ])
+            self.assertEqual(self.rounds("second"), finished)
+            self.assertEqual(self.rounds("outsider"), [])
+            self.assertEqual(self.rounds("first"), finished)

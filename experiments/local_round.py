@@ -83,6 +83,9 @@ def snapshot(database, character_id, now):
 
     Returns:
         Round snapshots for this participant.
+
+    Raises:
+        IntegrityError: A due round was not saved as finished.
     """
     database.execute("""
         UPDATE local_rounds SET finished = 1
@@ -91,7 +94,12 @@ def snapshot(database, character_id, now):
     rows = database.execute("""
         SELECT * FROM local_rounds WHERE first_id = ? OR second_id = ? ORDER BY id
     """, (character_id, character_id))
-    return {"rounds": [view(row, now) for row in rows]}
+    rounds = []
+    for row in rows:
+        if not row["finished"] and row["deadline"] is not None and row["deadline"] <= now:
+            raise IntegrityError("Could not finalize due rounds")
+        rounds.append(view(row, now))
+    return {"rounds": rounds}
 
 
 def owned_round(database, character_id, round_id):
@@ -132,13 +140,17 @@ def score(database, row, character_id, now, body):
 
     Raises:
         local_rules.RuleError: The marker event or the character's eligibility is invalid.
-        IntegrityError: The point was not saved.
+        IntegrityError: The point or the finished state was not saved.
     """
     require(body.keys() == {"action", "round_id", "marker"} and isinstance(body["marker"], str),
             "invalid_round_event", 400)
     require(row["deadline"] is not None, "round_not_started")
-    if row["finished"] or now >= row["deadline"]:
-        database.execute("UPDATE local_rounds SET finished = 1 WHERE id = ? AND finished = 0", (row["id"],))
+    if row["finished"]:
+        return False
+    if now >= row["deadline"]:
+        updated = database.execute("UPDATE local_rounds SET finished = 1 WHERE id = ? AND finished = 0", (row["id"],))
+        if updated.rowcount != 1:
+            raise IntegrityError("Could not finalize due round")
         return False
     require(body["marker"] == f"marker-{row['id']}", "round_marker_not_found", 404)
     is_first = character_id == row["first_id"]

@@ -107,6 +107,22 @@ class Campaign:
         return CONTENT["scenes"][self.data["scene"]]
 
     @property
+    def flying(self):
+        """Return whether the role is flying in its current authored scene."""
+        return self.data.get("flying") is True and self.scene.get("allow_flight") is True and bool(self.data["health"])
+
+    def clear_disallowed_flight(self):
+        """Drop a saved flight when the scene or role cannot sustain it.
+
+        Returns:
+            Whether the saved state changed.
+        """
+        if not self.flying and "flying" in self.data:
+            self.data.pop("flying")
+            return True
+        return False
+
+    @property
     def level(self):
         return 1 + self.data["xp"] // 10
 
@@ -138,6 +154,7 @@ class Campaign:
 
         A charge belongs to its original location, so it ends along with dialogue.
         Keep defeated targets unavailable until their saved deadlines expire.
+        Continue a flight only when the destination permits it.
 
         Args:
             scene: Tutorial scene identifier.
@@ -145,6 +162,7 @@ class Campaign:
         """
         self.data["scene"] = scene
         self.data["position"] = position
+        self.clear_disallowed_flight()
         self.data.pop("dialogue", None)
         self.data.pop("pending_cast", None)
         self.data["gathered"] = []
@@ -488,6 +506,23 @@ class Campaign:
         if instance and instance["phase"] == "entry":
             return min(limit, INSTANCES[self.data["scene"]].get("entry_limit", limit))
         return limit
+
+    def change_flight(self, *, takeoff):
+        """Use the authored flight mode on the campaign's existing grid.
+
+        Args:
+            takeoff: Whether to enter flight; otherwise land.
+
+        Raises:
+            RuleError: The current scene or movement mode forbids the action.
+        """
+        if takeoff:
+            require(self.scene.get("allow_flight") is True, "flight_unavailable")
+            require(not self.flying, "already_flying")
+            self.data["flying"] = True
+        else:
+            require(self.flying, "not_flying")
+            self.data.pop("flying")
 
     def move(self, target):
         """Move the role, breaking a charge and ending dialogue beyond NPC range.
@@ -949,6 +984,7 @@ class Campaign:
         """Apply incoming damage and interrupt a charge if health is lost.
 
         A fully blocked hit permits the charge to continue.
+        Defeat also ends an active flight.
 
         Args:
             damage: Incoming damage before the role's guard is applied.
@@ -958,8 +994,10 @@ class Campaign:
         if damage > 0:
             self.data.pop("pending_cast", None)
         self.data["health"] = max(0, self.data["health"] - damage)
-        if self.data["health"] == 0 and self.data["instance"]:
-            self.finish_instance("defeated")
+        if self.data["health"] == 0:
+            self.clear_disallowed_flight()
+            if self.data["instance"]:
+                self.finish_instance("defeated")
 
     def wait(self):
         """Resolve an adjacent attack or recover one point of energy."""
@@ -1617,6 +1655,8 @@ class Campaign:
             self.wait()
         elif action == "brace":
             self.brace()
+        elif action in ("takeoff", "land"):
+            self.change_flight(takeoff=action == "takeoff")
         elif action == "dialogue_close":
             self.dialogue_close()
         elif action == "plot_leave":
@@ -1734,6 +1774,7 @@ class Campaign:
             "companion": self.companion_view(),
             "companion_progress": companion_progress,
             "position": world_position(self.data["position"]),
+            "movement_mode": "flight" if self.flying else "ground",
             "level": self.level,
             "max_health": self.max_health,
             "max_energy": self.max_energy,
@@ -1778,7 +1819,7 @@ TARGET_ACTIONS = {
     "pick_party_loot", "drop_item", "pick_item",
 }
 NO_TARGET_ACTIONS = {
-    "wait", "respawn", "brace", "plot_leave", "skill_interrupt", "dialogue_close", "unequip_costume",
+    "wait", "respawn", "brace", "plot_leave", "skill_interrupt", "dialogue_close", "unequip_costume", "takeoff", "land",
 }
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
 PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_enter"}
@@ -1887,14 +1928,17 @@ def parse_command(body, *, story_timing=None):
 
 
 def initialize(database):
-    """Validate authored skill and reward rules before creating campaign storage.
+    """Validate authored movement, skill, and reward rules before creating campaign storage.
 
     Args:
         database: Connection used to initialize the campaign schema.
 
     Raises:
-        ValueError: A skill release window, reset requirement, or quest reward choice is invalid.
+        ValueError: A flight flag, skill release window, reset requirement, or reward choice is invalid.
     """
+    for scene, profile in CONTENT["scenes"].items():
+        if "allow_flight" in profile and type(profile["allow_flight"]) is not bool:
+            raise ValueError(f"Scene {scene}: allow_flight must be a boolean")
     reset = CONTENT.get("skill_reset")
     if reset is not None and (
         not isinstance(reset, dict) or reset.keys() != {"requires"} or not isinstance(reset["requires"], str)
@@ -1973,7 +2017,7 @@ def save(database, character_id, campaign):
 
 
 def refresh(database, character_id, now, *, story_timing=None):
-    """Load a campaign and persist any elapsed time limits.
+    """Load a campaign and reconcile its saved state.
 
     Check quest deadlines before applying shared instance events, then load
     the drops visible from the resulting state.
@@ -1985,10 +2029,11 @@ def refresh(database, character_id, now, *, story_timing=None):
         story_timing: Optional author profile for the route-note response.
 
     Returns:
-        The campaign state after reconciling its saved timers.
+        The campaign state after reconciling its saved timers and movement mode.
     """
     game = load(database, character_id, now, story_timing=story_timing)
     changed = game.expire_scheduled_quests()
+    changed = game.clear_disallowed_flight() or changed
     changed = shared_instance.synchronize(database, character_id, game) or changed
     changed = game.respawn_due_monsters() or changed
     if game.expire() or changed:
@@ -2168,6 +2213,7 @@ def process(database, character_id, now, body, *, story_timing=None):
 
     campaign = load(database, character_id, now, story_timing=story_timing)
     changed = campaign.expire_scheduled_quests()
+    changed = campaign.clear_disallowed_flight() or changed
     changed = shared_instance.synchronize(database, character_id, campaign) or changed
     changed = campaign.respawn_due_monsters() or changed
     expired = campaign.expire()

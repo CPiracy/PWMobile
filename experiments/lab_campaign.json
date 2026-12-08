@@ -27,6 +27,7 @@
   "scenes": {
     "lab-entry": {
       "size": [8, 6],
+      "allow_flight": true,
       "walls": [[1, 1]],
       "npcs": {"lab-guide": [2, 0]},
       "portals": {
@@ -37,6 +38,7 @@
     },
     "lab-field": {
       "size": [9, 6],
+      "allow_flight": true,
       "walls": [[3, 1]],
       "npcs": {"field-merchant": [0, 1], "trail-keeper": [0, 0]},
       "dialogues": {

@@ -1643,6 +1643,62 @@ class CampaignTest(unittest.TestCase):
             self.command("move", [0, 0, 1], key="same")
             self.assertEqual(self.enter(avatar)["position"], first["position"])
 
+    def test_authored_flight_follows_destination_policy_across_restart(self):
+        """Keep flight through an allowed portal and clear it at a grounded destination."""
+        with self.serve():
+            avatar = self.create("Meadow Traveller")
+            ground = self.enter(avatar)
+            started = self.command("takeoff", key="first-takeoff")
+            self.assertEqual((ground["movement_mode"], started["movement_mode"]), ("ground", "flight"))
+            self.assertEqual(started["position"], ground["position"])
+            self.assertEqual(self.command("takeoff", status=409), {"error": "already_flying"})
+            self.assertEqual(self.command("move", [0, 1, 0], status=400), {"error": "invalid_position"})
+            self.walk(1)
+            self.assertEqual(self.command("move", [1, 0, 1], status=409), {"error": "blocked_position"})
+            landed = self.command("land")
+            self.assertEqual((landed["movement_mode"], landed["position"]), ("ground", [1, 0, 0]))
+            self.assertEqual(self.command("land", status=409), {"error": "not_flying"})
+            self.assertEqual(self.command("takeoff", key="first-takeoff"), started)
+            self.assertEqual(self.enter(avatar), landed)
+            self.command("takeoff")
+            self.walk(2, 3)
+            field = self.command("travel", "field-path")
+            self.assertEqual((field["scene"], field["position"], field["movement_mode"]),
+                             ("lab-field", [0, 0, 0], "flight"))
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), field)
+            self.walk(1)
+            self.command("move", [1, 0, 1])
+            overlook = self.command("travel", "overlook-path")
+            self.assertEqual((overlook["scene"], overlook["position"], overlook["movement_mode"]),
+                             ("lab-overlook", [0, 0, 0], "ground"))
+            self.assertEqual(self.command("takeoff", status=409), {"error": "flight_unavailable"})
+            self.assertEqual(self.enter(avatar), overlook)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), overlook)
+            returned = self.command("travel", "overlook-return")
+            self.assertEqual((returned["scene"], returned["position"], returned["movement_mode"]),
+                             ("lab-field", [1, 0, 2], "ground"))
+            self.assertEqual(self.command("takeoff")["movement_mode"], "flight")
+
+    def test_saved_flight_is_discarded_when_an_authored_scene_no_longer_allows_it(self):
+        """Persist the grounded state when a profile disables an active flight."""
+        with self.serve():
+            avatar = self.create("Return Traveller")
+            self.enter(avatar)
+            self.assertEqual(self.command("takeoff")["movement_mode"], "flight")
+
+        with patch.dict(CONTENT["scenes"]["lab-entry"], allow_flight=False), self.serve():
+            grounded = self.enter(avatar)
+            self.assertEqual(grounded["movement_mode"], "ground")
+            self.assertEqual(self.command("takeoff", status=409), {"error": "flight_unavailable"})
+            self.assertEqual(self.enter(avatar), grounded)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar)["movement_mode"], "ground")
+
     def test_teleport_keeps_objects_in_the_same_scene(self):
         with self.serve():
             avatar = self.create("Field Surveyor")

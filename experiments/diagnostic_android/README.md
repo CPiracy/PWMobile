@@ -44,6 +44,32 @@ java -cp out/diagnostic-android/test-classes org.cpiracy.pwmobile.diagnostics.La
 ```
 
 
+## Автоматическая проверка восстановления API
+
+Запускайте проверку на узле с уже работающим выделенным ADB-сервером. Нужен изолированный эмулятор с установленным и остановленным диагностическим APK. Тест поднимает временный HTTP-слушатель на loopback и использует системную доступность Android для нажатия кнопки «Проверить API». Он проверяет `HTTP 200`, видимую ошибку после снятия проброса и новый `HTTP 200` после восстановления.
+
+```sh
+python3 -B experiments/diagnostic_android/ui_api_probe.py \
+  --adb "$ANDROID_HOME/platform-tools/adb" --adb-port 5065 \
+  --serial emulator-5624 --out out/android-api-run
+```
+
+```powershell
+python -B experiments/diagnostic_android/ui_api_probe.py `
+  --adb "$env:ANDROID_HOME/platform-tools/adb.exe" --adb-port 5058 `
+  --serial emulator-5588 --out out/android-api-run
+```
+
+Укажите порт и серийный номер своего эмулятора. При существующем пробросе `tcp:18061` или запущенном приложении запуск завершится ошибкой. По окончании тест удаляет свой проброс и останавливает запущенный им процесс приложения.
+
+В новый каталог результатов записываются три PNG, `summary.json` и `junit.xml`. JSON содержит версию Android, SHA-256 APK, результаты и время каждой фазы. `app_elapsed_ms` измеряет HTTP в приложении. `wall_ms` включает управление ADB, ввод и чтение интерфейса.
+
+```sh
+python3 -B -m unittest discover -s experiments -p test_android_ui_probe.py
+```
+
+8 декабря тест на Windows Android 14 прошёл четыре проверки, включая очистку выделенного ADB. На RTX Ubuntu диагностический сценарий дважды вернул HTTP 200, ошибку подключения и HTTP 200 с другим маркером. Время ответа приложения измерено отдельно от управления UI.
+
 ## Результат на Android 14
 
 | Проверка | Кадр |

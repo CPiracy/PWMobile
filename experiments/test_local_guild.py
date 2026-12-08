@@ -206,6 +206,33 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(state["campaign"]["items"], {"tonic": 2})
             self.assertEqual(self.act("leader", "leave"), EMPTY)
 
+    def test_guild_storage_uses_the_selected_role_within_one_account(self):
+        """Keep the guild reserve and withdrawal receipt scoped to the entered role."""
+        with self.serve():
+            leader = self.enter("leader")
+            token = self.tokens["leader"]
+            alternate = self.call("POST", "/characters", token, {"name": "apprentice"}, status=201)
+            guild = self.act("leader", "create", name="Workshop")["guild"]
+            self.storage_action("leader", leader, "guild_deposit", "deposit")
+            receipt = self.storage_action("leader", leader, "guild_withdraw", "withdraw")
+            self.storage_action("leader", leader, "guild_deposit", "restock")
+
+            self.enter("leader", alternate)
+            denied = {"error": "guild_membership_required"}
+            self.assertEqual(self.storage("leader", status=403), denied)
+            self.assertEqual(self.storage_action("leader", alternate, "guild_withdraw", "withdraw", status=403),
+                             denied)
+            self.assertEqual(self.storage_action("leader", leader, "guild_withdraw", "withdraw", status=409),
+                             {"error": "enter_world_first"})
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"]["items"], {"tonic": 1})
+
+            self.enter("leader", leader)
+            self.assertEqual(self.storage_action("leader", leader, "guild_withdraw", "withdraw"), receipt)
+            self.assertEqual(self.storage("leader"), {
+                "guild_id": guild["id"], "item": "tonic", "quantity": 1, "can_withdraw": True,
+            })
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"]["items"], {})
+
     def test_guild_storage_rolls_back_when_a_required_write_is_skipped(self):
         """Restore the bag and reserve so the same action can be retried."""
         with self.serve():

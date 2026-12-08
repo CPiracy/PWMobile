@@ -1,0 +1,160 @@
+{
+  "scene_entries": [
+    {
+      "utc": "2026-12-08T11:55:09+00:00",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "utc": "2026-12-08T11:55:09+00:00",
+      "role_id": 2,
+      "scene": 592
+    },
+    {
+      "utc": "2026-12-08T12:04:33+00:00",
+      "role_id": 3,
+      "scene": 592
+    },
+    {
+      "utc": "2026-12-08T12:08:33+00:00",
+      "role_id": 3,
+      "scene": 592
+    }
+  ],
+  "world": [
+    {
+      "utc": "2026-12-08T11:56:28+00:00",
+      "sender_id": 1,
+      "text": "Lab hello from A",
+      "bytes": 16,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T11:56:50+00:00",
+      "sender_id": 2,
+      "text": "Lab reply from B",
+      "bytes": 16,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T11:58:29+00:00",
+      "sender_id": 2,
+      "text": "Lab rate first",
+      "bytes": 14,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T11:58:55+00:00",
+      "sender_id": 2,
+      "text": "Lab rate quick",
+      "bytes": 14,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:01:18+00:00",
+      "sender_id": 1,
+      "text": "Lab base stays selected",
+      "bytes": 23,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:02:32+00:00",
+      "sender_id": 2,
+      "text": "Lab length check word word word word word word word word word word word word word word word word",
+      "bytes": 96,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:03:41+00:00",
+      "sender_id": 2,
+      "text": "Lab ************************************************************x",
+      "bytes": 65,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:04:27+00:00",
+      "sender_id": 2,
+      "text": "Lab red green blue gold red green blue gold red green blue gold red green blue gold quiet eight",
+      "bytes": 95,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:05:34+00:00",
+      "sender_id": 2,
+      "text": "Lab everyone is online",
+      "bytes": 22,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:06:13+00:00",
+      "sender_id": 1,
+      "text": "Lab C is offline",
+      "bytes": 16,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2
+      ]
+    },
+    {
+      "utc": "2026-12-08T12:09:26+00:00",
+      "sender_id": 1,
+      "text": "Lab C is back",
+      "bytes": 13,
+      "style": 1,
+      "accepted": true,
+      "socket_write_role_ids": [
+        1,
+        2,
+        3
+      ]
+    }
+  ]
+}

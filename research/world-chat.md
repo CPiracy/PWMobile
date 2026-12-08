@@ -125,7 +125,64 @@ LabPartyA. LabPartyA открыл полученное сообщение и о�
 В той же сцене LabPartyA и LabPartyB получили сообщения друг друга в
 канале **World**. Для текста из A клиент отобразил только первые три
 буквы длинного слова, короткий ответ `Yes` из B отображается полностью.
-Третий наблюдатель, границы доставки и длина сообщения остаются
-в приёмке. [Клиент A](screenshots/native-party/world-a.png) ·
+[Клиент A](screenshots/native-party/world-a.png) ·
 [Клиент B](screenshots/native-party/world-b.png) ·
 [Приёмка #4](https://github.com/CPiracy/PWMobile/issues/4)
+
+### Обмен в World на RTX
+
+8 декабря 2026 года два независимых тестовых аккаунта открыли World в
+Tellus City (592/1). На RTX работали Global AppGallery 17990 / ASTC 3715
+и снимок сервера `8da42796a3f77ce525003a83c741c2ed16438c08`. Через
+Android-клавиатуру и **Send** LabWorldA отправил `Lab hello from A`
+в 11:56:28 UTC. LabWorldB ответил `Lab reply from B` в 11:56:50 UTC.
+В обоих APK видны полный текст, имена авторов, метка World и тот же
+порядок. Журнал подтверждает запись обеих реплик в оба соединения.
+[Клиент A](screenshots/world-chat/rtx-20261208/a-world-roundtrip.png) ·
+[Клиент B](screenshots/world-chat/rtx-20261208/b-world-roundtrip.png) ·
+[Доставки](screenshots/world-chat/rtx-20261208/roundtrip-evidence.json)
+
+### Третий получатель и повторный вход
+
+Обычная рассылка доставила `Lab everyone is online` всем трём ролям
+в 12:05:34 UTC. После закрытия приложения LabWorldC осталось два
+игровых соединения. `Lab C is offline` в 12:06:13 UTC пришло только
+LabWorldA и LabWorldB. После нового тестового билета LabWorldC выбрал
+прежнюю роль и подтвердил сцену в 12:08:33 UTC. World открылся без
+реплики, отправленной в его отсутствие. В 12:09:26 UTC все три роли
+получили новое `Lab C is back`.
+[C до выхода](screenshots/world-chat/rtx-20261208/c-world-received-live.png) ·
+[B после выхода C](screenshots/world-chat/rtx-20261208/b-world-during-c-exit.png) ·
+[C после входа](screenshots/world-chat/rtx-20261208/c-world-after-entry-empty.png) ·
+[Новая реплика у C](screenshots/world-chat/rtx-20261208/c-world-after-entry-received.png)
+
+Интервал локального профиля составлял 12 секунд. При быстрой повторной
+отправке B увидел отсчёт в 9 секунд. Текст остался в поле и доставился
+один раз при повторе после паузы. У обеих ролей при отправке отображалось
+0 Energy при нулевом расходе стенда. Из 520 символов ASCII один ввод
+дал на сервере 96 байт. Два ввода по 97 символов дали 65 байт с
+маскированием повторяющихся символов и 95 байт в образце со словами.
+В отдельном TCP-контроле на Windows и RTX сервер принял 512 байт UTF-8
+и отклонил 513. Цена, пределы и условия рассылки оригинального сервера
+остаются открытыми.
+[Отсчёт](screenshots/world-chat/rtx-20261208/b-world-rate-quick.png) ·
+[Длинная строка](screenshots/world-chat/rtx-20261208/b-native-97-natural.png) ·
+[Длины на сервере](screenshots/world-chat/rtx-20261208/world-evidence.json)
+
+### Селектор рамок World
+
+При открытии World оба APK показали `You don't have this frame yet!`.
+После первой реплики стал доступен селектор Chat Bubble. Запертая
+`Quackwave: Perm` открыла карточку предмета допуска. Зелёная базовая
+рамка отмечена `In use` и значком замка. Тапы по её образцу и значку
+сохранили прежний выбор. После проверки оба APK показали следующую
+реплику с базовым стилем 1.
+[Запертая рамка](screenshots/world-chat/rtx-20261208/a-world-frame-locked.png) ·
+[Текущая рамка](screenshots/world-chat/rtx-20261208/a-world-frame-tail.png) ·
+[Реплика у A](screenshots/world-chat/rtx-20261208/a-world-default-after.png) ·
+[Реплика у B](screenshots/world-chat/rtx-20261208/b-world-default-after.png)
+
+Штатная выдача права и выбор доступной рамки в Global остаются в приёмке.
+Подтверждённое право на `guide-service` относится к отдельному учебному
+HTTP-чату. [Стенд](local-prototype.md#чат-сцены) ·
+[#4](https://github.com/CPiracy/PWMobile/issues/4)

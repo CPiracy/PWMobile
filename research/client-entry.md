@@ -118,6 +118,21 @@ python3 -B experiments/local_world.py \
 
 Два отдельных нажатия кубика имени вернули локальное сообщение `Feature closed`. В этом состоянии форма сохранила пустое поле. В том же окне указали синтетическое имя PresetProbe. Сервер создал одну роль Human Blademaster с 45 значениями внешности. После **Settings → Characters** второй слот показал её ожидаемую причёску. Повторный **Enter** подтвердил тот же ID и неизменный хэш внешности в SQLite. Успешные случайные предложения имени сняты выше на исходном Conquest. Остальные сочетания профессии и пола остаются в приёмке. [Кубик](screenshots/role-editor-34/local-preset-20261208/dice-closed.png) · [Роль в списке](screenshots/role-editor-34/local-preset-20261208/role-list.png) · [Состояние и события](screenshots/role-editor-34/local-preset-20261208/observations.json) · [#34](https://github.com/CPiracy/PWMobile/issues/34)
 
+### Матрица импорта пресетов на локальном стенде
+
+9 декабря в Global AppGallery 17990 / ASTC 3715 проверили 29 видимых сочетаний 15 профессий и пола. Новые проверки прошли на одном изолированном Windows AVD с синтетическим аккаунтом. Результат Human Blademaster M взят из предыдущего прогона создания роли на стенде.
+
+| Раса | Сочетания | Восстановили проверенные параметры |
+|---|---:|---:|
+| Human | 7 | 6 |
+| Winged Elf | 6 | 6 |
+| Earthguard | 8 | 8 |
+| Untamed | 8 | 8 |
+
+После **Save** меняли причёску или цвет, затем выбирали свежий снимок через **Scan Code → Album → Pictures**. У Wizard M оба проверенных пресета оставили изменённые значения. Для второго пресета приложение показало `No QR code identified`. Wizard F тем же способом восстановила исходный цвет `26/97/0`. У Barbarian M ползунок **Head size** в **Humanoid Form → Body** вернулся к исходной позиции. Для **Beast Form** результат остаётся открытым. [Полная матрица значений](screenshots/role-editor-34/local-matrix-20261209/matrix.json) · [Ошибка Wizard M](screenshots/role-editor-34/local-matrix-20261209/wizard-m-import-early.png) · [Восстановление Wizard F](screenshots/role-editor-34/local-matrix-20261209/wizard-f-restored.png) · [Ползунок Barbarian M](screenshots/role-editor-34/local-matrix-20261209/barbarian-m-restored.png) · [#34](https://github.com/CPiracy/PWMobile/issues/34)
+
+Локальный ZXing прочитал по одному корректному QR в сохранённых образцах Wizard M и Wizard F. Оба файла с расширением `.jpg` имеют сигнатуру PNG и размер 960×540. Причину отказа штатного импорта Wizard M предстоит установить.
+
 ## Контроль первого входа в Etherblade
 
 Для Global JD EN ASTC 3715 строка `SceneClass_JD[11]` задаёт открытый Etherblade (`Type=1`, `SceneResource=23`, `SceneRuleID=0`, `CopySceneID=0`). Координаты `Entry_x/y/z` равны `206.42 / 323.463 / 201`. Это значения из клиентской таблицы. Сохранённый журнал штатного входа содержит имя Etherblade, а числовые класс и экземпляр в нём отсутствуют. [Ресурсы сцены](world-data.md#карта-проверенной-ветки), [штатный вход](global-runtime.md#контроль-игрового-соединения).

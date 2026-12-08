@@ -1,0 +1,345 @@
+[
+  {
+    "race": "Human",
+    "profession": "Blademaster",
+    "sex": "M",
+    "preset": 2,
+    "before": "359/64/16",
+    "changed": "0/64/16",
+    "after": "359/64/16",
+    "status": "пройден ранее",
+    "evidence": {}
+  },
+  {
+    "race": "Human",
+    "profession": "Wizard",
+    "sex": "F",
+    "preset": 2,
+    "before": "26/97/0",
+    "changed": "270/99/48",
+    "after": "26/97/0",
+    "status": "пройден",
+    "evidence": {
+      "before": "wizard-f-before.png",
+      "after": "wizard-f-restored.png"
+    }
+  },
+  {
+    "race": "Human",
+    "profession": "Wizard",
+    "sex": "M",
+    "preset": 2,
+    "before": "30/97/22",
+    "changed": "269/67/77",
+    "after": "269/67/77",
+    "status": "отказ QR",
+    "evidence": {
+      "before": "wizard-m-before.png",
+      "after": "wizard-m-import-check.png"
+    }
+  },
+  {
+    "race": "Human",
+    "profession": "Wizard",
+    "sex": "M",
+    "preset": 1,
+    "before": "246/0/0",
+    "changed": "269/67/77",
+    "after": "269/67/77",
+    "status": "не восстановился",
+    "evidence": {
+      "before": "wizard-m-preset1-before.png",
+      "after": "wizard-m-preset1-not-restored.png"
+    }
+  },
+  {
+    "race": "Human",
+    "profession": "Soul Hunter",
+    "sex": "M",
+    "preset": 2,
+    "before": "24/97/0",
+    "changed": "269/67/77",
+    "after": "24/97/0",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Human",
+    "profession": "Soul Hunter",
+    "sex": "F",
+    "preset": 2,
+    "before": "26/97/0",
+    "changed": "269/67/77",
+    "after": "26/97/0",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Human",
+    "profession": "Dragonblade",
+    "sex": "M",
+    "preset": 2,
+    "before": "319/31/24",
+    "changed": "269/67/77",
+    "after": "319/31/24",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Human",
+    "profession": "Dragonblade",
+    "sex": "F",
+    "preset": 2,
+    "before": "262/29/22",
+    "changed": "269/67/77",
+    "after": "262/29/22",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Winged Elf",
+    "profession": "Cleric",
+    "sex": "F",
+    "preset": 2,
+    "before": "22/97/9",
+    "changed": "269/67/77",
+    "after": "22/97/9",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Winged Elf",
+    "profession": "Cleric",
+    "sex": "M",
+    "preset": 2,
+    "before": "241/84/13",
+    "changed": "269/67/77",
+    "after": "241/84/13",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Winged Elf",
+    "profession": "Archer",
+    "sex": "M",
+    "preset": 2,
+    "before": "97/26/0",
+    "changed": "269/67/77",
+    "after": "97/26/0",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Winged Elf",
+    "profession": "Archer",
+    "sex": "F",
+    "preset": 2,
+    "before": "112/32/14",
+    "changed": "269/67/77",
+    "after": "112/32/14",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Winged Elf",
+    "profession": "Occultist",
+    "sex": "M",
+    "preset": 2,
+    "before": "241/84/13",
+    "changed": "269/67/77",
+    "after": "241/84/13",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Winged Elf",
+    "profession": "Occultist",
+    "sex": "F",
+    "preset": 2,
+    "before": "179/97/0",
+    "changed": "269/67/77",
+    "after": "179/97/0",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Blade Soul",
+    "sex": "M",
+    "preset": 2,
+    "before": "331/42/55",
+    "changed": "269/67/77",
+    "after": "331/42/55",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Stormbringer",
+    "sex": "M",
+    "preset": 2,
+    "before": "194/96/14",
+    "changed": "269/67/77",
+    "after": "194/96/14",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Blastsmith",
+    "sex": "M",
+    "preset": 2,
+    "before": "244/52/33",
+    "changed": "269/67/77",
+    "after": "244/52/33",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Astrologian",
+    "sex": "M",
+    "preset": 2,
+    "before": "0/69/9",
+    "changed": "269/67/77",
+    "after": "0/69/9",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Astrologian",
+    "sex": "F",
+    "preset": 2,
+    "before": "0/34/17",
+    "changed": "269/67/77",
+    "after": "0/34/17",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Blastsmith",
+    "sex": "F",
+    "preset": 2,
+    "before": "201/45/31",
+    "changed": "269/67/77",
+    "after": "201/45/31",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Stormbringer",
+    "sex": "F",
+    "preset": 2,
+    "before": "359/45/21",
+    "changed": "269/67/77",
+    "after": "359/45/21",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Earthguard",
+    "profession": "Blade Soul",
+    "sex": "F",
+    "preset": 2,
+    "before": "40/0/19",
+    "changed": "269/67/77",
+    "after": "40/0/19",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Untamed",
+    "profession": "Harmonist",
+    "sex": "M",
+    "preset": 2,
+    "before": "28/97/24",
+    "changed": "269/67/77",
+    "after": "28/97/24",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Untamed",
+    "profession": "Harmonist",
+    "sex": "F",
+    "preset": 2,
+    "before": "7/83/45",
+    "changed": "269/67/77",
+    "after": "7/83/45",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Untamed",
+    "profession": "Vulpine",
+    "sex": "M",
+    "preset": 2,
+    "before": "359/97/26",
+    "changed": "269/67/77",
+    "after": "359/97/26",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Untamed",
+    "profession": "Assassin",
+    "sex": "M",
+    "preset": 2,
+    "before": "0/0/0",
+    "changed": "269/67/77",
+    "after": "0/0/0",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Untamed",
+    "profession": "Assassin",
+    "sex": "F",
+    "preset": 2,
+    "before": "179/97/0",
+    "changed": "269/67/77",
+    "after": "179/97/0",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Untamed",
+    "profession": "Barbarian",
+    "sex": "F",
+    "preset": 2,
+    "before": "356/83/16",
+    "changed": "269/67/77",
+    "after": "356/83/16",
+    "status": "пройден",
+    "evidence": {}
+  },
+  {
+    "race": "Untamed",
+    "profession": "Barbarian",
+    "sex": "M",
+    "preset": 2,
+    "before": "Head size x≈822",
+    "changed": "Head size x≈902",
+    "after": "Head size x≈822",
+    "status": "пройден, Humanoid Form",
+    "evidence": {
+      "before": "barbarian-m-before.png",
+      "changed": "barbarian-m-changed.png",
+      "after": "barbarian-m-restored.png"
+    }
+  },
+  {
+    "race": "Untamed",
+    "profession": "Vulpine",
+    "sex": "F",
+    "preset": 2,
+    "before": "357/97/17",
+    "changed": "269/67/77",
+    "after": "357/97/17",
+    "status": "пройден",
+    "evidence": {}
+  }
+]

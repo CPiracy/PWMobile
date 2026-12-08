@@ -375,6 +375,28 @@ def buy_out(database, account_id, role_id, lot_guid, price, now, initial):
             "balance_after": balance, "mail_guid": mail_guid}, mail, payout
 
 
+def sale_history(database, role_id):
+    """Read completed local sales from the authorised role's perspective.
+
+    Args:
+        database: SQLite connection in the caller's read transaction.
+        role_id: Role whose ownership has been checked.
+
+    Returns:
+        Lot contents, price, settlement time and the role's side, newest first.
+    """
+    rows = database.execute("""
+        SELECT :lot_guid_base + lots.id AS lot_id, lots.item_id, lots.quantity,
+               sales.price, 'yuanbao' AS currency, sales.purchased_at,
+               CASE WHEN lots.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side
+        FROM lab_auction_sales AS sales
+        JOIN global_auction_lots AS lots ON lots.id = sales.lot_id
+        WHERE sales.buyer_id = :role_id OR lots.owner_id = :role_id
+        ORDER BY sales.purchased_at DESC, lots.id DESC
+    """, {"lot_guid_base": LOT_GUID_BASE, "role_id": role_id})
+    return [dict(row) for row in rows]
+
+
 def lot_message(lot, now):
     item = Stack(lot["item_id"], lot["source_guid"], False, lot["quantity"])
     return (integer(1, LOT_GUID_BASE + lot["id"]) + integer(2, PRESENTED_STATE) + integer(3, lot["owner_id"])

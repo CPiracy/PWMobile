@@ -2112,7 +2112,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(reenter(client), {update[1]: update for update in updates})
 
     def test_local_auction_buyout_settles_one_concurrent_purchase_and_replays_its_receipt(self):
-        """Settle a single fixed-price purchase and restore both owners' state."""
+        """Restore one fixed-price sale and its history for both owners."""
         bag = {"slots": 2, "items": {"2245": {"max_stack": 10, "bound": False}}}
         auction = {
             "items": [2245], "starting_silver": 100, "max_lots": 1,
@@ -2150,16 +2150,19 @@ class GlobalGameTest(unittest.TestCase):
 
             body = {"lot_id": lot, "price": 30}
             paths = [f"/characters/{role}/auction/buyout" for _, role in members]
+            history_paths = [f"/characters/{role}/auction/history" for _, role in members]
+            for path, (token, _) in zip(history_paths, members):
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, {"sales": []}))
+            self.assertEqual(request(web.server_port, "GET", history_paths[0]), (401, {"error": "session_required"}))
             self.assertEqual(request(web.server_port, "POST", paths[0], members[0][0], body),
                              (409, {"error": "own_auction_lot"}))
             self.assertEqual(request(web.server_port, "POST", paths[1], members[1][0], body | {"price": 29}),
                              (409, {"error": "auction_price_changed"}))
-            clock = web.clock
-            now = clock()
+            now = int(web.clock())
             web.clock = lambda: now + auction["presentation_seconds"] + 1
             self.assertEqual(request(web.server_port, "POST", paths[1], members[1][0], body),
                              (404, {"error": "auction_lot_unavailable"}))
-            web.clock = clock
+            web.clock = lambda: now
             barrier = Barrier(2)
 
             def buy(index):
@@ -2175,6 +2178,16 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual((receipt["lot_id"], receipt["character_id"], receipt["price"],
                               receipt["balance_after"]), (lot, members[winner][1], 30, 45))
             self.assertEqual(self.take(seller, 12432), {1: members[0][1], 12: 105})
+            entry = {"lot_id": lot, "item_id": 2245, "quantity": 2, "price": 30,
+                     "currency": "yuanbao", "purchased_at": now}
+            histories = [{"sales": []} for _ in members]
+            histories[0] = {"sales": [entry | {"side": "seller"}]}
+            histories[winner] = {"sales": [entry | {"side": "buyer"}]}
+            for path, (token, _), expected in zip(history_paths, members, histories):
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, expected))
+            for index in (0, winner):
+                self.assertEqual(request(web.server_port, "GET", history_paths[index], members[3 - winner][0]),
+                                 (404, {"error": "character_not_found"}))
             self.assertEqual(request(web.server_port, "POST", paths[winner], members[winner][0], body), (200, receipt))
             self.flush_commands(seller)
 
@@ -2203,6 +2216,8 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(request(web.server_port, "POST", paths[index], token, body), (200, receipt))
                     elif index == 0:
                         client.send(10280, integer(1, lot))
+                    self.assertEqual(request(web.server_port, "GET", history_paths[index], token),
+                                     (200, histories[index]))
                     self.flush_commands(client)
                     client.send(11944, integer(1, 0) + integer(2, 4) + integer(4, 100))
                     self.assertEqual(self.take(client, 10892)[19], 0)
@@ -2337,10 +2352,12 @@ class GlobalGameTest(unittest.TestCase):
             return lots
 
         with self.serve(bag=bag, auction=auction) as (web, game):
-            _, seller_ticket = self.ticket(web, TEST_KEY)
+            seller_token, seller_ticket = self.ticket(web, TEST_KEY)
             _, buyer_ticket = self.ticket(web, OTHER_KEY)
             with self.connect(game, seller_ticket) as seller, self.connect(game, buyer_ticket) as buyer:
                 seller_id = enter(seller, name="AuctionSeller")
+                path = f"/characters/{seller_id}/auction/history"
+                self.assertEqual(request(web.server_port, "GET", path, seller_token), (404, {"error": "unknown_route"}))
                 enter(buyer, name="AuctionBrowser")
                 seller.send(12164, integer(1, 0))
                 self.assertEqual(own_lots(seller, 0), [])
@@ -2367,8 +2384,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([entry[1] for entry in look(buyer, item=2245)], [lot_guid])
                 self.assertEqual(look(buyer, item=2301), [])
                 self.assertEqual(look(buyer, public=3), [])
-                request = integer(1, lot_guid)
-                buyer.send(10280, request)
+                cancel = integer(1, lot_guid)
+                buyer.send(10280, cancel)
                 self.flush_commands(buyer)
                 seller.send(12061, sale)
                 self.flush_commands(seller)
@@ -2378,7 +2395,7 @@ class GlobalGameTest(unittest.TestCase):
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
                 try:
-                    seller.send(10280, request)
+                    seller.send(10280, cancel)
                     reply = seller.receive_before_disconnect()
                     with closing(web.connect()) as database:
                         returns = database.execute("SELECT COUNT(*) FROM global_mail").fetchone()[0]
@@ -2406,13 +2423,13 @@ class GlobalGameTest(unittest.TestCase):
                         cancel_listing(database, seller_id, lot_guid, int(time()))
                     database.execute("DROP TRIGGER fail_auction_return")
                 self.assertEqual([entry[1] for entry in look(buyer)], [lot_guid])
-                seller.send(10280, request)
+                seller.send(10280, cancel)
                 mail = self.take(seller, 10041)
                 attachment = dict(scalar_fields(mail[16]))
                 self.assertEqual((mail[6], attachment[1], attachment[3], attachment[4]), (seller_id, 2245, 0, 2))
                 self.assertEqual(own_lots(seller, 0), [])
                 self.assertEqual(look(buyer), [])
-                seller.send(10280, request)
+                seller.send(10280, cancel)
                 self.flush_commands(seller)
                 self.flush_commands(buyer)
                 claim = integer(1, 1) + integer(2, mail[1])

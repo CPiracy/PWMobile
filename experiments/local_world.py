@@ -17,6 +17,7 @@ from threading import Lock, RLock, Thread
 from time import monotonic, time
 from unicodedata import normalize
 
+import global_auction
 import local_campaign as campaign
 import local_friends as friends
 import local_guild as guild
@@ -213,6 +214,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.client_properties(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory(?:\?restore=([^&]*))?", self.path):
             self.inventory_snapshot(int(match[1]), match[2])
+        elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/history", self.path):
+            self.auction_history(int(match[1]))
         elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]))
         elif match := REFINEMENT_ROUTE.fullmatch(self.path):
@@ -611,6 +614,32 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, receipt)
+
+    def auction_history(self, role_id):
+        """Return settled fixed-price sales for the authenticated role.
+
+        Args:
+            role_id: Character named in the local history route.
+        """
+        game = self.server.game
+        if game is None or game.auction is None or game.auction.buyout_starting_balance is None:
+            self.reply(404, {"error": "unknown_route"})
+            return
+        with self.account_session() as account:
+            if account is None:
+                return
+            try:
+                with closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN")
+                    self.owned_character(database, account, role_id)
+                    sales = global_auction.sale_history(database, role_id)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+        self.reply(200, {"sales": sales})
 
     def buy_out_auction(self, role_id):
         """Purchase an offered lot for the role in the authenticated session.

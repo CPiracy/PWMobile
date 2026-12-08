@@ -708,6 +708,47 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("summon_companion", companion)["companion_progress"],
                              {"rank": 1, "gather_reach": 1})
 
+    def test_companion_training_receipts_are_scoped_to_the_selected_role(self):
+        """Keep training receipts and material spending separate for each role."""
+        companion = "field-scout"
+        key = "same-training-id"
+        with self.serve():
+            owner = self.create("Receipt Owner")
+            other = self.create("Receipt Peer")
+            for role in (owner, other):
+                self.enter(role)
+                self.command("talk", "lab-guide")
+                self.command("claim_companion", companion)
+                self.walk(1, 2, 3, 4)
+                self.command("travel", "field-path")
+                self.walk(1, 2)
+                self.command("use_skill", "field-mote", skill="spark")
+                self.walk(3)
+                defeated = self.command("use_skill", "field-mote", skill="strike")
+                self.assertEqual(defeated["items"]["fiber"], 1)
+
+            self.enter(owner)
+            self.command("summon_companion", companion)
+            trained = self.command("train_companion", companion, key=key)
+            self.assertEqual(trained["companion_progress"]["rank"], 2)
+            self.assertNotIn("fiber", trained["items"])
+
+            before = self.enter(other)
+            self.assertEqual(before["companion_progress"]["rank"], 1)
+            self.assertEqual(before["items"]["fiber"], 1)
+            self.assertEqual(self.command("train_companion", companion, key=key, status=409),
+                             {"error": "companion_not_active"})
+            self.assertEqual(self.enter(other), before)
+
+            self.command("summon_companion", companion)
+            other_trained = self.command("train_companion", companion, key=key)
+            self.assertEqual(other_trained["companion_progress"]["rank"], 2)
+            self.assertNotIn("fiber", other_trained["items"])
+            self.assertEqual(self.enter(other), other_trained)
+
+            self.assertEqual(self.enter(owner), trained)
+            self.assertEqual(self.command("train_companion", companion, key=key), trained)
+
     def test_story_to_vault_and_restart(self):
         with self.serve():
             avatar = self.create("Field Cartographer")

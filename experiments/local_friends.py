@@ -114,6 +114,9 @@ def inbox(database, character_id):
 def send_message(database, character_id, body):
     """Save one addressed message or return its existing receipt.
 
+    The selected sender can recover an exact receipt after friendship or
+    blocking changes. Current delivery rules apply to new messages.
+
     Args:
         database: SQLite connection in the caller's write transaction.
         character_id: Authenticated sender's selected character.
@@ -133,18 +136,18 @@ def send_message(database, character_id, body):
             and 1 <= len(text) <= 256 and text.isprintable()
             and isinstance(request_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request_id),
             "invalid_friend_message", 400)
-    first, second = sorted((character_id, recipient_id))
-    confirmed = database.execute("""
-        SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
-    """, (first, second)).fetchone()
-    require(confirmed is not None and not blocks_private_chat(database, recipient_id, character_id),
-            "friend_message_unavailable", 403)
     previous = database.execute("""
         SELECT id, recipient_id, text FROM local_friend_messages WHERE sender_id = ? AND request_id = ?
     """, (character_id, request_id)).fetchone()
     if previous is not None:
         require((previous["recipient_id"], previous["text"]) == (recipient_id, text), "request_id_reused")
         return {"id": previous["id"]}
+    first, second = sorted((character_id, recipient_id))
+    confirmed = database.execute("""
+        SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
+    """, (first, second)).fetchone()
+    require(confirmed is not None and not blocks_private_chat(database, recipient_id, character_id),
+            "friend_message_unavailable", 403)
     saved = database.execute("""
         INSERT INTO local_friend_messages (sender_id, recipient_id, request_id, text) VALUES (?, ?, ?, ?)
     """, (character_id, recipient_id, request_id, text))

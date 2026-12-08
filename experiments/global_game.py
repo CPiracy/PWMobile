@@ -199,10 +199,15 @@ ROLE_VIEW_ATTRIBUTES = (
     (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"), (104, "luck"),
     (113, "skill_soul"), (160, "mount_charm_value"),
 )
+ROLE_VIEW_LEVEL_ATTRIBUTES = (
+    (35, "server_level"), (37, "server_level"), (112, "max_auto_level"),
+    (116, "unlock_time"), (117, "required_mission"), (118, "required_mission_complete"),
+)
 LIVE_ATTRIBUTES = (
     (1, "id"), (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
     (SKILL_SOUL_FIELD, "skill_soul"),
 )
+LIVE_LEVEL_ATTRIBUTES = ((8, "max_auto_level"), (79, "server_level"))
 PROGRESSION_STATS = ("max_hp", "max_mp", "strength", "dexterity", "vitality", "magic")
 MAX_STAT = 2**31 - 1
 STAT_FIELDS = json.loads(Path(__file__).with_name("global-stat-fields.json").read_text(encoding="utf-8"))
@@ -584,12 +589,7 @@ def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
     return packet if owner_id is None else packet + integer(14, owner_id)
 
 
-def role_view_message(role, level_fields=None):
-    attributes = attribute_values(role, ROLE_VIEW_ATTRIBUTES)
-    return blob(1, encode_attributes(attributes if level_fields is None else attributes | level_fields))
-
-
-def live_attributes(role):
+def live_attributes(role, limits):
     """Return the attributes available for a role's immediate update.
 
     Roles without a progression profile can still have earned Spirit.
@@ -597,15 +597,20 @@ def live_attributes(role):
 
     Args:
         role: Saved role attributes read from the world database.
+        limits: Configured progression level limits, if any.
 
     Returns:
         The wire-tag mapping, or None when no live attributes are available.
     """
     if role["hp"] is not None:
-        return attribute_values(role, LIVE_ATTRIBUTES)
-    if role["skill_soul"] is not None:
-        return {1: role["id"], SKILL_SOUL_FIELD: role["skill_soul"]}
-    return None
+        attributes = attribute_values(role, LIVE_ATTRIBUTES)
+    elif role["skill_soul"] is not None:
+        attributes = {1: role["id"], SKILL_SOUL_FIELD: role["skill_soul"]}
+    else:
+        return None
+    if limits is not None:
+        attributes.update({8: limits.max_auto_level, 79: limits.server_level})
+    return attributes
 
 
 def describe_attributes(fields, mappings, values):
@@ -628,20 +633,29 @@ def describe_attributes(fields, mappings, values):
     return result
 
 
-def role_property_report(role):
+def role_property_report(role, attributes, current):
+    """Describe the same attribute values serialized to the current client.
+
+    Args:
+        role: The saved role that owns the report.
+        attributes: The Stats response values indexed by wire tag.
+        current: The HUD update values indexed by wire tag, or None.
+
+    Returns:
+        The role attributes and a per-message summary of field availability.
+    """
     view = STAT_FIELDS[str(SELF_ROLE_VIEW)]
     live = STAT_FIELDS[str(SYNC_ATTRIBUTES)]
-    current = live_attributes(role)
     messages = {
         str(SELF_ROLE_VIEW): {
             "name": view["name"], "will_send": True, "container_tag": 1,
-            "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES,
-                                          attribute_values(role, ROLE_VIEW_ATTRIBUTES)),
+            "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES,
+                                          attributes),
             "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
         },
         str(SYNC_ATTRIBUTES): {
             "name": live["name"], "will_send": current is not None,
-            "fields": describe_attributes(live["fields"], LIVE_ATTRIBUTES, current),
+            "fields": describe_attributes(live["fields"], LIVE_ATTRIBUTES + LIVE_LEVEL_ATTRIBUTES, current),
         },
     }
     for message in messages.values():
@@ -2018,18 +2032,10 @@ class GameHandler(BaseRequestHandler):
                 self.publish_bag_slots({source: replaced}, refined=refined)
 
     def send_role_view(self, role):
-        level_fields = None
-        if (gate := self.server.level_gate) is not None:
-            with closing(self.server.world.connect()) as database:
-                level_fields = gate.view_fields(database, role["id"])
-        elif (limits := self.server.level_limits) is not None:
-            level_fields = {35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level}
-        self.reply(SELF_ROLE_VIEW, role_view_message(self.server.role_with_display_stats(role), level_fields))
+        self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
 
     def sync_attributes(self, role):
-        if role is not None and (attributes := live_attributes(role)) is not None:
-            if (limits := self.server.level_limits) is not None:
-                attributes.update({8: limits.max_auto_level, 79: limits.server_level})
+        if role is not None and (attributes := live_attributes(role, self.server.level_limits)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
     def sort_backpack(self):
@@ -3807,7 +3813,29 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def client_properties(self, account_id, role_id):
         role = self.role(account_id, role_id)
-        return role_property_report(self.role_with_display_stats(role)) if role is not None else None
+        if role is None:
+            return None
+        return role_property_report(role, self.role_view_attributes(role), live_attributes(role, self.level_limits))
+
+    def role_view_attributes(self, role):
+        """Project the Stats fields for both TCP replies and HTTP diagnostics.
+
+        The progression gate supplies live eligibility when the profile
+        defines one. A profile with level limits alone exposes its bounds.
+
+        Args:
+            role: The saved attributes of the selected role.
+
+        Returns:
+            The available Stats attributes indexed by wire tag.
+        """
+        attributes = attribute_values(self.role_with_display_stats(role), ROLE_VIEW_ATTRIBUTES)
+        if (gate := self.level_gate) is not None:
+            with closing(self.world.connect()) as database:
+                attributes.update(gate.view_fields(database, role["id"]))
+        elif (limits := self.level_limits) is not None:
+            attributes.update({35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level})
+        return attributes
 
     def role_with_display_stats(self, role):
         """Apply authored equipment bonuses to the private stat projection.

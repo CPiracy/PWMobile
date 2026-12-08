@@ -7288,6 +7288,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(len(preview["messages"]["12432"]["fields"]), 196)
                 self.assertEqual(view["fields"]["3"]["value"], 1)
                 self.assertEqual(view["fields"]["6"]["status"], "unset")
+                self.assertEqual(view["fields"]["112"]["status"], "unset")
                 self.assertFalse(preview["messages"]["12432"]["will_send"])
 
                 with closing(web.connect()) as database:
@@ -7315,6 +7316,31 @@ class GlobalGameTest(unittest.TestCase):
                                             for field in advertised["fields"].values()))
                 self.assertEqual(preview["messages"]["10333"]["fields"]["104"]["value"], 0)
                 self.assertEqual(preview["messages"]["12432"]["fields"]["55"]["value"], 0)
+                self.assertEqual(preview["messages"]["12432"]["fields"]["8"]["status"], "unset")
+
+    def test_client_properties_matches_conquest_progression_limits(self):
+        """Compare every reported value against the role's Stats and HUD traffic."""
+        with self.serve(progression=EARLY_CONQUEST_PROGRESSION,
+                        starting_stats=EARLY_CONQUEST_STARTING_STATS) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ConquestBladeSoul", profession=9)
+                self.read_scene(client, role)
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                client.send(10276, integer(1, 1))
+                sync = self.take(client, 12432)
+                self.assertEqual(tuple(view[tag] for tag in (35, 37, 112)), (79, 79, 59))
+                self.assertEqual((sync[8], sync[79]), (59, 79))
+
+                status, preview = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+                self.assertEqual(status, 200)
+                for message, values in (("10333", view), ("12432", sync)):
+                    with self.subTest(message=message):
+                        fields = preview["messages"][message]["fields"]
+                        self.assertEqual({int(tag): field["value"] for tag, field in fields.items()
+                                          if field["status"] == "sent"}, values)
 
     def test_role_switch_restores_each_owned_role_snapshot(self):
         """Keep position, appearance, and mission state distinct when switching roles."""
@@ -8964,7 +8990,7 @@ class GlobalGameTest(unittest.TestCase):
                 "unlock_time": 100, "required_mission": LAB_QUEST["mission_id"]}
         with self.serve(scene, quest=LAB_QUEST, progression=rules,
                         starting_stats=LAB_STARTING_STATS, level_gate=gate) as (web, game):
-            _, ticket = self.ticket(web, TEST_KEY)
+            token, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "ManualPromotion")
@@ -8975,8 +9001,14 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11306)
                 client.send(12356)
                 view = dict(scalar_fields(self.take(client, 10333)[1]))
-                self.assertEqual(tuple(view[tag] for tag in (35, 37, 112, 116, 117, 118)),
-                                 (2, 2, 1, 100, LAB_QUEST["mission_id"], 0))
+                gate_tags = (35, 37, 112, 116, 117, 118)
+                gate_values = tuple(view[tag] for tag in gate_tags)
+                self.assertEqual(gate_values, (2, 2, 1, 100, LAB_QUEST["mission_id"], 0))
+                path = f"/characters/{role}/client-properties"
+                status, preview = request(web.server_port, "GET", path, token)
+                self.assertEqual(status, 200)
+                fields = preview["messages"]["10333"]["fields"]
+                self.assertEqual(tuple(fields[str(tag)]["value"] for tag in gate_tags), gate_values)
 
                 self.assertTrue(game.grant_experience("local", role, 43))
                 self.assertEqual(self.take(client, 12432)[9], 43)
@@ -8995,6 +9027,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11468)
                 client.send(12356)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[118], 1)
+                status, preview = request(web.server_port, "GET", path, token)
+                self.assertEqual(status, 200)
+                self.assertEqual(preview["messages"]["10333"]["fields"]["118"]["value"], 1)
 
                 with patch("global_game.time", return_value=99):
                     client.send(10381, integer(1, 0))

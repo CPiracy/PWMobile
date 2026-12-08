@@ -23,8 +23,8 @@ class CampaignTest(unittest.TestCase):
         self.sequence = 0
 
     @contextmanager
-    def serve(self):
-        with LocalWorldServer(self.database, TEST_KEY, port=self.endpoint_port) as server:
+    def serve(self, **options):
+        with LocalWorldServer(self.database, TEST_KEY, port=self.endpoint_port, **options) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
             thread = Thread(target=server.serve_forever)
@@ -107,6 +107,148 @@ class CampaignTest(unittest.TestCase):
         self.command("travel", "field-path")
         self.walk(1, 2, 3, 4, 5, 6)
         return self.command("travel", "vault-gate")
+
+    def open_note_dialogue(self):
+        """Reach the independent route-note choice with the current role."""
+        self.command("talk", "lab-guide")
+        self.walk(1, 2, 3)
+        self.command("travel", "field-path")
+        self.command("talk", "trail-keeper")
+        return self.command("dialogue_choose", "route")
+
+    def test_story_prompt_resumes_with_its_deadline_and_awards_the_note_once(self):
+        """Persist a selected role's response window and replay one successful receipt."""
+        profile = {"command": "signal-ready", "duration_seconds": 9}
+        with self.serve(story_timing=profile):
+            hiker = self.create("Meadow Hiker")
+            observer = self.create("Meadow Observer")
+            self.enter(hiker)
+            self.open_note_dialogue()
+            started = self.command("dialogue_choose", "take-note", key="open-story-prompt")
+            self.assertNotIn("trail-note", started["items"])
+            self.assertEqual(started["dialogue"]["node"], "route")
+            self.assertIn("story_prompt", started)
+            prompt = started["story_prompt"]
+            self.assertEqual(prompt["target"], "take-note")
+            self.assertEqual(prompt["command"], "signal-ready")
+            self.assertEqual(prompt["deadline"], 2_009)
+            self.assertTrue(prompt["attempt_id"])
+            self.assertEqual(
+                self.command("dialogue_choose", "take-note", status=409),
+                {"error": "story_prompt_already_pending"},
+            )
+
+            self.enter(observer)
+            self.open_note_dialogue()
+            self.assertNotIn("story_prompt", self.enter(observer))
+            self.assertEqual(
+                self.command("story_respond", {"attempt_id": prompt["attempt_id"], "command": "signal-ready"}, status=409),
+                {"error": "story_prompt_not_pending"},
+            )
+
+        with self.serve(story_timing={"command": "new-signal", "duration_seconds": 2}):
+            self.now = 2_008
+            resumed = self.enter(hiker)
+            self.assertEqual(resumed["story_prompt"], prompt)
+            refused = {"attempt_id": prompt["attempt_id"], "command": "Signal-ready"}
+            self.assertEqual(self.command("story_respond", refused, status=409), {"error": "story_prompt_command_invalid"})
+            self.assertEqual(self.enter(hiker), resumed)
+            reply = {**refused, "command": "signal-ready"}
+            closed = self.command("dialogue_close")
+            self.assertNotIn("story_prompt", closed)
+            self.assertEqual(
+                self.command("story_respond", reply, status=409),
+                {"error": "story_prompt_dialogue_unavailable"},
+            )
+            self.command("talk", "trail-keeper")
+            self.assertEqual(self.command("dialogue_choose", "route")["story_prompt"], prompt)
+            rewarded = self.command("story_respond", reply, key="signal-story")
+            self.assertEqual(rewarded["items"]["trail-note"], 1)
+            self.assertNotIn("dialogue", rewarded)
+            self.assertNotIn("story_prompt", rewarded)
+
+        with self.serve(story_timing=profile):
+            self.now = 2_100
+            self.assertEqual(self.enter(hiker), rewarded)
+            self.assertEqual(self.command("story_respond", reply, key="signal-story"), rewarded)
+            self.assertEqual(
+                self.command("story_respond", refused, key="signal-story", status=409),
+                {"error": "request_id_reused"},
+            )
+            self.assertEqual(
+                self.command("story_respond", reply, status=409),
+                {"error": "story_prompt_not_pending"},
+            )
+            self.assertEqual(self.enter(hiker), rewarded)
+            self.command("talk", "trail-keeper")
+            reopened = self.command("dialogue_choose", "route")
+            self.assertEqual([choice["id"] for choice in reopened["dialogue"]["choices"]], ["leave"])
+            self.assertEqual(reopened["items"]["trail-note"], 1)
+
+    def test_story_prompt_expires_at_deadline_and_rejects_the_previous_attempt(self):
+        """An expired command cannot affect the next attempt or its reward."""
+        profile = {"command": "mark-path", "duration_seconds": 4}
+        with self.serve(story_timing=profile):
+            hiker = self.create("Path Marker")
+            self.enter(hiker)
+            self.open_note_dialogue()
+            started = self.command("dialogue_choose", "take-note", key="first-prompt")
+            self.assertIn("story_prompt", started)
+            old = started["story_prompt"]
+            self.assertEqual((old["command"], old["deadline"]), ("mark-path", 2_004))
+            late = {"attempt_id": old["attempt_id"], "command": "mark-path"}
+            self.now = 2_004
+            restored = self.enter(hiker)
+            self.assertNotIn("story_prompt", restored)
+            self.assertNotIn("trail-note", restored["items"])
+            self.assertEqual(self.command("story_respond", late, status=409), {"error": "story_prompt_expired"})
+            current = self.command("dialogue_choose", "take-note")["story_prompt"]
+            self.assertNotEqual(current["attempt_id"], old["attempt_id"])
+            self.assertEqual(current["deadline"], 2_008)
+            self.assertEqual(self.command("dialogue_choose", "take-note", key="first-prompt")["story_prompt"], old)
+            self.assertEqual(self.command("story_respond", late, status=409), {"error": "story_prompt_attempt_mismatch"})
+            self.assertEqual(self.enter(hiker)["story_prompt"], current)
+            self.assertEqual(
+                self.command("story_respond", {**late, "attempt_id": current["attempt_id"]})["items"]["trail-note"], 1
+            )
+
+    def test_story_prompt_response_rolls_back_if_its_receipt_cannot_be_saved(self):
+        """Keep the original attempt available if the response transaction fails."""
+        with self.serve(story_timing={"command": "stamp-route", "duration_seconds": 6}):
+            hiker = self.create("Route Recorder")
+            self.enter(hiker)
+            self.open_note_dialogue()
+            started = self.command("dialogue_choose", "take-note")
+            self.assertIn("story_prompt", started)
+            answer = {"attempt_id": started["story_prompt"]["attempt_id"], "command": "stamp-route"}
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER reject_story_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'stamp-response'
+                    BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END
+                """)
+            self.assertEqual(
+                self.command("story_respond", answer, key="stamp-response", status=503),
+                {"error": "storage_unavailable"},
+            )
+            self.assertEqual(self.enter(hiker), started)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER reject_story_receipt")
+            recorded = self.command("story_respond", answer, key="stamp-response")
+            self.assertEqual(recorded["items"]["trail-note"], 1)
+            self.assertEqual(self.command("story_respond", answer, key="stamp-response"), recorded)
+
+    def test_story_prompt_profile_rejects_invalid_options(self):
+        """Refuse an invalid author profile before starting the local world."""
+        for profile in (
+            {}, {"command": "signal-ready", "duration_seconds": True},
+            {"command": "signal-ready", "duration_seconds": 0},
+            {"command": "", "duration_seconds": 5},
+            {"command": "signal-ready", "duration_seconds": 5, "extra": 1},
+        ):
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "story timing"):
+                with self.serve(story_timing=profile):
+                    self.fail("An invalid story timing profile started the world")
 
     def test_tutorial_quest_turn_in_grants_only_the_selected_item_after_restart(self):
         """Offer ready choices and persist exactly one ordinary quest turn-in."""

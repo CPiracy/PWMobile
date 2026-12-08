@@ -1239,10 +1239,24 @@ class WorldHandler(BaseHTTPRequestHandler):
             return state
 
     def read_campaign(self, account, character_id):
+        """Return the owned character and its current campaign in one transaction.
+
+        Args:
+            account: Authenticated account that owns the character.
+            character_id: Role to restore.
+
+        Returns:
+            The character row and the refreshed campaign.
+
+        Raises:
+            campaign.RuleError: The account does not own the character.
+        """
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             character = self.owned_character(database, account, character_id)
-            game = campaign.refresh(database, character_id, int(self.server.clock()))
+            game = campaign.refresh(
+                database, character_id, int(self.server.clock()), story_timing=self.server.story_timing,
+            )
         return character, game
 
     def interact(self, account, character_id, npc_id):
@@ -1258,10 +1272,22 @@ class WorldHandler(BaseHTTPRequestHandler):
         self.reply(200, {"quest": {"id": campaign.INTRO_QUEST_ID, "complete": True}})
 
     def world_action(self, account, character_id, body):
+        """Apply and acknowledge one action for the owned character.
+
+        Args:
+            account: Authenticated account that owns the character.
+            character_id: Role sending the action.
+            body: JSON action data and its request identifier.
+
+        Raises:
+            campaign.RuleError: The character or action does not meet the world rules.
+        """
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             self.owned_character(database, account, character_id)
-            result = campaign.process(database, character_id, int(self.server.clock()), body)
+            result = campaign.process(
+                database, character_id, int(self.server.clock()), body, story_timing=self.server.story_timing,
+            )
         self.reply(200, result)
 
     def scene_chat(self, *, publish=False):
@@ -1335,7 +1361,7 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 class LocalWorldServer(ThreadingHTTPServer):
     def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False,
-                 partnership_proposal_seconds=None, round_seasons=None):
+                 partnership_proposal_seconds=None, round_seasons=None, story_timing=None):
         """Configure the local HTTP world and its state.
 
         Args:
@@ -1347,15 +1373,25 @@ class LocalWorldServer(ThreadingHTTPServer):
             allow_registration: Whether clients can register additional accounts.
             partnership_proposal_seconds: Optional lifetime in seconds for new partnership proposals.
             round_seasons: Optional authored UTC windows for seasonal tutorial rounds.
+            story_timing: Optional author profile for the route-note response.
 
         Raises:
-            ValueError: The configured accounts, proposal lifetime, or round seasons are invalid.
+            ValueError: An account or one of the configured local profiles is invalid.
         """
         if partnership_proposal_seconds is not None and (
             type(partnership_proposal_seconds) is not int or not 1 <= partnership_proposal_seconds < 2**31
         ):
             raise ValueError("Partnership proposal lifetime must be an integer from 1 to 2147483647 seconds")
+        if story_timing is not None and (
+            not isinstance(story_timing, dict) or story_timing.keys() != {"command", "duration_seconds"}
+            or not isinstance(story_timing["command"], str)
+            or not campaign.ID_PATTERN.fullmatch(story_timing["command"])
+            or type(story_timing["duration_seconds"]) is not int
+            or not 1 <= story_timing["duration_seconds"] < 2**31
+        ):
+            raise ValueError("Invalid story timing profile: expected a literal command and positive duration_seconds")
         self.state = state
+        self.story_timing = story_timing.copy() if story_timing is not None else None
         self.allow_registration = allow_registration
         self.partnership_proposal_seconds = partnership_proposal_seconds
         self.round_seasons = rounds.configure_seasons(round_seasons)
@@ -1510,6 +1546,7 @@ def main(argv=None, *, game_factory=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path, help="SQLite database file")
     parser.add_argument("--port", type=int, default=8060, help="loopback TCP port")
+    parser.add_argument("--story-timing", type=Path, help="JSON profile for the tutorial's route-note response window")
     parser.add_argument("--accounts-file", type=Path, help="JSON file with local account ids and keys")
     parser.add_argument("--allow-registration", action="store_true", help="accept new local password-based accounts")
     parser.add_argument("--partnership-proposal-seconds", type=int,
@@ -1606,6 +1643,7 @@ def main(argv=None, *, game_factory=None):
             args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
             allow_registration=args.allow_registration, round_seasons=round_seasons,
             partnership_proposal_seconds=args.partnership_proposal_seconds,
+            story_timing=json.loads(args.story_timing.read_text(encoding="utf-8")) if args.story_timing else None,
         )
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))

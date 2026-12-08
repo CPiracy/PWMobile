@@ -42,6 +42,8 @@ BRACE_DAMAGE_REDUCTION = 1
 NPC_REACH = 2
 SECONDS_PER_DAY = 86_400
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+STORY_PROMPT_DIALOGUE = {"npc": "trail-keeper", "node": "route"}
+STORY_PROMPT_CHOICE = "take-note"
 QUEST_DELIVERY_ITEMS = frozenset(item for quest in CONTENT["quests"].values() for item in quest.get("delivery", ()))
 
 
@@ -76,16 +78,18 @@ def require_position(scene, position, entry_limit=None):
 
 
 class Campaign:
-    def __init__(self, now, data=None, guided=False):
+    def __init__(self, now, data=None, guided=False, *, story_timing=None):
         """Load a saved campaign or initialize a role at the entry point.
 
         Args:
             now: Current time in Unix seconds.
             data: Saved campaign state, if the role has entered before.
             guided: Whether the role has already met the guide.
+            story_timing: Optional author profile for the route-note response.
         """
         self.now = now
         self.guided = guided
+        self.story_timing = story_timing
         self.shared_respawns = {}
         self.party_loot = []
         if data is not None:
@@ -419,17 +423,19 @@ class Campaign:
         """Dismiss the open dialogue without applying a choice."""
         self.data.pop("dialogue", None)
 
-    def dialogue_choose(self, target):
+    def dialogue_choose(self, target, *, story_response=False):
         """Apply an offered choice in a conversation with a reachable NPC.
 
-        A branch changes the current node. Terminal choices close the
-        dialogue and can grant the item configured for that choice.
+        A branch changes the current node. With the optional story profile,
+        the route-note choice first opens a timed response. Other terminal
+        choices close the dialogue and can grant the configured item.
 
         Args:
             target: Choice identifier in the current node.
+            story_response: Whether the timed response was already validated.
 
         Raises:
-            RuleError: The conversation or choice is no longer available.
+            RuleError: The conversation or choice is unavailable or the prompt is pending.
         """
         node, choices = self.dialogue_node()
         require(node is not None, "dialogue_not_open")
@@ -437,12 +443,44 @@ class Campaign:
         self.reach_npc(state["npc"])
         choice = choices.get(target)
         require(choice is not None, "dialogue_choice_unavailable")
+        if (self.story_timing is not None and state == STORY_PROMPT_DIALOGUE
+                and target == STORY_PROMPT_CHOICE and not story_response):
+            pending = self.data.get("story_prompt")
+            require(pending is None or self.now >= pending["deadline"], "story_prompt_already_pending")
+            self.data["story_prompt"] = {
+                "target": target,
+                "attempt_id": secrets.token_hex(16),
+                "command": self.story_timing["command"],
+                "deadline": self.now + self.story_timing["duration_seconds"],
+            }
+            return
         if following := choice.get("next"):
             state["node"] = following
             return
         if item := choice.get("item"):
             self.change_item(item, 1)
         self.data.pop("dialogue")
+
+    def story_respond(self, target):
+        """Complete the current route-note choice with its exact timed response.
+
+        A saved attempt carries its original command and deadline across restarts.
+
+        Args:
+            target: Attempt identifier and literal command from the player's response.
+
+        Raises:
+            RuleError: The attempt, command, deadline or dialogue is no longer valid.
+        """
+        attempt_id, command = target
+        pending = self.data.get("story_prompt")
+        require(pending is not None, "story_prompt_not_pending")
+        require(attempt_id == pending["attempt_id"], "story_prompt_attempt_mismatch")
+        require(self.now < pending["deadline"], "story_prompt_expired")
+        require(command == pending["command"], "story_prompt_command_invalid")
+        require(self.data.get("dialogue") == STORY_PROMPT_DIALOGUE, "story_prompt_dialogue_unavailable")
+        self.dialogue_choose(pending["target"], story_response=True)
+        del self.data["story_prompt"]
 
     def entry_limit(self):
         limit = self.scene["size"][0] - 1
@@ -1637,6 +1675,7 @@ class Campaign:
         visible party drops and personal drops in the current scene and instance.
         Include the role's costume and saved colors when present.
         Active shared objectives use the same visible NPCs as the talk action.
+        An open route-note conversation can show its saved response window.
 
         Returns:
             The role's state, scene objects, and current instance.
@@ -1656,6 +1695,7 @@ class Campaign:
                     and self.quest_turn_in_error(quest, definition) is None):
                 quests[quest] = quests[quest] | {"reward_choices": choices}
         dialogue = self.dialogue_view()
+        story_prompt = self.data.get("story_prompt")
         brace_deadline = self.brace_deadline
         plot_owner = self.data.get("plot_visit_owner")
         instance = self.data["instance"]
@@ -1685,6 +1725,9 @@ class Campaign:
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
+            **({"story_prompt": story_prompt}
+               if self.story_timing is not None and story_prompt is not None and self.now < story_prompt["deadline"]
+               and self.data.get("dialogue") == STORY_PROMPT_DIALOGUE and self.data["health"] > 0 else {}),
             **({"pending_cast": pending} if (pending := self.pending_cast) is not None else {}),
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
             "state_version": self.state_version,
@@ -1779,11 +1822,12 @@ def parse_plot_target(action, target):
     return role_id, allowed
 
 
-def parse_command(body):
+def parse_command(body, *, story_timing=None):
     """Validate the request and normalize its action arguments.
 
     Args:
         body: JSON object describing a campaign action.
+        story_timing: Author profile enabling the timed response action.
 
     Returns:
         Request identifier, action, target, optional skill, and expected version.
@@ -1801,6 +1845,8 @@ def parse_command(body):
         TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS
         | {"guild_train", "dye_costume"}
     )
+    if story_timing is not None:
+        supported_actions.add("story_respond")
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
         target = parse_plot_target(action, target)
@@ -1819,6 +1865,11 @@ def parse_command(body):
                 and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
                 "invalid_target", 400)
         target = target["item"], target["color"]
+    elif action == "story_respond":
+        require(isinstance(target, dict) and target.keys() == {"attempt_id", "command"}
+                and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
+                "invalid_target", 400)
+        target = target["attempt_id"], target["command"]
     elif action == "turn_in" and isinstance(target, dict):
         require(target.keys() == {"quest", "reward"} and all(
             isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()
@@ -1882,10 +1933,21 @@ def initialize(database):
     """)
 
 
-def load(database, character_id, now):
+def load(database, character_id, now, *, story_timing=None):
+    """Restore one role's campaign with the active author profile.
+
+    Args:
+        database: SQLite connection for looking up saved state.
+        character_id: Role whose campaign is being restored.
+        now: Current time in Unix seconds.
+        story_timing: Optional author profile for the route-note response.
+
+    Returns:
+        The restored campaign or a new campaign when no state exists.
+    """
     row = database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (character_id,)).fetchone()
     guided = database.execute("SELECT 1 FROM met_guide WHERE character_id = ?", (character_id,)).fetchone()
-    return Campaign(now, json.loads(row["state"]) if row else None, bool(guided))
+    return Campaign(now, json.loads(row["state"]) if row else None, bool(guided), story_timing=story_timing)
 
 
 def save(database, character_id, campaign):
@@ -1910,7 +1972,7 @@ def save(database, character_id, campaign):
         database.execute("INSERT OR IGNORE INTO met_guide (character_id) VALUES (?)", (character_id,))
 
 
-def refresh(database, character_id, now):
+def refresh(database, character_id, now, *, story_timing=None):
     """Load a campaign and persist any elapsed time limits.
 
     Check quest deadlines before applying shared instance events, then load
@@ -1920,11 +1982,12 @@ def refresh(database, character_id, now):
         database: SQLite connection in the caller's write transaction.
         character_id: Character whose campaign is being restored.
         now: Current time in Unix seconds.
+        story_timing: Optional author profile for the route-note response.
 
     Returns:
         The campaign state after reconciling its saved timers.
     """
-    game = load(database, character_id, now)
+    game = load(database, character_id, now, story_timing=story_timing)
     changed = game.expire_scheduled_quests()
     changed = shared_instance.synchronize(database, character_id, game) or changed
     changed = game.respawn_due_monsters() or changed
@@ -2065,7 +2128,7 @@ def transfer_guild_supply(database, campaign, stock, *, deposit):
     return stock | {"quantity": quantity}
 
 
-def process(database, character_id, now, body):
+def process(database, character_id, now, body, *, story_timing=None):
     """Apply a campaign action or return its recorded response.
 
     Recheck current permission before returning a past plot entry receipt.
@@ -2075,6 +2138,7 @@ def process(database, character_id, now, body):
         character_id: Character sending the action.
         now: Current time used for campaign deadlines.
         body: Action fields, including the request identifier.
+        story_timing: Optional author profile for the route-note response.
 
     Returns:
         The resulting event and campaign view.
@@ -2083,7 +2147,7 @@ def process(database, character_id, now, body):
         RuleError: The request is invalid or conflicts with the character's state.
         IntegrityError: The resulting state or action receipt was not saved.
     """
-    key, action, target, skill, expected_version = parse_command(body)
+    key, action, target, skill, expected_version = parse_command(body, story_timing=story_timing)
     command = [action, target, skill]
     stock = None
     if action in guild.STORAGE_ACTIONS:
@@ -2102,7 +2166,7 @@ def process(database, character_id, now, body):
     if receipt is not None:
         require(receipt["command"] == command, "request_id_reused")
 
-    campaign = load(database, character_id, now)
+    campaign = load(database, character_id, now, story_timing=story_timing)
     changed = campaign.expire_scheduled_quests()
     changed = shared_instance.synchronize(database, character_id, campaign) or changed
     changed = campaign.respawn_due_monsters() or changed

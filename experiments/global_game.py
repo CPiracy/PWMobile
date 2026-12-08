@@ -162,6 +162,8 @@ REQUEST_CHAT_PLAYER_INFO = 11926
 CHAT_PLAYER_INFO = 11820
 ADD_FRIEND = 12433
 FRIEND_APPLICATION = 10149
+FRIEND_APPLICATION_REMOVED = 11407
+FRIEND_ADDED = 12714
 REMOVE_FRIEND = 12920
 FRIEND_REMOVED = 10800
 WORLD_CHAT_CHANNEL = 1
@@ -511,6 +513,21 @@ def scene_message(scene, role):
         integer(1, scene.class_id) + integer(2, scene.instance) + integer(3, 1)
         + integer(5, role["id"]) + world_position(role, 6)
     )
+
+
+def friend_info(role):
+    """Encode a role entry for Global's friendship and application lists.
+
+    The client reads an empty reward-status entry along with the relationship.
+
+    Args:
+        role: The saved character to include in a relationship update.
+
+    Returns:
+        The encoded OneFriendInfo payload.
+    """
+    return (integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + integer(3, role["level"])
+            + integer(4, role["profession"]) + integer(12, role["sex"]) + blob(18, integer(1, 0)))
 
 
 def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None):
@@ -910,7 +927,9 @@ class GameHandler(BaseRequestHandler):
                     if guild_id is not None and not self.server.has_guild_membership(expected_player.role["id"],
                                                                                      guild_id):
                         continue
-                    check_player = echo is not None or guild_id is not None or message == FRIEND_APPLICATION
+                    check_player = (echo is not None or guild_id is not None
+                                    or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
+                                                   FRIEND_ADDED, FRIEND_REMOVED))
                     with self.send_lock if check_player else nullcontext():
                         if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
@@ -1037,7 +1056,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == ADD_FRIEND:
             if self.scene_acknowledged:
-                self.invite_friend(transform(body, self.nonce))
+                self.change_friend_application(transform(body, self.nonce))
             return
         if message == REMOVE_FRIEND:
             if self.scene_acknowledged:
@@ -2594,22 +2613,22 @@ class GameHandler(BaseRequestHandler):
             return author
         return None
 
-    def invite_friend(self, payload):
-        """Save an ordinary friend application and notify its online recipient.
+    def change_friend_application(self, payload):
+        """Invite or accept a friend through the existing relationship rules.
 
-        Persist the pending application before sending it. The recipient
-        needs a ready character session to receive the incremental update.
+        Persist the pending or confirmed relationship before updating either
+        character's list.
 
         Args:
-            payload: Encoded request containing the target GUID and add mode.
+            payload: Encoded request containing the other role and add mode.
         """
         try:
             fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 2, 5: 0}))
         except (IndexError, ValueError):
             return
         values = dict(fields)
-        target = values.get(1, 0)
-        if (len(values) != len(fields) or not 0 < target < 2**63 or values.get(2) != 0
+        target, mode = values.get(1, 0), values.get(2)
+        if (len(values) != len(fields) or not 0 < target < 2**63 or mode not in (0, 1)
                 or values.get(4, b"") or values.get(5, 1) != 1):
             return
         try:
@@ -2620,22 +2639,48 @@ class GameHandler(BaseRequestHandler):
                 if author is None or recipient is None:
                     return
                 account = self.server.world.account_for_session(recipient["account_id"])
-                if (account is None or (peer := self.server.active_handler(account, target)) is None
-                        or peer.role_selection_pending):
-                    return
-                local_friends.apply(database, self.role_id, self.account.id, {"action": "invite", "target": target})
+                peer = self.server.active_handler(account, target) if account is not None else None
+                if mode == 0:
+                    if peer is None or peer.role_selection_pending:
+                        return
+                else:
+                    inviter = database.execute(ROLE_COLUMNS + " AND c.id = ?",
+                                               (recipient["account_id"], target)).fetchone()
+                    if inviter is None:
+                        return
+                action = "invite" if mode == 0 else "accept"
+                local_friends.apply(database, author["id"], self.account.id, {"action": action, "target": target})
         except RuleError:
             return
         except sqlite3.Error as error:
             record("game_friend_application_failed", role_id=self.role_id, target_id=target,
                    error=type(error).__name__)
             return
-        friend = (integer(1, author["id"]) + blob(2, author["name"].encode("utf-8")) + integer(3, author["level"])
-                  + integer(4, author["profession"]) + integer(12, author["sex"]) + blob(18, integer(1, 0)))
-        with peer.send_lock:
-            if not peer.role_selection_pending and self.server.active_handler(account, target) is peer:
+
+        friend = friend_info(author)
+        if mode == 0:
+            peer.send_friend_updates(target, (FRIEND_APPLICATION, blob(1, friend)))
+        else:
+            self.send_friend_updates(author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)),
+                                     (FRIEND_ADDED, integer(1, 1) + blob(2, friend_info(inviter))))
+            if peer is not None:
+                peer.send_friend_updates(target, (FRIEND_ADDED, integer(1, 3) + blob(2, friend)))
+
+    def send_friend_updates(self, role_id, *updates):
+        """Queue committed friendship updates for the active role.
+
+        Bind the updates to the ready scene player. A later role selection
+        must not show the previous character's relationship list.
+
+        Args:
+            role_id: The intended recipient's character ID.
+            *updates: Ordered pairs of native message ID and encoded payload.
+        """
+        with self.send_lock:
+            if not self.role_selection_pending and self.server.active_handler(self.account, role_id) is self:
                 with suppress(OSError):
-                    peer.write_reply(FRIEND_APPLICATION, blob(1, friend), expected_player=peer.scene_player)
+                    for message, body in updates:
+                        self.write_reply(message, body, expected_player=self.scene_player)
 
     def remove_friend(self, payload):
         """Remove the selected role's confirmed friendship before acknowledging it.
@@ -2663,7 +2708,8 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_friend_removal_failed", role_id=self.role_id, reason=type(error).__name__)
             return
-        self.reply(FRIEND_REMOVED, integer(1, target))
+        with self.send_lock:
+            self.write_reply(FRIEND_REMOVED, integer(1, target), expected_player=self.scene_player)
 
     def send_chat_player_info(self, payload):
         """Report an online World chat author's current party in their menu data.

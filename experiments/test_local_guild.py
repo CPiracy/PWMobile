@@ -233,6 +233,88 @@ class LocalGuildTest(unittest.TestCase):
             })
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"]["items"], {})
 
+    def test_leader_can_grant_and_revoke_withdrawal(self):
+        """Authorize withdrawals by role and reject a replay after revocation."""
+        with self.serve():
+            leader = self.enter("leader")
+            member = self.enter("member")
+            candidate = self.enter("candidate")
+            guild_id = self.act("leader", "create", name="Workshop")["guild"]["id"]
+            self.act("leader", "invite", target=member["id"])
+            self.act("leader", "invite", target=candidate["id"])
+            grant = "set_withdraw_permission"
+            denied = {"error": "guild_leader_required"}
+            self.assertEqual(self.act("leader", grant, target=member["id"], allowed=True, status=404),
+                             {"error": "guild_member_not_found"})
+            self.act("member", "accept", guild_id=guild_id)
+            self.act("candidate", "accept", guild_id=guild_id)
+            self.assertEqual(self.act("member", grant, target=candidate["id"], allowed=True, status=403), denied)
+            self.assertEqual(self.act("leader", grant, target=member["id"], allowed=1, status=400),
+                             {"error": "invalid_withdraw_permission"})
+            self.storage_action("leader", leader, "guild_deposit", "leader-deposit")
+            self.storage_action("member", member, "guild_deposit", "member-deposit")
+            self.act("leader", grant, target=member["id"], allowed=True)
+            self.assertTrue(self.storage("member")["can_withdraw"])
+            self.assertFalse(self.storage("candidate")["can_withdraw"])
+            self.assertEqual(self.storage_action("candidate", member, "guild_withdraw", "foreign", status=409),
+                             {"error": "enter_world_first"})
+
+        with self.serve():
+            self.enter("leader", leader)
+            self.enter("member", member)
+            receipt = self.storage_action("member", member, "guild_withdraw", "withdraw")
+            self.assertEqual((receipt["campaign"]["items"], receipt["guild_storage"]["quantity"]), ({"tonic": 1}, 1))
+            self.assertEqual(self.storage_action("member", member, "guild_withdraw", "withdraw"), receipt)
+            self.act("leader", grant, target=member["id"], allowed=False)
+            for key in ("withdraw", "fresh"):
+                with self.subTest(key=key):
+                    self.assertEqual(self.storage_action("member", member, "guild_withdraw", key, status=403), denied)
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["member"])["campaign"], receipt["campaign"])
+            self.assertEqual(self.storage("member"), receipt["guild_storage"] | {"can_withdraw": False})
+            self.assertTrue(self.storage("leader")["can_withdraw"])
+
+    def test_withdrawal_permission_is_lost_on_leaving(self):
+        """Require a new grant when the same character rejoins the same guild."""
+        with self.serve():
+            self.enter("leader")
+            member = self.enter("member")
+            guild_id = self.act("leader", "create", name="Workshop")["guild"]["id"]
+            self.act("leader", "invite", target=member["id"])
+            self.act("member", "accept", guild_id=guild_id)
+            self.act("leader", "set_withdraw_permission", target=member["id"], allowed=True)
+            self.assertTrue(self.storage("member")["can_withdraw"])
+            self.act("member", "leave")
+            self.assertEqual(self.storage_action("member", member, "guild_withdraw", "left", status=403),
+                             {"error": "guild_membership_required"})
+            self.act("leader", "invite", target=member["id"])
+            self.act("member", "accept", guild_id=guild_id)
+            self.assertFalse(self.storage("member")["can_withdraw"])
+            self.assertEqual(self.storage_action("member", member, "guild_withdraw", "rejoined", status=403),
+                             {"error": "guild_leader_required"})
+
+    def test_existing_guild_membership_defaults_to_no_withdrawal_permission(self):
+        """Keep old members and invitation rights when adding withdrawal permissions."""
+        with self.serve():
+            leader = self.enter("leader")
+            member = self.enter("member")
+            guild_id = self.act("leader", "create", name="Workshop")["guild"]["id"]
+            self.act("leader", "invite", target=member["id"])
+            self.act("member", "accept", guild_id=guild_id)
+            self.act("leader", "set_invite_permission", target=member["id"], allowed=True)
+        with closing(sqlite3.connect(self.database)) as database, database:
+            columns = {row[1] for row in database.execute("PRAGMA table_info(local_guild_relationships)")}
+            if "can_withdraw" in columns:
+                database.execute("ALTER TABLE local_guild_relationships DROP COLUMN can_withdraw")
+
+        with self.serve():
+            self.enter("leader", leader)
+            self.enter("member", member)
+            self.assertTrue(self.guild("member")["guild"]["members"][1]["can_invite"])
+            self.assertFalse(self.storage("member")["can_withdraw"])
+            self.assertTrue(self.storage("leader")["can_withdraw"])
+            self.act("leader", "set_withdraw_permission", target=member["id"], allowed=True)
+            self.assertTrue(self.storage("member")["can_withdraw"])
+
     def test_guild_storage_rolls_back_when_a_required_write_is_skipped(self):
         """Restore the bag and reserve so the same action can be retried."""
         with self.serve():

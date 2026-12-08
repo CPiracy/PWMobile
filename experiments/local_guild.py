@@ -1,4 +1,4 @@
-"""Persist local guild membership and its invitation permission."""
+"""Persist local guild membership, permissions, and storage."""
 
 from sqlite3 import IntegrityError
 
@@ -10,6 +10,9 @@ STORAGE_ACTIONS = {"guild_deposit", "guild_withdraw"}
 
 def initialize(database):
     """Create guild, relationship, and storage tables for the local world.
+
+    Existing memberships retain their invitation rights and start without a
+    delegated withdrawal right.
 
     Args:
         database: SQLite connection used to initialize the local world.
@@ -25,6 +28,7 @@ def initialize(database):
             character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
             accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1)),
             can_invite INTEGER NOT NULL DEFAULT 0 CHECK (can_invite IN (0, 1) AND can_invite <= accepted),
+            can_withdraw INTEGER NOT NULL DEFAULT 0 CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted),
             PRIMARY KEY (guild_id, character_id)
         );
         CREATE UNIQUE INDEX IF NOT EXISTS local_guild_members_one_guild
@@ -36,6 +40,14 @@ def initialize(database):
             quantity INTEGER NOT NULL CHECK (quantity >= 0)
         );
     """)
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in database.execute("PRAGMA table_info(local_guild_relationships)")}
+        if "can_withdraw" not in columns:
+            database.execute("""
+                ALTER TABLE local_guild_relationships ADD COLUMN can_withdraw INTEGER NOT NULL DEFAULT 0
+                CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted)
+            """)
 
 
 def membership(database, character_id):
@@ -46,10 +58,10 @@ def membership(database, character_id):
         character_id: Local character being checked.
 
     Returns:
-        The guild row with the member's invitation permission, or None.
+        The guild row with the member's permissions, or None.
     """
     return database.execute("""
-        SELECT guild.id, guild.name, guild.leader_id, link.can_invite
+        SELECT guild.id, guild.name, guild.leader_id, link.can_invite, link.can_withdraw
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
         WHERE link.character_id = ? AND link.accepted = 1
     """, (character_id,)).fetchone()
@@ -87,7 +99,7 @@ def storage_view(database, character_id, item_id):
     require(current is not None, "guild_membership_required", 403)
     guild_id = current["id"]
     return {"guild_id": guild_id, "item": item_id, "quantity": storage_quantity(database, guild_id),
-            "can_withdraw": current["leader_id"] == character_id}
+            "can_withdraw": current["leader_id"] == character_id or bool(current["can_withdraw"])}
 
 
 def save_storage(database, guild_id, quantity):
@@ -246,6 +258,8 @@ def leave(database, current, character_id):
 def apply(database, character_id, account_id, body):
     """Apply a guild action using the acting character's current membership.
 
+    Only the guild leader can change permissions for another accepted member.
+
     Args:
         database: SQLite connection in an immediate transaction.
         character_id: Acting local character.
@@ -256,7 +270,7 @@ def apply(database, character_id, account_id, body):
         local_rules.RuleError: An action parameter or membership requirement is invalid.
     """
     action = body.get("action")
-    require(action in ("create", "accept", "invite", "set_invite_permission", "leave"),
+    require(action in ("create", "accept", "invite", "set_invite_permission", "set_withdraw_permission", "leave"),
             "invalid_guild_action", 400)
     current = membership(database, character_id)
     if action in ("create", "accept"):
@@ -279,10 +293,11 @@ def apply(database, character_id, account_id, body):
         invite(database, current, account_id, target)
         return
     require(character_id == current["leader_id"], "guild_leader_required", 403)
+    permission = "withdraw" if action == "set_withdraw_permission" else "invite"
     allowed = body.get("allowed")
-    require(type(allowed) is bool, "invalid_invite_permission", 400)
-    changed = database.execute("""
-        UPDATE local_guild_relationships SET can_invite = ?
+    require(type(allowed) is bool, f"invalid_{permission}_permission", 400)
+    changed = database.execute(f"""
+        UPDATE local_guild_relationships SET can_{permission} = ?
         WHERE guild_id = ? AND character_id = ? AND accepted = 1 AND character_id <> ?
     """, (allowed, current["id"], target, character_id))
     require(changed.rowcount == 1, "guild_member_not_found", 404)

@@ -8024,6 +8024,7 @@ class GlobalGameTest(unittest.TestCase):
                     ).fetchone()[0], 2)
 
     def test_mission_unlocks_configured_skill_and_spends_one_cooldown_for_its_area_hits(self):
+        """Spend MP and cooldown once for an unlocked, multi-target skill."""
         scene = Scene(41, (0, 0, 0), npcs=(
             SceneNpc(8001, 2001, (1, 0, 0), 1, 2),
             SceneNpc(8002, 2002, (2, 0, 0), 1, 2),
@@ -8039,11 +8040,11 @@ class GlobalGameTest(unittest.TestCase):
             "skill_bar": [{"profession": 1, "known_skills": [skill, 73101], "editable_slots": [1, 2],
                            "default_slots": {"2": skill}, "unlock_mission": quest["mission_id"],
                            "attack_skills": {str(skill): {"damage": 155, "radius": 2.5, "cooldown_ms": 1000,
-                                                        "area_radius": 1, "hits": 2}}}],
+                                                        "area_radius": 1, "hits": 2, "mana_cost": 35}}}],
         }
         attack = integer(1, skill) + integer(2, 8001)
         later_attack = integer(1, skill) + integer(2, 8003)
-        with patch("global_game.time_ns", return_value=1_000_000_000), self.serve(
+        with patch("global_game.time_ns", return_value=1_000_000_000) as clock, self.serve(
             scene, quest=quest, combat=combat, starting_stats=LAB_STARTING_STATS,
         ) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -8056,7 +8057,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10870)
                 self.take(client, 11754)
                 self.assertEqual(self.take(client, 12914, repeated=True), [(1, 77001)])
-                self.take(client, 12432)
+                self.assertEqual(self.take(client, 12432)[3], 61)
                 self.take(client, 11306)
                 client.send(12890, attack)
                 self.flush_commands(client)
@@ -8083,11 +8084,32 @@ class GlobalGameTest(unittest.TestCase):
                 for target in (8001, 8002):
                     self.assertEqual(self.take(client, 10716), {1: target, 6: 1})
                     self.assertEqual(self.take(client, 10528), {1: target})
+                self.assertEqual(self.take(client, 12432)[3], 26)
+                client.send(12890, integer(1, 77001) + integer(2, 8003))
+                self.flush_commands(client)
+                clock.return_value += 2_000_000_000
                 client.send(12890, later_attack)
                 self.flush_commands(client)
                 with closing(web.connect()) as database:
                     saved = dict(database.execute("SELECT server_id, hp FROM global_combat_targets"))
+                    mana, = database.execute("SELECT mp FROM global_role_stats WHERE character_id = ?",
+                                             (role,)).fetchone()
+                    cooldown, = database.execute("SELECT ready_at FROM global_combat_cooldowns WHERE character_id = ?",
+                                                 (role,)).fetchone()
                 self.assertEqual(saved, {8001: 0, 8002: 0})
+                self.assertEqual((mana, cooldown), (26, 2000))
+
+            _, new_ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, new_ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=41)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11754)
+                self.take(client, 12914)
+                self.assertEqual(self.take(client, 12432)[3], 26)
 
     def test_only_visible_peers_receive_an_accepted_local_skill_animation(self):
         """Share an accepted animation with the witness while keeping combat effects personal."""

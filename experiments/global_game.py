@@ -1291,7 +1291,7 @@ class GameHandler(BaseRequestHandler):
         result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id)
         if result is None:
             return
-        impacts, direction, position, progress, activeness, unlocked, return_scene, award = result
+        impacts, direction, position, progress, activeness, unlocked, return_scene, award, spent_role = result
         animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
         self.reply(USE_SKILL_RESULT, animation)
         for npc, hp, damage in impacts:
@@ -1320,6 +1320,8 @@ class GameHandler(BaseRequestHandler):
         if award is not None:
             role, amount, advanced = award
             self.publish_experience(role, amount, advanced=advanced)
+        elif spent_role is not None:
+            self.sync_attributes(spent_role)
         if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             self.enter_scene(role, destination=return_scene)
 
@@ -3506,6 +3508,9 @@ class GlobalGameServer(ThreadingTCPServer):
     def attack(self, account_id, role_id, scene, skill_id, target_id):
         """Apply an attack and any resulting copy scene victory.
 
+        Save the MP cost in the same transaction as the cooldown, target HP,
+        and rewards so a rejected attack cannot change the role's resources.
+
         Args:
             account_id: Account expected to own the attacker.
             role_id: Attacking character.
@@ -3514,8 +3519,11 @@ class GlobalGameServer(ThreadingTCPServer):
             target_id: Primary target in the scene.
 
         Returns:
-            Combat impacts and progress with optional return and experience
-            data, or None if the attack was rejected.
+            Combat impacts and progress with optional return, experience, and
+            role attributes, or None if the attack was rejected.
+
+        Raises:
+            sqlite3.IntegrityError: The role's MP update could not be saved.
         """
         if ((scene.class_id, target_id) not in self.combat_targets or target_id == role_id
                 or self.scenes.get(scene.class_id) is not scene):
@@ -3537,6 +3545,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (bar is None or (effect := bar.attack_skills.get(skill_id)) is None
                         or not bar.unlocked(database, role_id)):
                     return None
+            cost = effect.mana_cost
+            if cost and (role["mp"] is None or role["mp"] < cost):
+                return None
             position = tuple(role[axis] for axis in "xyz")
             distance = math.dist(position, npc.position)
             if distance > effect.radius:
@@ -3555,6 +3566,13 @@ class GlobalGameServer(ThreadingTCPServer):
             impacts = apply_attack(database, role_id, scene, targets, effect, time_ns() // 1_000_000)
             if not impacts:
                 return None
+            spent_role = None
+            if cost:
+                role = spent_role = dict(role, mp=role["mp"] - cost)
+                saved = database.execute("UPDATE global_role_stats SET mp = ? WHERE character_id = ?",
+                                         (role["mp"], role_id))
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save the role's MP cost")
             defeated = [actor for actor, hp, _ in impacts if not hp]
             amount = sum(self.combat_targets[scene.class_id, actor.server_id].experience for actor in defeated)
             award = None
@@ -3596,7 +3614,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         progress.append((quest.mission_id, None, COMPLETED))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
-            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award
+            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award, spent_role
 
     def persist_scene_entry(self, account_id, role, scene, *, position=None):
         """Save the destination and reconcile the mount before sending scene packets.

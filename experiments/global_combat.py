@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 
-from global_inventory import positive_item_integer
+from global_inventory import MAX_ITEM_INTEGER, positive_item_integer
 from global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
 from global_wire import integer, real, scalar_fields
 
@@ -61,6 +61,7 @@ class AttackEffect:
     cooldown_ms: int
     area_radius: float = 0
     hits: int = 1
+    mana_cost: int = 0
 
 
 @dataclass(frozen=True)
@@ -99,12 +100,26 @@ class SkillBar:
 
 
 def parse_attack_effect(row):
+    """Validate the authored damage, geometry, cooldown, and MP cost.
+
+    Existing effects omit mana_cost and keep a zero cost.
+
+    Args:
+        row: JSON object describing a single attack effect.
+
+    Returns:
+        The validated attack effect.
+
+    Raises:
+        ValueError: The object contains an invalid key or numeric value.
+    """
     required = {"damage", "radius", "cooldown_ms"}
-    if (not isinstance(row, dict) or row.keys() - {"area_radius", "hits"} != required
+    if (not isinstance(row, dict) or row.keys() - {"area_radius", "hits", "mana_cost"} != required
             or not all(positive_item_integer(row[key]) for key in ("damage", "cooldown_ms"))
             or type(row["radius"]) not in (int, float) or not 0 < row["radius"] <= 1e7
             or type(row.get("area_radius", 0)) not in (int, float) or not 0 <= row.get("area_radius", 0) <= 1e7
-            or not positive_item_integer(row.get("hits", 1))):
+            or not positive_item_integer(row.get("hits", 1))
+            or type(row.get("mana_cost", 0)) is not int or not 0 <= row.get("mana_cost", 0) <= MAX_ITEM_INTEGER):
         raise ValueError("Invalid combat skill effect")
     return AttackEffect(**row)
 

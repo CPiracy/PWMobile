@@ -112,8 +112,9 @@ class Campaign:
         return self.data.get("station_credits", 0)
 
     def arrive(self, scene, position):
-        """Enter a scene at the given position and close the previous dialogue.
+        """Enter a scene at the given position and clear outstanding interactions.
 
+        A charge belongs to its original location, so it ends along with dialogue.
         Keep defeated targets unavailable until their saved deadlines expire.
 
         Args:
@@ -123,6 +124,7 @@ class Campaign:
         self.data["scene"] = scene
         self.data["position"] = position
         self.data.pop("dialogue", None)
+        self.data.pop("pending_cast", None)
         self.data["gathered"] = []
         pending = self.data.get("monster_respawns", {}).get(scene, {})
         self.data["monsters"] = {
@@ -376,7 +378,7 @@ class Campaign:
         return limit
 
     def move(self, target):
-        """Move the role and end a conversation when it leaves NPC range.
+        """Move the role, breaking a charge and ending dialogue beyond NPC range.
 
         Args:
             target: Three-dimensional position on the scene's ground plane.
@@ -388,6 +390,8 @@ class Campaign:
         position = [x, z]
         require_position(self.scene, position, self.entry_limit())
         self.reach(position, 1, "step_too_far")
+        if position != self.data["position"]:
+            self.data.pop("pending_cast", None)
         self.data["position"] = position
         if dialogue := self.data.get("dialogue"):
             npc = self.visible_npcs().get(dialogue["npc"])
@@ -661,14 +665,20 @@ class Campaign:
         self.data["skill_ranks"] = ranks | {target: current + 1}
 
     def use_skill(self, target, skill):
-        """Apply an available skill to a target within its configured range.
+        """Charge or apply an available skill within its configured range.
+
+        A charged skill reserves no energy. A subsequent cast against the same
+        target rechecks all requirements before spending energy and doing damage.
 
         Args:
             target: Identifier of the monster to attack.
             skill: Identifier of the skill to apply.
 
+        Returns:
+            Whether a hit was applied, so shared combat only publishes actual hits.
+
         Raises:
-            RuleError: The skill, target, range, cooldown or energy is ineligible.
+            RuleError: The skill, target, range, charge, cooldown or energy is ineligible.
         """
         ability = self.available_skill(skill)
         monster = self.active_monsters().get(target)
@@ -676,6 +686,14 @@ class Campaign:
         self.reach(monster["at"], ability["range"], "target_out_of_range")
         require(self.now >= self.data["cooldowns"].get(skill, 0), "skill_on_cooldown")
         require(self.data["energy"] >= ability["energy"], "insufficient_energy")
+        if charge_seconds := ability.get("charge_seconds"):
+            pending = self.data.get("pending_cast")
+            if pending is None:
+                self.data["pending_cast"] = {"skill": skill, "target": target, "ready_at": self.now + charge_seconds}
+                return False
+            require((pending["skill"], pending["target"]) == (skill, target), "skill_charge_in_progress")
+            require(self.now >= pending["ready_at"], "skill_charge_not_ready")
+        self.data.pop("pending_cast", None)
         equipment = CONTENT["items"].get(self.data["equipment"], {})
         health = max(0, self.data["monsters"][target] - ability["damage"] - equipment.get("power", 0))
         self.data["energy"] -= ability["energy"]
@@ -683,8 +701,17 @@ class Campaign:
         self.data["monsters"][target] = health
         if health:
             self.hit(monster["damage"])
-            return
-        self.defeat(target, monster)
+        else:
+            self.defeat(target, monster)
+        return True
+
+    def skill_interrupt(self):
+        """Cancel this role's prepared skill before its hit is applied.
+
+        Raises:
+            RuleError: The role does not have a cast to interrupt.
+        """
+        require(self.data.pop("pending_cast", None) is not None, "no_pending_skill_charge")
 
     def defeat(self, target, monster):
         """Award a defeat and advance the instance or schedule a field respawn.
@@ -723,8 +750,17 @@ class Campaign:
         self.data["brace_until"] = self.now + BRACE_SECONDS
 
     def hit(self, damage):
+        """Apply incoming damage and interrupt a charge if health is lost.
+
+        A fully blocked hit permits the charge to continue.
+
+        Args:
+            damage: Incoming damage before the role's guard is applied.
+        """
         if self.brace_deadline:
             damage = max(0, damage - BRACE_DAMAGE_REDUCTION)
+        if damage > 0:
+            self.data.pop("pending_cast", None)
         self.data["health"] = max(0, self.data["health"] - damage)
         if self.data["health"] == 0 and self.data["instance"]:
             self.finish_instance("defeated")
@@ -1131,6 +1167,9 @@ class Campaign:
             target: Action-specific argument.
             skill: Skill identifier for a combat request.
 
+        Returns:
+            The target identifier when an actual combat hit needs publication.
+
         Raises:
             RuleError: The character or target does not meet the action rules.
         """
@@ -1139,10 +1178,12 @@ class Campaign:
             return
         require(self.data["health"] > 0, "character_defeated")
         if action == "use_skill":
-            self.use_skill(target, skill)
-        elif action == "skill_use":
+            return target if self.use_skill(target, skill) else None
+        if action == "skill_use":
             slot, monster = target
-            self.use_skill(monster, skill_bar.bound_skill(self.data, slot))
+            return monster if self.use_skill(monster, skill_bar.bound_skill(self.data, slot)) else None
+        if action == "skill_interrupt":
+            self.skill_interrupt()
         elif action in skill_bar.EDIT_ACTIONS:
             if action == "skill_assign":
                 self.available_skill(target[1])
@@ -1233,6 +1274,7 @@ class Campaign:
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
+            **({"pending_cast": self.data["pending_cast"]} if "pending_cast" in self.data else {}),
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
@@ -1278,7 +1320,7 @@ TARGET_ACTIONS = {
     "train_companion",
     "pick_party_loot", "drop_item", "pick_item",
 }
-NO_TARGET_ACTIONS = {"wait", "respawn", "brace", "plot_leave"}
+NO_TARGET_ACTIONS = {"wait", "respawn", "brace", "plot_leave", "skill_interrupt"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
 PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_enter"}
 
@@ -1633,9 +1675,8 @@ def process(database, character_id, now, body):
         elif stock is not None:
             stock = transfer_guild_supply(database, campaign, stock, deposit=action == "guild_deposit")
         else:
-            campaign.apply(action, target, skill)
-            if action in ("use_skill", "skill_use"):
-                monster = target if action == "use_skill" else target[1]
+            monster = campaign.apply(action, target, skill)
+            if monster is not None:
                 shared_instance.publish_combat(database, campaign, monster)
             elif action == "talk":
                 share_talk(database, character_id, campaign, target)

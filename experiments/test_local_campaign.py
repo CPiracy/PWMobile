@@ -1182,6 +1182,49 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(applied["monsters"], [])
             self.assertEqual((applied["xp"], applied["energy"], applied["coins"]), (advanced["xp"] + 3, 4, 0))
 
+    def test_charged_skill_can_be_stopped_without_expenditure_and_then_released(self):
+        """Cancel a staged hit, including on movement, and charge its energy only on release."""
+        cast = {"slot": 1, "monster": "field-mote"}
+        with self.serve():
+            avatar = self.create("Focus Apprentice")
+            self.enter(avatar)
+            self.walk(1, 2, 3)
+            self.command("talk", "lab-guide")
+            self.command("skill_learn", "focus-bolt")
+            self.command("skill_assign", {"slot": 1, "skill": "focus-bolt"})
+            self.command("travel", "field-path")
+            self.walk(1, 2)
+            charged = self.command("skill_use", cast, key="initial-focus")
+            self.assertEqual(charged["pending_cast"], {
+                "skill": "focus-bolt", "target": "field-mote", "ready_at": self.now + 2,
+            })
+            self.assertEqual((charged["monsters"][0]["health"], charged["energy"]), (6, 6))
+            self.assertEqual(self.command("skill_use", cast, key="initial-focus"), charged)
+            self.command("skill_use", cast, status=409)
+            stopped = self.command("skill_interrupt", key="stop-focus")
+            self.assertNotIn("pending_cast", stopped)
+            self.assertEqual((stopped["monsters"], stopped["energy"]), (charged["monsters"], 6))
+            self.command("skill_interrupt", status=409)
+            self.command("skill_use", cast)
+            self.assertNotIn("pending_cast", self.command("move", [3, 0, 0]))
+            charged_near_enemy = self.command("skill_use", cast)
+            hit = self.command("wait")
+            self.assertNotIn("pending_cast", hit)
+            self.assertLess(hit["health"], charged_near_enemy["health"])
+            self.command("move", [2, 0, 0])
+            pending = self.command("skill_use", cast)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar)["pending_cast"], pending["pending_cast"])
+            self.now += 2
+            released = self.command("skill_use", cast, key="release-focus")
+            self.assertNotIn("pending_cast", released)
+            self.assertEqual((released["monsters"][0]["health"], released["energy"]), (3, 4))
+            self.assertEqual(self.command("skill_use", cast, key="release-focus"), released)
+            self.command("skill_use", cast, status=409)
+            state = self.enter(avatar)
+            self.assertEqual((state["monsters"], state["energy"]), (released["monsters"], 4))
+
     def test_skill_bar_moves_only_to_empty_slots_and_persists_removal(self):
         """Store role-specific bindings and cast through a moved slot after restart."""
         with self.serve():

@@ -9970,6 +9970,103 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.read_scene(client, role, class_id=source.class_id, include_config=False),
                                          source.spawn)
 
+    def test_scripted_copy_opens_combat_after_cutscene_and_restores_target_health(self):
+        """Verify that combat follows each character's saved event phase.
+
+        Use the normal scene acknowledgement and attack messages so the test
+        covers both visibility on entry and health across a server restart.
+        """
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        source = Scene(6085, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        actor = SceneNpc(84012, 70004, (0.75, 2.5, 0.25), 3, 1)
+        trial = Scene(6086, actor.position, ground=ground, require_ground_contact=True,
+                      exit_to=source.class_id, environment_id=9, npcs=(actor,))
+        mission_id, cutscene_id, story_id, skill_id = 6163, 40921, 40922, 40923
+        quest = {"mission_id": mission_id, "scene_class": source.class_id,
+                 "npc": {"data_id": 70003, "position": list(source.spawn), "radius": 0.25},
+                 "action": {"copy_scene": {"scene_class": trial.class_id, "min_level": 1, "profession": 1,
+                                          "excluded_missions": [], "return_position": list(source.spawn),
+                                          "announce_first_event_on_assignment": True,
+                                          "events": [{"cutscene": cutscene_id},
+                                                     {"story": story_id, "npcs": [actor.server_id]}]}}}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": trial.class_id, "server_id": actor.server_id, "hp": 20,
+                         "requires_mission": mission_id}],
+        }
+        run = partial(self.serve, source, extra_scenes=(trial,), quest=quest, combat=combat,
+                      starting_stats=LAB_STARTING_STATS)
+        mission = integer(1, mission_id)
+        scene_ack = integer(1, 1)
+        cutscene_ack = integer(1, cutscene_id)
+        attack = integer(1, skill_id) + integer(2, actor.server_id)
+
+        def finish_scene_sync(client):
+            self.take(client, 11754)
+            self.take(client, 12914)
+            self.take(client, 12432)
+
+        def read_target(client, hp):
+            npc = dict(scalar_fields(self.take(client, 10870)[1]))
+            self.assertEqual((npc[1], npc.get(12), npc.get(15)), (actor.server_id, hp, 20))
+            self.assertEqual(self.take(client, 12974), {1: story_id})
+
+        def enter_trial(client, name):
+            self.take(client, 10003)
+            role = self.create(client, name)
+            self.read_scene(client, role, class_id=source.class_id)
+            client.send(10276, scene_ack)
+            finish_scene_sync(client)
+            self.take(client, 11306)
+            client.send(11257, mission)
+            self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+            for stage in (1, 3):
+                self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: stage})
+            self.assertEqual(self.read_scene(client, role, class_id=trial.class_id, include_config=False), trial.spawn)
+            self.assertEqual(self.take(client, 11370), {1: cutscene_id})
+            self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 1})
+            client.send(10276, scene_ack)
+            self.assertEqual(self.take(client, 12908), {1: 9})
+            finish_scene_sync(client)
+            client.send(12890, attack)
+            self.flush_commands(client)
+            client.send(11841, cutscene_ack)
+            read_target(client, 20)
+            return role
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                role = enter_trial(client, "RiverGuard")
+                client.send(12890, attack)
+                self.take(client, 10639)
+                self.assertEqual(self.take(client, 10672), {1: actor.server_id, 2: 10})
+                self.take(client, 10708)
+                self.take(client, 10937)
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=trial.class_id), trial.spawn)
+                client.send(10276, scene_ack)
+                read_target(client, 10)
+                self.assertEqual(self.take(client, 12908), {1: 9})
+                finish_scene_sync(client)
+                self.assert_mission_entry(self.take(client, 11306)[1], mission_id, 1)
+                client.send(11841, cutscene_ack)
+                self.flush_commands(client)
+
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                enter_trial(client, "RiverVisitor")
+
     def test_copy_scene_trigger_checks_its_type_and_id_before_unlocking_the_reward(self):
         from inspect_poles import PoleGrid
 

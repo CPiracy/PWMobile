@@ -1202,13 +1202,24 @@ class GameHandler(BaseRequestHandler):
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
             self.change_equipment(payload, equip=message == EQUIP_ITEM)
 
-    def publish_scene_npcs(self):
+    def publish_scene_npcs(self, *, npc_ids=None):
+        """Publish the current scene's NPCs with their saved combat state.
+
+        Full scene sync and scripted event transitions use the same path so a
+        reappearing combat target keeps its saved health and availability.
+
+        Args:
+            npc_ids: Actor IDs to publish, or None for the full scene.
+
+        Raises:
+            OSError: An update could not be sent to the client.
+        """
         health = {}
         if self.server.combat_targets:
             with closing(self.server.world.connect()) as database:
                 health = load_target_health(database, self.role_id, self.scene)
         for npc in self.scene.npcs:
-            if npc.server_id == self.role_id:
+            if npc.server_id == self.role_id or (npc_ids is not None and npc.server_id not in npc_ids):
                 continue
             target = self.server.combat_targets.get((self.scene.class_id, npc.server_id))
             if target is None:
@@ -2328,9 +2339,9 @@ class GameHandler(BaseRequestHandler):
         Raises:
             OSError: An update could not be sent to the client.
         """
-        for npc in self.scene.npcs:
-            if npc.server_id in event.npc_ids and npc.server_id not in previous_npc_ids:
-                self.reply(CREATE_NPC, npc_message(npc))
+        new_npc_ids = set(event.npc_ids).difference(previous_npc_ids)
+        if new_npc_ids:
+            self.publish_scene_npcs(npc_ids=new_npc_ids)
         for npc_id in previous_npc_ids:
             if npc_id not in event.npc_ids:
                 self.reply(DELETE_OBJECT, integer(1, npc_id))
@@ -3574,6 +3585,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Save both resource changes with the cooldown, target HP and rewards.
         An authored practice target can counter once if it survives the full
         attack. The counter keeps the role alive so it can practice healing.
+        Scripted copies limit combat to actors in the role's saved event.
 
         Args:
             account_id: Account expected to own the attacker.
@@ -3599,6 +3611,14 @@ class GlobalGameServer(ThreadingTCPServer):
             if (role is None or not role["hp"]
                     or (role["scene_class"] or self.scene.class_id) != scene.class_id):
                 return None
+            scene_npcs = scene.npcs
+            if (quest := self.copy_event_quests.get(scene.class_id)) is not None:
+                phase = current_copy_event(database, role_id, quest.mission_id)
+                events = quest.copy_scene.events
+                if phase is None or phase >= len(events) or target_id not in events[phase].npc_ids:
+                    return None
+                visible_ids = events[phase].npc_ids
+                scene_npcs = tuple(actor for actor in scene_npcs if actor.server_id in visible_ids)
             attack = self.basic_attack_for(role)
             if attack is None:
                 return None
@@ -3622,7 +3642,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             targets = [(npc, hp)]
             if effect.area_radius:
-                for actor in scene.npcs:
+                for actor in scene_npcs:
                     if actor.server_id == target_id or math.dist(actor.position, npc.position) > effect.area_radius:
                         continue
                     if nearby_hp := self.combat_target_hp(database, role_id, scene, actor, health):
@@ -3665,7 +3685,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 health[actor.server_id] = 0
             if defeated:
                 defeated_ids = {actor.server_id for actor in defeated}
-                for actor in scene.npcs:
+                for actor in scene_npcs:
                     next_target = self.combat_targets.get((scene.class_id, actor.server_id))
                     if (next_target is not None and defeated_ids.intersection(next_target.requires_defeated)
                             and next_target.available(health) and health.get(actor.server_id, next_target.hp) > 0):

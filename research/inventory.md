@@ -450,7 +450,21 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 | Bag → категория | Воронка открывает список категорий от All до Skill. [Кадр](screenshots/inventory/original-bag-filters/categories.png) |
 | Bag → EQPT | В отфильтрованном списке 4/40. Удержание Guardian P-Axe открывает сравнение с надетым оружием. Кнопка Source открывает четыре источника предмета. [Кадр](screenshots/inventory/original-bag-filters/equipment-source.png) |
 
-Для полной приёмки нужно заполнить `Recent` и `Knapsack` на оригинале, затем сравнить с локальным Global отбор и обновление вкладок после покупки, использования и переноса. [Тикет #49](https://github.com/CPiracy/PWMobile/issues/49)
+Для сравнения с исходным сервером остаётся заполнить `Recent` и `Knapsack` и сопоставить обновление вкладок с локальным профилем. [Тикет #49](https://github.com/CPiracy/PWMobile/issues/49)
+
+### Покупка, применение и перенос в локальном профиле
+
+8 декабря 2026 года Global AppGallery 17990 / ASTC 3715 открыл изолированный сервер `1f7835e` синтетической ролью FilterProbe. В All было 60/60 ячеек с расходником, материалами и сундуком. В Knapsack был отдельный привязанный Crimson Stone ×3. Такой же материал лежал отдельно в Bag и Depot. Recent показывал 0/60.
+
+| Действие | Что показал клиент и что сохранил сервер |
+| --- | --- |
+| Открыть Bag и Knapsack | All показал Healing Pill, Crimson Stone, сундук и Tear Crystal. Knapsack показал только свою ячейку с Crimson Stone, 1/40. [All](screenshots/inventory/lab-bag-filters-20261208/all.png) · [Knapsack](screenshots/inventory/lab-bag-filters-20261208/knapsack.png) |
+| Применить Healing Pill | Последняя штука исчезла, All стало 59/60, HP поднялось с 10 до 49. Recent остался 0/60. [Подсказка](screenshots/inventory/lab-bag-filters-20261208/pill.png) · [All после применения](screenshots/inventory/lab-bag-filters-20261208/used.png) |
+| Купить River Journey у Forger | Одна покупка за 50 серебра заполнила освободившуюся ячейку All. EQPT показал один предмет, Recent остался 0/60, хотя на оружии был значок New. [Покупка](screenshots/inventory/lab-bag-filters-20261208/forge.png) · [EQPT](screenshots/inventory/lab-bag-filters-20261208/bought-eqpt.png) · [Recent](screenshots/inventory/lab-bag-filters-20261208/bought-recent.png) |
+| Перенести оружие в Depot из EQPT | Касание единственного оружия переместило его в Depot с GUID 561. Выбранная вкладка EQPT осталась открыта с 0/60 и без выбранной строки. Два других стака Crimson Stone не изменились. Возврат восстановил тот же GUID в Bag. [Пустой EQPT](screenshots/inventory/lab-bag-filters-20261208/deposited.png) · [После возврата](screenshots/inventory/lab-bag-filters-20261208/returned.png) |
+| Надеть возвращённое оружие из EQPT | Длинное нажатие открыло описание River Journey и действие Equip. После Equip подсказка закрылась, оружие появилось в слоте экипировки, EQPT снова стало 0/60. [Подсказка](screenshots/inventory/lab-bag-filters-20261208/eqpt-tooltip.png) · [Экипировка](screenshots/inventory/lab-bag-filters-20261208/equipped.png) |
+
+Этот прогон подтверждает выборку по отсеку и обновление EQPT для проверенных операций. Правило наполнения Recent после других источников предметов и заполненный Knapsack на исходном сервере остаются открытыми. [События стенда](screenshots/inventory/lab-bag-filters-20261208/events.ndjson) · [Приёмка #49](https://github.com/CPiracy/PWMobile/issues/49)
 
 ## Knapsack и Depot
 

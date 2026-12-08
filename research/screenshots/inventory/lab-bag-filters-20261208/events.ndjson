@@ -1,0 +1,5 @@
+{"time": "2026-12-08T12:43:13+00:00", "event": "game_item_used", "role_id": 1, "guid": 501, "slots": [0], "hp": 49}
+{"time": "2026-12-08T12:44:05+00:00", "event": "game_shop_trade", "role_id": 1, "shop_id": 8, "operation": "buy", "slots": [0]}
+{"time": "2026-12-08T12:45:38+00:00", "event": "game_depot_transfer", "role_id": 1, "deposit": true, "guid": 561, "item_id": 96568}
+{"time": "2026-12-08T12:45:59+00:00", "event": "game_depot_transfer", "role_id": 1, "deposit": false, "guid": 561, "item_id": 96568}
+{"time": "2026-12-08T12:47:50+00:00", "event": "game_equipment_changed", "role_id": 1, "guid": 561, "operation": "equip", "slot": 0}

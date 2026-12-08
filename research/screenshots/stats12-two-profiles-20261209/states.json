@@ -1,0 +1,167 @@
+{
+  "before": {
+    "roles": [
+      {
+        "id": 1,
+        "name": "LabPresetControl",
+        "profession": 9,
+        "level": 1,
+        "hp": 342,
+        "max_hp": 342,
+        "mp": 328,
+        "max_mp": 328,
+        "experience": 0,
+        "strength": 7,
+        "dexterity": 9,
+        "vitality": 8,
+        "magic": 6,
+        "luck": 0
+      },
+      {
+        "id": 2,
+        "name": "LabStatsContrast",
+        "profession": 4,
+        "level": 2,
+        "hp": 29,
+        "max_hp": 60,
+        "mp": 19,
+        "max_mp": 73,
+        "experience": 2,
+        "strength": 11,
+        "dexterity": 5,
+        "vitality": 12,
+        "magic": 4,
+        "luck": 0
+      }
+    ],
+    "item_stacks": [
+      [
+        2,
+        6000,
+        1
+      ],
+      [
+        2,
+        6100,
+        1
+      ]
+    ]
+  },
+  "healing": {
+    "roles": [
+      {
+        "id": 1,
+        "name": "LabPresetControl",
+        "profession": 9,
+        "level": 1,
+        "hp": 342,
+        "max_hp": 342,
+        "mp": 328,
+        "max_mp": 328,
+        "experience": 0,
+        "strength": 7,
+        "dexterity": 9,
+        "vitality": 8,
+        "magic": 6,
+        "luck": 0
+      },
+      {
+        "id": 2,
+        "name": "LabStatsContrast",
+        "profession": 4,
+        "level": 2,
+        "hp": 60,
+        "max_hp": 60,
+        "mp": 19,
+        "max_mp": 73,
+        "experience": 2,
+        "strength": 11,
+        "dexterity": 5,
+        "vitality": 12,
+        "magic": 4,
+        "luck": 0
+      }
+    ],
+    "item_stacks": [
+      [
+        2,
+        6100,
+        1
+      ]
+    ]
+  },
+  "mana": {
+    "roles": [
+      {
+        "id": 1,
+        "name": "LabPresetControl",
+        "profession": 9,
+        "level": 1,
+        "hp": 342,
+        "max_hp": 342,
+        "mp": 328,
+        "max_mp": 328,
+        "experience": 0,
+        "strength": 7,
+        "dexterity": 9,
+        "vitality": 8,
+        "magic": 6,
+        "luck": 0
+      },
+      {
+        "id": 2,
+        "name": "LabStatsContrast",
+        "profession": 4,
+        "level": 2,
+        "hp": 60,
+        "max_hp": 60,
+        "mp": 73,
+        "max_mp": 73,
+        "experience": 2,
+        "strength": 11,
+        "dexterity": 5,
+        "vitality": 12,
+        "magic": 4,
+        "luck": 0
+      }
+    ],
+    "item_stacks": []
+  },
+  "reentry": {
+    "roles": [
+      {
+        "id": 1,
+        "name": "LabPresetControl",
+        "profession": 9,
+        "level": 1,
+        "hp": 342,
+        "max_hp": 342,
+        "mp": 328,
+        "max_mp": 328,
+        "experience": 0,
+        "strength": 7,
+        "dexterity": 9,
+        "vitality": 8,
+        "magic": 6,
+        "luck": 0
+      },
+      {
+        "id": 2,
+        "name": "LabStatsContrast",
+        "profession": 4,
+        "level": 2,
+        "hp": 60,
+        "max_hp": 60,
+        "mp": 73,
+        "max_mp": 73,
+        "experience": 2,
+        "strength": 11,
+        "dexterity": 5,
+        "vitality": 12,
+        "magic": 4,
+        "luck": 0
+      }
+    ],
+    "item_stacks": []
+  }
+}

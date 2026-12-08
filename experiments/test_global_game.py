@@ -7097,6 +7097,217 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(diagnostic["messages"]["10333"]["fields"]["13"]["value"], 7)
                 self.assertEqual(game.role("local", role)["strength"], 7)
 
+    def gem_socket_profile(self, **overrides):
+        """Build a backpack and equipment profile from invented item records.
+
+        Args:
+            **overrides: Field overrides for the single socket rule.
+        Returns:
+            The optional socket and two synthetic weapon definitions.
+        """
+        from global_item_data import backpack_from_tables
+
+        (self.directory / "CommonItem_JD.txt").write_text(
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
+            "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tUniqueEquip\n"
+            "830201\t1\t0\t1\t9\t-1\t0\t-1\t-1\t1\t1\t1\t0\n"
+            "830202\t2\t0\t1\t9\t-1\t0\t-1\t-1\t2\t1\t1\t0\n"
+            "830203\t1\t0\t1\t9\t-1\t0\t-1\t-1\t1\t1\t0\t0\n",
+            encoding="utf-8",
+        )
+        (self.directory / "UsableItem_JD.txt").write_text(
+            "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n",
+            encoding="utf-8",
+        )
+        return backpack_from_tables(self.directory, {"slots": 8, "items": {
+            "830201": {"bound": True, "strength_bonus": 2},
+            "830202": {"bound": True},
+            "830203": {"bound": False, "strength_bonus": 3},
+        }, "gem_socket": {"item_id": 830201, "gem_id": 830202, "strength_bonus": 5} | overrides})
+
+    def test_authored_gem_socket_rejects_invalid_profile_options(self):
+        """Refuse a socket without a compatible bound item and positive bonus."""
+        for overrides in ({"item_id": 830203}, {"gem_id": 830201}, {"gem_id": 830203},
+                          {"gem_id": 999999}, {"strength_bonus": True}, {"slot_count": 2}):
+            with self.subTest(overrides=overrides):
+                with self.assertRaisesRegex(ValueError, "Gem socket|gem socket"):
+                    self.gem_socket_profile(**overrides)
+
+    @contextmanager
+    def gem_socket_client(self, web, game, role):
+        """Enter the scene with a new session and read the complete inventory.
+
+        Args:
+            web: Local HTTP server that issues the session and game ticket.
+            game: Local game server.
+            role: Authenticated character to select.
+        Yields:
+            The bearer token, connected client, and bag-and-equipment snapshots.
+        """
+        token, ticket = self.ticket(web, TEST_KEY)
+        status, inventory = request(web.server_port, "GET", f"/characters/{role}/inventory", token)
+        self.assertEqual(status, 200)
+        with self.connect(game, ticket) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            slots = {}
+            while True:
+                message, body = client.receive()
+                if message == 1:
+                    client.send(2)
+                    continue
+                if message == 12432:
+                    break
+                self.assertEqual(message, 10408)
+                fields = dict(scalar_fields(body))
+                slots[fields[1], fields[2]] = dict(scalar_fields(fields[3]))
+            self.assertEqual([stack[2] for (pack, _), stack in slots.items() if pack == 0],
+                             [stack["guid"] for stack in inventory["items"]])
+            yield token, client, slots
+
+    def gem_socket_strength(self, web, role, token, client):
+        """Read the same private strength from the existing HTTP and game views.
+
+        Args:
+            web: Local HTTP server.
+            role: Character selected by the connected client.
+            token: Bearer token for the character owner.
+            client: Connected private game client.
+        Returns:
+            The private view's strength value.
+        """
+        client.send(12356)
+        strength = dict(scalar_fields(self.take(client, 10333)[1]))[13]
+        status, diagnostic = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+        self.assertEqual(status, 200)
+        self.assertEqual(diagnostic["messages"]["10333"]["fields"]["13"]["value"], strength)
+        return strength
+
+    def test_authored_gem_socket_spends_once_and_tracks_the_worn_item_guid(self):
+        """Scope installation and private stats to the eligible equipment instance."""
+        item_id, gem_id, ordinary_id = 830201, 830202, 830203
+        serve = partial(self.serve, bag=self.gem_socket_profile(), starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            role = game.create_role("local", "Test Gemsmith", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            for item, amount in ((item_id, 2), (gem_id, 3), (ordinary_id, 1)):
+                self.assertTrue(game.grant_item("local", role, item, amount))
+            other, _ = self.ticket(web, OTHER_KEY)
+            with self.gem_socket_client(web, game, role) as (token, client, slots):
+                first, second = [stack[2] for stack in slots.values() if stack[1] == item_id]
+                gem_stack, spare_gem = [stack[2] for stack in slots.values() if stack[1] == gem_id]
+                ordinary, = [stack[2] for stack in slots.values() if stack[1] == ordinary_id]
+                path = f"/characters/{role}/gem-socket/{first}"
+                send = partial(request, web.server_port)
+                empty = {"guid": first, "item_id": item_id, "gem_item_id": None}
+                occupied = empty | {"gem_item_id": gem_id}
+                order = {"gem_guid": gem_stack}
+                self.assertEqual(send("GET", path, token), (200, empty))
+                self.assertEqual(send("GET", path, other), (404, {"error": "character_not_found"}))
+                self.assertEqual(send("POST", path, token, order),
+                                 (409, {"error": "gem_socket_equipment_required"}))
+                self.assertEqual(send("POST", path, token, order | {"slot": 2}),
+                                 (400, {"error": "invalid_gem_socket_request"}))
+                inventory_path = f"/characters/{role}/inventory"
+                before_equip = send("GET", inventory_path, token)[1]
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
+
+                client.send(11816, integer(1, first))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 9)
+                self.assertEqual(send("POST", f"/characters/{role}/gem-socket/{ordinary}", token, order),
+                                 (404, {"error": "gem_socket_item_unavailable"}))
+                self.assertEqual(send("POST", path, token, {"gem_guid": ordinary}),
+                                 (409, {"error": "gem_socket_gem_unavailable"}))
+                self.assertEqual(send("POST", path, other, order), (404, {"error": "character_not_found"}))
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_bag SET bound = 0 WHERE guid = ?", (spare_gem,))
+                    self.assertEqual(send("POST", path, token, {"gem_guid": spare_gem}),
+                                     (409, {"error": "gem_socket_gem_unavailable"}))
+                    database.execute("UPDATE global_bag SET bound = 1 WHERE guid = ?", (spare_gem,))
+
+                self.assertEqual(send("POST", path, token, order), (200, occupied))
+                bag_update = self.take(client, 10408)
+                self.assertEqual((bag_update[1], dict(scalar_fields(bag_update[3]))),
+                                 (0, {1: gem_id, 2: gem_stack, 3: 1, 4: 1}))
+                self.assertEqual(send("POST", path, token, order), (200, occupied))
+                self.assertEqual(send("POST", path, token, {"gem_guid": spare_gem}),
+                                 (409, {"error": "gem_socket_occupied"}))
+                expected = before_equip | {"items": [
+                    stack | {"quantity": 1} if stack["guid"] == gem_stack else stack
+                    for stack in before_equip["items"] if stack["guid"] != first
+                ]}
+                self.assertEqual(send("GET", inventory_path, token), (200, expected))
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 14)
+                self.assertEqual(game.role("local", role)["strength"], 7)
+
+        with serve() as (web, game):
+            with self.gem_socket_client(web, game, role) as (token, client, slots):
+                self.assertEqual(slots[1, 0][2], first)
+                send = partial(request, web.server_port)
+                self.assertEqual(send("POST", path, token, order), (200, occupied))
+                self.assertEqual(send("GET", inventory_path, token), (200, expected))
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 14)
+                for replacement, strength in ((second, 9), (ordinary, 10), (first, 14)):
+                    client.send(11816, integer(1, replacement))
+                    self.take(client, 10716)
+                    self.take(client, 10408)
+                    self.take(client, 10408)
+                    self.assertEqual(self.gem_socket_strength(web, role, token, client), strength)
+                client.send(10657, integer(1, first))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(send("GET", path, token), (200, occupied))
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
+
+    def test_authored_gem_socket_rolls_back_either_missing_write_before_new_login(self):
+        """Keep the original inventory and stats after either write is suppressed."""
+        item_id, gem_id = 830201, 830202
+        with self.serve(bag=self.gem_socket_profile(), starting_stats=LAB_STARTING_STATS) as (web, game):
+            role = game.create_role("local", "Test Stonewright", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, item_id, 1))
+            self.assertTrue(game.grant_item("local", role, gem_id, 1))
+            with self.gem_socket_client(web, game, role) as (token, client, slots):
+                guid, gem_guid = [stack[2] for stack in slots.values()]
+                client.send(11816, integer(1, guid))
+                self.take(client, 10408)
+                self.take(client, 10408)
+            send = partial(request, web.server_port)
+            path = f"/characters/{role}/gem-socket/{guid}"
+            inventory_path = f"/characters/{role}/inventory"
+            empty = {"guid": guid, "item_id": item_id, "gem_item_id": None}
+            before = send("GET", inventory_path, token)
+            self.assertEqual(send("GET", path, token), (200, empty))
+
+            for suppressed in ("INSERT ON lab_item_gem_sockets", "DELETE ON global_bag"):
+                with self.subTest(suppressed=suppressed):
+                    with closing(web.connect()) as database:
+                        database.execute(f"""
+                            CREATE TRIGGER skip_gem_socket_write BEFORE {suppressed}
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    try:
+                        self.assertEqual(send("POST", path, token, {"gem_guid": gem_guid}),
+                                         (503, {"error": "storage_unavailable"}))
+                    finally:
+                        with closing(web.connect()) as database:
+                            database.execute("DROP TRIGGER skip_gem_socket_write")
+                    with self.gem_socket_client(web, game, role) as (token, client, slots):
+                        self.assertEqual(send("GET", inventory_path, token), before)
+                        self.assertEqual(send("GET", path, token), (200, empty))
+                        self.assertEqual(slots[1, 0][2], guid)
+                        self.assertEqual(self.gem_socket_strength(web, role, token, client), 9)
+
+            order = {"gem_guid": gem_guid}
+            occupied = empty | {"gem_item_id": gem_id}
+            self.assertEqual(send("POST", path, token, order), (200, occupied))
+            self.assertEqual(send("POST", path, token, order), (200, occupied))
+            self.assertEqual(send("GET", inventory_path, token)[1]["items"], [])
+
     def test_weapon_visual_follows_equipment_and_reconnects(self):
         (self.directory / "EquipAttr_JD.txt").write_text(
             "Id\tVisualId\n71001\t1801\n71003\t2402\n", encoding="utf-8"

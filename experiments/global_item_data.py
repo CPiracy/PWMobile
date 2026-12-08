@@ -51,7 +51,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     Args:
         directory: Directory containing the selected item tables.
         selection: Capacity, item bindings and optional discard, strength,
-            equipment set, refinement and chat frame settings.
+            equipment set, refinement, gem socket, and chat frame settings.
         mount_skins: Optional profile for mount appearance definitions.
 
     Returns:
@@ -61,7 +61,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         ValueError: The selection, item data, or optional profile is invalid.
     """
     skin_definitions = {} if mount_skins is None else parse_mount_skin_profile(mount_skins)
-    optional = {"refinement", "chat_frame", "equipment_set"}
+    optional = {"refinement", "chat_frame", "equipment_set", "gem_socket"}
     if not isinstance(selection, dict) or selection.keys() - optional != {"slots", "items"}:
         raise ValueError("A table-backed backpack requires slots and items")
     items = selection["items"]

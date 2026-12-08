@@ -126,6 +126,13 @@ class EquippedContainer:
 
 
 @dataclass(frozen=True)
+class GemSocketRule:
+    item_id: int
+    gem_id: int
+    strength_bonus: int
+
+
+@dataclass(frozen=True)
 class BagProfile:
     slots: int
     items: dict[int, BagItem]
@@ -136,6 +143,7 @@ class BagProfile:
     chat_frame: bool = False
     equipment_set: EquipmentSetRule | None = None
     container: EquippedContainer | None = None
+    gem_socket: GemSocketRule | None = None
 
 
 @dataclass(frozen=True)
@@ -154,7 +162,7 @@ def positive_item_integer(value):
 
 
 def parse_bag(config):
-    """Validate a backpack profile and its optional authored upgrade rule.
+    """Validate a backpack profile and its optional authored upgrades.
 
     Item entries can opt in to permanent discard independently of binding
     or use effects. An authored timed appearance is a cosmetic use effect.
@@ -170,7 +178,8 @@ def parse_bag(config):
     """
     if config is None or isinstance(config, BagProfile):
         return config
-    if not isinstance(config, dict) or config.keys() - {"refinement", "chat_frame", "container"} != {"slots", "items"}:
+    optional = {"refinement", "chat_frame", "container", "gem_socket"}
+    if not isinstance(config, dict) or config.keys() - optional != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
         raise ValueError("Invalid backpack capacity or item catalogue")
@@ -235,6 +244,7 @@ def parse_bag(config):
         else:
             items[item_id] = BagItem(**entry)
     refinement = parse_refinement_rule(config["refinement"], items) if "refinement" in config else None
+    gem_socket = parse_gem_socket_rule(config["gem_socket"], items) if "gem_socket" in config else None
     container = None
     equipment = {}
     if "container" in config:
@@ -246,7 +256,8 @@ def parse_bag(config):
         container = EquippedContainer(**rule)
         equipment[container.item_id] = EquipmentRule(EQUIPPED_CONTAINER_SLOT, 0, MAX_ITEM_INTEGER, -1)
     return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,
-                      mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container)
+                      mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container,
+                      gem_socket=gem_socket)
 
 
 def parse_refinement_rule(config, items):
@@ -285,6 +296,28 @@ def parse_refinement_rule(config, items):
     if (item is None or not item.bound or item.max_stack != 1
             or rule.material_id == rule.item_id or rule.material_id not in items):
         raise ValueError("Refinement requires a bound single item and a different catalog material")
+    return rule
+
+
+def parse_gem_socket_rule(config, items):
+    """Validate one socket for a bound single item and a different bound gem.
+
+    Args:
+        config: Socket target, accepted gem, and private strength bonus.
+        items: Parsed backpack catalog for the authored profile.
+    Returns:
+        The validated single socket rule.
+    Raises:
+        ValueError: The rule is malformed or refers to incompatible items.
+    """
+    if (not isinstance(config, dict) or config.keys() != {"item_id", "gem_id", "strength_bonus"}
+            or not all(positive_item_integer(value) for value in config.values())):
+        raise ValueError("Invalid gem socket rule")
+    rule = GemSocketRule(**config)
+    item, gem = items.get(rule.item_id), items.get(rule.gem_id)
+    if (item is None or not item.bound or item.max_stack != 1
+            or gem is None or not gem.bound or rule.gem_id == rule.item_id):
+        raise ValueError("Gem socket requires a bound single equipment item and a different bound gem")
     return rule
 
 

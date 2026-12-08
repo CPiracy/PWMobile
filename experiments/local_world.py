@@ -43,6 +43,7 @@ ACCOUNT_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/account-stora
 EQUIPPED_CONTAINER_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/equipped-container")
 REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][0-9]{0,18})")
 PUBLIC_PARCEL_ROUTE = re.compile(r"/world/plots/public/([A-Za-z0-9_-]{1,64})")
+GEM_SOCKET_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/gem-socket/([1-9][0-9]{0,18})")
 MERCHANT_OFFER_STATE = "/world/state?include=merchant_offer"
 
 
@@ -227,6 +228,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.equipped_container(int(match[1]))
         elif match := REFINEMENT_ROUTE.fullmatch(self.path):
             self.refinement(int(match[1]), int(match[2]))
+        elif match := GEM_SOCKET_ROUTE.fullmatch(self.path):
+            self.gem_socket(int(match[1]), int(match[2]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/titles", self.path):
             self.role_titles(int(match[1]))
         elif self.path == "/world/matchmaking":
@@ -542,6 +545,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         if match := REFINEMENT_ROUTE.fullmatch(self.path):
             self.refinement(int(match[1]), int(match[2]), improve=True)
             return
+        if match := GEM_SOCKET_ROUTE.fullmatch(self.path):
+            self.gem_socket(int(match[1]), int(match[2]), install=True)
+            return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
             self.reply(404, {"error": "unknown_route"})
             return
@@ -643,6 +649,39 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
                 return
             self.reply(200, state)
+
+    def gem_socket(self, role_id, guid, *, install=False):
+        """Serve the authenticated socket state or accept a single gem order.
+
+        Args:
+            role_id: Role identified in the authenticated request.
+            guid: Target equipment instance identified in the route.
+            install: Whether to fill the socket with the requested gem.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None or game.gem_socket is None:
+                self.reply(404, {"error": "gem_socket_unavailable"})
+                return
+            gem_guid = None
+            if install:
+                body = self.read_body()
+                if body is None:
+                    return
+                gem_guid = body.get("gem_guid")
+                if body.keys() != {"gem_guid"} or type(gem_guid) is not int or not 0 < gem_guid <= MAX_BAG_GUID:
+                    self.reply(400, {"error": "invalid_gem_socket_request"})
+                    return
+            try:
+                state = game.item_gem_socket(account, role_id, guid, gem_guid=gem_guid)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+            else:
+                self.reply(200, state)
 
     def role_titles(self, role_id, *, update=False):
         """Serve the role's titles or update its displayed title.

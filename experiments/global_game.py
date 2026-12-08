@@ -19,6 +19,7 @@ import global_auction
 import global_chat_frames
 import global_duels
 import global_party
+import lab_gem_socket
 import lab_refinement
 import lab_test_recharges
 import lab_vouchers
@@ -63,7 +64,7 @@ from global_homestead import (
 from global_inventory import (
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
-    MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
+    MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
     item_message, item_use_arguments,
@@ -3533,6 +3534,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        self.gem_socket = self.bag.gem_socket if self.bag is not None else None
+        if self.gem_socket is not None and self.gem_socket.item_id not in self.bag.equipment:
+            raise ValueError("Gem socket requires a supported equipment item")
         self.chat_frame = self.bag is not None and self.bag.chat_frame
         if self.chat_frame:
             item = self.bag.items.get(global_chat_frames.CHAT_FRAME_ITEM)
@@ -3759,6 +3763,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(EQUIPPED_CONTAINER_SCHEMA)
                 if self.bag.refinement is not None:
                     lab_refinement.create_refinement_schema(database)
+                if self.gem_socket is not None:
+                    database.execute(lab_gem_socket.SCHEMA)
                 if self.bag.mount_skins_enabled:
                     create_mount_skin_schema(database)
             if self.kitbag_items is not None:
@@ -4492,14 +4498,17 @@ class GlobalGameServer(ThreadingTCPServer):
         if role["strength"] is None or self.bag is None:
             return display
         set_rule = self.bag.equipment_set
-        if set_rule is None and not any(rule.strength_bonus for rule in self.bag.equipment.values()):
+        if (set_rule is None and self.gem_socket is None
+                and not any(rule.strength_bonus for rule in self.bag.equipment.values())):
             return display
-        with closing(self.world.connect()) as database:
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
             equipment = load_equipment(database, role["id"])
-        strength_bonus = 0
+            strength_bonus = (lab_gem_socket.socket_strength_bonus(database, role["id"], self.gem_socket)
+                              if self.gem_socket is not None else 0)
         weapon = equipment.get(WEAPON_SLOT)
         if weapon is not None and (rule := self.bag.equipment.get(weapon.item_id)) is not None:
-            strength_bonus = rule.strength_bonus
+            strength_bonus += rule.strength_bonus
         if set_rule is not None:
             pieces = sum(
                 stack.item_id in set_rule.item_ids and self.bag.equipment[stack.item_id].slot == slot
@@ -5203,6 +5212,34 @@ class GlobalGameServer(ThreadingTCPServer):
                     handler.publish_equipment_change(equipment_change, equip=action == "equip")
                 else:
                     handler.publish_bag_slots(bag_change)
+        return state
+
+    def item_gem_socket(self, account, role_id, guid, *, gem_guid=None):
+        """Read or fill the socket of an owned instance.
+
+        Args:
+            account: Authenticated owner of the role, with the account lock held.
+            role_id: Role holding the equipment and gem.
+            guid: Target equipment instance.
+            gem_guid: Backpack stack to consume from, or None to read.
+        Returns:
+            The target GUID, item ID and installed gem item ID or None.
+        Raises:
+            RuleError: The profile, role, item or installation order is unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.gem_socket is None:
+            raise RuleError("gem_socket_unavailable", 404)
+        if not 0 < guid <= MAX_BAG_GUID:
+            raise RuleError("invalid_gem_socket_request", 400)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if gem_guid is not None else "BEGIN")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            state, changes = lab_gem_socket.gem_socket_state(database, role_id, guid, self.gem_socket, gem_guid)
+        if changes and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_bag_slots(changes)
         return state
 
     def account_storage_state(self, account, role_id, *, transfer=None):

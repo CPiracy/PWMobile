@@ -1,0 +1,30 @@
+{
+  "server_commit": "8da42796a3f77ce525003a83c741c2ed16438c08",
+  "client": "Global 17990 / ASTC 3715",
+  "environment": "Windows WHPX / SwiftShader, private BagProbe level 55",
+  "inventory_columns": [
+    "slot",
+    "item_id",
+    "guid",
+    "bound",
+    "quantity"
+  ],
+  "ground_columns": [
+    "object_id",
+    "item_id",
+    "bound",
+    "quantity"
+  ],
+  "control_snapshot_matches_after_restart": true,
+  "steps": {
+    "bagprobe-crimson-drag": {"gesture_at_utc": "2026-12-08T11:29:19.686677+00:00", "capture_at_utc": "2026-12-08T11:29:23.943153+00:00", "gesture": "draganddrop", "coordinates": [673, 151, 735, 150, 700], "events": [], "unchanged": true, "incoming_message_counts": {"2": 1}, "state": {"after": {"counts": {"bag": 4, "kitbag": 1, "depot": 0}, "bag": [[2, 5000, 8, 1, 3], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 3]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": []}}},
+    "bagprobe-pack-drag": {"gesture_at_utc": "2026-12-08T11:30:16.079630+00:00", "capture_at_utc": "2026-12-08T11:30:20.488106+00:00", "gesture": "draganddrop", "coordinates": [550, 151, 613, 151, 700], "events": [], "unchanged": true, "incoming_message_counts": {"2": 1}, "state": {"after": {"counts": {"bag": 4, "kitbag": 1, "depot": 0}, "bag": [[2, 5000, 8, 1, 3], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 3]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": []}}},
+    "bagprobe-knapsack-drag": {"gesture_at_utc": "2026-12-08T11:30:38.457526+00:00", "capture_at_utc": "2026-12-08T11:30:42.685353+00:00", "gesture": "draganddrop", "coordinates": [798, 153, 736, 153, 700], "events": [], "unchanged": true, "incoming_message_counts": {}, "state": {"after": {"counts": {"bag": 4, "kitbag": 1, "depot": 0}, "bag": [[2, 5000, 8, 1, 3], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 3]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": []}}},
+    "edge-full-bag": {"gesture_at_utc": "2026-12-08T11:41:12.097982+00:00", "capture_at_utc": "2026-12-08T11:41:15.785082+00:00", "gesture": "tap", "coordinates": [870, 206], "events": [], "unchanged": true, "incoming_message_counts": {"2": 1, "10084": 1, "10483": 13, "11453": 1}, "state": {"after": {"counts": {"bag": 60, "kitbag": 1, "depot": 1, "ground": 1}, "bag": [[0, 7000, 501, 0, 1], [1, 7000, 502, 0, 1], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9998]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[0, 5000, 8, 1, 3]], "ground": [[1073741825, 6000, 1, 2]]}}},
+    "edge-depot-full-refusal": {"gesture_at_utc": "2026-12-08T11:41:42.782196+00:00", "capture_at_utc": "2026-12-08T11:41:46.591170+00:00", "gesture": "tap", "coordinates": [163, 153], "events": [], "unchanged": true, "incoming_message_counts": {"2": 1, "10483": 46, "12535": 1}, "state": {"after": {"counts": {"bag": 60, "kitbag": 1, "depot": 1, "ground": 1}, "bag": [[0, 7000, 501, 0, 1], [1, 7000, 502, 0, 1], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9998]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[0, 5000, 8, 1, 3]], "ground": [[1073741825, 6000, 1, 2]]}}},
+    "edge-mana-deposit-pickup": {"gesture_at_utc": "2026-12-08T11:41:56.920323+00:00", "capture_at_utc": "2026-12-08T11:42:00.630769+00:00", "gesture": "tap", "coordinates": [550, 153], "events": ["game_depot_transfer", "game_bag_drop_picked_up"], "unchanged": false, "incoming_message_counts": {"10404": 1, "10483": 3}, "state": {"before": {"counts": {"bag": 60, "kitbag": 1, "depot": 1, "ground": 1}, "bag": [[0, 7000, 501, 0, 1], [1, 7000, 502, 0, 1], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9998]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[0, 5000, 8, 1, 3]], "ground": [[1073741825, 6000, 1, 2]]}, "after": {"counts": {"bag": 60, "kitbag": 1, "depot": 2, "ground": 0}, "bag": [[0, 6000, 558, 1, 1], [1, 7000, 502, 0, 1], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9999]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[0, 5000, 8, 1, 3], [1, 7000, 501, 0, 1]], "ground": []}}},
+    "edge-depot-after-free": {"gesture_at_utc": "2026-12-08T11:42:21.159833+00:00", "capture_at_utc": "2026-12-08T11:42:24.999858+00:00", "gesture": "tap", "coordinates": [163, 153], "events": ["game_depot_transfer"], "unchanged": false, "incoming_message_counts": {"2": 1, "12535": 1}, "state": {"before": {"counts": {"bag": 59, "kitbag": 1, "depot": 3, "ground": 0}, "bag": [[0, 6000, 558, 1, 1], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9999]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[0, 5000, 8, 1, 3], [1, 7000, 501, 0, 1], [2, 7000, 502, 0, 1]], "ground": []}, "after": {"counts": {"bag": 60, "kitbag": 1, "depot": 2, "ground": 0}, "bag": [[0, 6000, 558, 1, 1], [1, 5000, 8, 1, 3], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9999]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[1, 7000, 501, 0, 1], [2, 7000, 502, 0, 1]], "ground": []}}},
+    "edge-discard-dialog": {"gesture_at_utc": "2026-12-08T11:49:10.928045+00:00", "capture_at_utc": "2026-12-08T11:49:14.535398+00:00", "gesture": "tap", "coordinates": [695, 326], "events": [], "unchanged": true, "incoming_message_counts": {"2": 1}, "state": {"after": {"counts": {"bag": 60, "kitbag": 1, "depot": 2, "ground": 0}, "bag": [[0, 6000, 558, 1, 1], [1, 5000, 8, 1, 3], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9999]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[1, 7000, 501, 0, 1], [2, 7000, 502, 0, 1]], "ground": []}}},
+    "edge-discard-confirm": {"gesture_at_utc": "2026-12-08T11:49:26.426163+00:00", "capture_at_utc": "2026-12-08T11:49:30.025148+00:00", "gesture": "tap", "coordinates": [553, 360], "events": [], "unchanged": true, "incoming_message_counts": {"2": 1, "10310": 1}, "state": {"after": {"counts": {"bag": 60, "kitbag": 1, "depot": 2, "ground": 0}, "bag": [[0, 6000, 558, 1, 1], [1, 5000, 8, 1, 3], [6, 300120, 9, 0, 3], [9, 6000, 10, 1, 9999]], "kitbag": [[4, 5000, 500, 1, 3]], "depot": [[1, 7000, 501, 0, 1], [2, 7000, 502, 0, 1]], "ground": []}}}
+  }
+}

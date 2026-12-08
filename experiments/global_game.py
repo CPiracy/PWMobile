@@ -1231,10 +1231,11 @@ class GameHandler(BaseRequestHandler):
         self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 
     def assign_skill_bar(self, payload):
-        """Assign a known skill to an empty editable slot.
+        """Assign or move a known skill to an empty editable slot.
 
         Replace hidden saved assignments in the same transaction so the
         previous configuration can be restored if the new assignment fails.
+        A profile can also allow moves from a visible editable slot.
 
         Args:
             payload: Protobuf body containing the requested slot and skill.
@@ -1259,8 +1260,13 @@ class GameHandler(BaseRequestHandler):
             if not profile.unlocked(database, self.role_id):
                 return
             bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
-            if bar[slot] != -1 or skill_id in bar:
+            if bar[slot] != -1:
                 return
+            if skill_id in bar:
+                previous = bar.index(skill_id)
+                if not profile.allow_slot_moves or previous not in profile.editable_slots:
+                    return
+                bar[previous] = -1
             conflicts = database.execute("""
                 SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ? AND (slot = ? OR skill_id = ?)
             """, (self.role_id, slot, skill_id)).fetchall()

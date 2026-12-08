@@ -91,6 +91,7 @@ class SkillBar:
     default_slots: dict[int, int]
     unlock_mission: int | None
     attack_skills: dict[int, AttackEffect]
+    allow_slot_moves: bool = False
 
     def allows(self, slot, skill_id):
         return slot in self.editable_slots and skill_id in self.known_skills
@@ -208,19 +209,37 @@ def parse_combat(profile, scenes, missions):
 
 
 def parse_skill_bars(entries, attacks, missions):
+    """Validate visible and editable skill bar positions per profession.
+
+    Moving a visible binding is an explicit choice for a local profile. Keep
+    the basic attack and fixed positions outside that operation.
+
+    Args:
+        entries: JSON skill bar definitions.
+        attacks: Basic attacks keyed by profession.
+        missions: Configured missions keyed by ID.
+
+    Returns:
+        The skill bar definitions keyed by profession.
+
+    Raises:
+        ValueError: A skill, position, or unlock rule is invalid.
+    """
     if not isinstance(entries, list):
         raise ValueError("Skill bar profiles must be a list")
     bars = {}
     for entry in entries:
-        if (not isinstance(entry, dict) or entry.keys() - {"default_slots", "unlock_mission", "attack_skills"}
+        if (not isinstance(entry, dict)
+                or entry.keys() - {"default_slots", "unlock_mission", "attack_skills", "allow_slot_moves"}
                 != {"profession", "known_skills", "editable_slots"}):
             raise ValueError("A skill bar profile requires a profession, known_skills and editable_slots")
         profession, skills, slots = (entry[key] for key in ("profession", "known_skills", "editable_slots"))
+        allow_slot_moves = entry.get("allow_slot_moves", False)
         if (type(profession) is not int or profession not in attacks or profession in bars
                 or not isinstance(skills, list) or not skills or not all(map(positive_item_integer, skills))
                 or len(set(skills)) != len(skills) or not isinstance(slots, list) or not slots
                 or not all(type(slot) is int and slot in NORMAL_SKILL_BAR_SLOTS for slot in slots)
-                or len(set(slots)) != len(slots)):
+                or len(set(slots)) != len(slots) or type(allow_slot_moves) is not bool):
             raise ValueError("Invalid normal skill bar profile")
         attack = attacks[profession]
         if {attack.skill_id, *attack.followup_skill_ids}.intersection(skills):
@@ -242,7 +261,8 @@ def parse_skill_bars(entries, attacks, missions):
         if not isinstance(skills, dict) or not skills.keys() <= {str(skill) for skill in levels}:
             raise ValueError("Attack effects require known combat skills")
         bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
-                                    unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()})
+                                    unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
+                                    allow_slot_moves)
     return bars
 
 

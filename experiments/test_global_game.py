@@ -7893,6 +7893,57 @@ class GlobalGameTest(unittest.TestCase):
                 select(client, role)
                 acknowledge(client, tiger_maw)
 
+    def test_opt_in_visible_skill_bar_move_persists_without_replacing_another_skill(self):
+        """Move a visible binding once while keeping fixed and occupied slots intact."""
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
+        basic, chosen, fixed = 42001, 41101, 40402
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": basic, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": 1100, "hp": 10}],
+            "skill_bar": [{"profession": 4, "known_skills": [chosen, fixed], "editable_slots": [1, 2, 4],
+                           "default_slots": {"3": fixed}, "allow_slot_moves": True}],
+        }
+        empty = 2**64 - 1
+        serve = partial(self.serve, scene, combat=combat)
+
+        def verify_bar(client, first, second):
+            """Read the whole panel after the requested change."""
+            self.assertEqual(self.take(client, 12914, repeated=True),
+                             [(1, basic), (1, first), (1, second), (1, fixed)] + [(1, empty)] * 24)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "VisibleSkillMove", profession=4)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11754)
+                verify_bar(client, empty, empty)
+                client.send(10579, integer(1, 1) + integer(2, chosen))
+                verify_bar(client, chosen, empty)
+                for position, skill in ((1, fixed), (3, chosen), (4, fixed), (0, chosen)):
+                    client.send(10579, integer(1, position) + integer(2, skill))
+                    self.flush_commands(client)
+                client.send(10579, integer(1, 2) + integer(2, chosen))
+                verify_bar(client, empty, chosen)
+                client.send(10579, integer(1, 2) + integer(2, chosen))
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11754)
+                verify_bar(client, empty, chosen)
+
     def test_skill_bar_reuses_only_hidden_conflicts_after_a_profile_restart(self):
         """Restore the hidden entry if moving it to a visible slot fails."""
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))

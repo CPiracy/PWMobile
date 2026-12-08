@@ -7685,29 +7685,64 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(preview["messages"]["12432"]["fields"]["55"]["value"], 0)
                 self.assertEqual(preview["messages"]["12432"]["fields"]["8"]["status"], "unset")
 
-    def test_client_properties_matches_conquest_progression_limits(self):
-        """Compare every reported value against the role's Stats and HUD traffic."""
-        with self.serve(progression=EARLY_CONQUEST_PROGRESSION,
-                        starting_stats=EARLY_CONQUEST_STARTING_STATS) as (web, game):
-            token, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                role = self.create(client, "ConquestBladeSoul", profession=9)
-                self.read_scene(client, role)
-                client.send(12356)
-                view = dict(scalar_fields(self.take(client, 10333)[1]))
-                client.send(10276, integer(1, 1))
-                sync = self.take(client, 12432)
-                self.assertEqual(tuple(view[tag] for tag in (35, 37, 112)), (79, 79, 59))
-                self.assertEqual((sync[8], sync[79]), (59, 79))
+    def test_client_properties_matches_conquest_progression_and_restart(self):
+        """Keep the advertised Stats and HUD values in sync with committed level changes."""
+        serve = partial(self.serve, progression=EARLY_CONQUEST_PROGRESSION,
+                        starting_stats=EARLY_CONQUEST_STARTING_STATS)
 
-                status, preview = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
-                self.assertEqual(status, 200)
-                for message, values in (("10333", view), ("12432", sync)):
-                    with self.subTest(message=message):
-                        fields = preview["messages"][message]["fields"]
-                        self.assertEqual({int(tag): field["value"] for tag, field in fields.items()
-                                          if field["status"] == "sent"}, values)
+        def assert_snapshot(web, token, client, role, sync, expected):
+            """Check that the HTTP, Stats, and HUD views describe the same saved role.
+
+            Args:
+                web: Local server exposing the character properties endpoint.
+                token: Session token for the character owner.
+                client: Connected TCP client for the selected character.
+                role: Character ID in both protocols.
+                sync: Decoded HUD attributes sent by the server.
+                expected: Level, current and maximum HP and MP, and remaining experience.
+            """
+            client.send(12356)
+            view = dict(scalar_fields(self.take(client, 10333)[1]))
+            self.assertEqual(tuple(view[tag] for tag in (3, 6, 7, 8, 9, 12)), expected)
+            self.assertEqual(tuple(sync[tag] for tag in (2, 5, 3, 6, 9)), expected[1:])
+            self.assertEqual(tuple(view[tag] for tag in (35, 37, 112)), (79, 79, 59))
+            self.assertEqual((sync[8], sync[79]), (59, 79))
+
+            status, preview = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+            self.assertEqual(status, 200)
+            for message, values in (("10333", view), ("12432", sync)):
+                with self.subTest(message=message):
+                    fields = preview["messages"][message]["fields"]
+                    self.assertEqual({int(tag): field["value"] for tag, field in fields.items()
+                                      if field["status"] == "sent"}, values)
+
+        for profession, name, hp in ((4, "ConquestBlademaster", 369), (9, "ConquestBladeSoul", 384)):
+            with self.subTest(profession=profession):
+                self.database = self.directory / f"client-properties-{profession}.sqlite3"
+                expected = (2, hp, hp, 355, 355, 2)
+                with serve() as (web, game):
+                    token, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, name, profession=profession)
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        assert_snapshot(web, token, client, role, self.take(client, 12432), (1, 328, 342, 328, 328, 0))
+                        self.assertTrue(game.grant_experience("local", role, 43))
+                        sync = self.take(client, 12432)
+                        self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                        self.assertEqual(self.take(client, 11468), {1: 43})
+                        assert_snapshot(web, token, client, role, sync, expected)
+
+                with serve() as (web, game):
+                    token, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        self.read_scene(client, role, level=2)
+                        client.send(10276, integer(1, 1))
+                        assert_snapshot(web, token, client, role, self.take(client, 12432), expected)
 
     def test_role_switch_restores_each_owned_role_snapshot(self):
         """Keep position, appearance, and mission state distinct when switching roles."""

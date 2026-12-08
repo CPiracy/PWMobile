@@ -5181,6 +5181,32 @@ class GlobalGameServer(ThreadingTCPServer):
                     handler.publish_bag_slots(changes | {slot: stack}, refinement_levels={guid: level})
         return state
 
+    def transfer_item_refinement(self, account, role_id, source_guid, destination_guid, request_id):
+        """Transfer one stored rank between two backpack items of an owned role.
+
+        Args:
+            account: Authenticated account with its session lock held.
+            role_id: Role holding both items.
+            source_guid: Validated GUID of the ranked item.
+            destination_guid: Validated GUID of the distinct destination item.
+            request_id: Role-scoped key for replaying this transfer.
+
+        Returns:
+            The receipt containing the source, destination, item ID and moved rank.
+        Raises:
+            RuleError: The profile, role, items or replay request are unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.bag is None or self.bag.refinement is None or not self.bag.refinement.allow_transfer:
+            raise RuleError("refinement_transfer_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            return lab_refinement.transfer_refinement(
+                database, role_id, source_guid, destination_guid, self.bag.refinement, request_id,
+            )
+
     def equipped_container_state(self, account, role_id, *, operation=None):
         """Read or change the owned role's configured container under the account lock."""
         if self.bag is None or self.bag.container is None:

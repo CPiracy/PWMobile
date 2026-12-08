@@ -117,6 +117,7 @@ class RefinementRule:
     npc_data_id: int | None = None
     npc_radius: int | None = None
     ladder: tuple[RefinementStep, ...] = ()
+    allow_transfer: bool = False
 
 
 @dataclass(frozen=True)
@@ -264,7 +265,7 @@ def parse_refinement_rule(config, items):
     """Validate an authored rank ladder for an eligible target and material.
 
     Args:
-        config: First-rank requirements, optional subsequent steps and optional NPC.
+        config: First-rank requirements and any ladder, NPC, or transfer opt-in.
         items: Parsed backpack catalog for the authored profile.
 
     Returns:
@@ -276,10 +277,12 @@ def parse_refinement_rule(config, items):
     step_fields = {"material_quantity", "min_level"}
     fields = {"item_id", "material_id"} | step_fields
     npc_fields = {"npc_data_id", "npc_radius"}
-    if not isinstance(config, dict) or config.keys() - {"ladder"} not in (fields, fields | npc_fields):
+    optional = {"ladder", "allow_transfer"}
+    if not isinstance(config, dict) or config.keys() - optional not in (fields, fields | npc_fields):
         raise ValueError("Invalid backpack refinement rule")
-    base = {key: value for key, value in config.items() if key != "ladder"}
-    if not all(map(positive_item_integer, base.values())):
+    allow_transfer = config.get("allow_transfer", False)
+    base = {key: value for key, value in config.items() if key not in optional}
+    if type(allow_transfer) is not bool or not all(map(positive_item_integer, base.values())):
         raise ValueError("Invalid backpack refinement rule")
     ladder = []
     if "ladder" in config:
@@ -291,7 +294,7 @@ def parse_refinement_rule(config, items):
                     or not all(map(positive_item_integer, step.values()))):
                 raise ValueError("Invalid backpack refinement step")
             ladder.append(RefinementStep(**step))
-    rule = RefinementRule(**base, ladder=tuple(ladder))
+    rule = RefinementRule(**base, ladder=tuple(ladder), allow_transfer=allow_transfer)
     item = items.get(rule.item_id)
     if (item is None or not item.bound or item.max_stack != 1
             or rule.material_id == rule.item_id or rule.material_id not in items):

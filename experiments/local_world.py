@@ -619,12 +619,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(200, state)
 
     def refinement(self, role_id, guid, *, improve=False):
-        """Serve the authored refinement state or apply its first upgrade.
+        """Read, upgrade, or transfer an authored refinement on the local server.
 
         Args:
             role_id: Role identified in the authenticated request.
             guid: Existing item instance identified in the route.
-            improve: Whether to consume material for the upgrade.
+            improve: Whether this POST can upgrade or transfer the refinement.
         """
         with self.account_session() as account:
             if account is None:
@@ -633,15 +633,22 @@ class WorldHandler(BaseHTTPRequestHandler):
             if game is None:
                 self.reply(404, {"error": "refinement_unavailable"})
                 return
-            if improve:
-                body = self.read_body()
-                if body is None:
-                    return
-                if body:
+            body = self.read_body() if improve else {}
+            if body is None:
+                return
+            if body:
+                destination, key = body.get("destination_guid"), body.get("request_id")
+                if (body.keys() != {"destination_guid", "request_id"}
+                        or type(destination) is not int or not 1 <= destination <= MAX_BAG_GUID
+                        or guid > MAX_BAG_GUID or guid == destination
+                        or not isinstance(key, str) or not campaign.ID_PATTERN.fullmatch(key)):
                     self.reply(400, {"error": "invalid_refinement_request"})
                     return
             try:
-                state = game.item_refinement(account, role_id, guid, improve=improve)
+                if body:
+                    state = game.transfer_item_refinement(account, role_id, guid, destination, key)
+                else:
+                    state = game.item_refinement(account, role_id, guid, improve=improve)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return

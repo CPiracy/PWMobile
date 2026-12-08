@@ -7872,6 +7872,180 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(request(web.server_port, "GET", path, token), (200, saved))
             self.assertEqual(request(web.server_port, "POST", path, token, {}), (200, saved | {"level": 2}))
 
+    def test_refinement_transfer_replays_the_receipt_after_restart_and_later_moves(self):
+        """Move a migrated rank and prevent a stale request from moving a new rank."""
+        item, material = 76151, 76152
+        bag = {"slots": 7, "items": {str(kind): {"max_stack": 1, "bound": True} for kind in (item, material)}}
+        fields, appearance = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131]
+        with self.serve(bag=bag) as (web, game):
+            role = game.create_role("local", "Transfer Artisan", fields, appearance)["id"]
+            self.assertTrue(game.grant_item("local", role, item, 3))
+            self.assertTrue(game.grant_item("local", role, material, 3))
+            with closing(web.connect()) as database, database:
+                first, second, third = [row[0] for row in database.execute(
+                    "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = ? ORDER BY slot", (role, item)
+                )]
+                database.execute("CREATE TABLE lab_item_refinements (guid INTEGER PRIMARY KEY CHECK (guid > 0))")
+                database.execute("INSERT INTO lab_item_refinements (guid) VALUES (?)", (first,))
+
+        bag["refinement"] = {"item_id": item, "material_id": material, "material_quantity": 1, "min_level": 1,
+                             "ladder": [{"material_quantity": 1, "min_level": 1}], "allow_transfer": True}
+        base = f"/characters/{role}/refinement"
+        inventory = f"/characters/{role}/inventory"
+        first_move = {"destination_guid": second, "request_id": "move-rank"}
+        receipt = {"source_guid": first, "destination_guid": second, "item_id": item, "level": 2}
+        with self.serve(bag=bag) as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            web_request = partial(request, web.server_port, token=token)
+            self.assertEqual(web_request("GET", f"{base}/{first}"), (200, {"guid": first, "item_id": item, "level": 1}))
+            self.assertEqual(web_request("POST", f"{base}/{first}", body={}),
+                             (200, {"guid": first, "item_id": item, "level": 2}))
+            _, snapshot = web_request("GET", inventory)
+            stack = next(entry for entry in snapshot["items"] if entry["item_id"] == material)
+            bag_move = {"action": "move", "guid": stack["guid"], "destination_slot": 6, "request_id": "move-rank"}
+            items_before = web_request("POST", inventory, body=bag_move)
+            self.assertEqual(items_before[0], 200, items_before)
+            self.assertEqual(web_request("POST", f"{base}/{first}", body=first_move), (200, receipt))
+            self.assertEqual(web_request("GET", inventory), items_before)
+            self.assertEqual(web_request("GET", f"{base}/{first}"), (200, {"guid": first, "item_id": item, "level": 0}))
+            self.assertEqual(web_request("GET", f"{base}/{second}"), (200, {"guid": second, "item_id": item, "level": 2}))
+
+        with self.serve(bag=bag) as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            web_request = partial(request, web.server_port, token=token)
+            self.assertEqual(web_request("POST", inventory, body=bag_move), items_before)
+            self.assertEqual(web_request("POST", f"{base}/{first}", body=first_move), (200, receipt))
+            self.assertEqual(web_request("POST", f"{base}/{first}", body=first_move | {"destination_guid": third}),
+                             (409, {"error": "request_id_reused"}))
+            self.assertEqual(web_request("POST", f"{base}/{second}", body={"destination_guid": third, "request_id": "move-again"}),
+                             (200, {"source_guid": second, "destination_guid": third, "item_id": item, "level": 2}))
+            self.assertEqual(web_request("POST", f"{base}/{first}", body={}),
+                             (200, {"guid": first, "item_id": item, "level": 1}))
+            self.assertEqual(web_request("POST", f"{base}/{first}", body=first_move), (200, receipt))
+            for guid, level in ((first, 1), (second, 0), (third, 2)):
+                with self.subTest(guid=guid):
+                    self.assertEqual(web_request("GET", f"{base}/{guid}"),
+                                     (200, {"guid": guid, "item_id": item, "level": level}))
+
+    def test_refinement_transfer_requires_explicit_profile_opt_in(self):
+        """Leave the existing upgrade available while transfer is disabled."""
+        item, material = 76161, 76162
+        bag = {"slots": 3, "items": {str(kind): {"max_stack": 1, "bound": True} for kind in (item, material)},
+               "refinement": {"item_id": item, "material_id": material, "material_quantity": 1, "min_level": 1}}
+        with self.serve(bag=bag) as (web, game):
+            role = game.create_role("local", "Transfer Disabled", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, item, 2))
+            self.assertTrue(game.grant_item("local", role, material, 1))
+            token, _ = self.ticket(web, TEST_KEY)
+            web_request = partial(request, web.server_port, token=token)
+            items = web_request("GET", f"/characters/{role}/inventory")[1]["items"]
+            first, second = [entry["guid"] for entry in items if entry["item_id"] == item]
+            path = f"/characters/{role}/refinement/{first}"
+            self.assertEqual(web_request("POST", path, body={}), (200, {"guid": first, "item_id": item, "level": 1}))
+            self.assertEqual(web_request("POST", path, body={"destination_guid": second, "request_id": "disabled"}),
+                             (404, {"error": "refinement_transfer_unavailable"}))
+            self.assertEqual(web_request("GET", path), (200, {"guid": first, "item_id": item, "level": 1}))
+
+    def test_refinement_transfer_rejects_ineligible_or_occupied_items(self):
+        """Keep all ranks when ownership, pack, eligibility or occupancy checks fail."""
+        item, material = 76171, 76172
+        bag = {"slots": 8, "items": {str(kind): {"max_stack": 1, "bound": True} for kind in (item, material)},
+               "refinement": {"item_id": item, "material_id": material, "material_quantity": 1, "min_level": 1,
+                              "allow_transfer": True}}
+        fields, appearance = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131]
+        with self.serve(bag=bag) as (web, game):
+            role = game.create_role("local", "Transfer Owner", fields, appearance)["id"]
+            other_role = game.create_role("local", "Other Artisan", fields, appearance)["id"]
+            self.assertTrue(game.grant_item("local", role, item, 5))
+            self.assertTrue(game.grant_item("local", role, material, 3))
+            self.assertTrue(game.grant_item("local", other_role, item, 1))
+            token, _ = self.ticket(web, TEST_KEY)
+            stranger, _ = self.ticket(web, OTHER_KEY)
+            web_request = partial(request, web.server_port, token=token)
+            inventory = f"/characters/{role}/inventory"
+            items = web_request("GET", inventory)[1]["items"]
+            source, occupied, empty, equipped_source, equipped_target = [
+                entry["guid"] for entry in items if entry["item_id"] == item
+            ]
+            foreign = web_request("GET", f"/characters/{other_role}/inventory")[1]["items"][0]["guid"]
+            base = f"/characters/{role}/refinement"
+            for guid in (source, occupied, equipped_source):
+                self.assertEqual(web_request("POST", f"{base}/{guid}", body={}),
+                                 (200, {"guid": guid, "item_id": item, "level": 1}))
+            self.assertTrue(game.grant_item("local", role, material, 1))
+            wrong_kind = next(entry["guid"] for entry in web_request("GET", inventory)[1]["items"]
+                              if entry["item_id"] == material)
+            with closing(web.connect()) as database, database:
+                database.execute("BEGIN")
+                for slot, guid in enumerate((equipped_source, equipped_target)):
+                    database.execute("""
+                        INSERT INTO global_equipment (guid, character_id, slot, item_id, bound, quantity)
+                        SELECT guid, character_id, ?, item_id, bound, quantity FROM global_bag WHERE guid = ?
+                    """, (slot, guid))
+                    database.execute("DELETE FROM global_bag WHERE guid = ?", (guid,))
+            items_before = web_request("GET", inventory)
+            plan = {"destination_guid": empty, "request_id": "denied"}
+            self.assertEqual(request(web.server_port, "POST", f"{base}/{source}", stranger, plan),
+                             (404, {"error": "character_not_found"}))
+            cases = (
+                (source, source, 400, "invalid_refinement_request"),
+                (source, occupied, 409, "refinement_destination_ranked"),
+                (empty, source, 409, "refinement_source_unranked"),
+                (source, wrong_kind, 404, "refinement_item_unavailable"),
+                (source, foreign, 404, "refinement_item_unavailable"),
+                (foreign, empty, 404, "refinement_item_unavailable"),
+                (equipped_source, empty, 404, "refinement_item_unavailable"),
+                (source, equipped_target, 404, "refinement_item_unavailable"),
+            )
+            for origin, target, status, error in cases:
+                with self.subTest(origin=origin, target=target):
+                    self.assertEqual(web_request("POST", f"{base}/{origin}", body=plan | {"destination_guid": target}),
+                                     (status, {"error": error}))
+            for changes in ({"destination_guid": True}, {"destination_guid": 2**63}, {"request_id": "bad:id"},
+                            {"request_id": False}, {"extra": 1}):
+                with self.subTest(changes=changes):
+                    self.assertEqual(web_request("POST", f"{base}/{source}", body=plan | changes),
+                                     (400, {"error": "invalid_refinement_request"}))
+            for guid, rank in ((source, 1), (occupied, 1), (empty, 0), (equipped_source, 1), (equipped_target, 0)):
+                self.assertEqual(web_request("GET", f"{base}/{guid}"), (200, {"guid": guid, "item_id": item, "level": rank}))
+            self.assertEqual(web_request("GET", inventory), items_before)
+
+    def test_refinement_transfer_rolls_back_a_skipped_rank_or_receipt_write(self):
+        """Leave both items intact even if SQLite silently skips either write."""
+        item, material = 76181, 76182
+        bag = {"slots": 4, "items": {str(kind): {"max_stack": 1, "bound": True} for kind in (item, material)},
+               "refinement": {"item_id": item, "material_id": material, "material_quantity": 1, "min_level": 1,
+                              "allow_transfer": True}}
+        with self.serve(bag=bag) as (web, game):
+            role = game.create_role("local", "Transfer Retry", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, item, 2))
+            self.assertTrue(game.grant_item("local", role, material, 1))
+            token, _ = self.ticket(web, TEST_KEY)
+            web_request = partial(request, web.server_port, token=token)
+            inventory = f"/characters/{role}/inventory"
+            items = web_request("GET", inventory)[1]["items"]
+            first, second = [entry["guid"] for entry in items if entry["item_id"] == item]
+            base = f"/characters/{role}/refinement"
+            source, destination = f"{base}/{first}", f"{base}/{second}"
+            upgraded = {"guid": first, "item_id": item, "level": 1}
+            self.assertEqual(web_request("POST", source, body={}), (200, upgraded))
+            items_before = web_request("GET", inventory)
+            transfer = {"destination_guid": second, "request_id": "retry"}
+            for write in ("UPDATE OF guid ON lab_item_refinements", "INSERT ON global_bag_split_receipts"):
+                with self.subTest(write=write), closing(web.connect()) as database:
+                    database.execute(f"CREATE TRIGGER skip_transfer BEFORE {write} BEGIN SELECT RAISE(IGNORE); END")
+                    try:
+                        self.assertEqual(web_request("POST", source, body=transfer),
+                                         (503, {"error": "storage_unavailable"}))
+                        self.assertEqual(web_request("GET", source), (200, upgraded))
+                        self.assertEqual(web_request("GET", destination), (200, {"guid": second, "item_id": item, "level": 0}))
+                        self.assertEqual(web_request("GET", inventory), items_before)
+                    finally:
+                        database.execute("DROP TRIGGER skip_transfer")
+            receipt = {"source_guid": first, "destination_guid": second, "item_id": item, "level": 1}
+            self.assertEqual(web_request("POST", source, body=transfer), (200, receipt))
+            self.assertEqual(web_request("POST", source, body=transfer), (200, receipt))
+
     def test_equipment_transfer_survives_lost_reply_and_reconnect(self):
         bag = self.equipment_catalog()
 

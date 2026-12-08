@@ -1,6 +1,7 @@
 """Persist the authored refinement rank by the item's existing GUID."""
 
 from dataclasses import dataclass
+import json
 from sqlite3 import IntegrityError
 
 from global_equipment import EQUIPMENT_PACK
@@ -82,6 +83,60 @@ def refinement_levels(database, role_id, item_id):
         SELECT guid, level FROM global_equipment JOIN lab_item_refinements USING (guid)
         WHERE character_id = :role_id AND item_id = :item_id AND bound = 1 AND quantity = 1
     """, {"role_id": role_id, "item_id": item_id}))
+
+
+def transfer_refinement(database, role_id, source_guid, destination_guid, rule, request_id):
+    """Move a saved rank and record the result in the caller's write transaction.
+
+    Prefix the key with a separator outside the public request ID alphabet so
+    the existing backpack receipt table can also replay transfers independently
+    of moves and splits.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Authorized owner of the source and destination.
+        source_guid: Validated GUID of the ranked backpack item.
+        destination_guid: Validated GUID of the distinct unranked backpack item.
+        rule: Authored refinement rule supplying the eligible item ID.
+        request_id: Client key used to replay the outcome for this role.
+
+    Returns:
+        The original receipt, including both item GUIDs and the moved rank.
+    Raises:
+        local_rules.RuleError: The items, ranks, or replay request are invalid.
+        IntegrityError: A rank or receipt write was skipped.
+    """
+    key = f"refinement:{request_id}"
+    command = json.dumps([source_guid, destination_guid])
+    receipt = database.execute("""
+        SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
+    """, (role_id, key)).fetchone()
+    if receipt is not None:
+        require(receipt[0] == command, "request_id_reused")
+        return json.loads(receipt[1])
+
+    ranks = dict(database.execute("""
+        SELECT guid, level FROM global_bag LEFT JOIN lab_item_refinements USING (guid)
+        WHERE character_id = ? AND item_id = ? AND bound = 1 AND quantity = 1 AND guid IN (?, ?)
+    """, (role_id, rule.item_id, source_guid, destination_guid)))
+    require(ranks.keys() == {source_guid, destination_guid}, "refinement_item_unavailable", 404)
+    level = ranks[source_guid]
+    require(level is not None, "refinement_source_unranked")
+    require(ranks[destination_guid] is None, "refinement_destination_ranked")
+
+    moved = database.execute(
+        "UPDATE lab_item_refinements SET guid = ? WHERE guid = ?", (destination_guid, source_guid),
+    )
+    if moved.rowcount != 1:
+        raise IntegrityError("Could not move refinement")
+    result = {"source_guid": source_guid, "destination_guid": destination_guid, "item_id": rule.item_id, "level": level}
+    recorded = database.execute("""
+        INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
+        VALUES (?, ?, ?, ?)
+    """, (role_id, key, command, json.dumps(result)))
+    if recorded.rowcount != 1:
+        raise IntegrityError("Could not save refinement transfer receipt")
+    return result
 
 
 def refinement_state(database, role, guid, rule, *, improve=False, request=None):

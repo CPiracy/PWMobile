@@ -246,8 +246,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.world_guild()
         elif self.path == "/world/guild/chat":
             self.guild_chat()
-        elif self.path in {"/characters", "/world/state", "/world/party", "/world/daily-reward", "/world/trades",
-                           "/world/events", MERCHANT_OFFER_STATE}:
+        elif self.path in {"/world/state", MERCHANT_OFFER_STATE}:
+            self.world_state()
+        elif self.path in {"/characters", "/world/party", "/world/daily-reward", "/world/trades", "/world/events"}:
             with self.account_session() as account:
                 if account is None:
                     return
@@ -925,18 +926,45 @@ class WorldHandler(BaseHTTPRequestHandler):
                 _, game = self.read_campaign(account, account.character_id)
                 if self.path == "/world/daily-reward":
                     result = {"daily_reward": game.daily_reward_status(), "activeness": game.activeness_status()}
-                elif self.path == "/world/events":
-                    result = {"events": game.events_view()}
                 else:
-                    result = {"campaign": game.view()}
-                    if self.path == MERCHANT_OFFER_STATE and (offer := game.merchant_offer_view()):
-                        result["merchant_offer"] = offer
+                    result = {"events": game.events_view()}
         except campaign.RuleError as error:
             self.reply(error.status, {"error": str(error)})
             return
         except sqlite3.Error:
             self.reply(503, {"error": "storage_unavailable"})
             return
+        self.reply(200, result)
+
+    def world_state(self):
+        """Show the selected role and its online peers' summoned companions.
+
+        Read membership and instance state together. Release the viewer's
+        account lock before checking any other account's active session.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            if account.character_id is None:
+                self.reply(409, {"error": "enter_world_first"})
+                return
+            try:
+                _, game = self.read_campaign(account, account.character_id, include_party_companions=True)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+        view = game.view()
+        if game.party_companions:
+            online = self.server.online_role_ids()
+            visible = [entry for entry in game.party_companions if entry["owner_id"] in online]
+            if visible:
+                view["party_companions"] = visible
+        result = {"campaign": view}
+        if self.path == MERCHANT_OFFER_STATE and (offer := game.merchant_offer_view()):
+            result["merchant_offer"] = offer
         self.reply(200, result)
 
     def friend_presence(self):
@@ -1245,12 +1273,13 @@ class WorldHandler(BaseHTTPRequestHandler):
                     state["rally"] = rally
             return state
 
-    def read_campaign(self, account, character_id):
-        """Return the owned character and its current campaign in one transaction.
+    def read_campaign(self, account, character_id, *, include_party_companions=False):
+        """Refresh an owned campaign and optionally collect peer identities.
 
         Args:
             account: Authenticated account that owns the character.
             character_id: Role to restore.
+            include_party_companions: Whether to read public peer state in this transaction.
 
         Returns:
             The character row and the refreshed campaign.
@@ -1264,6 +1293,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             game = campaign.refresh(
                 database, character_id, int(self.server.clock()), story_timing=self.server.story_timing,
             )
+            if include_party_companions:
+                game.party_companions = campaign.party_companions(database, character_id, game)
         return character, game
 
     def interact(self, account, character_id, npc_id):

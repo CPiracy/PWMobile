@@ -1035,6 +1035,45 @@ class PartyTest(unittest.TestCase):
             self.assertEqual((returned["scene"], returned["position"]), ("lab-entry", [0, 0, 5]))
             self.assertEqual(returned["last_instance"], leaving["last_instance"])
 
+    def test_shared_instance_only_exposes_summoned_companions_of_current_members(self):
+        """Restore peer visibility after role entry and hide revoked companions immediately."""
+        companion = "field-scout"
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            party_id = self.act("north", "invite", self.roles["west"])["party"]["id"]
+            self.act("south", "invite", self.roles["west"])
+            invitation = next(invite for invite in self.party("west")["invitations"]
+                              if invite["party_id"] == party_id)
+            self.act("west", "accept", invitation["id"])
+            first = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"]["id"], first["id"])
+            other = self.command("south", "party_travel", "annex-gate")["instance"]
+            self.assertNotEqual(other["id"], first["id"])
+            self.command("north", "claim_companion", companion)
+            self.assertNotIn("party_companions", self.world("west"))
+            self.command("north", "summon_companion", companion)
+            visible = [{"owner_id": self.roles["north"], "companion_id": companion, "active": True}]
+            self.assertEqual(self.world("west").get("party_companions"), visible)
+            self.assertNotIn("party_companions", self.world("north"))
+            self.assertNotIn("party_companions", self.world("south"))
+            self.command("north", "dismiss_companion", companion)
+            self.assertNotIn("party_companions", self.world("west"))
+            self.command("north", "summon_companion", companion)
+
+        with self.serve():
+            self.enter("west")
+            self.assertNotIn("party_companions", self.world("west"))
+            self.enter("north")
+            self.assertEqual(self.world("west")["party_companions"], visible)
+            self.command("west", "claim_companion", companion)
+            self.command("west", "summon_companion", companion)
+            self.assertEqual(self.world("north")["party_companions"], [
+                {"owner_id": self.roles["west"], "companion_id": companion, "active": True},
+            ])
+            self.leave("north", party_id)
+            self.assertNotIn("party_companions", self.world("west"))
+            self.assertNotIn("party_companions", self.world("north"))
+
     def test_shared_combat_drop_is_claimed_once_and_survives_restart(self):
         """Create one visible drop and serialize two competing pickups."""
         approach = ([1, 0, 0], [2, 0, 0], [3, 0, 0], [3, 0, 1])

@@ -92,6 +92,7 @@ class Campaign:
         self.story_timing = story_timing
         self.shared_respawns = {}
         self.party_loot = []
+        self.party_companions = []
         if data is not None:
             self.data = data
             return
@@ -2040,6 +2041,35 @@ def refresh(database, character_id, now, *, story_timing=None):
         save(database, character_id, game)
     game.party_loot = shared_instance.loot_view(database, game)
     return game
+
+
+def party_companions(database, character_id, game):
+    """List summoned companions in the viewer's refreshed shared instance.
+
+    Args:
+        database: Connection in the transaction used to refresh the viewer.
+        character_id: Selected character viewing its group.
+        game: Refreshed campaign for the viewer.
+
+    Returns:
+        Public companion identities before filtering out offline roles.
+    """
+    instance = game.data["instance"]
+    if (not instance or "party_id" not in instance or instance["status"] != "active"
+            or game.now >= instance["deadline"] or not game.data["health"]):
+        return []
+    visible = []
+    for member in party_members(database, instance["party_id"]):
+        owner_id = member["id"]
+        if owner_id == character_id:
+            continue
+        peer = load(database, owner_id, game.now)
+        location = peer.data["instance"]
+        if (peer.data.get("companion_active") is True and peer.data["health"] > 0
+                and peer.data["scene"] == game.data["scene"] and location and location["status"] == "active"
+                and location["id"] == instance["id"] and location.get("party_id") == instance["party_id"]):
+            visible.append({"owner_id": owner_id, "companion_id": COMPANION["id"], "active": True})
+    return visible
 
 
 def share_talk(database, character_id, game, target):

@@ -1,5 +1,6 @@
-"""Persist addressed item offers for the standalone tutorial world."""
+"""Persist addressed trade offers for the standalone tutorial world."""
 
+import json
 from sqlite3 import IntegrityError
 
 from local_rules import require
@@ -48,19 +49,43 @@ def parse_target(action, target, items):
         return target
     require(isinstance(target, dict) and target.keys() == {"role_id", "give", "receive"}, "invalid_target", 400)
     role_id, give, receive = (target[field] for field in ("role_id", "give", "receive"))
-    tradable_items = {item for item, rules in items.items() if rules.get("sell")}
-    require(type(role_id) is int and 0 < role_id < 2**63 and isinstance(give, str) and isinstance(receive, str)
-            and give in tradable_items and receive in tradable_items and give != receive, "invalid_target", 400)
+    require(type(role_id) is int and 0 < role_id < 2**63 and give != receive, "invalid_target", 400)
+    require(isinstance(give, str) or isinstance(receive, str), "invalid_target", 400)
+    for asset in (give, receive):
+        if isinstance(asset, str):
+            require(items.get(asset, {}).get("sell"), "invalid_target", 400)
+        else:
+            require(isinstance(asset, dict) and asset.keys() == {"coins"}
+                    and type(asset["coins"]) is int and 0 < asset["coins"] < 2**63, "invalid_target", 400)
     return role_id, give, receive
 
 
+def read_offer(row):
+    """Restore an offer's coin terms while preserving item IDs in existing saves.
+
+    Args:
+        row: Stored SQLite offer with item IDs or serialized coin terms.
+
+    Returns:
+        Offer mapping with item IDs and coin amounts in their HTTP representation.
+    """
+    offer = dict(row)
+    for side in ("give", "receive"):
+        if offer[side].startswith("{"):
+            offer[side] = json.loads(offer[side])
+    return offer
+
+
 def open_offer(database, sender_id, terms, now):
-    """Save the sender's agreement to offer one item for one other item.
+    """Save the sender's agreement to exchange the given and requested assets.
+
+    Coin terms use JSON in the same columns as item identifiers so existing offers
+    remain readable without moving or rewriting their rows.
 
     Args:
         database: SQLite connection in the caller's write transaction.
-        sender_id: Character offering an item.
-        terms: Recipient character, offered item, and requested item.
+        sender_id: Character opening the offer.
+        terms: Recipient character, offered asset, and requested asset.
         now: Current time in Unix seconds.
     Returns:
         The stored offer, including its expiry time.
@@ -68,14 +93,16 @@ def open_offer(database, sender_id, terms, now):
         local_rules.RuleError: The recipient is unavailable or shares the sender's account.
     """
     recipient_id, give, receive = terms
+    stored_give = give if isinstance(give, str) else json.dumps(give)
+    stored_receive = receive if isinstance(receive, str) else json.dumps(receive)
     row = database.execute("""
         INSERT INTO local_trades (sender_id, recipient_id, give, receive, expires_at)
         SELECT sender.id, recipient.id, ?, ?, ? FROM characters AS sender, characters AS recipient
         WHERE sender.id = ? AND recipient.id = ? AND sender.account_id <> recipient.account_id
         RETURNING *
-    """, (give, receive, now + OFFER_SECONDS, sender_id, recipient_id)).fetchone()
+    """, (stored_give, stored_receive, now + OFFER_SECONDS, sender_id, recipient_id)).fetchone()
     require(row is not None, "character_not_found", 404)
-    return dict(row)
+    return read_offer(row)
 
 
 def snapshot(database, character_id, now):
@@ -93,7 +120,7 @@ def snapshot(database, character_id, now):
             CASE WHEN status = 'pending' AND expires_at <= ? THEN 'expired' ELSE status END AS status
         FROM local_trades WHERE sender_id = ? OR recipient_id = ? ORDER BY id DESC LIMIT 20
     """, (now, character_id, character_id))
-    return [dict(row) for row in rows]
+    return [read_offer(row) for row in rows]
 
 
 def pending_offer(database, character_id, offer_id, now, *, cancel):
@@ -115,7 +142,7 @@ def pending_offer(database, character_id, offer_id, now, *, cancel):
     """, (offer_id, character_id, cancel, character_id)).fetchone()
     require(row is not None, "trade_not_found", 404)
     require(row["status"] == "pending" and now < row["expires_at"], "trade_closed")
-    return dict(row)
+    return read_offer(row)
 
 
 def close_offer(database, offer, status):

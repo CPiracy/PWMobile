@@ -110,6 +110,62 @@ class LocalTradeTest(unittest.TestCase):
             self.assertEqual(self.world("sender"), sender_after)
             self.assertEqual(self.world("recipient"), accepted["campaign"])
 
+    def test_coins_for_an_item_settle_once_after_reentry(self):
+        """Settle a persistent player offer without duplicating either asset on retry."""
+        with self.serve():
+            terms = {"role_id": self.roles["recipient"], "give": {"coins": 4}, "receive": "tonic"}
+            offer = self.act("sender", "trade_offer", terms, key="offer-coins")["trade"]
+            self.assertEqual(offer["give"], terms["give"])
+            self.assertEqual(offer["receive"], terms["receive"])
+            self.assertEqual(self.trades("observer"), [])
+            self.assertEqual([self.world(role)["coins"] for role in ("sender", "recipient")], [5, 5])
+
+        with self.serve():
+            self.assertEqual(self.trades("recipient"), [offer])
+            self.act("observer", "trade_accept", offer["id"], status=404)
+            receipt = self.act("recipient", "trade_accept", offer["id"], key="accept-coins")
+            self.assertEqual(receipt["trade"], {**offer, "status": "accepted"})
+
+        with self.serve():
+            self.assertEqual(self.act("recipient", "trade_accept", offer["id"], key="accept-coins"), receipt)
+            sender, recipient = (self.world(role) for role in ("sender", "recipient"))
+            self.assertEqual((sender["coins"], recipient["coins"]), (1, 9))
+            self.assertEqual((sender["items"], recipient["items"]), ({"tonic": 2}, {}))
+
+    def test_coin_terms_reject_invalid_amounts_and_preserve_unpaid_offers(self):
+        """Leave the two roles' assets intact after insufficient funds and cancellation."""
+        with self.serve():
+            role_id = self.roles["recipient"]
+            for give, receive in (({"coins": True}, "tonic"), ({"coins": 0}, "tonic"),
+                                  ({"coins": -1}, "tonic"), ({"coins": 1}, {"coins": 2})):
+                with self.subTest(give=give, receive=receive):
+                    terms = {"role_id": role_id, "give": give, "receive": receive}
+                    self.act("sender", "trade_offer", terms, status=400)
+            before = {role: self.world(role) for role in ("sender", "recipient")}
+            self.act("sender", "trade_offer", {
+                "role_id": role_id, "give": {"coins": 6}, "receive": "tonic",
+            }, status=409)
+            terms = {"role_id": role_id, "give": "tonic", "receive": {"coins": 6}}
+            offer = self.act("sender", "trade_offer", terms)["trade"]
+            self.assertEqual(offer["receive"], terms["receive"])
+            self.act("recipient", "trade_accept", offer["id"], status=409)
+            self.assertEqual(self.trades("sender"), [offer])
+
+        with self.serve():
+            cancelled = self.act("sender", "trade_cancel", offer["id"])["trade"]
+            self.assertEqual(cancelled, {**offer, "status": "cancelled"})
+            self.assertEqual(self.trades("recipient"), [cancelled])
+            for role, expected in before.items():
+                current = self.world(role)
+                self.assertEqual((current["coins"], current["items"]), (expected["coins"], expected["items"]))
+
+            funded = self.act("sender", "trade_offer", {**terms, "receive": {"coins": 3}})["trade"]
+            settled = self.act("recipient", "trade_accept", funded["id"])["trade"]
+            self.assertEqual(settled, {**funded, "status": "accepted"})
+            sender, recipient = (self.world(role) for role in ("sender", "recipient"))
+            self.assertEqual((sender["coins"], recipient["coins"]), (8, 2))
+            self.assertEqual((sender["items"], recipient["items"]), ({}, {"tonic": 2}))
+
     def test_spent_offer_fails_then_expires_without_a_transfer(self):
         """Keep both bags intact when one promised item is gone or time expires."""
         with self.serve():

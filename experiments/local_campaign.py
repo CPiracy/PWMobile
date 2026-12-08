@@ -1351,20 +1351,48 @@ def share_talk(database, character_id, game, target):
         save(database, peer_id, peer)
 
 
-def require_trade_item(game, item):
-    """Check that one copy is available without removing equipped gear.
+def require_trade_asset(game, asset):
+    """Check that a promised item or coin amount is still available.
+
+    Offered assets remain spendable while the trade is pending. Rechecking them
+    during acceptance also keeps equipped items with their current owner.
 
     Args:
-        game: Campaign state whose inventory is checked.
-        item: Tutorial item identifier promised by the role.
+        game: Campaign state whose inventory or balance is checked.
+        asset: Tutorial item identifier or a mapping of the offered coin amount.
+
     Raises:
-        RuleError: The role has no copy of the item available to trade.
+        RuleError: The item or coin amount is no longer available to trade.
     """
-    require(game.data["items"].get(item, 0) > (game.data["equipment"] == item), "trade_item_unavailable")
+    if isinstance(asset, str):
+        inventory = game.data["items"].get(asset, 0)
+        require(inventory > (game.data["equipment"] == asset), "trade_item_unavailable")
+    else:
+        require(game.data["coins"] >= asset["coins"], "trade_coins_unavailable")
+
+
+def transfer_trade_asset(source, recipient, asset):
+    """Move one side of the exchange in the caller's write transaction.
+
+    Args:
+        source: Campaign state spending the asset.
+        recipient: Campaign state receiving the asset.
+        asset: Tutorial item identifier or a mapping of the offered coin amount.
+
+    Raises:
+        RuleError: The source can no longer transfer the asset.
+    """
+    require_trade_asset(source, asset)
+    if isinstance(asset, str):
+        source.change_item(asset, -1)
+        recipient.change_item(asset, 1)
+    else:
+        source.data["coins"] -= asset["coins"]
+        recipient.data["coins"] += asset["coins"]
 
 
 def apply_trade(database, character_id, game, action, target):
-    """Commit an offer decision and both item changes in the caller's transaction.
+    """Commit an offer decision and both asset changes in the caller's transaction.
 
     Args:
         database: SQLite connection holding the campaign write lock.
@@ -1375,10 +1403,10 @@ def apply_trade(database, character_id, game, action, target):
     Returns:
         The offer with its resulting status.
     Raises:
-        RuleError: The offer is unavailable or either promised item is missing.
+        RuleError: The offer is unavailable or either role lacks the promised asset.
     """
     if action == "trade_offer":
-        require_trade_item(game, target[1])
+        require_trade_asset(game, target[1])
         return trade.open_offer(database, character_id, target, game.now)
 
     cancel = action == "trade_cancel"
@@ -1388,13 +1416,8 @@ def apply_trade(database, character_id, game, action, target):
 
     sender_id = offer["sender_id"]
     sender = load(database, sender_id, game.now)
-    offered_item, requested_item = offer["give"], offer["receive"]
-    require_trade_item(sender, offered_item)
-    require_trade_item(game, requested_item)
-    sender.change_item(offered_item, -1)
-    sender.change_item(requested_item, 1)
-    game.change_item(requested_item, -1)
-    game.change_item(offered_item, 1)
+    transfer_trade_asset(sender, game, offer["give"])
+    transfer_trade_asset(game, sender, offer["receive"])
     save(database, sender_id, sender)
     return trade.close_offer(database, offer, "accepted")
 

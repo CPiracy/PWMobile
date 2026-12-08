@@ -536,6 +536,12 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 
 В классическом PW 1.7.6 персональный переносной и общий склады хранятся отдельно. Сервер проверяет тип предмета, индексы ячеек и доступ при обмене между складом и рюкзаком. Условия общего склада в Global нужно подтвердить на двух ролях одного аккаунта и на отдельном аккаунте. [Переносной склад](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L4110) · [Общий склад](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L4169) · [Обмен слотов](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L4323)
 
+### Заполненные Bag и Knapsack
+
+В TCP-профиле Crimson Stone 5000 идёт в Knapsack при наличии места. Healing Pill 6000 идёт в Bag. Если в Knapsack остаётся место только для одного камня, большой стак целиком занимает свободную ячейку Bag. После заполнения последнего места в Knapsack подбор обоих предметов возвращает отказ `12749`. Все 80 сохранённых ячеек подтверждены по позиции, GUID, привязке и количеству. Оба неподобранных предмета остаются на земле. [TCP-тесты](../experiments/test_global_game.py) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
+
+`BackPackUtil.CanPutInKitBag` по `0x3B5AF90` проверяет открытость Knapsack. Фильтр `ItemFilterKitBagItem` по `0x4E20C64` использует список `KitBagItem`, где нет Sack. Нажатие предмета из Bag в `KnapsackWindow.Click_Item_BelongBackPack` по `0x32BEA54` открывает свойства. Отдельная ветка `Click_Item_BelongStoragePack` формирует `10404` для Depot. В этих ветках не найден запрос ручного переноса Bag → Knapsack. Проверка жеста с Sack в том же окне и правило исходного назначения после `12535` остаются в приёмке. [Сохранённые попытки жестов](inventory-stack-actions.md#короткое-касание-стака-и-пустой-ячейки)
+
 ### Быстрый Deposit в Global 17990
 
 На копии LabForger первого уровня в Tellus City использован Windows `emulator-5582`, Global AppGallery 17990 и ASTC 3715. Стенд передал временный срок переносного склада через `GC_MOVABLE_STORAGEPACK_INFO` 12565. В обычной Bag открылись два стака, включая четыре Healing Pill с GUID 3 и привязкой. Таблица `CommonItem[6000]` разрешает хранение (`IsCanStorage=1`).

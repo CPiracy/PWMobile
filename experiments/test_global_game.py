@@ -4978,8 +4978,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id=?",
                                                   (obj_id,)).fetchone()[0], 999)
 
-    def test_partial_knapsack_fit_does_not_change_its_stacks(self):
-        bag = self.pickup_bag_from_tables(slots=60, crimson_stack=999, crimson_bind=1)
+    def test_knapsack_pickup_falls_back_to_bag_and_preserves_full_packs(self):
+        """Keep items and ground drops intact when neither pack can accept them."""
+        bag_slots = 40
+        bag = self.pickup_bag_from_tables(slots=bag_slots, crimson_stack=999, crimson_bind=1)
         game_factory = partial(GlobalGameServer, kitbag_items={5000})
         with self.serve(bag=bag, game_factory=game_factory) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -4992,25 +4994,60 @@ class GlobalGameTest(unittest.TestCase):
                         INSERT INTO global_kitbag (guid, character_id, slot, item_id, bound, quantity)
                         VALUES (?, ?, ?, 5000, 1, ?)
                     """, ((100 + slot, role, slot, 998 if slot == 0 else 999) for slot in range(40)))
-                    database.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('global_bag', 139)")
+                    database.executemany("""
+                        INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity)
+                        VALUES (?, ?, ?, 6000, 1, 5)
+                    """, ((139 + slot, role, slot) for slot in range(1, bag_slots)))
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 11606)
+                for slot in range(1, bag_slots):
+                    self.assertEqual(self.take(client, 10408)[2], slot)
                 for slot in range(40):
-                    self.assertEqual(self.take(client, 10408)[2], 60 + slot)
-                obj_id = game.spawn_bag_drop("local", role, 5000, 2)
+                    self.assertEqual(self.take(client, 10408)[2], bag_slots + slot)
+                obj_id = game.spawn_bag_drop("local", role, 5000, 999)
                 self.assertIsNotNone(obj_id)
                 self.assertEqual(self.take(client, 11292)[1], obj_id)
                 client.send(10483, integer(1, obj_id))
                 update = self.take(client, 10408)
                 self.assertEqual((update[1], update[2]), (0, 0))
                 item = dict(scalar_fields(update[3]))
-                self.assertEqual((item[1], item[3], item[4]), (5000, 1, 2))
+                self.assertEqual((item[1], item[3], item[4]), (5000, 1, 999))
                 self.assertEqual(self.take(client, 12749), {1: obj_id, 2: 0})
                 self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT SUM(quantity) FROM global_kitbag").fetchone()[0],
+                                     40 * 999 - 1)
+
+                final_piece = game.spawn_bag_drop("local", role, 5000, 1)
+                self.assertEqual(self.take(client, 11292)[1], final_piece)
+                client.send(10483, integer(1, final_piece))
+                update = self.take(client, 10408)
+                self.assertEqual((update[1], update[2]), (0, bag_slots))
+                self.assertEqual(dict(scalar_fields(update[3])), {1: 5000, 2: 100, 3: 1, 4: 999})
+                self.assertEqual(self.take(client, 12749), {1: final_piece, 2: 0})
+
+                rejected_drops = {}
+                for item_id in (5000, 6000):
+                    with self.subTest(item_id=item_id):
+                        drop_id = game.spawn_bag_drop("local", role, item_id, 1)
+                        self.assertEqual(self.take(client, 11292)[1], drop_id)
+                        client.send(10483, integer(1, drop_id))
+                        self.assertEqual(self.take(client, 12749), {1: drop_id, 2: 1})
+                        self.flush_commands(client)
+                        rejected_drops[drop_id] = (item_id, 1)
+
             with closing(web.connect()) as database:
-                self.assertEqual(database.execute("SELECT SUM(quantity) FROM global_kitbag").fetchone()[0],
-                                 40 * 999 - 1)
+                self.assertEqual([tuple(row) for row in database.execute("""
+                    SELECT slot, guid, item_id, bound, quantity FROM global_bag WHERE character_id = ? ORDER BY slot
+                """, (role,))], [(0, item[2], 5000, 1, 999)]
+                    + [(slot, 139 + slot, 6000, 1, 5) for slot in range(1, bag_slots)])
+                self.assertEqual([tuple(row) for row in database.execute("""
+                    SELECT slot, guid, item_id, bound, quantity FROM global_kitbag WHERE character_id = ? ORDER BY slot
+                """, (role,))], [(slot, 100 + slot, 5000, 1, 999) for slot in range(40)])
+                self.assertEqual({row[0]: tuple(row)[1:] for row in database.execute("""
+                    SELECT obj_id, item_id, quantity FROM global_ground_drops
+                """)}, rejected_drops)
 
     def test_discard_removes_only_the_selected_allowed_owned_stack(self):
         """Discard the whole stack once and keep protected or foreign stacks."""

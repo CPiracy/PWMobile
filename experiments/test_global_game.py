@@ -9023,6 +9023,93 @@ class GlobalGameTest(unittest.TestCase):
                         ).fetchone()
                         self.assertEqual(tuple(saved), (2, 1))
 
+    def test_second_activeness_milestone_rejects_stale_claim_after_day_boundary(self):
+        """Require current-day points for a second-tier claim on an open connection."""
+        template = 99101
+        targets = range(99601, 99605)
+        scene = Scene(11, (0, 0, 0), npcs=tuple(SceneNpc(target, template, (0, 0, 1), 1, 3) for target in targets))
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 99, "bound": True} for item in (4080, 4081)}}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 42100, "min_level": 1,
+                         "damage": 5, "radius": 4, "cooldown_ms": 1}],
+            "targets": [{"scene_class": 11, "server_id": target, "hp": 5} for target in targets],
+        }
+        activeness = {
+            "day_start_hour_utc": 16, "minimum_level": 1,
+            "defeat": {"npc_data_id": template, "activity_id": 20, "points": 20, "limit": 2},
+            "reward": {"award_index": 0, "required_points": 20, "item_id": 4080, "quantity": 1},
+            "additional_rewards": [{"claim_id": 41, "award_index": 7, "required_points": 40,
+                                    "item_id": 4081, "quantity": 1}],
+        }
+
+        def state(client, count, mask):
+            """Verify the current day's points, claim flags, and defeat counter.
+
+            Args:
+                client: Connected TCP client for the selected role.
+                count: Number of qualifying defeats on the current day.
+                mask: Bit mask of claimed rewards for the current day.
+            """
+            counters = [0] * 73
+            counters[20] = count
+            self.assertEqual(self.take(client, 12695, repeated=True), [(1, 20 * count), (2, mask)]
+                             + [(3, value) for value in counters])
+
+        def defeat(client, target, count):
+            """Defeat one target and verify its posted progress.
+
+            Args:
+                client: Connected TCP client for the selected role.
+                target: Configured target ID for this encounter.
+                count: Expected defeat total after the attack.
+            """
+            client.send(12890, integer(1, 42100) + integer(2, target))
+            for message in (10639, 10672, 10708, 10937, 10716, 10528):
+                self.take(client, message)
+            state(client, count, 0)
+
+        claim = integer(1, 41)
+        claim_day = 20793
+        boundary = claim_day * 86400 + activeness["day_start_hour_utc"] * 3600
+        with patch("global_game.time", return_value=boundary - 1) as clock:
+            with self.serve(scene, starting_stats=LAB_STARTING_STATS, bag=bag, combat=combat,
+                            activeness=activeness) as (web, game):
+                game.next_heartbeat = float("inf")
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "BoundaryPatrol")
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    for _ in targets:
+                        self.take(client, 10870)
+                    for message in (11754, 12914, 11606):
+                        self.take(client, message)
+                    state(client, 0, 0)
+                    self.take(client, 12432)
+                    defeat(client, targets[0], 1)
+                    defeat(client, targets[1], 2)
+
+                    clock.return_value = boundary
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+                    client.send(10147)
+                    state(client, 0, 0)
+                    defeat(client, targets[2], 1)
+                    defeat(client, targets[3], 2)
+                    client.send(11174, claim)
+                    stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual(stack, {1: 4081, 2: stack[2], 3: 1, 4: 1})
+                    self.assertGreater(stack[2], 0)
+                    state(client, 2, 128)
+                    client.send(11174, claim)
+                    self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    claims = database.execute("""
+                        SELECT day, claim_id FROM global_activeness_extra_claims WHERE character_id = ?
+                    """, (role,))
+                    self.assertEqual([tuple(row) for row in claims], [(claim_day, 41)])
+
     def test_mission_unlocks_configured_skill_and_spends_one_cooldown_for_its_area_hits(self):
         """Spend MP and cooldown once for an unlocked, multi-target skill."""
         scene = Scene(41, (0, 0, 0), npcs=(

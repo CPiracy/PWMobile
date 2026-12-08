@@ -20,6 +20,7 @@
   "chat_frames": {"guide-service": {"requires": "lab-meet-guide"}},
   "companion_training": {"material": "fiber", "quantity": 1, "max_rank": 2, "gather_reach_bonus_per_rank": 1},
   "costume_dye": {"item": "survey-coat", "consumable": "clothing-dye", "colors": ["indigo", "ochre"]},
+  "companion_skill_slot": "fieldcraft",
   "guild_storage_item": "tonic",
   "guild_training_cost": 4,
   "guild_training_rank_two": {"hall_ids": [], "cost": 2},
@@ -157,7 +158,16 @@
     "reed": {"sell": 1},
     "fiber": {"sell": 2},
     "vault-shard": {"sell": 3},
-    "trail-note": {}
+    "trail-note": {},
+    "fern-fieldbook": {"buy": 1, "companion_skill": {
+      "companion_type": "field-scout", "id": "fern-sense", "gather_reach_bonus": 1
+    }},
+    "lichen-fieldbook": {"buy": 1, "companion_skill": {
+      "companion_type": "field-scout", "id": "lichen-sense", "gather_reach_bonus": 2
+    }},
+    "shoal-fieldbook": {"buy": 1, "companion_skill": {
+      "companion_type": "shoal-guide", "id": "shoal-sense", "gather_reach_bonus": 1
+    }}
   },
   "skills": {
     "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},

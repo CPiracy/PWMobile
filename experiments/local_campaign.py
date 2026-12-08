@@ -1217,10 +1217,12 @@ class Campaign:
 
     @property
     def gather_reach(self):
-        """Return gathering reach with the active companion's training bonus."""
+        """Return gathering reach with the active companion's earned bonuses."""
         if self.data.get("companion_active") is not True:
             return 1
-        return 1 + (self.companion_rank - 1) * COMPANION_TRAINING["gather_reach_bonus_per_rank"]
+        training = (self.companion_rank - 1) * COMPANION_TRAINING["gather_reach_bonus_per_rank"]
+        learned = self.data.get("companion_skill", {}).get("gather_reach_bonus", 0)
+        return 1 + training + learned
 
     def train_companion(self, target):
         """Spend the configured material to train the role's active companion.
@@ -1240,6 +1242,27 @@ class Campaign:
         require(self.data["items"].get(material, 0) >= quantity, "companion_material_missing")
         self.change_item(material, -quantity)
         self.data["companion_rank"] = rank + 1
+
+    def learn_companion_skill(self, target):
+        """Spend one compatible book to fill the role's companion skill slot.
+
+        Args:
+            target: Item identifier for the book in the tutorial catalog.
+
+        Raises:
+            RuleError: The book, companion, skill slot or inventory is ineligible.
+        """
+        book = CONTENT["items"].get(target, {}).get("companion_skill")
+        slot = CONTENT.get("companion_skill_slot")
+        require(book is not None and slot is not None, "companion_book_not_found", 404)
+        require(self.companion_rank is not None, "companion_not_owned")
+        require(book["companion_type"] == COMPANION["id"], "companion_book_incompatible")
+        require("companion_skill" not in self.data, "companion_skill_slot_occupied")
+        require(self.data["items"].get(target, 0) > 0, "companion_book_missing")
+        self.change_item(target, -1)
+        self.data["companion_skill"] = {
+            "id": book["id"], "slot": slot, "gather_reach_bonus": book["gather_reach_bonus"],
+        }
 
     def companion_view(self):
         """Report companion ownership and availability for the selected character.
@@ -1515,6 +1538,9 @@ class Campaign:
                 for name, objective in scene.get("shared_talk", {}).items()
                 if name in npcs
             ]
+        companion_progress = {"rank": self.companion_rank, "gather_reach": self.gather_reach}
+        if (learned := self.data.get("companion_skill")) is not None:
+            companion_progress["skill"] = {key: learned[key] for key in ("id", "slot")}
         ground_items = [
             {"id": drop_id, "item": drop["item"], "position": world_position(drop["position"])}
             for drop_id, drop in self.ground_items().items()
@@ -1534,7 +1560,7 @@ class Campaign:
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
-            "companion_progress": {"rank": self.companion_rank, "gather_reach": self.gather_reach},
+            "companion_progress": companion_progress,
             "position": world_position(self.data["position"]),
             "level": self.level,
             "max_health": self.max_health,
@@ -1576,7 +1602,7 @@ TARGET_ACTIONS = {
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     "claim_activeness_reward",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
-    "train_companion",
+    "train_companion", "learn_companion_skill",
     "pick_party_loot", "drop_item", "pick_item",
 }
 NO_TARGET_ACTIONS = {

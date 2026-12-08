@@ -777,6 +777,73 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("summon_companion", companion)["companion_progress"],
                              {"rank": 1, "gather_reach": 1})
 
+    def test_companion_skill_book_is_spent_once_and_restores_its_effect(self):
+        """Learn one compatible book and restore its active effect after login."""
+        companion, book = "field-scout", "fern-fieldbook"
+        learn = "learn_companion_skill"
+        with self.serve():
+            owner, other = (self.create(name) for name in ("Fern Reader", "Second Reader"))
+            self.enter(owner)
+            self.command("talk", "lab-guide")
+            self.command("claim_companion", companion)
+            self.command("summon_companion", companion)
+            self.assertEqual(self.command(learn, book, status=409), {"error": "companion_book_missing"})
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            for item in (book, book, "lichen-fieldbook", "shoal-fieldbook"):
+                before = self.command("buy", item)
+            self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
+            self.assertEqual(self.command(learn, "shoal-fieldbook", status=409),
+                             {"error": "companion_book_incompatible"})
+            self.assertEqual(self.enter(owner), before)
+
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_learning_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'learn-rollback'
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command(learn, book, key="learn-rollback", status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(owner), before)
+
+            learned = self.command(learn, book, key="study-book")
+            self.assertEqual(learned["items"], before["items"] | {book: 1})
+            self.assertEqual(learned["companion_progress"], {
+                "rank": 1, "gather_reach": 2, "skill": {"id": "fern-sense", "slot": "fieldcraft"},
+            })
+            self.assertEqual(self.command(learn, book, key="study-book"), learned)
+            for item in (book, "lichen-fieldbook"):
+                self.assertEqual(self.command(learn, item, status=409), {"error": "companion_skill_slot_occupied"})
+            self.assertEqual(self.enter(owner), learned)
+            inactive = self.command("dismiss_companion", companion)
+            self.assertEqual(inactive["companion_progress"]["gather_reach"], 1)
+
+        with self.serve():
+            self.assertEqual(self.enter(other)["companion_progress"], {"rank": None, "gather_reach": 1})
+            self.assertEqual(self.command(learn, book, key="study-book", status=409),
+                             {"error": "companion_not_owned"})
+            self.assertEqual(self.enter(owner), inactive)
+            self.assertEqual(self.command(learn, book, key="study-book"), learned)
+            self.assertEqual(self.enter(owner), inactive)
+            self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
+            restored = self.command("summon_companion", companion)
+            self.assertEqual(restored["companion_progress"], learned["companion_progress"])
+            self.assertEqual(self.command("gather", "reed-bank")["items"], learned["items"] | {"reed": 1})
+
+            self.enter(other)
+            self.command("talk", "lab-guide")
+            self.command("claim_companion", companion)
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.command("buy", "lichen-fieldbook")
+            studied = self.command(learn, "lichen-fieldbook", key="study-book")
+            self.assertNotIn("lichen-fieldbook", studied["items"])
+            self.assertEqual(studied["companion_progress"], {
+                "rank": 1, "gather_reach": 1, "skill": {"id": "lichen-sense", "slot": "fieldcraft"},
+            })
+            self.assertEqual(self.command("summon_companion", companion)["companion_progress"]["gather_reach"], 3)
+
     def test_companion_training_receipts_are_scoped_to_the_selected_role(self):
         """Keep training receipts and material spending separate for each role."""
         companion = "field-scout"

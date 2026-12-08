@@ -156,7 +156,7 @@ def send_message(database, character_id, body):
     return {"id": saved.lastrowid}
 
 
-def apply(database, character_id, account_id, body):
+def apply(database, character_id, account_id, body, *, confirmed_removal_only=False):
     """Change a friendship or an incoming private chat block for the selected character.
 
     Args:
@@ -164,6 +164,7 @@ def apply(database, character_id, account_id, body):
         character_id: ID of the acting character.
         account_id: Account that owns the acting character.
         body: JSON object containing an action and the target character ID.
+        confirmed_removal_only: Whether removal requires an accepted friendship.
 
     Raises:
         local_rules.RuleError: The action, target, or relationship is invalid.
@@ -200,6 +201,8 @@ def apply(database, character_id, account_id, body):
             WHERE first_id = ? AND second_id = ? AND sender_id = ? AND accepted = 0
         """, (first, second, target))
     else:
-        changed = database.execute("DELETE FROM local_friendships WHERE first_id = ? AND second_id = ?",
-                                   (first, second))
+        changed = database.execute("""
+            DELETE FROM local_friendships WHERE first_id = ? AND second_id = ?
+            AND (accepted = 1 OR ? = 0)
+        """, (first, second, confirmed_removal_only))
     require(changed.rowcount == 1, "friendship_not_found", 404)

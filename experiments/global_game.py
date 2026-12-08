@@ -158,6 +158,8 @@ SEND_WORLD_CHAT = 10879
 RECEIVE_WORLD_CHAT = 12560
 REQUEST_CHAT_PLAYER_INFO = 11926
 CHAT_PLAYER_INFO = 11820
+REMOVE_FRIEND = 12920
+FRIEND_REMOVED = 10800
 WORLD_CHAT_CHANNEL = 1
 TEAM_CHAT_CHANNEL = 2
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
@@ -996,6 +998,10 @@ class GameHandler(BaseRequestHandler):
                 self.server.send_team_chat(self, team_chat[0])
             elif self.server.world_chat_cooldown is not None:
                 return self.prepare_world_chat(payload)
+            return
+        if message == REMOVE_FRIEND:
+            if self.scene_acknowledged:
+                self.remove_friend(transform(body, self.nonce))
             return
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
@@ -2520,6 +2526,34 @@ class GameHandler(BaseRequestHandler):
                 and self.server.session_valid(self.account, self.token)):
             return author
         return None
+
+    def remove_friend(self, payload):
+        """Remove the selected role's confirmed friendship before acknowledging it.
+
+        The native confirmation applies to an existing friend. Pending requests
+        remain available through the existing relationship actions.
+
+        Args:
+            payload: Protobuf body containing the friend's character ID.
+
+        Raises:
+            OSError: The committed removal could not be sent to the client.
+        """
+        try:
+            (_, target), = scalar_fields(payload, wire_types={1: 0})
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                local_friends.apply(database, self.role_id, self.account.id, {"action": "remove", "target": target},
+                                    confirmed_removal_only=True)
+        except (IndexError, ValueError, RuleError):
+            return
+        except sqlite3.Error as error:
+            record("game_friend_removal_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        self.reply(FRIEND_REMOVED, integer(1, target))
 
     def send_chat_player_info(self, payload):
         """Report an online World chat author's current party in their menu data.

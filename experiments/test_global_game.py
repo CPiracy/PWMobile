@@ -11813,6 +11813,105 @@ class GlobalGameTest(unittest.TestCase):
                     for client in (a, replacement, c):
                         self.flush_commands(client)
 
+    def test_native_remove_friend_deletes_only_confirmed_relationship_and_survives_restart(self):
+        """Verify native removal, rollback, and durable relationship state.
+
+        Use the HTTP relationship view as an independent check of both roles.
+        Exercise an unconfirmed request and a third role before committing the
+        valid removal through the normal TCP session.
+        """
+        third_key = "third-account-key-for-friend-removal"
+        accounts = ACCOUNTS | {"third": third_key}
+        route = "/world/friends"
+
+        def enter(web, token, role):
+            status, state = request(web.server_port, "POST", "/world/enter", token,
+                                    {"character_id": role, "locale": "EN"})
+            self.assertEqual(status, 200, state)
+
+        def relationships(web, token):
+            status, state = request(web.server_port, "GET", route, token)
+            self.assertEqual(status, 200, state)
+            return state
+
+        with self.serve(accounts=accounts) as (web, game):
+            (owner, owner_ticket), (friend, friend_ticket), (third, third_ticket) = (
+                self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY, third_key)
+            )
+            with (self.connect(game, owner_ticket) as a, self.connect(game, friend_ticket) as b,
+                  self.connect(game, third_ticket) as c):
+                for client in (a, b, c):
+                    self.take(client, 10003)
+                role_a = self.create(a, "RemovalOwner")
+                role_b = self.create(b, "RemovalFriend")
+                role_c = self.create(c, "RemovalOther")
+                for client, token, role in ((a, owner, role_a), (b, friend, role_b), (c, third, role_c)):
+                    self.read_scene(client, role)
+                    enter(web, token, role)
+                    if client is not a:
+                        client.send(10276, integer(1, 1))
+                        self.flush_commands(client)
+
+                for token, action, target in ((owner, "invite", role_b), (friend, "accept", role_a),
+                                              (owner, "invite", role_c)):
+                    status, state = request(web.server_port, "POST", route, token,
+                                            {"action": action, "target": target})
+                    self.assertEqual(status, 200, state)
+                before = relationships(web, owner)
+
+                a.send(12920, integer(1, role_b))
+                self.flush_commands(a)
+                a.send(10276, integer(1, 1))
+                self.flush_commands(a)
+
+                c.send(12920, integer(1, role_b))
+                self.flush_commands(c)
+                for payload in (b"", b"\x08", integer(1, role_b) * 2, integer(1, 0), integer(1, 2**63),
+                                integer(1, role_a), integer(1, role_c)):
+                    with self.subTest(payload=payload):
+                        a.send(12920, payload)
+                        self.flush_commands(a)
+                self.assertEqual(relationships(web, owner), before)
+
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER reject_friend_removal BEFORE DELETE ON local_friendships
+                        BEGIN SELECT RAISE(ABORT, 'test removal failure'); END
+                    """)
+                a.send(12920, integer(1, role_b))
+                self.flush_commands(a)
+                self.assertEqual(relationships(web, owner), before)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER reject_friend_removal")
+
+                a.send(12920, integer(1, role_b))
+                a.send(1)
+                self.assertEqual(self.take(a, 10800), {1: role_b})
+                self.assertEqual(self.take(a, 2), {})
+                self.flush_commands(b)
+                a.send(12920, integer(1, role_b))
+                self.flush_commands(a)
+                after = before | {"friends": []}
+                self.assertEqual(relationships(web, owner), after)
+                self.assertEqual(relationships(web, friend)["friends"], [])
+
+        with self.serve(accounts=accounts) as (web, game):
+            for key, role in ((TEST_KEY, role_a), (OTHER_KEY, role_b)):
+                token, ticket = self.ticket(web, key)
+                enter(web, token, role)
+                state = relationships(web, token)
+                self.assertEqual(state["friends"], [])
+                if role == role_a:
+                    self.assertEqual(state, after)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        client.send(12920, integer(1, role_b))
+                        self.flush_commands(client)
+
     def test_private_chat_block_persists_and_preserves_friendship(self):
         """Filter both private chat routes while keeping friendship and third-party chat."""
         third_key = "third-account-key-for-blocked-chat"

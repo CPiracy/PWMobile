@@ -6479,6 +6479,85 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual((worn[1], dict(scalar_fields(worn[3]))), (1, unrefined | {14: 1}))
                 self.flush_commands(client)
 
+    def test_first_native_refinement_consumes_the_selected_material_once(self):
+        """Apply one ordinary upgrade at the configured NPC to the selected weapon instance."""
+        from dataclasses import replace
+
+        from global_inventory import EquipmentRule, parse_bag
+
+        weapon, material, yasen = 96514, 2000, 11558
+        bag = parse_bag({
+            "slots": 4,
+            "items": {str(item): {"max_stack": 1, "bound": True} for item in (weapon, material)},
+            "refinement": {"item_id": weapon, "material_id": material, "material_quantity": 1, "min_level": 7,
+                           "npc_data_id": 5825, "npc_radius": 2},
+        })
+        bag = replace(bag, equipment={weapon: EquipmentRule(0, 1, 999, 4)})
+        scene = Scene(11, (10, 0, 0), npcs=(SceneNpc(yasen, 5825, (0, 0, 0), 7, 0),))
+        serve = partial(self.serve, scene, bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS)
+
+        def slot(client):
+            update = self.take(client, 10408)
+            return update[1], update[2], dict(scalar_fields(update[3]))
+
+        def enter(client, count):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, level=7)
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            self.take(client, 11606)
+            stacks = [slot(client) for _ in range(count)]
+            self.take(client, 12432)
+            return stacks
+
+        with serve() as (web, game):
+            role = game.create_role("local", "RefineProbe", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 7 WHERE character_id = ?", (role,))
+            self.assertTrue(game.grant_item("local", role, weapon, 1))
+            self.assertTrue(game.grant_item("local", role, material, 2))
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                bag_weapon, first_stone, second_stone = enter(client, 3)
+                weapon_guid, selected_guid = bag_weapon[2][2], second_stone[2][2]
+                client.send(11816, integer(1, weapon_guid))
+                self.assertEqual(slot(client)[0:2], (0, 0))
+                self.assertEqual(slot(client), (1, 0, bag_weapon[2]))
+
+                params = {1: 1, 2: weapon_guid, 3: selected_guid, 6: 0, 7: yasen}
+                body = b"".join(integer(tag, value) for tag, value in params.items())
+                client.send(10180, body)
+                self.flush_commands(client)
+                client.send(13032, position((1, 0, 0)))
+                self.flush_commands(client)
+                for invalid in ({1: 0}, {3: weapon_guid}, {7: yasen + 1}, {6: 1}):
+                    wire = b"".join(integer(tag, value) for tag, value in (params | invalid).items())
+                    client.send(10180, wire)
+                    self.flush_commands(client)
+
+                path = f"/characters/{role}/refinement/{weapon_guid}"
+                before = {"guid": weapon_guid, "item_id": weapon, "level": 0}
+                self.assertEqual(request(web.server_port, "GET", path, token), (200, before))
+                client.send(10180, body)
+                self.assertEqual(self.take_body(client, 10171), bytes.fromhex("08 01 10 01"))
+                self.assertEqual(slot(client), (*second_stone[:2], {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
+                upgraded = (1, 0, bag_weapon[2] | {14: 1})
+                self.assertEqual(slot(client), upgraded)
+                client.send(10180, body)
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertEqual(enter(client, 2), [first_stone, upgraded])
+                client.send(10180, body)
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                marks = database.execute("SELECT guid FROM lab_item_refinements").fetchall()
+                self.assertEqual([tuple(row) for row in marks], [(weapon_guid,)])
+
     def test_equipment_transfer_survives_lost_reply_and_reconnect(self):
         bag = self.equipment_catalog()
 

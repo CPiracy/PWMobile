@@ -1129,7 +1129,7 @@ class GameHandler(BaseRequestHandler):
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
-            EQUIP_ITEM, UNEQUIP_ITEM,
+            EQUIP_ITEM, UNEQUIP_ITEM, lab_refinement.REFINE_EQUIPMENT,
         ):
             return
         payload = transform(body, self.nonce)
@@ -1251,6 +1251,8 @@ class GameHandler(BaseRequestHandler):
             self.pickup_item(payload)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
             self.change_equipment(payload, equip=message == EQUIP_ITEM)
+        elif message == lab_refinement.REFINE_EQUIPMENT and self.scene_acknowledged and self.server.bag is not None:
+            self.refine_equipment(payload)
 
     def publish_scene_npcs(self, *, npc_ids=None):
         """Publish the current scene's NPCs with their saved combat state.
@@ -2071,6 +2073,24 @@ class GameHandler(BaseRequestHandler):
             if replaced is not None:
                 self.publish_equipment_slot(destination, stack, refined=guid in refined)
                 self.publish_bag_slots({source: replaced}, refined=refined)
+
+    def refine_equipment(self, payload):
+        """Handle the authored first refinement at its configured NPC.
+
+        Restrict the request to the selected role's current scene, then reuse
+        the transactional refinement operation for its equipment and material.
+
+        Args:
+            payload: Encoded request containing the NPC and item identifiers.
+        """
+        rule = self.server.bag.refinement
+        if rule is None or rule.npc_data_id is None or (request := lab_refinement.refine_request(payload)) is None:
+            return
+        if not any(npc.server_id == request.npc_id and npc.data_id == rule.npc_data_id
+                   and math.dist(self.position, npc.position) <= rule.npc_radius for npc in self.scene.npcs):
+            return
+        with suppress(RuleError):
+            self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
@@ -4492,7 +4512,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 handler.publish_bag_slots(changes)
         return state
 
-    def item_refinement(self, account, role_id, guid, *, improve=False):
+    def item_refinement(self, account, role_id, guid, *, improve=False, request=None):
         """Read or improve one eligible item held by the account's role.
 
         Persist the material cost before publishing any backpack changes.
@@ -4502,6 +4522,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Role holding the item and upgrade material.
             guid: Identifier of the owned item.
             improve: Whether to apply the authored first upgrade.
+            request: Optional native request identifying the pack and material stack.
 
         Returns:
             The item GUID, item ID and current refinement level.
@@ -4518,11 +4539,13 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None:
                 raise RuleError("character_not_found", 404)
             state, changes, upgraded = lab_refinement.refinement_state(
-                database, role, guid, self.bag.refinement, improve=improve,
+                database, role, guid, self.bag.refinement, improve=improve, request=request,
             )
         if upgraded is not None and (handler := self.active_handler(account, role_id)) is not None:
             pack, slot, stack = upgraded
-            with suppress(OSError):
+            with suppress(OSError) if request is None else nullcontext():
+                if request is not None:
+                    handler.reply(lab_refinement.REFINE_RESULT, integer(1, 1) + integer(2, state["level"]))
                 if pack == EQUIPMENT_PACK:
                     handler.publish_bag_slots(changes)
                     handler.publish_equipment_slot(slot, stack, refined=True)

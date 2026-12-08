@@ -1,17 +1,54 @@
 """Persist a single authored refinement by the item's existing GUID."""
 
+from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from global_equipment import EQUIPMENT_PACK
-from global_inventory import BACKPACK, MAX_BAG_GUID, Stack, consume_item_stack, load_bag
+from global_inventory import BACKPACK, MAX_BAG_GUID, Stack, consume_item_stack, load_bag, positive_item_integer
+from global_wire import scalar_fields
 from local_rules import require
 
 
+REFINE_EQUIPMENT = 10180
+REFINE_RESULT = 10171
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS lab_item_refinements (
         guid INTEGER PRIMARY KEY CHECK (guid > 0)
     )
 """
+
+
+@dataclass(frozen=True)
+class RefineRequest:
+    pack: int
+    guid: int
+    material_guid: int
+    npc_id: int
+
+
+def refine_request(payload):
+    """Decode a basic first refinement request at the selected NPC.
+
+    The authored rule covers a player refining their own item with a selected
+    material stack. Reject request fields for blessings and delegation.
+
+    Args:
+        payload: Protobuf fields from the client request.
+
+    Returns:
+        The requested item, material and NPC, or None for an unsupported form.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types=dict.fromkeys(range(1, 8), 0)))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if (len(values) != len(fields) or values.get(1) not in (BACKPACK, EQUIPMENT_PACK)
+            or not all(0 < values.get(tag, 0) <= MAX_BAG_GUID for tag in (2, 3))
+            or any(values.get(tag, 0) for tag in (4, 5, 6))
+            or not positive_item_integer(values.get(7))):
+        return None
+    return RefineRequest(values[1], values[2], values[3], values[7])
 
 
 def refined_guids(database, role_id, item_id):
@@ -34,7 +71,7 @@ def refined_guids(database, role_id, item_id):
     """, {"role_id": role_id, "item_id": item_id})}
 
 
-def refinement_state(database, role, guid, rule, *, improve=False):
+def refinement_state(database, role, guid, rule, *, improve=False, request=None):
     """Read or raise the refinement of one owned item from zero to one.
 
     The saved marker belongs to the item GUID, so equipping or unequipping
@@ -47,6 +84,7 @@ def refinement_state(database, role, guid, rule, *, improve=False):
         guid: Identifier of the item in the backpack or equipment pack.
         rule: Authored target item, material cost and minimum level.
         improve: Whether to apply the upgrade instead of reading its state.
+        request: Optional native request identifying the pack and material stack.
 
     Returns:
         The refinement state, changed material slots, and newly upgraded item
@@ -64,6 +102,8 @@ def refinement_state(database, role, guid, rule, *, improve=False):
         SELECT ?, slot, item_id, bound, quantity FROM global_equipment WHERE character_id = ? AND guid = ?
     """, (BACKPACK, role_id, guid, EQUIPMENT_PACK, role_id, guid)).fetchone()
     require(item is not None and tuple(item)[2:] == (rule.item_id, 1, 1), "refinement_item_unavailable", 404)
+    if request is not None:
+        require(item[0] == request.pack, "refinement_item_unavailable", 404)
     saved = database.execute("SELECT 1 FROM lab_item_refinements WHERE guid = ?", (guid,)).fetchone()
     state = {"guid": guid, "item_id": rule.item_id, "level": int(saved is not None)}
     if saved is not None or not improve:
@@ -71,7 +111,7 @@ def refinement_state(database, role, guid, rule, *, improve=False):
 
     require(role["level"] >= rule.min_level, "refinement_level_required")
     materials = {slot: stack for slot, stack in load_bag(database, role_id).items()
-                 if stack.item_id == rule.material_id}
+                 if stack.item_id == rule.material_id and (request is None or stack.guid == request.material_guid)}
     remaining = rule.material_quantity
     require(sum(stack.quantity for stack in materials.values()) >= remaining, "refinement_material_required")
     changes = {}

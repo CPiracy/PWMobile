@@ -98,6 +98,8 @@ class RefinementRule:
     material_id: int
     material_quantity: int
     min_level: int
+    npc_data_id: int | None = None
+    npc_radius: int | None = None
 
 
 @dataclass(frozen=True)
@@ -196,7 +198,7 @@ def parse_refinement_rule(config, items):
     """Validate one authored upgrade with an eligible target and material.
 
     Args:
-        config: Item, material, quantity, and minimum level for the upgrade.
+        config: Upgrade requirements and optional NPC for native refinement.
         items: Parsed backpack catalog for the authored profile.
 
     Returns:
@@ -206,7 +208,8 @@ def parse_refinement_rule(config, items):
         ValueError: The rule is malformed or its items cannot be used.
     """
     fields = {"item_id", "material_id", "material_quantity", "min_level"}
-    if (not isinstance(config, dict) or config.keys() != fields
+    npc_fields = {"npc_data_id", "npc_radius"}
+    if (not isinstance(config, dict) or config.keys() not in (fields, fields | npc_fields)
             or not all(positive_item_integer(value) for value in config.values())):
         raise ValueError("Invalid backpack refinement rule")
     rule = RefinementRule(**config)

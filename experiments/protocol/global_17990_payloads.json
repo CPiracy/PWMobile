@@ -351,6 +351,19 @@
       }
     }
   },
+  "11967": {
+    "message": "SkillLevelUp",
+    "direction": "client_to_server",
+    "cases": {
+      "tiger_maw_normal_form_synthetic": {
+        "body_hex": ["08 8d c1 02 10 00"],
+        "fields": {
+          "skill_id": 41101,
+          "transform_type": 0
+        }
+      }
+    }
+  },
   "12131": {
     "message": "StaticShopBuy",
     "direction": "client_to_server",

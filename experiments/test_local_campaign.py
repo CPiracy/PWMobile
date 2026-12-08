@@ -487,6 +487,103 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(avatar), second)
             self.assertEqual(self.command("claim_daily_reward", "daily-supplies", key="daily-second"), second)
 
+    def test_daily_activeness_claims_both_tiers_once_per_role_and_utc_day(self):
+        """Earn independent daily activity rewards and restore them after a restart."""
+        def activeness():
+            """Read the selected role's UTC activity and reward status."""
+            status, state = request(self.port, "GET", "/world/daily-reward", self.token)
+            self.assertEqual(status, 200, state)
+            self.assertIn("activeness", state)
+            return state["activeness"]
+
+        action = "claim_activeness_reward"
+        lower = "field-supplies"
+        higher = "field-bundle"
+        locked = {"error": "activeness_reward_locked"}
+        claimed = {"error": "activeness_reward_already_claimed"}
+        self.now = int(datetime(2024, 1, 1, 23, 59, 59, tzinfo=UTC).timestamp())
+        with self.serve():
+            avatar = self.create("Field Explorer")
+            self.enter(avatar)
+            self.assertEqual(activeness(), {"day": "2024-01-01", "points": 0, "rewards": {
+                lower: {"required_points": 1, "claimed_on": None, "available": False},
+                higher: {"required_points": 2, "claimed_on": None, "available": False},
+            }})
+            self.assertEqual(self.command(action, lower, status=409), locked)
+            self.assertEqual(self.command(action, "unknown", status=404),
+                             {"error": "activeness_reward_not_found"})
+
+            self.command("talk", "lab-guide")
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            self.command("travel", "entry-path")
+            self.command("travel", "field-path")
+            progress = activeness()
+            self.assertEqual(progress["points"], 1)
+            self.assertTrue(progress["rewards"][lower]["available"])
+            self.assertEqual(self.command(action, higher, status=409), locked)
+            first = self.command(action, lower, key="activity-first")
+            self.assertEqual(first["items"], {"tonic": 2})
+
+            self.walk(1)
+            self.command("gather", "reed-bank")
+            self.walk(0)
+            self.command("travel", "entry-path")
+            self.command("travel", "field-path")
+            self.walk(1)
+            gathered = self.command("gather", "reed-bank")
+            progress = activeness()
+            self.assertEqual(progress["points"], 2)
+            self.assertFalse(progress["rewards"][lower]["available"])
+            self.assertTrue(progress["rewards"][higher]["available"])
+            self.assertEqual(self.command(action, higher, key="activity-first", status=409),
+                             {"error": "request_id_reused"})
+
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_activity_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'activity-higher' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command(action, higher, key="activity-higher", status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(avatar), gathered)
+            self.assertEqual(activeness(), progress)
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_activity_receipt")
+
+            second = self.command(action, higher, key="activity-higher")
+            self.assertEqual(second["items"], {"reed": 2, "tonic": 2, "fiber": 1})
+            same_day = activeness()
+            for tier in (lower, higher):
+                self.assertEqual(same_day["rewards"][tier]["claimed_on"], "2024-01-01")
+                self.assertEqual(self.command(action, tier, status=409), claimed)
+
+            other = self.create("Other Explorer")
+            self.enter(other)
+            self.assertEqual(activeness()["points"], 0)
+            self.assertEqual(self.command(action, higher, status=409), locked)
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), second)
+            self.assertEqual(activeness(), same_day)
+            self.assertEqual(self.command(action, lower, key="activity-first"), first)
+            self.assertEqual(self.command(action, higher, key="activity-higher"), second)
+
+            self.now += 1
+            self.assertEqual((activeness()["day"], activeness()["points"]), ("2024-01-02", 0))
+            self.assertEqual(self.command(action, higher, status=409), locked)
+            self.assertEqual(self.command(action, higher, key="activity-higher"), second)
+            self.assertEqual(self.enter(avatar), second)
+            self.walk(0)
+            self.command("travel", "entry-path")
+            self.command("travel", "field-path")
+            self.assertEqual(self.command(action, lower)["items"]["tonic"], 3)
+            self.walk(1)
+            self.command("gather", "reed-bank")
+            self.assertEqual(self.command(action, higher)["items"]["fiber"], 2)
+            for tier in (lower, higher):
+                self.assertEqual(activeness()["rewards"][tier]["claimed_on"], "2024-01-02")
+
     def test_tutorial_companion_ownership_and_activation_survive_role_switch_and_restart(self):
         """Claim a companion once and preserve each role's own active state."""
         companion = "field-scout"

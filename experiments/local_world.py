@@ -741,7 +741,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             else:
                 _, game = self.read_campaign(account, account.character_id)
                 if self.path == "/world/daily-reward":
-                    result = {"daily_reward": game.daily_reward_status()}
+                    result = {"daily_reward": game.daily_reward_status(), "activeness": game.activeness_status()}
                 elif self.path == "/world/events":
                     result = {"events": game.events_view()}
                 else:

@@ -22,6 +22,7 @@ INTRO_QUEST_ID = "lab-meet-guide"
 ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
 DAILY_REWARD = CONTENT["daily_reward"]
+ACTIVENESS = CONTENT["activeness"]
 EVENT_REWARD = CONTENT["event_reward"]
 STATION_EXCHANGE = CONTENT["station_exchange"]
 ACHIEVEMENT = CONTENT["achievement"]
@@ -244,6 +245,20 @@ class Campaign:
         return quest
 
     def record(self, event, target):
+        """Record an action toward active quests and the selected role's UTC goals.
+
+        Each configured activity earns at most one point per UTC day.
+
+        Args:
+            event: Kind of campaign activity.
+            target: Identifier of the object or scene involved.
+        """
+        goals = ACTIVENESS["goals"]
+        if event in goals and goals[event] == target:
+            completed = self.data.setdefault("activeness_goals", {})
+            day = self.utc_day()
+            if completed.get(event, "") < day:
+                completed[event] = day
         for quest_id, state in self.data["quests"].items():
             if state["status"] != "active":
                 continue
@@ -907,13 +922,17 @@ class Campaign:
         self.data["station_credits"] = balance - target
         self.data["coins"] += target * STATION_EXCHANGE["coins_per_credit"] - STATION_EXCHANGE["fee"]
 
+    def utc_day(self):
+        """Return the UTC calendar date for this campaign as an ISO date string."""
+        return datetime.fromtimestamp(self.now, UTC).date().isoformat()
+
     def daily_reward_status(self):
         """Report eligibility for the current UTC day.
 
         Returns:
             The UTC date, most recent claim date and availability for this role.
         """
-        day = datetime.fromtimestamp(self.now, UTC).date().isoformat()
+        day = self.utc_day()
         claimed_on = self.data.get("daily_reward_on")
         return {
             "day": day,
@@ -937,6 +956,46 @@ class Campaign:
         require(status["available"], "daily_reward_already_claimed")
         self.change_item(DAILY_REWARD["item"], DAILY_REWARD["quantity"])
         self.data["daily_reward_on"] = status["day"]
+
+    def activeness_status(self):
+        """Report the selected role's UTC activity and separate tier eligibility.
+
+        Returns:
+            The UTC date, points from today's goals and claim status by reward ID.
+        """
+        day = self.utc_day()
+        completed = self.data.get("activeness_goals", {})
+        points = sum(completed.get(goal) == day for goal in ACTIVENESS["goals"])
+        claims = self.data.get("activeness_claims", {})
+        rewards = {}
+        for reward_id, reward in ACTIVENESS["rewards"].items():
+            required_points = reward["required_points"]
+            claimed_on = claims.get(reward_id)
+            rewards[reward_id] = {
+                "required_points": required_points,
+                "claimed_on": claimed_on,
+                "available": (self.data["health"] > 0 and points >= required_points
+                              and (claimed_on is None or claimed_on < day)),
+            }
+        return {"day": day, "points": points, "rewards": rewards}
+
+    def claim_activeness_reward(self, target):
+        """Grant the selected day's tier without consuming points or other tiers.
+
+        Args:
+            target: Reward identifier from the tutorial activity catalog.
+        Raises:
+            RuleError: The reward is unknown, locked or already claimed.
+        """
+        reward = ACTIVENESS["rewards"].get(target)
+        require(reward is not None, "activeness_reward_not_found", 404)
+        status = self.activeness_status()
+        tier = status["rewards"][target]
+        claimed_on = tier["claimed_on"]
+        require(claimed_on is None or claimed_on < status["day"], "activeness_reward_already_claimed")
+        require(tier["available"], "activeness_reward_locked")
+        self.change_item(reward["item"], reward["quantity"])
+        self.data.setdefault("activeness_claims", {})[target] = status["day"]
 
     def event_reward_attempt(self):
         """Return the completed attempt eligible for the current event reward.
@@ -1346,6 +1405,7 @@ TARGET_ACTIONS = {
     "recipe_learn", "recipe_make",
     "exchange_station_credits",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
+    "claim_activeness_reward",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
     "train_companion",
     "pick_party_loot", "drop_item", "pick_item",

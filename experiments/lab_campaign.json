@@ -1,6 +1,13 @@
 {
   "revision": "lab-3",
   "daily_reward": {"id": "daily-supplies", "item": "tonic", "quantity": 1},
+  "activeness": {
+    "goals": {"visit": "lab-field", "gather": "reed-bank"},
+    "rewards": {
+      "field-supplies": {"required_points": 1, "item": "tonic", "quantity": 1},
+      "field-bundle": {"required_points": 2, "item": "fiber", "quantity": 1}
+    }
+  },
   "event_reward": {"quest": "station-log", "choices": {"tonic": 1, "fiber": 1}},
   "station_exchange": {"npc": "lab-guide", "coins_per_credit": 4, "fee": 1, "max_credits": 2},
   "achievement": {"id": "guide-and-field", "quests": ["lab-meet-guide", "field-study"], "item": "tonic", "quantity": 1},

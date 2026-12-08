@@ -1,5 +1,6 @@
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -88,6 +89,8 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.act("first", "score", round_id=round_id, marker=marker, status=409),
                              {"error": "round_already_scored"})
 
+        with closing(sqlite3.connect(self.database)) as database:
+            database.execute("ALTER TABLE local_rounds DROP COLUMN finish_on_marker")
         with self.serve():
             for account, role in roles.items():
                 self.enter(account, role)
@@ -119,8 +122,76 @@ class LocalRoundTest(unittest.TestCase):
                 lambda: self.act("first", "score", round_id=round_id, marker=started["marker"]),
                 lambda: self.act("second", "score", round_id=round_id, marker=started["marker"]),
             )
+            self.assertEqual(self.rounds("first")[0]["status"], "active")
             self.now = started["deadline"]
             final, = self.rounds("second")
             self.assertEqual([player["score"] for player in final["players"]], [1, 1])
             self.assertEqual(final["result"], {"winner_id": None, "draw": True})
             self.assertEqual(self.rounds("first"), [final])
+
+    def test_first_marker_settles_one_winner_and_restores_the_same_result_after_restart(self):
+        """Settle one valid early marker and keep the result private and durable."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            target = roles["second"]["id"]
+            pending = self.act("first", "invite", target=target, finish_on_marker=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            mark = {"round_id": started["id"], "marker": started["marker"]}
+            self.assertEqual(self.act("first", "score", **(mark | {"marker": "other"}), status=404),
+                             {"error": "round_marker_not_found"})
+            self.assertEqual(self.act("outsider", "score", **mark, status=404), {"error": "round_not_found"})
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_goal_score BEFORE UPDATE OF first_score ON local_rounds
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.act("first", "score", **mark, status=503), {"error": "storage_unavailable"})
+            self.assertEqual(self.rounds("first"), [started])
+            self.assertEqual(self.rounds("second"), [started])
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("DROP TRIGGER skip_goal_score")
+            self.now = started["deadline"] - 1
+            body = {"action": "score", **mark}
+            results = together(
+                lambda: request(self.port, "POST", ROUTE, self.tokens["first"], body),
+                lambda: request(self.port, "POST", ROUTE, self.tokens["second"], body),
+            )
+            self.assertCountEqual([status for status, _ in results], [200, 409])
+            winner = "first" if results[0][0] == 200 else "second"
+            finished = next(response["round"] for status, response in results if status == 200)
+            self.assertIs(pending["finish_on_marker"], True)
+            self.assertIs(finished["finish_on_marker"], True)
+            self.assertEqual((finished["status"], finished["remaining"], finished["marker"]), ("finished", 0, None))
+            self.assertEqual(finished["result"], {"winner_id": roles[winner]["id"], "draw": False})
+            self.assertEqual(finished["players"], [
+                {"character_id": roles[account]["id"], "score": int(account == winner)}
+                for account in ("first", "second")
+            ])
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.rounds("first"), [finished])
+            self.assertEqual(self.rounds("second"), [finished])
+            self.assertEqual(self.rounds("outsider"), [])
+            self.assertEqual(self.act(winner, "score", **mark, status=409), {"error": "round_finished"})
+            self.assertEqual(self.rounds("first"), [finished])
+
+    def test_deadline_precedes_the_first_marker(self):
+        """Close a goal round with a draw when its first event is at the deadline."""
+        with self.serve():
+            self.enter("first")
+            second = self.enter("second")
+            target = second["id"]
+            self.assertEqual(self.act("first", "invite", target=target, finish_on_marker=1, status=400),
+                             {"error": "invalid_round_mode"})
+            pending = self.act("first", "invite", target=target, finish_on_marker=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.now = started["deadline"]
+            self.assertEqual(self.act("first", "score", round_id=pending["id"], marker=started["marker"], status=409),
+                             {"error": "round_finished"})
+            finished, = self.rounds("first")
+            self.assertEqual((finished["status"], [entry["score"] for entry in finished["players"]]),
+                             ("finished", [0, 0]))
+            self.assertEqual(finished["result"], {"winner_id": None, "draw": True})
+            self.assertEqual(self.rounds("second"), [finished])

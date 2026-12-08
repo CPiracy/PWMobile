@@ -135,7 +135,7 @@ class LocalAuctionBidTest(unittest.TestCase):
                 lot = create_bid_lot(self.database, 1, 200, 90, bag=bag, item_guid=stack.guid)
                 self.assertEqual(load_bag(self.database, 1), {})
                 if bidder is not None:
-                    place_bid(self.database, lot, bidder, 30, 100, initial=0)
+                    place_bid(self.database, lot, bidder, 30, 100, initial=0, bag=bag)
                 self.assertTrue(close_bid_lot(self.database, lot, closed_at, owner_id=1, initial=0, bag=bag))
                 self.assertFalse(close_bid_lot(self.database, lot, closed_at, owner_id=1, initial=0, bag=bag))
                 self.assertEqual(read_bid_lot(self.database, lot)["delivery"], {
@@ -145,6 +145,38 @@ class LocalAuctionBidTest(unittest.TestCase):
                 self.assertEqual(self.balances(), (70, 100))
                 with self.database:
                     self.database.execute("DELETE FROM global_bag WHERE character_id = 1")
+
+    def test_removed_catalog_item_refuses_new_bids_and_preserves_existing_deliveries(self):
+        """Settle a held item after the backpack catalogue stops listing it."""
+        item = 820702
+        bag = parse_bag({"slots": 4, "items": {str(item): {"bound": False, "max_stack": 2}}})
+        changed_bag = parse_bag({"slots": 4, "items": {}})
+        self.database.execute(BAG_SCHEMA)
+        for sold in (False, True):
+            with self.subTest(sold=sold):
+                with self.database:
+                    grants = add_items(self.database, 1, bag, item, 1)
+                    stack = next(iter(grants.values()))
+                lot = create_bid_lot(self.database, 1, 200, 90, bag=bag, item_guid=stack.guid)
+                before = self.balances()
+                self.assertEqual(place_bid(self.database, lot, 2, 20, 100, initial=0, bag=bag), before[0] - 20)
+                with self.assertRaises(RuleError):
+                    place_bid(self.database, lot, 3, 25, 101, initial=0, bag=changed_bag)
+                self.assertEqual(self.balances(), (before[0] - 20, before[1]))
+                closed_at = 200 if sold else 110
+                self.assertTrue(close_bid_lot(self.database, lot, closed_at, owner_id=1, initial=0, bag=changed_bag))
+                self.assertFalse(close_bid_lot(self.database, lot, closed_at, owner_id=1, initial=0, bag=changed_bag))
+                recipient = 2 if sold else 1
+                self.assertEqual(read_bid_lot(self.database, lot)["delivery"], {
+                    "item_id": item, "recipient_id": recipient, "price": 20 if sold else 0,
+                })
+                restored = list(load_bag(self.database, recipient).values())
+                self.assertEqual([(stack.item_id, stack.bound, stack.quantity) for stack in restored],
+                                 [(item, False, 1)])
+                self.assertEqual(self.balances(), (before[0] - 20 if sold else before[0], before[1]))
+                self.assertEqual(wallet_balance(self.database, 1, BID_CREDIT_CURRENCY, 0), 20 if sold else 0)
+                with self.database:
+                    self.database.execute("DELETE FROM global_bag WHERE character_id = ?", (recipient,))
 
     def test_skipped_lot_update_rolls_back_outbid_and_closure(self):
         """Roll back wallet writes when either operation cannot update the lot."""

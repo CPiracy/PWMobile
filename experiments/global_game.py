@@ -4684,7 +4684,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 return lot
             if action == "bid":
                 amount = body["amount"]
-                balance = local_auction_bid.place_bid(database, lot_id, role_id, amount, now, initial=initial)
+                balance = local_auction_bid.place_bid(database, lot_id, role_id, amount, now, initial=initial,
+                                                    bag=self.bag)
                 return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
             closed = local_auction_bid.close_bid_lot(database, lot_id, now, initial=initial, owner_id=role_id, bag=self.bag)
             return {"lot_id": lot_id, "closed": closed}

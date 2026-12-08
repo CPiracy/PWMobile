@@ -1,9 +1,10 @@
 """Synthetic auction bid holds and delivery, separate from the fixed-price auction."""
 
+from dataclasses import replace
 from sqlite3 import IntegrityError
 
 from global_inventory import (
-    MAX_BAG_GUID, MAX_ITEM_INTEGER, add_items, consume_item_stack, owned_bag_stack, positive_item_integer,
+    MAX_BAG_GUID, MAX_ITEM_INTEGER, BagItem, add_items, consume_item_stack, owned_bag_stack, positive_item_integer,
 )
 from global_shop import MAX_BALANCE, save_wallet_balance, wallet_balance
 from local_rules import require
@@ -101,7 +102,7 @@ def read_bid_lot(database, lot_id):
     return state
 
 
-def place_bid(database, lot_id, role_id, amount, now, *, initial):
+def place_bid(database, lot_id, role_id, amount, now, *, initial, bag=None):
     """Reserve a strictly higher bid and release a replaced bidder's hold.
 
     An immediate transaction serializes competing bids and closures.
@@ -114,6 +115,7 @@ def place_bid(database, lot_id, role_id, amount, now, *, initial):
         amount: New total bid.
         now: Current time in Unix seconds.
         initial: Profile credits for a role without a wallet row.
+        bag: Current catalogue used to verify an escrowed item is still offered.
     Returns:
         The bidder's remaining available balance.
     Raises:
@@ -125,11 +127,13 @@ def place_bid(database, lot_id, role_id, amount, now, *, initial):
     database.execute("BEGIN IMMEDIATE")
     with database:
         lot = database.execute("""
-            SELECT owner_id, bidder_id, amount FROM lab_auction_bid_lots
-            WHERE id = ? AND closed_at IS NULL AND expires_at > ?
+            SELECT l.owner_id, l.bidder_id, l.amount, d.item_id
+            FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
+            WHERE l.id = ? AND l.closed_at IS NULL AND l.expires_at > ?
         """, (lot_id, now)).fetchone()
         require(lot is not None, "auction_lot_unavailable", 404)
-        owner_id, previous_bidder, previous_amount = lot
+        owner_id, previous_bidder, previous_amount, item_id = lot
+        require(item_id is None or (bag is not None and item_id in bag.items), "auction_bid_delivery_unavailable")
         require(role_id != owner_id, "own_auction_lot")
         _require_role(database, role_id)
         require(amount > previous_amount, "auction_bid_too_low")
@@ -153,7 +157,8 @@ def close_bid_lot(database, lot_id, now, *, initial, owner_id=None, bag=None):
 
     An expired lot with an item and a winner pays the seller and delivers the
     held item. A cancelled or unsold delivery returns to the seller. Legacy
-    lots refund the held credits on every eligible closure.
+    lots refund the held credits on every eligible closure. The recorded
+    single unbound item remains deliverable if the catalogue drops its ID.
 
     Args:
         database: Synthetic profile connection outside a transaction.
@@ -184,7 +189,9 @@ def close_bid_lot(database, lot_id, now, *, initial, owner_id=None, bag=None):
             _credit_bid_wallet(database, seller if sold else bidder_id, amount, initial)
         if item_id is not None:
             recipient = bidder_id if sold else seller
-            require(bag is not None and item_id in bag.items, "auction_bid_delivery_unavailable")
+            require(bag is not None, "auction_bid_delivery_unavailable")
+            if item_id not in bag.items:
+                bag = replace(bag, items=bag.items | {item_id: BagItem(max_stack=1, bound=False)})
             require(add_items(database, recipient, bag, item_id, 1, bound=False) is not None,
                     "auction_bid_delivery_no_space")
             delivered = database.execute("""

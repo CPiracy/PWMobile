@@ -176,7 +176,7 @@ class GlobalGameTest(unittest.TestCase):
                 yield client
 
     def take_body(self, client, message):
-        """Read the expected packet body while answering intervening heartbeats.
+        """Read the expected body among heartbeats and empty friend snapshots.
 
         Args:
             client: Connected TCP test client.
@@ -186,8 +186,11 @@ class GlobalGameTest(unittest.TestCase):
             The protobuf payload bytes.
         """
         packet = client.receive()
-        while packet is not None and packet[0] == 1 and message != 1:
-            client.send(2)
+        while packet is not None and packet[0] != message:
+            if packet[0] == 1:
+                client.send(2)
+            elif packet != (10615, b""):
+                break
             packet = client.receive()
         self.assertIsNotNone(packet)
         actual, body = packet
@@ -12707,6 +12710,129 @@ class GlobalGameTest(unittest.TestCase):
         with self.serve(accounts=accounts) as (web, _):
             verify_links(web, [friend])
 
+    def test_native_friend_list_restores_the_selected_roles_confirmed_friends(self):
+        """Send the role's complete friend list before acknowledging its scene."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                selected = self.create(client, "FriendListViewer", profession=4)
+                self.read_scene(client, selected)
+                client.send(1)
+                self.assertEqual(self.take_body(client, 10615), b"")
+                self.assertEqual(client.receive(), (2, b""))
+                alternate = self.create(client, "FriendListEmpty", profession=4)
+                self.read_scene(client, alternate)
+            token, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                accepted = self.create(client, "FriendListKnown", profession=4)
+                self.read_scene(client, accepted)
+                pending = self.create(client, "FriendListPending", profession=4)
+                self.read_scene(client, pending)
+            status, web_friend = request(web.server_port, "POST", "/characters", token, {"name": "FriendListWeb"})
+            self.assertEqual(status, 201, web_friend)
+            with closing(web.connect()) as database, database:
+                database.executemany("INSERT INTO local_friendships VALUES (?, ?, ?, ?)",
+                                     [(selected, accepted, selected, 1), (selected, pending, selected, 0),
+                                      (selected, web_friend["id"], web_friend["id"], 1)])
+
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, selected))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: selected})
+                self.read_scene(client, selected)
+                client.send(1)
+                friends = self.take(client, 10615, repeated=True)
+                self.assertEqual([(tag, dict(scalar_fields(entry))) for tag, entry in friends], [
+                    (1, {1: accepted, 2: b"FriendListKnown", 3: 1, 4: 4, 12: 0, 18: integer(1, 0)}),
+                    (1, {1: web_friend["id"], 2: b"FriendListWeb", 18: integer(1, 0)}),
+                ])
+                self.assertEqual(client.receive(), (2, b""))
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+
+                client.send(11271, integer(1, alternate))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: alternate})
+                self.read_scene(client, alternate)
+                self.assertEqual(self.take_body(client, 10615), b"")
+                client.send(10276, integer(1, 1))
+                client.send(1)
+                self.assertEqual(client.receive(), (2, b""))
+
+    def test_native_friend_list_reconciles_acceptance_during_scene_entry(self):
+        """Deliver a friendship whose acceptance crosses the inviter's scene entry."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        for commit_before_ack in (True, False):
+            self.database = self.directory / f"friend-entry-{commit_before_ack}.sqlite3"
+            with self.subTest(commit_before_ack=commit_before_ack), self.serve(game_factory=factory) as (web, game):
+                _, ticket_a = self.ticket(web, TEST_KEY)
+                _, ticket_b = self.ticket(web, OTHER_KEY)
+                with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                    self.take(a, 10003)
+                    self.take(b, 10003)
+                    inviter = self.create(a, "EnteringInviter")
+                    self.read_scene(a, inviter)
+                    self.assertEqual(self.take_body(a, 10615), b"")
+                    recipient = self.create(b, "ReadyRecipient")
+                    self.read_scene(b, recipient)
+                    b.send(10276, integer(1, 1))
+                    self.flush_commands(b)
+                    with closing(web.connect()) as database, database:
+                        database.execute("INSERT INTO local_friendships VALUES (?, ?, ?, 0)",
+                                         (*sorted((inviter, recipient)), inviter))
+
+                    a.send(11271, integer(1, inviter))
+                    self.assertEqual(self.take(a, 12354), {1: 0, 2: inviter})
+                    self.read_scene(a, inviter)
+                    self.assertEqual(self.take_body(a, 10615), b"")
+                    accept = integer(1, inviter) + integer(2, 1)
+                    if commit_before_ack:
+                        b.send(12433, accept)
+                        self.assertEqual(self.take(b, 11407), {1: inviter})
+                        self.assertEqual(self.take(b, 12714)[1], 1)
+                        self.flush_commands(b)
+                        a.send(10276, integer(1, 1))
+                        self.assertEqual(self.take(a, 12507)[4], recipient)
+                        (tag, friend), = self.take(a, 10615, repeated=True)
+                        self.assertEqual((tag, dict(scalar_fields(friend))[1]), (1, recipient))
+                    else:
+                        opened, resume = Event(), Event()
+                        apply = local_friends.apply
+
+                        def wait_before_write(*args):
+                            """Pause the open acceptance transaction before committing its change.
+
+                            Args:
+                                *args: Arguments for the underlying relationship action.
+                            """
+                            opened.set()
+                            self.assertTrue(resume.wait(3))
+                            apply(*args)
+
+                        with patch.object(local_friends, "apply", side_effect=wait_before_write):
+                            b.send(12433, accept)
+                            try:
+                                self.assertTrue(opened.wait(3))
+                                a.send(10276, integer(1, 1))
+                                self.assertEqual(self.take(a, 12507)[4], recipient)
+                                self.assertEqual(self.take(b, 12507)[4], inviter)
+                                self.flush_commands(a)
+                            finally:
+                                resume.set()
+                            self.assertEqual(self.take(b, 11407), {1: inviter})
+                            self.assertEqual(self.take(b, 12714)[1], 1)
+                            update = self.take(a, 12714)
+                            self.assertEqual((update[1], dict(scalar_fields(update[2]))[1]), (3, recipient))
+                    with closing(web.connect()) as database:
+                        stored = database.execute("SELECT sender_id, accepted FROM local_friendships").fetchall()
+                        self.assertEqual([tuple(link) for link in stored], [(inviter, 1)])
+                    a.send(1)
+                    self.assertEqual(a.receive(), (2, b""))
+
     def test_native_remove_friend_deletes_only_confirmed_relationship_and_survives_restart(self):
         """Verify native removal, rollback, and durable relationship state.
 
@@ -12756,6 +12882,8 @@ class GlobalGameTest(unittest.TestCase):
                 a.send(12920, integer(1, role_b))
                 self.flush_commands(a)
                 a.send(10276, integer(1, 1))
+                (tag, entry), = self.take(a, 10615, repeated=True)
+                self.assertEqual((tag, dict(scalar_fields(entry))[1]), (1, role_b))
                 self.flush_commands(a)
 
                 c.send(12920, integer(1, role_b))
@@ -12858,6 +12986,9 @@ class GlobalGameTest(unittest.TestCase):
                         else:
                             roles.append(self.create(client, name))
                         self.read_scene(client, roles[index], config={223: 1, 587: 0, 592: 0, 733: 0})
+                        snapshot = self.take(client, 10615, repeated=True)
+                        friends = [(tag, dict(scalar_fields(entry))[1]) for tag, entry in snapshot]
+                        self.assertEqual(friends, [(1, roles[1 - index])] if restart and index < 2 else [])
                         status, _ = request(web.server_port, "POST", "/world/enter", token,
                                             {"character_id": roles[index], "locale": "EN"})
                         self.assertEqual(status, 200)

@@ -160,6 +160,8 @@ SEND_WORLD_CHAT = 10879
 RECEIVE_WORLD_CHAT = 12560
 REQUEST_CHAT_PLAYER_INFO = 11926
 CHAT_PLAYER_INFO = 11820
+ADD_FRIEND = 12433
+FRIEND_APPLICATION = 10149
 REMOVE_FRIEND = 12920
 FRIEND_REMOVED = 10800
 WORLD_CHAT_CHANNEL = 1
@@ -908,7 +910,7 @@ class GameHandler(BaseRequestHandler):
                     if guild_id is not None and not self.server.has_guild_membership(expected_player.role["id"],
                                                                                      guild_id):
                         continue
-                    check_player = echo is not None or guild_id is not None
+                    check_player = echo is not None or guild_id is not None or message == FRIEND_APPLICATION
                     with self.send_lock if check_player else nullcontext():
                         if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
@@ -1023,6 +1025,10 @@ class GameHandler(BaseRequestHandler):
                 self.server.send_guild_chat(self, guild_chat[0])
             elif self.server.world_chat_cooldown is not None:
                 return self.prepare_world_chat(payload)
+            return
+        if message == ADD_FRIEND:
+            if self.scene_acknowledged:
+                self.invite_friend(transform(body, self.nonce))
             return
         if message == REMOVE_FRIEND:
             if self.scene_acknowledged:
@@ -2554,6 +2560,49 @@ class GameHandler(BaseRequestHandler):
                 and self.server.session_valid(self.account, self.token)):
             return author
         return None
+
+    def invite_friend(self, payload):
+        """Save an ordinary friend application and notify its online recipient.
+
+        Persist the pending application before sending it. The recipient
+        needs a ready character session to receive the incremental update.
+
+        Args:
+            payload: Encoded request containing the target GUID and add mode.
+        """
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 2, 5: 0}))
+        except (IndexError, ValueError):
+            return
+        values = dict(fields)
+        target = values.get(1, 0)
+        if (len(values) != len(fields) or not 0 < target < 2**63 or values.get(2) != 0
+                or values.get(4, b"") or values.get(5, 1) != 1):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                recipient = database.execute("SELECT account_id FROM characters WHERE id = ?", (target,)).fetchone()
+                if author is None or recipient is None:
+                    return
+                account = self.server.world.account_for_session(recipient["account_id"])
+                if (account is None or (peer := self.server.active_handler(account, target)) is None
+                        or peer.role_selection_pending):
+                    return
+                local_friends.apply(database, self.role_id, self.account.id, {"action": "invite", "target": target})
+        except RuleError:
+            return
+        except sqlite3.Error as error:
+            record("game_friend_application_failed", role_id=self.role_id, target_id=target,
+                   error=type(error).__name__)
+            return
+        friend = (integer(1, author["id"]) + blob(2, author["name"].encode("utf-8")) + integer(3, author["level"])
+                  + integer(4, author["profession"]) + integer(12, author["sex"]) + blob(18, integer(1, 0)))
+        with peer.send_lock:
+            if not peer.role_selection_pending and self.server.active_handler(account, target) is peer:
+                with suppress(OSError):
+                    peer.write_reply(FRIEND_APPLICATION, blob(1, friend), expected_player=peer.scene_player)
 
     def remove_friend(self, payload):
         """Remove the selected role's confirmed friendship before acknowledging it.

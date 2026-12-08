@@ -12126,6 +12126,88 @@ class GlobalGameTest(unittest.TestCase):
                     for client in (a, replacement, c):
                         self.flush_commands(client)
 
+    def test_native_add_friend_persists_a_pending_request_and_notifies_only_its_recipient(self):
+        """Keep an ordinary application pending and private across queued delivery."""
+        third_key = "private-local-friend-application-test-key"
+        accounts = ACCOUNTS | {"third": third_key}
+        route = "/world/friends"
+
+        def relationships(web, token, role):
+            status, state = request(web.server_port, "POST", "/world/enter", token,
+                                    {"character_id": role, "locale": "EN"})
+            self.assertEqual(status, 200, state)
+            status, state = request(web.server_port, "GET", route, token)
+            self.assertEqual(status, 200, state)
+            return state
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            sessions = []
+            for key, name, profession in zip((TEST_KEY, OTHER_KEY, third_key),
+                                             ("InviteAuthor", "InviteRecipient", "InviteOther"), (4, 9, 1)):
+                token, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name, profession=profession)
+                self.read_scene(client, role)
+                sessions.append((client, token, {"id": role, "name": name}))
+
+            (a, owner, author), (b, recipient, contact), (c, other, outsider) = sessions
+            empty = {"friends": [], "incoming": [], "outgoing": [], "blocked": []}
+            ordinary = integer(1, contact["id"]) + integer(2, 0) + text(4, "") + integer(5, 1)
+            a.send(12433, ordinary)
+            self.flush_commands(a)
+            a.send(10276, integer(1, 1))
+            self.flush_commands(a)
+            a.send(12433, ordinary)
+            self.flush_commands(a)
+            self.assertEqual(relationships(web, owner, author["id"]), empty)
+            for index, (client, _, entry) in enumerate(sessions[1:], 1):
+                client.send(10276, integer(1, 1))
+                for peer, _, other_entry in sessions[:index]:
+                    self.assertEqual(self.take(client, 12507)[4], other_entry["id"])
+                    self.assertEqual(self.take(peer, 12507)[4], entry["id"])
+                self.flush_commands(client)
+
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_friend_request BEFORE INSERT ON local_friendships
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            a.send(12433, ordinary)
+            self.flush_commands(a)
+            self.flush_commands(b)
+            self.assertEqual(relationships(web, recipient, contact["id"]), empty)
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_friend_request")
+
+            a.send(12433, ordinary)
+            self.flush_commands(a)
+            b.send(1)
+            (tag, info), = self.take(b, 10149).items()
+            self.assertEqual(self.take(b, 2), {})
+            self.assertEqual(tag, 1)
+            self.assertEqual(dict(scalar_fields(info)),
+                             {1: author["id"], 2: b"InviteAuthor", 3: 1, 4: 4, 12: 0, 18: integer(1, 0)})
+            pending_in = empty | {"incoming": [author]}
+            pending_out = empty | {"outgoing": [contact]}
+            self.assertEqual(relationships(web, owner, author["id"]), pending_out)
+            self.assertEqual(relationships(web, recipient, contact["id"]), pending_in)
+            self.assertEqual(relationships(web, other, outsider["id"]), empty)
+
+            for payload in (ordinary, ordinary + integer(2, 0), integer(1, outsider["id"]) + integer(2, 1),
+                            integer(1, outsider["id"]) + integer(2, 0) + text(4, "custom message"),
+                            integer(1, author["id"]) + integer(2, 0)):
+                a.send(12433, payload)
+            for client in (a, b, c):
+                self.flush_commands(client)
+            self.assertEqual(relationships(web, other, outsider["id"]), empty)
+
+        with self.serve(accounts=accounts) as (web, _):
+            for key, role, expected in ((TEST_KEY, author, pending_out), (OTHER_KEY, contact, pending_in)):
+                token, _ = self.ticket(web, key)
+                self.assertEqual(relationships(web, token, role["id"]), expected)
+
     def test_native_remove_friend_deletes_only_confirmed_relationship_and_survives_restart(self):
         """Verify native removal, rollback, and durable relationship state.
 

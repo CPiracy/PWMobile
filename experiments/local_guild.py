@@ -1,4 +1,4 @@
-"""Persist local guild membership, permissions, and storage."""
+"""Persist local guild membership, permissions, pacts, and storage."""
 
 from sqlite3 import IntegrityError
 
@@ -6,10 +6,11 @@ from local_rules import require
 
 
 STORAGE_ACTIONS = {"guild_deposit", "guild_withdraw"}
+PACT_ACTIONS = {"propose_pact", "accept_pact", "end_pact"}
 
 
 def initialize(database):
-    """Create guild, relationship, and storage tables for the local world.
+    """Create guild, membership, storage, and pact tables for the local world.
 
     Existing memberships retain their invitation rights and start without a
     delegated withdrawal right.
@@ -38,6 +39,15 @@ def initialize(database):
         CREATE TABLE IF NOT EXISTS local_guild_storage (
             guild_id INTEGER PRIMARY KEY REFERENCES local_guilds (id) ON DELETE CASCADE,
             quantity INTEGER NOT NULL CHECK (quantity >= 0)
+        );
+        CREATE TABLE IF NOT EXISTS local_guild_pacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            first_guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE CASCADE,
+            second_guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE CASCADE,
+            proposed_by INTEGER NOT NULL CHECK (proposed_by IN (first_guild_id, second_guild_id)),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active')),
+            CHECK (first_guild_id < second_guild_id),
+            UNIQUE (first_guild_id, second_guild_id)
         );
     """)
     with database:
@@ -140,7 +150,7 @@ def members(database, guild_id):
 
 
 def snapshot(database, character_id):
-    """List the character's pending invitations and private guild roster.
+    """List the character's pending invitations, private guild roster, and pacts.
 
     Args:
         database: SQLite connection in the caller's transaction.
@@ -158,6 +168,16 @@ def snapshot(database, character_id):
             "members": [{"id": member["id"], "name": member["name"], "can_invite": bool(member["can_invite"])}
                         for member in roster],
         }
+        pacts = database.execute("""
+            SELECT id, first_guild_id, second_guild_id, proposed_by, status FROM local_guild_pacts
+            WHERE first_guild_id = ? OR second_guild_id = ? ORDER BY id
+        """, (current["id"], current["id"])).fetchall()
+        if pacts:
+            guild["pacts"] = [
+                {"id": pact["id"], "guild_ids": [pact["first_guild_id"], pact["second_guild_id"]],
+                 "proposed_by": pact["proposed_by"], "status": pact["status"]}
+                for pact in pacts
+            ]
     invitations = database.execute("""
         SELECT guild.id, guild.name
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
@@ -255,6 +275,50 @@ def leave(database, current, character_id):
                          (guild_id, character_id))
 
 
+def change_pact(database, guild_id, action, target):
+    """Propose, accept, or end a single bilateral guild pact.
+
+    Resolve acceptance and termination by pact ID so replays cannot mutate
+    a subsequent proposal between the same two guilds.
+
+    Args:
+        database: SQLite connection in the authorized leader's write transaction.
+        guild_id: Current guild of the authorized leader.
+        action: Name of the validated pact command.
+        target: Target guild ID for a proposal or pact ID for other commands.
+
+    Raises:
+        local_rules.RuleError: The target, pact, or requested transition is unavailable.
+        IntegrityError: The required change was not stored.
+    """
+    if action == "propose_pact":
+        require(guild_id != target, "guild_pact_self_target", 400)
+        require(database.execute("SELECT 1 FROM local_guilds WHERE id = ?", (target,)).fetchone() is not None,
+                "guild_not_found", 404)
+        pair = tuple(sorted((guild_id, target)))
+        existing = database.execute("""
+            SELECT 1 FROM local_guild_pacts WHERE first_guild_id = ? AND second_guild_id = ?
+        """, pair).fetchone()
+        require(existing is None, "guild_pact_exists")
+        changed = database.execute("""
+            INSERT INTO local_guild_pacts (first_guild_id, second_guild_id, proposed_by) VALUES (?, ?, ?)
+        """, (*pair, guild_id))
+    else:
+        pact = database.execute("""
+            SELECT proposed_by, status FROM local_guild_pacts
+            WHERE id = ? AND (first_guild_id = ? OR second_guild_id = ?)
+        """, (target, guild_id, guild_id)).fetchone()
+        require(pact is not None, "guild_pact_not_found", 404)
+        if action == "accept_pact":
+            require(guild_id != pact["proposed_by"], "guild_pact_recipient_required", 403)
+            require(pact["status"] == "pending", "guild_pact_not_pending")
+            changed = database.execute("UPDATE local_guild_pacts SET status = 'active' WHERE id = ?", (target,))
+        else:
+            changed = database.execute("DELETE FROM local_guild_pacts WHERE id = ?", (target,))
+    if changed.rowcount != 1:
+        raise IntegrityError("Could not change the guild pact")
+
+
 def apply(database, character_id, account_id, body):
     """Apply a guild action using the acting character's current membership.
 
@@ -270,7 +334,8 @@ def apply(database, character_id, account_id, body):
         local_rules.RuleError: An action parameter or membership requirement is invalid.
     """
     action = body.get("action")
-    require(action in ("create", "accept", "invite", "set_invite_permission", "set_withdraw_permission", "leave"),
+    require(action in ("create", "accept", "invite", "set_invite_permission", "set_withdraw_permission", "leave",
+                       *PACT_ACTIONS),
             "invalid_guild_action", 400)
     current = membership(database, character_id)
     if action in ("create", "accept"):
@@ -293,6 +358,9 @@ def apply(database, character_id, account_id, body):
         invite(database, current, account_id, target)
         return
     require(character_id == current["leader_id"], "guild_leader_required", 403)
+    if action in PACT_ACTIONS:
+        change_pact(database, current["id"], action, target)
+        return
     permission = "withdraw" if action == "set_withdraw_permission" else "invite"
     allowed = body.get("allowed")
     require(type(allowed) is bool, f"invalid_{permission}_permission", 400)

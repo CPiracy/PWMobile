@@ -72,6 +72,69 @@ class LocalGuildTest(unittest.TestCase):
             "character_id": role["id"], "action": action, "target": "tonic", "request_id": key,
         }, status=status)
 
+    def test_guild_pact_only_current_leaders_share_and_manage_the_same_pair(self):
+        """Settle one concurrent proposal and keep stale actions out of the next pact."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            first = self.act("leader", "create", name="Aster Workshop")["guild"]["id"]
+            second = self.act("candidate", "create", name="Birch Library")["guild"]["id"]
+            self.act("outsider", "create", name="Cairn Studio")
+            self.act("leader", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=first)
+            self.assertEqual(self.act("leader", "propose_pact", target=first, status=400),
+                             {"error": "guild_pact_self_target"})
+            outcomes = together(
+                lambda: request(self.port, "POST", ROUTE, self.tokens["leader"],
+                                {"action": "propose_pact", "target": second}),
+                lambda: request(self.port, "POST", ROUTE, self.tokens["candidate"],
+                                {"action": "propose_pact", "target": first}),
+            )
+            self.assertCountEqual([status for status, _ in outcomes], [200, 409])
+            winner = next(response for status, response in outcomes if status == 200)
+            pending, = winner["guild"]["pacts"]
+            pact_id = pending["id"]
+            self.assertEqual(pending["status"], "pending")
+            self.assertEqual(pending["guild_ids"], [first, second])
+            origin, recipient = ("leader", "candidate") if pending["proposed_by"] == first else ("candidate", "leader")
+            for account in ("leader", "candidate", "member"):
+                self.assertEqual(self.guild(account)["guild"]["pacts"], [pending])
+            self.assertNotIn("pacts", self.guild("outsider")["guild"])
+            self.assertEqual(self.act(origin, "accept_pact", target=pact_id, status=403),
+                             {"error": "guild_pact_recipient_required"})
+            self.assertEqual(self.act("member", "accept_pact", target=pact_id, status=403),
+                             {"error": "guild_leader_required"})
+            self.assertEqual(self.act("outsider", "end_pact", target=pact_id, status=404),
+                             {"error": "guild_pact_not_found"})
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.guild(recipient)["guild"]["pacts"], [pending])
+            active = pending | {"status": "active"}
+            state = self.act(recipient, "accept_pact", target=pact_id)
+            self.assertEqual(state["guild"]["pacts"], [active])
+            self.assertEqual(self.act(recipient, "accept_pact", target=pact_id, status=409),
+                             {"error": "guild_pact_not_pending"})
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            for account in ("leader", "candidate"):
+                self.assertEqual(self.guild(account)["guild"]["pacts"], [active])
+            self.act(recipient, "end_pact", target=pact_id)
+            for account in ("leader", "candidate"):
+                self.assertNotIn("pacts", self.guild(account)["guild"])
+            renewed, = self.act("leader", "propose_pact", target=second)["guild"]["pacts"]
+            self.assertNotEqual(renewed["id"], pact_id)
+            self.assertEqual(self.act("candidate", "accept_pact", target=pact_id, status=404),
+                             {"error": "guild_pact_not_found"})
+            self.assertEqual(self.guild("leader")["guild"]["pacts"], [renewed])
+            self.act("candidate", "leave")
+            self.assertNotIn("pacts", self.guild("leader")["guild"])
+            self.act("candidate", "create", name="New Birch Library")
+            self.assertEqual(self.act("candidate", "accept_pact", target=renewed["id"], status=404),
+                             {"error": "guild_pact_not_found"})
+
     def test_guild_training_buys_one_personal_energy_rank(self):
         """Use campaign coins once and keep the rank with the character."""
         def action(account, name, key, target=None, *, status=200):

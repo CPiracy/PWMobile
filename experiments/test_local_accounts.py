@@ -546,6 +546,90 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.call("GET", path, first), upgraded)
             self.assertEqual(self.call("GET", path, second, status=404), denied)
 
+    def test_plot_visit_restores_one_role_and_revocation_prevents_an_old_receipt(self):
+        """Restore an active visit without transferring it to another role or account."""
+        current = "/world/plots/current"
+        no_visit = {"error": "plot_not_entered"}
+        no_access = {"error": "plot_not_found"}
+        with self.serve():
+            first, second = self.sign_in_both()
+            host = self.create(first, "Visit Host")
+            other_host = self.create(first, "Other Plot Owner")
+            guest = self.create(second, "Visitor")
+            alternate = self.create(second, "Other Visitor")
+            owner_id = host["id"]
+            path = f"/world/plots/{owner_id}"
+            self.enter(first, host)
+            guest_state = self.enter(second, guest)["campaign"]
+            self.assertEqual(self.action(second, guest, "denied-visit", "plot_enter", owner_id, status=404), no_access)
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            target = {"kind": "waypost", "cell": [1, 0]}
+            grant = {"role_id": guest["id"], "allowed": True}
+            self.action(first, host, "install", "plot_place", target)
+            self.action(first, host, "invite-guest", "plot_guest", grant)
+            self.assertEqual(self.call("GET", path, second), self.call("GET", path, first))
+
+            entered = self.action(second, guest, "first-visit", "plot_enter", owner_id)
+            self.assertEqual(entered["campaign"]["plot_visit"], {"owner_id": owner_id})
+            for name in ("scene", "position", "coins", "items"):
+                self.assertEqual(entered["campaign"][name], guest_state[name], name)
+            self.assertEqual(self.call("GET", current, second), self.call("GET", path, first))
+            self.assertEqual(self.action(second, host, "guest-build", "plot_place", target, status=409),
+                             {"error": "enter_world_first"})
+            self.action(first, host, "upgrade", "plot_upgrade", target)
+            upgraded = self.call("GET", path, first)
+            self.assertEqual(upgraded["objects"], [target | {"level": 2}])
+            self.assertEqual(self.call("GET", current, second), upgraded)
+
+            self.call("DELETE", "/session", second)
+            self.call("GET", current, second, status=401)
+            second = self.login(OTHER_KEY, "second")
+            self.assertEqual(self.call("GET", current, second, status=409), {"error": "enter_world_first"})
+            self.assertNotIn("plot_visit", self.enter(second, alternate)["campaign"])
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.assertEqual(self.call("GET", path, second, status=404), no_access)
+            self.enter(first, other_host)
+            self.assertEqual(self.call("GET", current, first, status=404), no_visit)
+            self.assertEqual(self.call("GET", path, first, status=404), no_access)
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.enter(first, host)
+            self.assertEqual(self.enter(second, guest)["campaign"]["plot_visit"], {"owner_id": owner_id})
+            self.assertEqual(self.call("GET", current, second), upgraded)
+            self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id), entered)
+            left = self.action(second, guest, "leave-visit", "plot_leave", None)
+            self.assertNotIn("plot_visit", left["campaign"])
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.assertEqual(self.call("GET", path, second), upgraded)
+            self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id), entered)
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.action(second, guest, "return-visit", "plot_enter", owner_id)
+            self.assertEqual(self.action(second, guest, "leave-visit", "plot_leave", None), left)
+            self.assertEqual(self.call("GET", current, second), upgraded)
+
+            self.enter(first, other_host)
+            self.action(first, other_host, "invite-guest", "plot_guest", grant)
+            other_plot = self.action(second, guest, "other-visit", "plot_enter", other_host["id"])
+            self.assertEqual(other_plot["campaign"]["plot_visit"], {"owner_id": other_host["id"]})
+            self.enter(first, host)
+            self.action(first, host, "revoke-other-visit", "plot_guest", grant | {"allowed": False})
+            self.assertEqual(self.call("GET", current, second)["owner_id"], other_host["id"])
+            self.action(first, host, "restore-grant", "plot_guest", grant)
+            self.action(second, guest, "last-visit", "plot_enter", owner_id)
+            self.action(first, host, "revoke-guest", "plot_guest", grant | {"allowed": False})
+            self.assertNotIn("plot_visit", self.call("GET", "/world/state", second)["campaign"])
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.assertEqual(self.call("GET", path, second, status=404), no_access)
+            self.assertEqual(self.action(second, guest, "return-visit", "plot_enter", owner_id, status=404), no_access)
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.enter(first, host)
+            self.assertNotIn("plot_visit", self.enter(second, guest)["campaign"])
+            self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id, status=404), no_access)
+            self.assertEqual(self.call("GET", path, first), upgraded)
+
     def test_parallel_creation_reserves_a_normalized_name_once(self):
         with self.serve():
             first, second = self.sign_in_both()

@@ -1024,6 +1024,22 @@ class Campaign:
             guests.discard(role_id)
         plot["guests"] = sorted(guests)
 
+    def plot_enter(self, owner_id):
+        """Record the plot this role has opened for inspection.
+
+        Args:
+            owner_id: Plot owner whose guest permission has been checked.
+        """
+        self.data["plot_visit_owner"] = owner_id
+
+    def plot_leave(self):
+        """End the role's active plot visit.
+
+        Raises:
+            RuleError: The role has no active plot visit.
+        """
+        require(self.data.pop("plot_visit_owner", None) is not None, "plot_not_entered", 404)
+
     def apply(self, action, target, skill):
         """Apply an action to this character's campaign.
 
@@ -1054,6 +1070,8 @@ class Campaign:
             self.wait()
         elif action == "brace":
             self.brace()
+        elif action == "plot_leave":
+            self.plot_leave()
         elif action in PLOT_BUILD_ACTIONS:
             self.build_plot_object(target, upgrade=action == "plot_upgrade")
         elif action in COMPANION_ACTIONS:
@@ -1120,6 +1138,7 @@ class Campaign:
                 quests[quest] = state | {"remaining": remaining}
         dialogue = self.dialogue_view()
         brace_deadline = self.brace_deadline
+        plot_owner = self.data.get("plot_visit_owner")
         return {
             **{name: self.data[name] for name in (
                 "scene", "health", "energy", "coins", "xp", "items", "equipment", "last_instance",
@@ -1128,6 +1147,7 @@ class Campaign:
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
+            **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
             "companion_progress": {"rank": self.companion_rank, "gather_reach": self.gather_reach},
@@ -1170,9 +1190,9 @@ TARGET_ACTIONS = {
     "train_companion",
     "pick_party_loot",
 }
-NO_TARGET_ACTIONS = {"wait", "respawn", "brace"}
+NO_TARGET_ACTIONS = {"wait", "respawn", "brace", "plot_leave"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
-PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move"}
+PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_enter"}
 
 
 def parse_plot_target(action, target):
@@ -1183,14 +1203,17 @@ def parse_plot_target(action, target):
 
     Args:
         action: Validated plot action name.
-        target: JSON object with the action's arguments.
+        target: Plot owner ID for entry or a JSON object with named arguments.
 
     Returns:
-        Object kind and cell, selected guest and access, or source and destination.
+        Owner ID, object kind and cell, guest and access, or source and destination.
 
     Raises:
         RuleError: An action argument is missing or invalid.
     """
+    if action == "plot_enter":
+        require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
+        return target
     require(isinstance(target, dict), "invalid_target", 400)
     if action in PLOT_BUILD_ACTIONS:
         kind, cell = target.get("kind"), target.get("cell")
@@ -1454,6 +1477,8 @@ def transfer_guild_supply(database, campaign, stock, *, deposit):
 def process(database, character_id, now, body):
     """Apply a campaign action or return its recorded response.
 
+    Recheck current permission before returning a past plot entry receipt.
+
     Args:
         database: SQLite connection in the caller's write transaction.
         character_id: Character sending the action.
@@ -1478,6 +1503,8 @@ def process(database, character_id, now, body):
     if expected_version is not None:
         command.append(expected_version)
     command = json.dumps(command)
+    if action == "plot_enter":
+        load(database, target, now).plot_view(target, character_id)
     receipt = database.execute("""
         SELECT command, response FROM campaign_requests WHERE character_id = ? AND request_id = ?
     """, (character_id, key)).fetchone()
@@ -1521,6 +1548,12 @@ def process(database, character_id, now, body):
                 shared_instance.publish_combat(database, campaign, monster)
             elif action == "talk":
                 share_talk(database, character_id, campaign, target)
+            elif action == "plot_guest" and not target[1]:
+                guest_id = target[0]
+                guest = load(database, guest_id, now)
+                if guest.data.get("plot_visit_owner") == character_id:
+                    guest.plot_leave()
+                    save(database, guest_id, guest)
         event = action
     save(database, character_id, campaign)
     campaign.party_loot = shared_instance.loot_view(database, campaign)

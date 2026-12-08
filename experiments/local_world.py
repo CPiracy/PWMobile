@@ -242,6 +242,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                     self.list_characters(account)
                 else:
                     self.current_world(account)
+        elif self.path == "/world/plots/current":
+            self.plot_snapshot()
         elif match := re.fullmatch(r"/world/plots/([1-9][0-9]{0,18})", self.path):
             self.plot_snapshot(int(match[1]))
         else:
@@ -259,13 +261,14 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         self.reply(200, {"characters": characters})
 
-    def plot_snapshot(self, owner_id):
+    def plot_snapshot(self, owner_id=None):
         """Return a layout to a selected owner or allowed guest role.
 
-        Read the saved campaign without advancing it.
+        Read the requested plot or the selected role's active visit without
+        advancing the campaign. Check the plot's current permission in both cases.
 
         Args:
-            owner_id: Character ID in the plot's URL.
+            owner_id: Character ID in the plot's URL, or None for the active visit.
         """
         with self.account_session() as account:
             if account is None:
@@ -273,14 +276,19 @@ class WorldHandler(BaseHTTPRequestHandler):
             if account.character_id is None:
                 self.reply(409, {"error": "enter_world_first"})
                 return
-            if owner_id >= 2**63:
+            if owner_id is not None and owner_id >= 2**63:
                 self.reply(404, {"error": "plot_not_found"})
                 return
             try:
                 with closing(self.server.connect()) as database, database:
                     database.execute("BEGIN")
                     self.owned_character(database, account, account.character_id)
-                    game = campaign.load(database, owner_id, int(self.server.clock()))
+                    now = int(self.server.clock())
+                    if owner_id is None:
+                        visitor = campaign.load(database, account.character_id, now)
+                        owner_id = visitor.data.get("plot_visit_owner")
+                        campaign.require(owner_id is not None, "plot_not_entered", 404)
+                    game = campaign.load(database, owner_id, now)
                     result = game.plot_view(owner_id, account.character_id)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})

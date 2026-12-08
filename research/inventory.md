@@ -134,6 +134,23 @@ TCP-тесты проверяют пять валют, восстановлен�
 
 6 декабря 2026 года LabActivity открыл уже полученную награду 802 в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. До применения в Bag был один привязанный предмет с GUID 4 и сохранённый баланс 150. Штатная кнопка **Use** отправила расход одной единицы. В открытой сумке баланс стал 10 150, слот очистился. SQLite после остановки процесса подтвердила 10 150 и пустую Bag. Повторный вход и повторы команды покрыты игровым TCP-тестом. [До применения](screenshots/activeness/wallet-before-use.png) · [После применения](screenshots/activeness/wallet-after-use.png) · [Приёмка #164](https://github.com/CPiracy/PWMobile/issues/164)
 
+#### Четыре денежных предмета и локальный тестовый ваучер
+
+8 декабря 2026 года на `2ceab09` LabWalletProbe вошла в Tellus City `592/1` в Global AppGallery 17990 / ASTC 3715, EN, `emulator-5622`, Google SwiftShader. В новой SQLite четыре независимых предмета были выданы локальным сервером, а их остатки на экране равнялись нулю. [Начальное состояние](screenshots/inventory/wallet-use-voucher/items-before.png)
+
+| UTC | Use из Bag | Изменение в открытой Bag и `12432` |
+|---|---|---|
+| 13:46:13 | 511, GUID 1 | Gold Coin `0 → 1000`, поле 11 |
+| 13:46:29 | 545, GUID 2 | Gold Ingot `0 → 1`, поле 12 |
+| 13:46:46 | 512, GUID 3 | Silver Ingot `0 → 98`, поле 13 |
+| 13:47:02 | 549, GUID 4 | Bound Gold Ingot `0 → 20`, поле 51 |
+
+Клиент отправил четыре запроса `10894`. После каждого исчезал только использованный GUID, а прочие остатки сохранялись. Bag стала пустой. [Карточка 549](screenshots/inventory/wallet-use-voucher/bound-item.png) · [После четырёх Use](screenshots/inventory/wallet-use-voucher/after-uses.png)
+
+Отдельное тестовое зачисление прошло в 13:47:18 UTC через `POST /characters/{id}/wallet/vouchers`. Собственный одноразовый HTTP-код дал 25 привязанных слитков. Открытая Bag показала `20 → 45` без нового входа, другие три остатка сохранились. Повтор владельца вернул ту же квитанцию `200`, вторая роль получила `404 voucher_not_available`. Сервер сохранил одну квитанцию и отправил одно обновление остатка. [Открытая Bag после зачисления](screenshots/inventory/wallet-use-voucher/after-voucher.png)
+
+Сервер перезапущен с пустым каталогом ваучеров. Штатный вход восстановил четыре остатка, а запоздалый повтор вернул ту же квитанцию, сохранил SQLite побайтно и не отправил новое обновление кошелька. Сценарий подтверждает отображение тестового HTTP-начисления в APK. Для #19 остаются выбор и отмена тестового продукта в штатном Recharge, зачисление от его провайдера и повтор его уведомления. [После перезапуска](screenshots/inventory/wallet-use-voucher/after-restart.png) · [Снимки и ответы](screenshots/inventory/wallet-use-voucher/observations.json) · [#19](https://github.com/CPiracy/PWMobile/issues/19)
+
 ### Постоянные облики маунтов
 
 6 декабря 2026 года LabActivity применил Gale: Yellow в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. Кнопка Use отправила 10894 для GUID 5. Сервер очистил слот и отправил 13062 с FashionBase 91, Deadline −1 и открытым цветом 7. SQLite подтвердила пустую сумку и владение цветом. В первом прогоне вкладка Mount открылась с пустым списком. После перезапуска сервера с девятью позициями CurFashionId и ShowFashion обычный вход восстановил каталог. В Skins → Mount фильтр Purchased only оставил один Gale. Выбор показал облик Light Yellow, изображение маунта и кнопку Equip. [Коллекция после повторного входа](screenshots/inventory/labactivity-gale-yellow-owned.png). [Кнопка Use](screenshots/inventory/labactivity-gale-use.png) · [Вкладка Mount](screenshots/inventory/labactivity-gale-mount.png) · [Приёмка #167](https://github.com/CPiracy/PWMobile/issues/167)

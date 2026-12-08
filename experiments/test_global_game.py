@@ -5562,6 +5562,7 @@ class GlobalGameTest(unittest.TestCase):
             "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
         })
         options = dict(bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS, extra_scenes=(destination,),
+                       progression=EARLY_CONQUEST_PROGRESSION,
                        game_factory=partial(GlobalGameServer, scene_players=True))
         config = {587: 0, 801: 1}
         no_mount = 2**64 - 1
@@ -5580,21 +5581,34 @@ class GlobalGameTest(unittest.TestCase):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as owner:
                 self.take(owner, 10003)
-                role = self.create(owner, "GaleRider", profession=4)
+                role = self.create(owner, "GaleRider", profession=9)
                 self.read_scene(owner, role, config=config)
                 acknowledge(owner)
                 owner.send(12826, request)
                 self.flush_commands(owner)
 
+                self.assertTrue(game.grant_experience("local", role, 143))
+                self.assertEqual(self.take(owner, 12432)[9], 102)
+                self.assertEqual(self.take(owner, 10716), {1: role, 20: 2})
+                self.assertEqual(self.take(owner, 11468), {1: 143})
                 self.assertTrue(game.grant_item("local", role, 20136, 1))
                 guid = dict(scalar_fields(self.take(owner, 10408)[3]))[2]
                 owner.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
-                for message in (12299, 12336, 13062, 12366, 10408):
+                self.take(owner, 12299)
+                self.assertEqual(self.take(owner, 12336), {1: 14, 2: no_mount})
+                for message in (13062, 12366, 10408):
                     self.take(owner, message)
                 owner.send(12826, request)
                 self.flush_commands(owner)
-                with closing(web.connect()) as database, database:
-                    database.execute("UPDATE global_role_stats SET level = 3 WHERE character_id = ?", (role,))
+                with closing(web.connect()) as database:
+                    saved = database.execute("""
+                        SELECT auto_mount_id, riding FROM global_mount_skins WHERE character_id = ?
+                    """, (role,)).fetchone()
+                    self.assertEqual(tuple(saved), (14, 0))
+                self.assertTrue(game.grant_experience("local", role, 5))
+                self.assertEqual(self.take(owner, 12432)[9], 2)
+                self.assertEqual(self.take(owner, 10716), {1: role, 20: 3})
+                self.assertEqual(self.take(owner, 11468), {1: 5})
                 owner.send(11064, request)
                 self.assertEqual(self.take(owner, 12299), {1: role, 2: no_mount})
                 owner.send(12826, integer(1, 29))
@@ -5633,6 +5647,7 @@ class GlobalGameTest(unittest.TestCase):
                     player = self.take(owner, 12507)
                     self.assertEqual((player[4], player.get(7), player[58], player[59]),
                                      (role, 14 if mounted else None, 91, 100000022))
+                    self.assertEqual(dict(scalar_fields(player[1]))[11], 3)
                     acknowledge(owner, current=14 if mounted else no_mount, auto=14)
                     if mounted:
                         owner.send(11064, request)

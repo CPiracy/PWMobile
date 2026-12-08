@@ -153,16 +153,28 @@ class Campaign:
         return all(self.quest_status(dependency) == "complete" for dependency in quest["requires"])
 
     def event_window(self, window):
-        """Resolve the latest opening and deadline of a daily UTC window.
+        """Resolve the open or next occurrence of a recurring UTC window.
+
+        The Unix epoch began on Thursday, which is weekday 3. Use that
+        offset to align weekly openings with the configured weekday.
 
         Args:
-            window: Catalog settings for daily start time and duration.
+            window: Catalog start time, duration and optional weekday
+                (Monday is 0, Sunday is 6). An omitted weekday repeats daily.
 
         Returns:
-            The latest start and its matching deadline in epoch seconds.
+            The start and exclusive deadline in epoch seconds.
         """
-        started_at = self.now - (self.now - window["start_utc_second"]) % SECONDS_PER_DAY
-        return started_at, started_at + window["duration_seconds"]
+        offset = window["start_utc_second"]
+        period = SECONDS_PER_DAY
+        if (weekday := window.get("weekday")) is not None:
+            offset += (weekday - 3) * SECONDS_PER_DAY
+            period *= 7
+        start = self.now - (self.now - offset) % period
+        duration = window["duration_seconds"]
+        if self.now >= start + duration:
+            start += period
+        return start, start + duration
 
     def is_current_goal(self, quest, goal):
         """Check whether an ordered quest objective is ready for progress.
@@ -213,7 +225,7 @@ class Campaign:
         deadline = None
         if window := quest.get("window"):
             started_at, deadline = self.event_window(window)
-            require(self.now < deadline, "quest_window_closed")
+            require(self.now >= started_at, "quest_window_closed")
             previous = self.data["quests"].get(target)
             require(previous is None or previous["deadline"] <= started_at, "quest_already_taken")
         else:
@@ -934,10 +946,7 @@ class Campaign:
         if offer["npc"] not in self.visible_npcs():
             return None
         start, end = self.event_window(offer["window"])
-        opened = self.now < end
-        if not opened:
-            start += SECONDS_PER_DAY
-            end += SECONDS_PER_DAY
+        opened = self.now >= start
         purchased = self.data.get("merchant_offer_purchases", {}).get(offer["id"])
         return {
             **{name: offer[name] for name in ("id", "npc", "item", "price")},
@@ -1381,10 +1390,7 @@ class Campaign:
             if window is None or not self.quest_prerequisites_met(quest):
                 continue
             start, end = self.event_window(window)
-            is_open = self.now < end
-            if not is_open:
-                start += SECONDS_PER_DAY
-                end += SECONDS_PER_DAY
+            is_open = self.now >= start
             event = {"id": event_id, "open": is_open, "starts_at": start, "ends_at": end}
             if event_id == EVENT_REWARD["quest"] and (attempt := self.event_reward_attempt()) is not None:
                 event["reward"] = {"choices": EVENT_REWARD["choices"], "chosen": attempt.get("reward_choice")}

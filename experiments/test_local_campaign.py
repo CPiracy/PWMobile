@@ -6,7 +6,9 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
+from local_campaign import CONTENT
 from local_world import LocalWorldServer
 from test_local_world import TEST_KEY, request
 
@@ -268,6 +270,73 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(guide)["quests"]["station-log"]["status"], "expired")
             self.enter(visitor)
             self.assertEqual(events(), [])
+
+    def test_weekly_event_keeps_its_utc_window_across_restarts(self):
+        """Open on Monday UTC and give each occurrence independent quest progress."""
+        quest = "station-log"
+        start, end = 378_600, 379_020
+        next_start, next_end = 983_400, 983_820
+        closed = {"error": "quest_window_closed"}
+        unavailable = {"error": "event_reward_unavailable"}
+
+        def event():
+            """Read the selected role's weekly event from the server."""
+            status, state = request(self.port, "GET", "/world/events", self.token)
+            self.assertEqual(status, 200, state)
+            return state["events"][0]
+
+        window = CONTENT["quests"][quest]["window"]
+        with patch.dict(window, weekday=0):
+            self.now = 292_200
+            with self.serve():
+                finisher = self.create("WeeklyFinisher")
+                pending = self.create("WeeklyPending")
+                self.enter(finisher)
+                self.command("talk", "lab-guide")
+                for now in (292_200, start - 1):
+                    with self.subTest(now=now):
+                        self.now = now
+                        self.assertEqual(event(), {
+                            "id": quest, "open": False, "starts_at": start, "ends_at": end,
+                        })
+                        self.assertEqual(self.command("accept", quest, status=409), closed)
+
+                self.now = start
+                self.assertEqual(event(), {"id": quest, "open": True, "starts_at": start, "ends_at": end})
+                self.assertEqual(self.command("accept", quest)["quests"][quest]["deadline"], end)
+                self.command("talk", "lab-guide")
+                self.command("turn_in", quest)
+                self.assertEqual(self.command("accept", quest, status=409), {"error": "quest_already_taken"})
+                self.enter(pending)
+                self.command("talk", "lab-guide")
+                self.command("accept", quest)
+
+            self.now = end - 1
+            with self.serve():
+                self.assertEqual(self.enter(pending)["quests"][quest], {
+                    "status": "active", "progress": [0], "deadline": end, "remaining": 1,
+                })
+                self.enter(finisher)
+                self.assertIsNone(event()["reward"]["chosen"])
+
+            self.now = end
+            with self.serve():
+                self.assertEqual(self.enter(pending)["quests"][quest]["status"], "expired")
+                self.enter(finisher)
+                self.assertEqual(event(), {
+                    "id": quest, "open": False, "starts_at": next_start, "ends_at": next_end,
+                })
+                self.assertEqual(self.command("accept", quest, status=409), closed)
+                self.assertEqual(self.command("claim_event_reward", "fiber", status=409), unavailable)
+
+                self.now = next_start
+                self.assertNotIn("reward", event())
+                self.assertEqual(self.command("claim_event_reward", "fiber", status=409), unavailable)
+                for role in (finisher, pending):
+                    self.enter(role)
+                    self.assertEqual(self.command("accept", quest)["quests"][quest], {
+                        "status": "active", "progress": [0], "deadline": next_end, "remaining": 420,
+                    })
 
     def test_tutorial_event_reward_choice_is_once_per_completed_window(self):
         """Publish, save and replay one chosen event reward for the completing role."""

@@ -1,0 +1,46 @@
+{
+  "device": "emulator-5584",
+  "gles": "Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)",
+  "controls": [
+    "Party",
+    "Real-time Party/Group MSG"
+  ],
+  "probe": "passed",
+  "restoration": "passed",
+  "observations": {
+    "initial": [
+      true,
+      true
+    ],
+    "party-changed": [
+      false,
+      true
+    ],
+    "both-changed": [
+      false,
+      false
+    ],
+    "closed": "party-chat",
+    "reopened": [
+      false,
+      false
+    ],
+    "before-restore": [
+      false,
+      false
+    ],
+    "restore-party": [
+      true,
+      false
+    ],
+    "restored": [
+      true,
+      true
+    ],
+    "restore-closed": "party-chat",
+    "restored-reopened": [
+      true,
+      true
+    ]
+  }
+}

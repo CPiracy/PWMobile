@@ -590,6 +590,17 @@ python3 -B experiments/verify_forge_store.py --serial emulator-5554 \
   --entry-offset "$offset" --speak 626 320 --out "$lab/forge-store"
 ```
 
+### Повтор проверки голосовых настроек
+
+На отдельной копии Android AVD откройте английский Global AppGallery 17990 с ресурсами ASTC 3715 в окне 960×540. После штатного входа откройте пустую вкладку Party и панель Chat Settings. Укажите выделенный ADB и новый каталог кадров.
+
+```powershell
+python -B experiments/verify_voice_settings.py --adb "$env:ANDROID_HOME/platform-tools/adb.exe" `
+  --adb-port 5056 --serial emulator-5584 --out out/voice-settings
+```
+
+Контроль меняет Voice Auto-play → Party и Real-time Party/Group MSG по отдельности. Затем он проверяет закрытие панели, повторное открытие и возврат обеих настроек к исходному состоянию после ещё одного повторного открытия. Команда сохраняет кадры и `summary.json` и сообщает ошибку при расхождении. Для отрицательного контроля запустите её на пустой вкладке Party с закрытой панелью. Ожидается код 1 до переключения настроек. [Результат живого повтора](../research/voice-chat.md#автоматический-повтор-настройки-голоса)
+
 ### Повторяемая проверка построек
 
 Снимайте один ракурс в несколько моментов после подтверждения входа. Для профиля Design Preview используйте стандартную камеру 2.5D, Mesa llvmpipe и 960×540. Инструмент сравнения использует Pillow. [Условия и результаты](../research/map-structure-checks.md).

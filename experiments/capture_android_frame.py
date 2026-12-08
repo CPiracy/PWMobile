@@ -60,8 +60,49 @@ def renderer_label(gles):
 
 
 def image(command, path, *, gles, device=None):
+    """Capture the selected Android screen and write both output files.
+
+    Check disk headroom before requesting the screen. The captured PNG is also
+    passed to the shared writer used by runners that defer disk writes until cleanup.
+
+    Args:
+        command: ADB executable and arguments selecting the device.
+        path: Destination for the unmodified PNG.
+        gles: GLES renderer reported by the selected device, or None.
+        device: Optional identifier shown on the review copy.
+
+    Returns:
+        The width and height of the captured screen in pixels.
+
+    Raises:
+        OSError: The destination could not be used or had insufficient space.
+        subprocess.CalledProcessError: ADB could not capture the screen.
+        ValueError: ADB returned an invalid PNG.
+    """
     require_free_space(path)
     frame = adb(command, "exec-out", "screencap", "-p")
+    return save_image(frame, path, gles=gles, device=device)
+
+
+def save_image(frame, path, *, gles, device=None):
+    """Write an Android PNG and a separate captioned review copy.
+
+    Preserve the original PNG for automated image comparisons. Put the display
+    and emulator labels below the screen in the review copy.
+
+    Args:
+        frame: Bytes of the original Android PNG.
+        path: Destination for the original PNG.
+        gles: GLES renderer reported by the selected device, or None.
+        device: Optional identifier shown below the screen.
+
+    Returns:
+        The width and height of the original screen in pixels.
+
+    Raises:
+        OSError: An output file could not be written or the PNG could not be decoded.
+        ValueError: The frame header is invalid.
+    """
     if not frame.startswith(PNG_HEADER) or frame[12:16] != b"IHDR":
         raise ValueError(f"Invalid Android screenshot for {path.name}")
     review_path = path.parent / "review" / path.name

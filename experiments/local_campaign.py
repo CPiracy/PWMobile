@@ -495,7 +495,10 @@ class Campaign:
         }
 
     def available_skill(self, skill):
-        """Return a skill this character can bind or use.
+        """Return the effective parameters for a known skill.
+
+        Old saves and unupgraded skills use the base rank. The lookup
+        also applies to skills bound before a rank change.
 
         Args:
             skill: Tutorial skill identifier.
@@ -509,6 +512,9 @@ class Campaign:
         ability = CONTENT["skills"].get(skill)
         require(ability is not None, "skill_not_found", 404)
         require("learning_cost" not in ability or skill in self.data.get("learned_skills", ()), "skill_not_learned")
+        rank = self.data.get("skill_ranks", {}).get(skill, 1)
+        if rank > 1:
+            return ability | ability["upgrades"][rank - 2]
         return ability
 
     def skill_learn(self, target):
@@ -528,6 +534,28 @@ class Campaign:
         require(self.data["coins"] >= cost, "insufficient_coins")
         self.data["coins"] -= cost
         self.data["learned_skills"] = [*learned, target]
+
+    def skill_upgrade(self, target):
+        """Advance a known skill by one rank using the configured cost.
+
+        Persist the rank alongside the wallet. Bindings and cooldowns
+        still refer to the same skill identifier.
+
+        Args:
+            target: Identifier of the learned skill to upgrade.
+
+        Raises:
+            RuleError: The skill, next rank or coins are unavailable.
+        """
+        ability = self.available_skill(target)
+        ranks = self.data.get("skill_ranks", {})
+        current = ranks.get(target, 1)
+        upgrades = ability.get("upgrades", ())
+        require(current <= len(upgrades), "skill_upgrade_unavailable")
+        cost = upgrades[current - 1]["cost"]
+        require(self.data["coins"] >= cost, "insufficient_coins")
+        self.data["coins"] -= cost
+        self.data["skill_ranks"] = ranks | {target: current + 1}
 
     def use_skill(self, target, skill):
         """Apply an available skill to a target within its configured range.
@@ -984,6 +1012,7 @@ class Campaign:
             )},
             "quests": quests,
             **({"learned_skills": self.data["learned_skills"]} if "learned_skills" in self.data else {}),
+            **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
@@ -1017,6 +1046,7 @@ class Campaign:
 
 TARGET_ACTIONS = {
     "move", "talk", "dialogue_choose", "accept", "turn_in", "travel", "party_travel", "gather", "use_skill",
+    "skill_upgrade",
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
 }

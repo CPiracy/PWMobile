@@ -919,6 +919,41 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("skill_learn", "pulse", key="learn-pulse"), learned)
             self.assertEqual(self.enter(avatar), restored)
 
+    def test_upgrading_learned_skill_changes_the_existing_binding_after_restart(self):
+        """Spend the upgrade cost once and apply the new rank to a bound skill.
+
+        Cast at the first rank, upgrade on the same role, and resume the
+        fight after restarting. The existing cooldown still applies.
+        """
+        bind = {"slot": 1, "skill": "pulse"}
+        cast = {"slot": 1, "monster": "field-mote"}
+        with self.serve():
+            avatar = self.create("Training Apprentice")
+            self.enter(avatar)
+            self.assertEqual(self.command("skill_upgrade", "pulse", status=409), {"error": "skill_not_learned"})
+            self.walk(1, 2, 3)
+            self.command("talk", "lab-guide")
+            learned = self.command("skill_learn", "pulse")
+            self.assertEqual(learned["coins"], 3)
+            self.command("skill_assign", bind)
+            self.command("travel", "field-path")
+            self.walk(1, 2)
+            first = self.command("skill_use", cast)
+            self.assertEqual((first["monsters"][0]["health"], first["energy"]), (4, 5))
+            advanced = self.command("skill_upgrade", "pulse", key="rank-up")
+            self.assertEqual((advanced["skill_ranks"], advanced["coins"], advanced["skill_bar"][0]),
+                             ({"pulse": 2}, 0, "pulse"))
+            self.assertEqual(self.command("skill_use", cast, status=409), {"error": "skill_on_cooldown"})
+
+        with self.serve():
+            self.assertEqual(self.enter(avatar), advanced)
+            self.assertEqual(self.command("skill_upgrade", "pulse", key="rank-up"), advanced)
+            self.assertEqual(self.command("skill_upgrade", "pulse", status=409), {"error": "skill_upgrade_unavailable"})
+            self.now += 2
+            applied = self.command("skill_use", cast)
+            self.assertEqual(applied["monsters"], [])
+            self.assertEqual((applied["xp"], applied["energy"], applied["coins"]), (advanced["xp"] + 3, 4, 0))
+
     def test_skill_bar_moves_only_to_empty_slots_and_persists_removal(self):
         """Store role-specific bindings and cast through a moved slot after restart."""
         with self.serve():

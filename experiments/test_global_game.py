@@ -5701,6 +5701,60 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual((diagnostics["status"], diagnostics["value"]), ("sent", charm[1]))
                         self.flush_commands(client)
 
+    def test_selecting_an_owned_mount_on_foot_persists_the_manual_choice(self):
+        """Restore the manually selected Gale without mounting it on login."""
+        scene = Scene(11, SPAWN, mount_min_level=1)
+        bag = self.mount_skin_items_from_tables(selection=[20136, 20138], mount_profile={
+            "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
+        })
+        config = {587: 0, 801: 1}
+        request = integer(1, 14)
+        no_mount = 2**64 - 1
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        def acknowledge(client, selected):
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            wardrobe = self.take(client, 10431, repeated=True)
+            self.assertEqual(self.take(client, 12336), {1: selected, 2: no_mount})
+            if selected:
+                self.assertEqual(self.take(client, 12366), {1: 18, 2: 0})
+            self.take(client, 12432)
+            return wardrobe
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "ManualMountChoice", profession=1)
+            self.read_scene(client, role, config=config)
+            acknowledge(client, 0)
+            client.send(12139, request)
+            self.flush_commands(client)
+
+            self.assertTrue(game.grant_item("local", role, 20138, 1))
+            guid = dict(scalar_fields(self.take(client, 10408)[3]))[2]
+            client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+            self.take(client, 10408)
+            owned = self.take(client, 13062)[1]
+            client.send(12139, integer(1, 29))
+            self.flush_commands(client)
+            client.send(12139, request)
+            client.send(1)
+            self.assertEqual(self.take(client, 12373), {1: 14, 2: 0})
+            self.assertEqual(self.take(client, 2), {})
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.assertEqual(self.take(client, 12035), config)
+            self.take(client, 10954)
+            player = self.take(client, 12507)
+            self.assertNotIn(7, player)
+            self.assertEqual((player[58], player[59]), (91, 100000007))
+            self.assertIn((1, owned), acknowledge(client, 14))
+            client.send(12826, request)
+            self.assertEqual(self.take(client, 12299), {1: role, 2: 14, 3: 91, 4: 100000007})
+
     def test_owned_gale_riding_updates_a_peer_and_survives_restart(self):
         scene = Scene(11, SPAWN, mount_min_level=3)
         destination = Scene(12, (218, 353, 265))

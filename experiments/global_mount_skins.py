@@ -1,6 +1,7 @@
 """Permanent mount appearances in the Global wardrobe."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from sqlite3 import IntegrityError
 
 from global_wire import blob, integer, scalar_fields
 
@@ -15,6 +16,8 @@ MOUNT_DATA = 12299
 MOUNT_COLLECTED_FLAG = 12336
 MOUNT_MOUNT = 12826
 MOUNT_UNMOUNT = 11064
+MOUNT_MARK = 12139
+MOUNT_MARK_RESULT = 12373
 NO_MOUNT = -1
 SYNC_CHARM = 12366
 FASHION_COLOR_SLOTS = 50
@@ -168,6 +171,44 @@ def load_mount_skins(database, role_id):
         FROM global_mount_skins
         WHERE character_id = ? ORDER BY fashion_id
     """, (role_id,))]
+
+
+def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
+    """Select one owned appearance without changing the riding state.
+
+    The client sends a mount ID rather than a wardrobe entry. Select a new
+    appearance only when that ID resolves to exactly one owned entry.
+
+    Args:
+        database: An open write transaction for the role's wardrobe.
+        role_id: The selected character.
+        mount_id: The mount selected by the client.
+        mount_ids_by_fashion: Configured mount IDs keyed by wardrobe entry.
+
+    Returns:
+        The selected appearance, or None when the selection is unavailable.
+
+    Raises:
+        IntegrityError: The selected appearance could not be saved.
+    """
+    owned = load_mount_skins(database, role_id)
+    current = next((skin for skin in owned if skin.auto_mount_id), None)
+    if current is not None:
+        if current.auto_mount_id == mount_id:
+            return current
+        if current.riding:
+            return None
+    matches = [skin for skin in owned if mount_ids_by_fashion.get(skin.fashion_id) == mount_id]
+    if len(matches) != 1:
+        return None
+    selected, = matches
+    saved = database.execute("""
+        UPDATE global_mount_skins SET auto_mount_id = CASE WHEN fashion_id = ? THEN ? ELSE 0 END
+        WHERE character_id = ? AND (fashion_id = ? OR auto_mount_id != 0)
+    """, (selected.fashion_id, mount_id, role_id, selected.fashion_id))
+    if saved.rowcount != 1 + (current is not None):
+        raise IntegrityError("Could not save the selected mount")
+    return replace(selected, auto_mount_id=mount_id)
 
 
 def update_mount_riding(database, role_id, mount_id, riding):

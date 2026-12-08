@@ -107,6 +107,7 @@ class BagProfile:
     equipment: dict[int, EquipmentRule] = field(default_factory=dict)
     mount_skins_enabled: bool = False
     refinement: RefinementRule | None = None
+    mount_ids_by_fashion: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

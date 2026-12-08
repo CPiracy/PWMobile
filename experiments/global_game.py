@@ -97,8 +97,8 @@ from global_missions import (
 )
 from global_mount_skins import (
     FASHION_ADD, FASHION_COLOR, FASHION_DELETE, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA,
-    MOUNT_FASHION_PART, MOUNT_MOUNT, MOUNT_UNMOUNT, NO_MOUNT, SYNC_CHARM,
-    charm_sync, collect_mount_skin, create_mount_skin_schema, fashion_sync, load_mount_skins,
+    MOUNT_FASHION_PART, MOUNT_MARK, MOUNT_MARK_RESULT, MOUNT_MOUNT, MOUNT_UNMOUNT, NO_MOUNT, SYNC_CHARM,
+    charm_sync, collect_mount_skin, create_mount_skin_schema, fashion_sync, load_mount_skins, mark_owned_mount,
     mount_appearance, mount_collected, mount_data, riding_mount_id, transient_mount_fashion, update_mount_riding,
 )
 from global_personal_chat import (
@@ -963,6 +963,15 @@ class GameHandler(BaseRequestHandler):
         for peer in listeners:
             peer.queue_scene_update(move=(player, body))
 
+    def handle_mount_mark(self, payload):
+        if (mount_id := riding_mount_id(payload)) is None:
+            return
+        skin = self.server.mark_mount(self.account.id, self.role_id, mount_id)
+        if skin is not None:
+            with self.server.connections_lock:
+                self.selected_mount_skin = skin
+            self.reply(MOUNT_MARK_RESULT, integer(1, mount_id) + integer(2, 0))
+
     def handle_mount_request(self, payload, *, riding):
         if (mount_id := riding_mount_id(payload)) is None:
             return
@@ -1103,6 +1112,10 @@ class GameHandler(BaseRequestHandler):
             return
         if message in COPY_SCENE_EVENT_REQUESTS and self.scene_acknowledged:
             self.advance_copy_event(message, transform(body, self.nonce))
+            return
+        if message == MOUNT_MARK:
+            if self.scene_acknowledged and self.copy_mount is None:
+                self.handle_mount_mark(transform(body, self.nonce))
             return
         if message in (MOUNT_MOUNT, MOUNT_UNMOUNT) and self.scene_acknowledged and self.copy_mount is None:
             self.handle_mount_request(transform(body, self.nonce), riding=message == MOUNT_MOUNT)
@@ -3911,6 +3924,26 @@ class GlobalGameServer(ThreadingTCPServer):
             if skin is None:
                 raise sqlite3.IntegrityError("Could not clear riding on scene entry")
         return skin if scene.mount_min_level is not None else None
+
+    def mark_mount(self, account_id, role_id, mount_id):
+        """Save the role's selection for its next mount action.
+
+        Args:
+            account_id: The owner of the selected character.
+            role_id: The selected character.
+            mount_id: The requested mount identifier.
+
+        Returns:
+            The selected appearance, or None when it cannot be selected.
+        """
+        if self.bag is None or not self.bag.mount_skins_enabled:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None:
+                return None
+            return mark_owned_mount(database, role_id, mount_id, self.bag.mount_ids_by_fashion)
 
     def change_mount(self, account_id, role_id, scene, mount_id, *, riding):
         if self.bag is None or not self.bag.mount_skins_enabled:

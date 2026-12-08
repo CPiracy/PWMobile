@@ -189,4 +189,6 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                 raise ValueError(f"Invalid visual ID for EquipAttr item {key}")
             item_id = int(key)
             equipment[item_id] = replace(equipment[item_id], visual_id=visual_id)
-    return replace(profile, items=bound_items, equipment=equipment, mount_skins_enabled=bool(skin_definitions))
+    mount_ids = {fashion_id: skin.mount_id for fashion_id, skin in skin_definitions.items() if skin.mount_id}
+    return replace(profile, items=bound_items, equipment=equipment, mount_skins_enabled=bool(skin_definitions),
+                   mount_ids_by_fashion=mount_ids)

@@ -8688,6 +8688,79 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12890, attack)
                 self.flush_commands(client)
 
+    def test_combat_defeat_rolls_back_if_target_health_write_is_skipped(self):
+        target, skill = 10001, 42100
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(target, 1007, (0, 0, 1), 28, 3),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 5, "radius": 4, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 11, "server_id": target, "hp": 10, "experience": 7}],
+        }
+        serve = partial(self.serve, scene, combat=combat, starting_stats=LAB_STARTING_STATS)
+        attack = integer(1, skill) + integer(2, target)
+
+        def acknowledge(client, hp):
+            client.send(10276, integer(1, 1))
+            actor = dict(scalar_fields(self.take(client, 10870)[1]))
+            self.assertEqual((actor[1], actor[12]), (target, hp))
+            self.take(client, 11754)
+            self.take(client, 12914)
+            self.assertEqual(self.take(client, 12432)[9], 0)
+
+        def hit(client, hp):
+            client.send(12890, attack)
+            self.assertEqual(self.take(client, 10639)[1], skill)
+            self.assertEqual(self.take(client, 10672), {1: target, 2: hp})
+            self.take(client, 10708)
+            self.take(client, 10937)
+
+        def saved(web, role):
+            with closing(web.connect()) as database:
+                return tuple(database.execute("""
+                    SELECT target.hp, stats.experience, cooldown.ready_at
+                    FROM global_role_stats AS stats
+                    JOIN global_combat_targets AS target USING (character_id)
+                    JOIN global_combat_cooldowns AS cooldown USING (character_id)
+                    WHERE stats.character_id = ? AND target.server_id = ?
+                """, (role, target)).fetchone())
+
+        with patch("global_game.time_ns", return_value=10**9) as clock:
+            with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CombatWriteRetry")
+                self.read_scene(client, role)
+                acknowledge(client, 10)
+                hit(client, 5)
+                before = saved(web, role)
+                self.assertEqual(before, (5, 0, 2000))
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_lethal_hit BEFORE UPDATE OF hp ON global_combat_targets
+                        WHEN NEW.hp = 0 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                clock.return_value += 10**9
+                client.send(12890, attack)
+                reply = client.receive_before_disconnect()
+                self.assertEqual((reply[0] if reply is not None else None, saved(web, role)), (None, before))
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER skip_lethal_hit")
+
+            with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                acknowledge(client, 5)
+                hit(client, 0)
+                self.assertEqual(self.take(client, 10716), {1: target, 6: 1})
+                self.assertEqual(self.take(client, 10528), {1: target})
+                self.assertEqual(self.take(client, 12432)[9], 7)
+                self.assertEqual(self.take(client, 11468), {1: 7})
+                clock.return_value += 10**9
+                client.send(12890, attack)
+                self.flush_commands(client)
+                self.assertEqual(saved(web, role), (0, 7, 3000))
+
     def test_ordinary_combat_target_awards_experience_once_on_defeat(self):
         target = 2006667
         scene = Scene(592, (91.0257, 298.32, 94.8783), npcs=(

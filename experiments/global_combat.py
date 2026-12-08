@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
+from sqlite3 import IntegrityError
 
 from global_inventory import MAX_ITEM_INTEGER, positive_item_integer
 from global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
@@ -342,9 +343,11 @@ def apply_attack(database, role_id, scene, targets, effect, now):
         if not survivors:
             break
         targets = survivors
-    database.executemany("""
+    saved = database.executemany("""
         INSERT INTO global_combat_targets (character_id, scene_class, scene_instance, server_id, hp)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (character_id, scene_class, scene_instance, server_id) DO UPDATE SET hp = excluded.hp
     """, ((role_id, scene.class_id, scene.instance, npc.server_id, hp) for npc, hp, _ in impacts))
+    if saved.rowcount != len(impacts):
+        raise IntegrityError("Could not save all combat impacts")
     return impacts

@@ -9149,7 +9149,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(recorded, [(actor_role, 7)])
 
     def test_practice_target_counters_surviving_hits_and_allows_healing(self):
-        """Check nonlethal practice, cooldown replays, healing, and persisted HP."""
+        """Check nonlethal practice and restore target HP and cooldown on reconnect."""
         target, skill = 8001, 77001
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 2001, (1, 0, 0), 1, 2),))
         combat = {
@@ -9190,6 +9190,23 @@ class GlobalGameTest(unittest.TestCase):
                         self.take(client, 10241)
                     clock.return_value += 1_000_000_000
 
+            clock.return_value -= 1_000_000
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                actor = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((actor[1], actor[12], actor[15]), (target, 1, 10))
+                for message in (11754, 12914, 11606, 10241):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[2], 24)
+
+                client.send(12890, attack)
+                self.flush_commands(client)
+                clock.return_value += 1_000_000
                 client.send(12890, attack)
                 self.take(client, 10639)
                 self.assertEqual(self.take(client, 10672), {1: target, 2: 0})

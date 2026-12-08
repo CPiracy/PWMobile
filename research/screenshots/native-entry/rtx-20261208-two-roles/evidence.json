@@ -1,0 +1,116 @@
+{
+  "issue": 11,
+  "server_commit": "90d842dee430db38932b5d715b3aebf2b2a347ac",
+  "client_build": 17990,
+  "resource_revision": 3715,
+  "renderer": "Mesa llvmpipe",
+  "scene": 592,
+  "instance": 1,
+  "outage_time": "2026-12-08T13:30:39+00:00",
+  "position_and_appearance_before_and_after": [
+    {
+      "id": 1,
+      "name": "EntryBirch",
+      "sex": 0,
+      "profession": 4,
+      "hair": 1,
+      "face": 1,
+      "body": 1,
+      "appearance_sha256": "f6e3180bf28bae37b0f5ac45b6b7da36151fafac68202398d4f0c709e0edc989",
+      "position": [
+        155.95938110351562,
+        301.0199890136719,
+        126.33322143554688
+      ],
+      "scene": 592
+    },
+    {
+      "id": 2,
+      "name": "EntrySlate",
+      "sex": 0,
+      "profession": 9,
+      "hair": 1,
+      "face": 1,
+      "body": 1,
+      "appearance_sha256": "072070cc40e341fdc476b6685c1c04183772d9b7c9461c4e0e4bc93434ec561f",
+      "position": [
+        152.82272338867188,
+        301.05877685546875,
+        125.8740463256836
+      ],
+      "scene": 592
+    }
+  ],
+  "movement_writes_by_actor": {
+    "1": 18,
+    "2": 19
+  },
+  "remote_models_sent": [
+    {
+      "time": "2026-12-08T13:23:39+00:00",
+      "event": "lab_peer_model_written",
+      "recipient_id": 2,
+      "actor_id": 1,
+      "profession": 4,
+      "sex": 0,
+      "model": 2,
+      "scene": 592,
+      "instance": 1
+    },
+    {
+      "time": "2026-12-08T13:23:39+00:00",
+      "event": "lab_peer_model_written",
+      "recipient_id": 1,
+      "actor_id": 2,
+      "profession": 9,
+      "sex": 0,
+      "model": 17,
+      "scene": 592,
+      "instance": 1
+    }
+  ],
+  "rejected_retries": [
+    {
+      "time": "2026-12-08T13:31:16+00:00",
+      "event": "game_login_rejected"
+    },
+    {
+      "time": "2026-12-08T13:31:16+00:00",
+      "event": "game_login_rejected"
+    },
+    {
+      "time": "2026-12-08T13:31:36+00:00",
+      "event": "game_login_rejected"
+    },
+    {
+      "time": "2026-12-08T13:31:36+00:00",
+      "event": "game_login_rejected"
+    }
+  ],
+  "reentry": [
+    {
+      "time": "2026-12-08T13:33:52+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 1,
+      "scene": 592,
+      "instance": 1,
+      "position": [
+        155.95938110351562,
+        301.0199890136719,
+        126.33322143554688
+      ]
+    },
+    {
+      "time": "2026-12-08T13:33:52+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 2,
+      "scene": 592,
+      "instance": 1,
+      "position": [
+        152.82272338867188,
+        301.05877685546875,
+        125.8740463256836
+      ]
+    }
+  ]
+}

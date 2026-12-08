@@ -8536,6 +8536,128 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = 802", (role,)
                     ).fetchone()[0], 2)
 
+    def test_additional_activeness_milestone_has_an_independent_claim_id_and_bit(self):
+        """Keep the initial reward and claim a second tier on its own request ID."""
+        west_patrol, east_patrol = 10001, 10002
+        targets = (west_patrol, east_patrol)
+        npc_template = 71007
+        activeness = {
+            "day_start_hour_utc": 16, "minimum_level": 1,
+            "defeat": {"npc_data_id": npc_template, "activity_id": 20, "points": 20, "limit": 2},
+            "reward": {"award_index": 0, "required_points": 20, "item_id": 802, "quantity": 1},
+        }
+        second_reward = {"claim_id": 41, "award_index": 1, "required_points": 40, "item_id": 2000, "quantity": 1}
+        enhanced = activeness | {"additional_rewards": [second_reward]}
+        reindexed = activeness | {"additional_rewards": [second_reward | {"award_index": 7}]}
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 999, "bound": True} for item in (802, 2000)}}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 42100, "min_level": 1,
+                         "damage": 5, "radius": 4, "cooldown_ms": 1}],
+            "targets": [{"scene_class": 11, "server_id": target, "hp": 5} for target in targets],
+        }
+        scene = Scene(11, (0, 0, 0), npcs=tuple(SceneNpc(target, npc_template, (0, 0, 1), 1, 3) for target in targets))
+        serve = partial(self.serve, scene, starting_stats=LAB_STARTING_STATS, bag=bag, combat=combat)
+
+        def state(client, count, mask):
+            counters = [0] * 73
+            counters[20] = count
+            self.assertEqual(self.take(client, 12695, repeated=True), [(1, 20 * count), (2, mask)]
+                             + [(3, value) for value in counters])
+
+        def read_stack(client):
+            return dict(scalar_fields(self.take(client, 10408)[3]))
+
+        def acknowledge(client, visible_targets, stacks, count, mask):
+            client.send(10276, integer(1, 1))
+            for _ in range(visible_targets):
+                self.take(client, 10870)
+            for message in (11754, 12914, 11606):
+                self.take(client, message)
+            self.assertEqual([read_stack(client) for _ in stacks], stacks)
+            state(client, count, mask)
+            self.take(client, 12432)
+
+        def defeat(client, target):
+            client.send(12890, integer(1, 42100) + integer(2, target))
+            for message in (10639, 10672, 10708, 10937, 10716, 10528):
+                self.take(client, message)
+
+        def select(client):
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role)
+
+        with patch("global_game.time", return_value=1796572800):
+            with serve(activeness=activeness) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "PatrolRewards")
+                    self.read_scene(client, role)
+                    acknowledge(client, 2, [], 0, 0)
+                    defeat(client, west_patrol)
+                    state(client, 1, 0)
+                    client.send(11174, integer(1, 0))
+                    first = read_stack(client)
+                    self.assertEqual(first, {1: 802, 2: first[2], 3: 1, 4: 1})
+                    state(client, 1, 1)
+
+            with serve(activeness=enhanced) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    select(client)
+                    acknowledge(client, 1, [first], 1, 1)
+                    client.send(11174, integer(1, 41))
+                    self.flush_commands(client)
+                    defeat(client, east_patrol)
+                    state(client, 2, 1)
+                    client.send(11174, integer(1, 1))
+                    self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            CREATE TRIGGER ignore_extra_claim BEFORE INSERT ON global_activeness_extra_claims
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    client.send(11174, integer(1, 41))
+                    self.assertIsNone(client.receive_before_disconnect())
+                    with closing(web.connect()) as database, database:
+                        self.assertIsNone(database.execute(
+                            "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = 2000", (role,)
+                        ).fetchone())
+                        database.execute("DROP TRIGGER ignore_extra_claim")
+
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    select(client)
+                    acknowledge(client, 0, [first], 2, 1)
+                    client.send(11174, integer(1, 41))
+                    second = read_stack(client)
+                    self.assertEqual(second, {1: 2000, 2: second[2], 3: 1, 4: 1})
+                    self.assertNotEqual(second[2], first[2])
+                    state(client, 2, 3)
+                    client.send(11174, integer(1, 41))
+                    self.flush_commands(client)
+
+            for profile, mask in ((enhanced, 3), (reindexed, 129)):
+                with self.subTest(mask=mask), serve(activeness=profile) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        select(client)
+                        acknowledge(client, 0, [first, second], 2, mask)
+                        for claim_id in (0, 41):
+                            client.send(11174, integer(1, claim_id))
+                        self.flush_commands(client)
+                        client.send(10147)
+                        state(client, 2, mask)
+                    with closing(web.connect()) as database:
+                        saved = database.execute(
+                            "SELECT defeats, claimed FROM global_activeness WHERE character_id = ?", (role,)
+                        ).fetchone()
+                        self.assertEqual(tuple(saved), (2, 1))
+
     def test_mission_unlocks_configured_skill_and_spends_one_cooldown_for_its_area_hits(self):
         """Spend MP and cooldown once for an unlocked, multi-target skill."""
         scene = Scene(41, (0, 0, 0), npcs=(

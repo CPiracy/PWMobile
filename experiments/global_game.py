@@ -24,7 +24,8 @@ import local_friends
 import local_guild
 import local_party
 from global_activeness import (
-    ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE, parse_activeness,
+    ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE,
+    ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness,
 )
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_combat import (
@@ -1642,7 +1643,8 @@ class GameHandler(BaseRequestHandler):
 
     def claim_activeness(self, payload):
         activity = self.server.activeness
-        if payload != integer(1, activity.reward.award_index):
+        reward = activity.claim_for_payload(payload)
+        if reward is None:
             return
         day = activity.day(time())
         with closing(self.server.world.connect()) as database, database:
@@ -1650,11 +1652,11 @@ class GameHandler(BaseRequestHandler):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
             if role is None:
                 return
-            result = activity.claim(database, role, day, self.server.bag)
+            result = activity.claim(database, role, day, self.server.bag, reward)
         if result is not None:
             slots, state = result
-            record("game_activeness_claim", role_id=self.role_id, award_index=activity.reward.award_index,
-                   item_id=activity.reward.item_id, slots=list(slots))
+            record("game_activeness_claim", role_id=self.role_id, claim_id=reward.claim_id,
+                   award_index=reward.award_index, item_id=reward.item_id, slots=list(slots))
             self.publish_bag_slots(slots)
             self.reply(ACTIVENESS_UPDATE, state)
             self.activeness_day = day
@@ -3313,6 +3315,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(EXCHANGE_SCHEMA)
             if self.activeness is not None:
                 database.execute(ACTIVENESS_SCHEMA)
+                if self.activeness.additional_rewards:
+                    database.execute(ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA)
             if self.token_shop is not None:
                 database.execute(TOKEN_WALLET_SCHEMA)
                 database.execute(TOKEN_COUNT_SCHEMA)

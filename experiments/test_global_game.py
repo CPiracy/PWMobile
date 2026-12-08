@@ -11752,15 +11752,15 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_lost_sword_follow_up_and_mirage_stone_survive_restart(self):
-        """Restore the area turn-in's automatic follow-up and grant its reward once."""
+        """Finish the Lost Sword lab chain over TCP and restore its single reward."""
         profile = Path(__file__).with_name("mission_profiles") / "lab-global-17990-lost-sword.json"
         quests = json.loads(profile.read_text(encoding="utf-8"))
         sword = tuple(quests[1]["action"]["position"])
         ford = tuple(quests[1]["npc"]["position"])
-        scene = Scene(11, ford)
+        scene = Scene(11, sword)
         bag = {"slots": 1, "items": {"2000": {"max_stack": 9999, "bound": True}}}
         serve = partial(self.serve, scene, quest=quests, bag=bag, starting_stats=LAB_STARTING_STATS)
-        restore_sword, reward = integer(1, 2448), integer(1, 2449)
+        find_sword, restore_sword, reward = (integer(1, mission) for mission in (2447, 2448, 2449))
 
         @contextmanager
         def login(web, game, role=None, *, has_award=False):
@@ -11769,10 +11769,6 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 if role is None:
                     role = self.create(client, "LabLostSword")
-                    with closing(web.connect()) as database, database:
-                        database.execute("""
-                            INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 2447, 3)
-                        """, (role,))
                 else:
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
@@ -11783,7 +11779,18 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[9], 0)
                 yield client, role, self.take(client, 11306), award
 
-        with serve() as (web, game), login(web, game) as (client, role, _, _):
+        with serve() as (web, game), login(web, game) as (client, role, missions, _):
+            self.assertNotIn(1, missions)
+            client.send(11257, find_sword)
+            self.assert_mission_entry(self.take(client, 10482)[1], 2447, 1)
+            client.send(13032, position(ford))
+            self.assertEqual(self.take(client, 11827), {1: 2447, 2: 0, 3: 2})
+            client.send(11257, restore_sword)
+            self.assertEqual(self.take(client, 10482), {2: 0})
+            client.send(12895, reward)
+            self.assertEqual(self.take(client, 12550), {1: 2449, 2: 0})
+            client.send(12895, find_sword)
+            self.assertEqual(self.take(client, 12550), {1: 2447, 2: 1})
             client.send(11257, restore_sword)
             self.assert_mission_entry(self.take(client, 10482)[1], 2448, 1)
             client.send(13032, position(sword))

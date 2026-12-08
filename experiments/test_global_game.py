@@ -7530,6 +7530,86 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(tuple(saved[key] for key in ("level", "experience", "strength")), (3, 4, 9))
             self.assertFalse(game.grant_experience("local", role, 12))
 
+    def test_committed_level_updates_visible_peer_without_exposing_private_attributes(self):
+        """Publish the new level only to the owner and observers in the same instance."""
+        scene = Scene(11, SPAWN, instance=1)
+        isolated = Scene(11, SPAWN, instance=2)
+        rules = {"2": {"exp_required": 25, "stat_increases": {"max_hp": 11, "strength": 2}}}
+        third_key = "isolated-third-account-key-for-progression"
+        options = dict(progression=rules, accounts=ACCOUNTS | {"third": third_key},
+                       game_factory=partial(GlobalGameServer, scene_players=True))
+
+        with self.serve(scene, **options) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            _, outsider_ticket = self.ticket(web, third_key)
+            with (self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer,
+                  self.connect(game, outsider_ticket) as outsider):
+                for client in (owner, observer, outsider):
+                    self.take(client, 10003)
+                owner_id = self.create(owner, "PromoteOwner")
+                observer_id = self.create(observer, "PromotionPeer")
+                outsider_id = self.create(outsider, "IsolatedObserver")
+                for client, role_id in ((owner, owner_id), (observer, observer_id), (outsider, outsider_id)):
+                    self.read_scene(client, role_id)
+                self.seed_progression_role(web, owner_id, 24)
+
+                outsider.send(10276, integer(1, 1))
+                self.flush_commands(outsider)
+                account = web.account_for_session("third")
+                with account.lock:
+                    handler = game.active_handler(account, outsider_id)
+                    handler.enter_scene(game.role(account.id, outsider_id), destination=isolated)
+                self.assertEqual(self.take(outsider, 10954)[2], isolated.instance)
+                self.assertEqual(self.take(outsider, 12507)[2], isolated.instance)
+                outsider.send(10276, integer(1, 1))
+                self.flush_commands(outsider)
+
+                owner.send(10276, integer(1, 1))
+                self.assertEqual(self.take(owner, 12432)[9], 24)
+                observer.send(10276, integer(1, 1))
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                visible = self.take(observer, 12507)
+                self.assertEqual((visible[4], dict(scalar_fields(visible[1]))[11]), (owner_id, 2))
+
+                owner.send(10381, integer(1, 0))
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+                self.flush_commands(outsider)
+                unchanged = game.role("local", owner_id)
+                self.assertEqual((unchanged["level"], unchanged["experience"], unchanged["strength"]), (2, 24, 7))
+
+                self.assertTrue(game.grant_experience("local", owner_id, 3))
+                self.assertEqual(self.take(owner, 12432)[9], 27)
+                self.assertEqual(self.take(owner, 11468), {1: 3})
+                self.flush_commands(observer)
+                self.flush_commands(outsider)
+
+                owner.send(10381, integer(1, 0))
+                self.assertEqual(self.take(owner, 10716), {1: owner_id, 20: 3})
+                attributes = self.take(owner, 12432)
+                self.assertEqual((attributes[5], attributes[9]), (60, 2))
+                self.flush_commands(owner)
+                observer.send(1)
+                self.assertEqual(self.take(observer, 10716), {1: owner_id, 20: 3})
+                self.assertEqual(self.take(observer, 2), {})
+                self.flush_commands(outsider)
+
+                owner.send(10381, integer(1, 0))
+                for client in (owner, observer, outsider):
+                    self.flush_commands(client)
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.assertEqual(self.take(owner, 10003)[9], 3)
+                owner.send(11271, integer(1, owner_id))
+                self.assertEqual(self.take(owner, 12354), {1: 0, 2: owner_id})
+                self.read_scene(owner, owner_id, level=3)
+                owner.send(12356)
+                view = dict(scalar_fields(self.take(owner, 10333)[1]))
+                self.assertEqual(tuple(view[field] for field in (3, 7, 12, 13)), (3, 60, 2, 9))
+
     def test_concurrent_level_up_consumes_experience_once(self):
         rules = {
             "2": {"exp_required": 25, "stat_increases": {"strength": 2}},

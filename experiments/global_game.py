@@ -2366,8 +2366,22 @@ class GameHandler(BaseRequestHandler):
                 self.sync_combat_skills(role)
 
     def publish_level(self, role):
+        """Publish the committed public level to the owner and visible scene peers.
+
+        Args:
+            role: Committed role row with the new level.
+        """
         record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
-        self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(20, role["level"]))
+        announcement = integer(1, role["id"]) + integer(20, role["level"])
+        self.reply(BROADCAST_ATTRIBUTES, announcement)
+        with self.server.connections_lock:
+            player = self.scene_player
+            if player is None:
+                return
+            listeners = [(peer, peer.scene_player) for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == player.room]
+        for peer, receiver in listeners:
+            peer.write_reply(BROADCAST_ATTRIBUTES, announcement, expected_player=receiver, visible_player=player)
 
     def publish_experience(self, role, amount, *, advanced=False):
         self.sync_attributes(role)

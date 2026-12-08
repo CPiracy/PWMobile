@@ -1,0 +1,210 @@
+{
+  "date": "2026-12-08",
+  "client": "Global 17990 / 1.799.0.3715",
+  "acquisition": {
+    "roles": "TitleElm",
+    "scene": 11,
+    "preconditions": "Prior missions and the four required objectives of 321 were preloaded; ownership list was empty.",
+    "native_turn_ins": [
+      {
+        "mission": 321,
+        "title": 114,
+        "time": "2026-12-08T13:54:00Z",
+        "frame": "earn-deforestation.png"
+      },
+      {
+        "mission": 945,
+        "title": 150,
+        "time": "2026-12-08T13:55:08Z",
+        "frame": "earn-base.png"
+      }
+    ]
+  },
+  "selection": {
+    "roles": "WinTitleElm",
+    "role_id": 1,
+    "scene": 11,
+    "preconditions": "Independent SQLite containing only the two confirmed title awards.",
+    "frames_before_restart": [
+      {
+        "time": "2026-12-08T17:15:39+03:00",
+        "event": "windows_title_written",
+        "message": 11489,
+        "title_fields": [
+          [
+            1,
+            114
+          ],
+          [
+            1,
+            150
+          ],
+          [
+            7,
+            150
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:16:35+03:00",
+        "event": "windows_title_request",
+        "message": 11173,
+        "title_fields": [
+          [
+            1,
+            114
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:16:35+03:00",
+        "event": "windows_title_written",
+        "message": 10574,
+        "title_fields": [
+          [
+            2,
+            114
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:16:44+03:00",
+        "event": "windows_title_request",
+        "message": 11849,
+        "title_fields": []
+      },
+      {
+        "time": "2026-12-08T17:16:44+03:00",
+        "event": "windows_title_written",
+        "message": 10574,
+        "title_fields": [
+          [
+            2,
+            0
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:16:54+03:00",
+        "event": "windows_title_request",
+        "message": 11173,
+        "title_fields": [
+          [
+            1,
+            150
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:16:54+03:00",
+        "event": "windows_title_written",
+        "message": 10574,
+        "title_fields": [
+          [
+            2,
+            150
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:17:06+03:00",
+        "event": "windows_title_request",
+        "message": 11173,
+        "title_fields": [
+          [
+            1,
+            114
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:17:06+03:00",
+        "event": "windows_title_written",
+        "message": 10574,
+        "title_fields": [
+          [
+            2,
+            114
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:17:17+03:00",
+        "event": "windows_title_request",
+        "message": 11173,
+        "title_fields": [
+          [
+            1,
+            111
+          ]
+        ]
+      }
+    ],
+    "not_owned_snapshot": {
+      "active_title": 114,
+      "titles": [
+        {
+          "title_id": 114,
+          "acquired_at": 1796738040
+        },
+        {
+          "title_id": 150,
+          "acquired_at": 1796738108
+        }
+      ]
+    },
+    "after_server_restart": {
+      "active_title": 114,
+      "titles": [
+        {
+          "title_id": 114,
+          "acquired_at": 1796738040
+        },
+        {
+          "title_id": 150,
+          "acquired_at": 1796738108
+        }
+      ]
+    },
+    "frames_after_restart": [
+      {
+        "time": "2026-12-08T17:20:46+03:00",
+        "event": "windows_title_written",
+        "message": 11489,
+        "title_fields": [
+          [
+            1,
+            114
+          ],
+          [
+            1,
+            150
+          ],
+          [
+            7,
+            114
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-08T17:20:53+03:00",
+        "event": "game_scene_acknowledged",
+        "role_id": 1,
+        "scene": 11
+      }
+    ],
+    "after_client_reentry": {
+      "active_title": 114,
+      "titles": [
+        {
+          "title_id": 114,
+          "acquired_at": 1796738040
+        },
+        {
+          "title_id": 150,
+          "acquired_at": 1796738108
+        }
+      ]
+    }
+  }
+}

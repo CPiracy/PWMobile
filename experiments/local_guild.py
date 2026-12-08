@@ -109,6 +109,24 @@ def save_storage(database, guild_id, quantity):
         raise IntegrityError("Could not save guild storage")
 
 
+def members(database, guild_id):
+    """Query the accepted roster in character order.
+
+    Args:
+        database: The open SQLite connection for the world.
+        guild_id: The saved guild identifier.
+
+    Returns:
+        A cursor over accepted characters and their invitation rights.
+    """
+    return database.execute("""
+        SELECT member.id, member.name, link.can_invite
+        FROM local_guild_relationships AS link JOIN characters AS member ON member.id = link.character_id
+        WHERE link.guild_id = ? AND link.accepted = 1
+        ORDER BY member.id
+    """, (guild_id,))
+
+
 def snapshot(database, character_id):
     """List the character's pending invitations and private guild roster.
 
@@ -122,16 +140,11 @@ def snapshot(database, character_id):
     current = membership(database, character_id)
     guild = None
     if current is not None:
-        members = database.execute("""
-            SELECT member.id, member.name, link.can_invite
-            FROM local_guild_relationships AS link JOIN characters AS member ON member.id = link.character_id
-            WHERE link.guild_id = ? AND link.accepted = 1
-            ORDER BY member.id
-        """, (current["id"],))
+        roster = members(database, current["id"])
         guild = {
             "id": current["id"], "name": current["name"], "leader_id": current["leader_id"],
             "members": [{"id": member["id"], "name": member["name"], "can_invite": bool(member["can_invite"])}
-                        for member in members],
+                        for member in roster],
         }
     invitations = database.execute("""
         SELECT guild.id, guild.name

@@ -12622,6 +12622,103 @@ class GlobalGameTest(unittest.TestCase):
                     "SELECT party_id, character_id FROM party_members"
                 )], [(winning_team, target_id)])
 
+    def test_native_guild_chat_follows_local_membership_after_leaving_and_rejoining(self):
+        """Use HTTP guild membership and exchange only ordinary Guild text over TCP."""
+        third_key = "third-account-key-for-native-guild-chat"
+        accounts = ACCOUNTS | {"third": third_key}
+        factory = partial(GlobalGameServer, scene_players=True)
+        channel = integer(2, 3)
+
+        def guild_action(web, token, action, **fields):
+            status, state = request(web.server_port, "POST", "/world/guild", token, {"action": action} | fields)
+            self.assertEqual(status, 200, state)
+            return state
+
+        def exchange(client, content, actor, recipients):
+            client.send(10879, text(1, content) + channel + integer(9, 41))
+            client.send(1)
+            for recipient in recipients:
+                received = self.take(recipient, 12560)
+                self.assertEqual(set(received), {1, 2, 5})
+                self.assertEqual((received[1], received[2]), (content.encode(), 3))
+                self.assertEqual(dict(scalar_fields(received[5])), actor)
+            self.take(client, 2)
+
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game):
+            (owner, ticket_a), (member, ticket_b), (other, ticket_c) = (
+                self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY, third_key)
+            )
+            with (self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b,
+                  self.connect(game, ticket_c) as c):
+                peers = (a, b, c)
+                roles = []
+                for index, (client, token, name) in enumerate(zip(
+                        peers, (owner, member, other), ("GuildOwner", "GuildMember", "GuildOutsider"))):
+                    self.take(client, 10003)
+                    role = self.create(client, name, profession=4)
+                    self.read_scene(client, role)
+                    status, state = request(web.server_port, "POST", "/world/enter", token,
+                                            {"character_id": role, "locale": "EN"})
+                    self.assertEqual(status, 200, state)
+                    client.send(10276, integer(1, 1))
+                    for peer, peer_id in zip(peers[:index], roles):
+                        self.assertEqual(self.take(client, 12507)[4], peer_id)
+                        self.assertEqual(self.take(peer, 12507)[4], role)
+                    self.flush_commands(client)
+                    roles.append(role)
+                owner_id, member_id, _ = roles
+                owner_actor = {1: owner_id, 2: b"GuildOwner", 3: 4, 4: 0, 5: 1}
+                member_actor = {1: member_id, 2: b"GuildMember", 3: 4, 4: 0, 5: 1}
+
+                guild = guild_action(web, owner, "create", name="Guild Chat")["guild"]
+                guild_id = guild["id"]
+                guild_action(web, owner, "invite", target=member_id)
+                b.send(10879, text(1, "Pending invitation") + channel)
+                self.flush_commands(b)
+                self.flush_commands(a)
+                guild_action(web, member, "accept", guild_id=guild_id)
+
+                exchange(a, "Привет гильдии", owner_actor, (a, b))
+                exchange(b, "Reply to guild", member_actor, (b, a))
+                self.flush_commands(c)
+                c.send(10879, text(1, "Outsider") + channel)
+                for payload in (text(1, "Spoofed address") + channel + integer(5, roles[2]),
+                                text(1, "Spoofed guild") + channel + integer(7, guild_id),
+                                text(1, "Voice") + channel + text(3, "recording"),
+                                text(1, " ") + channel,
+                                text(1, "x" * 513) + channel):
+                    a.send(10879, payload)
+                for client in (c, a, b):
+                    self.flush_commands(client)
+
+                delivery_waiting, release_delivery = Event(), Event()
+                has_membership = game.has_guild_membership
+
+                def pause_member_delivery(role_id, current_guild_id):
+                    if role_id == member_id:
+                        delivery_waiting.set()
+                        release_delivery.wait(3)
+                    return has_membership(role_id, current_guild_id)
+
+                with patch.object(game, "has_guild_membership", pause_member_delivery):
+                    try:
+                        exchange(a, "Leave while queued", owner_actor, (a,))
+                        self.assertTrue(delivery_waiting.wait(2))
+                        guild_action(web, member, "leave")
+                    finally:
+                        release_delivery.set()
+                    self.flush_commands(b)
+                exchange(a, "Only the owner remains", owner_actor, (a,))
+                self.flush_commands(b)
+                b.send(10879, text(1, "Former member") + channel)
+                for client in (b, a, c):
+                    self.flush_commands(client)
+
+                guild_action(web, owner, "invite", target=member_id)
+                guild_action(web, member, "accept", guild_id=guild_id)
+                exchange(b, "Back in the guild", member_actor, (b, a))
+                self.flush_commands(c)
+
     def test_team_chat_follows_membership_through_leave_and_reentry(self):
         """Keep chat scoped to the roster through party leave and reconnect.
 

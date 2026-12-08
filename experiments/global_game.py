@@ -21,6 +21,7 @@ import global_party
 import lab_refinement
 import lab_vouchers
 import local_friends
+import local_guild
 import local_party
 from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE, parse_activeness,
@@ -162,6 +163,7 @@ REMOVE_FRIEND = 12920
 FRIEND_REMOVED = 10800
 WORLD_CHAT_CHANNEL = 1
 TEAM_CHAT_CHANNEL = 2
+GUILD_CHAT_CHANNEL = 3
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
 TEAM_CHAT_WIRE_TYPES = WORLD_CHAT_WIRE_TYPES | {7: 0}
 MAX_WORLD_CHAT_BYTES = 512
@@ -757,7 +759,7 @@ class GameHandler(BaseRequestHandler):
                 return
             self.write_reply(message, body)
 
-    def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None):
+    def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None):
         if self.scene_update_thread is None:
             self.write_wire_frame(message, body)
             return
@@ -769,7 +771,7 @@ class GameHandler(BaseRequestHandler):
                     or self.scene_reply_bytes + size > MAX_PENDING_SCENE_REPLY_BYTES):
                 self.stop_scene_updates()
                 return
-            self.scene_replies.append((message, body, size, expected_player, echo, visible_player))
+            self.scene_replies.append((message, body, size, expected_player, echo, visible_player, guild_id))
             self.scene_reply_bytes += size
             self.scene_update_condition.notify()
 
@@ -867,10 +869,12 @@ class GameHandler(BaseRequestHandler):
                     refresh, tick = self.scene_refresh_pending, self.scene_tick_pending
                     self.scene_refresh_pending = self.scene_tick_pending = False
                     frame = None
-                    expected_player = echo = visible_player = None
+                    expected_player = echo = visible_player = guild_id = None
                     if not (refresh or tick):
                         if self.scene_replies:
-                            message, body, size, expected_player, echo, visible_player = self.scene_replies.popleft()
+                            message, body, size, expected_player, echo, visible_player, guild_id = (
+                                self.scene_replies.popleft()
+                            )
                             self.scene_reply_bytes -= size
                             frame = message, body
                         else:
@@ -900,8 +904,12 @@ class GameHandler(BaseRequestHandler):
                         with closing(self.server.world.connect()) as database:
                             if local_friends.blocks_private_chat(database, recipient_id, sender_id):
                                 continue
-                    with self.send_lock if echo is not None else nullcontext():
-                        if echo is not None and (
+                    if guild_id is not None and not self.server.has_guild_membership(expected_player.role["id"],
+                                                                                     guild_id):
+                        continue
+                    check_player = echo is not None or guild_id is not None
+                    with self.send_lock if check_player else nullcontext():
+                        if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
                         ):
                             continue
@@ -1010,6 +1018,8 @@ class GameHandler(BaseRequestHandler):
                 self.deliver_addressed_chat(*tell, message=RECEIVE_WORLD_CHAT)
             elif self.server.scene_players and (team_chat := plain_chat_request(payload, TEAM_CHAT_CHANNEL)) is not None:
                 self.server.send_team_chat(self, team_chat[0])
+            elif self.server.scene_players and (guild_chat := plain_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None:
+                self.server.send_guild_chat(self, guild_chat[0])
             elif self.server.world_chat_cooldown is not None:
                 return self.prepare_world_chat(payload)
             return
@@ -3522,6 +3532,53 @@ class GlobalGameServer(ThreadingTCPServer):
             return [(role_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
                     *self.team_updates(database, team_id, peers)]
         return []
+
+    def has_guild_membership(self, role_id, guild_id):
+        """Check the recipient's current membership before sending queued chat.
+
+        Args:
+            role_id: The destination character ID.
+            guild_id: The guild that the sender addressed.
+
+        Returns:
+            Whether the destination is still an accepted member.
+        """
+        with suppress(sqlite3.Error), closing(self.world.connect()) as database:
+            membership = local_guild.membership(database, role_id)
+            return membership is not None and membership["id"] == guild_id
+        return False
+
+    def send_guild_chat(self, handler, content):
+        """Queue plain Guild chat for ready roles in the sender's accepted guild.
+
+        Resolve the author and roster on the server so that a request cannot
+        route the message to a guild selected by the client.
+
+        Args:
+            handler: The ready game connection of the sender.
+            content: The validated UTF-8 bytes from the chat request.
+        """
+        role_id = handler.role_id
+        peers = self.team_peers()
+        if role_id not in peers or peers[role_id][0] is not handler:
+            return
+        try:
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                membership = local_guild.membership(database, role_id)
+                if membership is None:
+                    return
+                guild_id = membership["id"]
+                members = {member["id"] for member in local_guild.members(database, guild_id)}
+                author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (handler.account.id, role_id)).fetchone()
+        except sqlite3.Error:
+            return
+        if author is None:
+            return
+        body = blob(1, content) + integer(2, GUILD_CHAT_CHANNEL) + blob(5, chat_actor(author))
+        for recipient in peers.keys() & members:
+            peer, player = peers[recipient]
+            peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
 
     def broadcast_world_chat(self, payload):
         with self.connections_lock:

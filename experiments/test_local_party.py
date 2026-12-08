@@ -1316,6 +1316,56 @@ class PartyTest(unittest.TestCase):
             for viewer in viewers:
                 self.assertEqual(self.call(viewer, "GET", route), {"messages": [awarded]})
 
+    def test_scene_chat_links_only_items_the_selected_role_owns(self):
+        """Publish a public item ID after checking ownership in the chat's current scope."""
+        route = "/world/chat"
+        linked = {"text": "Found a reed", "item_link": "reed"}
+        unowned = {"error": "chat_item_not_owned"}
+        viewers = ("west", "south")
+        with self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+            self.assertEqual(self.call("north", "POST", route, linked, status=403), unowned)
+            for bad_link in (None, [], "unknown"):
+                with self.subTest(bad_link=bad_link):
+                    invalid = self.call("north", "POST", route, linked | {"item_link": bad_link}, status=400)
+                    self.assertEqual(invalid, {"error": "invalid_chat_item_link"})
+
+            plain = {"author": {"id": self.roles["west"], "name": "west"}, "text": "Hello"}
+            self.assertEqual(self.call("west", "POST", route, {"text": plain["text"]}, status=201),
+                             {"message": plain})
+            self.command("north", "talk", "lab-guide")
+            for x in range(1, 5):
+                self.command("north", "move", [x, 0, 0])
+            self.command("north", "travel", "field-path")
+            self.command("north", "move", [1, 0, 0])
+            self.command("north", "gather", "reed-bank")
+            self.command("north", "move", [0, 0, 0])
+            self.command("north", "travel", "entry-path")
+
+            alternate = self.call("north", "POST", "/characters", {"name": "Alternate Writer"}, status=201)
+            self.call("north", "POST", "/world/enter", {"character_id": alternate["id"], "locale": "EN"})
+            self.assertEqual(self.call("north", "POST", route, linked, status=403), unowned)
+            self.assertEqual(self.call("west", "POST", route, linked, status=403), unowned)
+            self.enter("north")
+
+            item = linked | {"author": {"id": self.roles["north"], "name": "north"}}
+            self.assertEqual(self.call("north", "POST", route, linked, status=201), {"message": item})
+            framed = {"text": "From the guide", "item_link": "reed", "frame": "guide-service"}
+            decorated = framed | {"author": item["author"]}
+            forged = framed | {"author": plain["author"], "quantity": 99, "guid": "private"}
+            self.assertEqual(self.call("north", "POST", route, forged, status=201), {"message": decorated})
+            for viewer in viewers:
+                self.assertEqual(self.call(viewer, "GET", route), {"messages": [plain, item, decorated]})
+            catalog = self.call("south", "GET", "/world/catalog")
+            self.assertEqual(catalog["items"][item["item_link"]], {"sell": 1})
+
+            self.command("south", "talk", "lab-guide")
+            for x in range(1, 5):
+                self.command("south", "move", [x, 0, 0])
+            self.command("south", "travel", "field-path")
+            self.assertEqual(self.call("south", "GET", route), {"messages": []})
+
     def test_scene_chat_uses_authenticated_roles_current_quest_phase(self):
         """Separate chat within one instance and restore the role's phase after login."""
         route = "/world/chat"

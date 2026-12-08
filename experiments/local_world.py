@@ -1017,6 +1017,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         reader cannot see messages published after its campaign snapshot.
         Only configured scenes partition the instance history by quest progress.
         A selected frame requires the author's own saved quest completion.
+        An item link publishes only a catalog ID owned by the selected character.
 
         Args:
             publish: Whether to read a message from the request and publish it.
@@ -1059,6 +1060,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                             campaign.require(game.quest_status(frame_profile["requires"]) == "complete",
                                              "chat_frame_locked", 403)
                             message["frame"] = frame
+                        if "item_link" in body:
+                            item_link = body["item_link"]
+                            campaign.require(isinstance(item_link, str) and item_link in campaign.CONTENT["items"],
+                                             "invalid_chat_item_link", 400)
+                            campaign.require(game.data["items"].get(item_link, 0) > 0, "chat_item_not_owned", 403)
+                            message["item_link"] = item_link
                         history.append((scope, message))
                         result = {"message": message}
                     else:

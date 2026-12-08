@@ -113,7 +113,8 @@ from global_shop import (
 )
 from global_titles import (
     BROADCAST_CURRENT_TITLE, EQUIP_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, TITLE_SELECTION_SCHEMA, UNEQUIP_TITLE,
-    UPDATE_TITLE, award_title, current_title, load_titles, selected_title, title_choice_request, title_info,
+    UPDATE_TITLE, award_title, current_title, load_titles, parse_title_luck_bonuses, selected_title,
+    title_choice_request, title_info,
     title_state, title_update,
 )
 from global_token_shop import (
@@ -2174,7 +2175,12 @@ class GameHandler(BaseRequestHandler):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
 
     def sync_attributes(self, role):
-        if role is not None and (attributes := live_attributes(role, self.server.level_limits)) is not None:
+        """Send the effective live attributes for a saved role.
+
+        Args:
+            role: Stored role attributes, or None if the role is unavailable.
+        """
+        if role is not None and (attributes := self.server.role_live_attributes(role)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
     def sort_backpack(self):
@@ -2367,6 +2373,8 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_COMMIT_RESULT, response)
             return
         role, slots, balances, follow_up, advanced, title_acquired_at = result
+        experience_only = quest.experience and not advanced
+        sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
         if title_acquired_at is not None:
             record("game_title_awarded", role_id=role["id"], mission_id=mission_id, title_id=quest.title_id)
             self.reply(UPDATE_TITLE, title_update(quest.title_id, title_acquired_at))
@@ -2374,11 +2382,11 @@ class GameHandler(BaseRequestHandler):
                 follows_latest_award = selected_title(database, role["id"]) is None
             if follows_latest_award:
                 self.reply(BROADCAST_CURRENT_TITLE, current_title(role["id"], quest.title_id))
+                if self.server.title_luck_bonuses and not sends_full_attributes:
+                    self.sync_attributes(role)
         if advanced:
             self.publish_experience(role, quest.experience, advanced=True)
-        experience_only = quest.experience and not advanced
         attributes = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
-        sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
         if quest.skill_soul and not sends_full_attributes:
             attributes[SKILL_SOUL_FIELD] = role["skill_soul"]
         if quest.auto_accept_next is None:
@@ -3389,7 +3397,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
-                 item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None):
+                 item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
+                 title_luck_bonuses=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -3428,6 +3437,7 @@ class GlobalGameServer(ThreadingTCPServer):
             auction_tables: Client table directory for auction rules.
             vouchers: Authored test wallet credits by voucher code.
             account_storage_slots: Optional capacity for the account storage API.
+            title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -3450,6 +3460,7 @@ class GlobalGameServer(ThreadingTCPServer):
             progression = {key: rule for key, rule in progression.items() if key != "automatic"} or None
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
+        self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
         self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
@@ -4296,10 +4307,30 @@ class GlobalGameServer(ThreadingTCPServer):
         return NO_WEAPON_VISUAL
 
     def client_properties(self, account_id, role_id):
+        """Report the saved and effective client stats for an owned role.
+
+        Args:
+            account_id: Account expected to own the role.
+            role_id: Role whose stats are requested.
+
+        Returns:
+            The role's property report, or None if the role is unavailable.
+        """
         role = self.role(account_id, role_id)
         if role is None:
             return None
-        return role_property_report(role, self.role_view_attributes(role), live_attributes(role, self.level_limits))
+        return role_property_report(role, self.role_view_attributes(role), self.role_live_attributes(role))
+
+    def role_live_attributes(self, role):
+        """Project effective role attributes by live wire tag.
+
+        Args:
+            role: The saved attributes of the selected role.
+
+        Returns:
+            The live attributes, or None if the role has none to send.
+        """
+        return live_attributes(self.role_with_title_luck(role), self.level_limits)
 
     def role_view_attributes(self, role):
         """Project the Stats fields for both TCP replies and HTTP diagnostics.
@@ -4313,13 +4344,34 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The available Stats attributes indexed by wire tag.
         """
-        attributes = attribute_values(self.role_with_display_stats(role), ROLE_VIEW_ATTRIBUTES)
+        display = self.role_with_display_stats(self.role_with_title_luck(role))
+        attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
         if (gate := self.level_gate) is not None:
             with closing(self.world.connect()) as database:
                 attributes.update(gate.view_fields(database, role["id"]))
         elif (limits := self.level_limits) is not None:
             attributes.update({35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level})
         return attributes
+
+    def role_with_title_luck(self, role):
+        """Apply the displayed title's configured luck to a role's base stats.
+
+        The authored profile treats unset base luck as zero. Sending that
+        base value when a title is hidden clears the previous live bonus.
+
+        Args:
+            role: Stored role with its base attributes.
+
+        Returns:
+            The effective role attributes with any configured title luck.
+        """
+        if not self.title_luck_bonuses or role["hp"] is None:
+            return role
+        with closing(self.world.connect()) as database:
+            titles = load_titles(database, role["id"])
+            title_id = selected_title(database, role["id"], titles)
+        bonus = self.title_luck_bonuses.get(title_id, 0)
+        return dict(role, luck=min(MAX_STAT, (role["luck"] or 0) + bonus))
 
     def role_with_display_stats(self, role):
         """Apply authored equipment bonuses to the private stat projection.
@@ -4504,6 +4556,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if changed and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
                 handler.reply(BROADCAST_CURRENT_TITLE, current_title(role_id, state["active_title"] or 0))
+                if self.title_luck_bonuses:
+                    handler.sync_attributes(self.role(account.id, role_id))
         return state
 
     def transfer_role(self, account_id, role_id, scene_class):

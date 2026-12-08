@@ -8105,6 +8105,73 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(dict(titles)[7], 114)
                 self.read_scene(client, role, include_config=False, title_id=114)
 
+    def test_authored_title_luck_follows_the_displayed_reward_across_relogin(self):
+        """Use the displayed reward's luck in live updates and Stats after relogin."""
+        scene = Scene(41, (0, 0, 0))
+        rewards = ((7111, 820101, 17), (7112, 820102, 29))
+        quests = [dict(LAB_QUEST, mission_id=mission, title_id=title, experience=0,
+                       action={"complete_on_accept": True})
+                  for mission, title, _ in rewards]
+        bonuses = {str(title): luck for _, title, luck in rewards}
+        serve = partial(self.serve, scene, quest=quests, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, title_luck_bonuses=bonuses))
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "AsterCartographer")
+                self.take(client, 12035)
+                self.take(client, 11489)
+                self.read_scene(client, role, class_id=scene.class_id, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 11306)
+                for mission, title, luck in rewards:
+                    payload = integer(1, mission)
+                    client.send(11257, payload)
+                    self.take(client, 10482)
+                    self.take(client, 11827)
+                    self.take(client, 11827)
+                    client.send(12895, payload)
+                    self.assertEqual(self.take(client, 12951)[3], title)
+                    self.assertEqual(self.take(client, 10574), {1: role, 2: title})
+                    self.assertEqual(self.take(client, 12432)[55], luck)
+                    self.take(client, 12550)
+
+                path = f"/characters/{role}/titles"
+                status, state = request(web.server_port, "POST", path, token, {"title_id": None})
+                self.assertEqual((status, state["active_title"]), (200, None))
+                self.assertEqual([entry["title_id"] for entry in state["titles"]], [820101, 820102])
+                self.assertEqual(self.take(client, 10574), {1: role, 2: 0})
+                self.assertEqual(self.take(client, 12432)[55], 0)
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[104], 0)
+                client.send(11173, integer(1, 820101))
+                self.assertEqual(self.take(client, 10574), {1: role, 2: 820101})
+                self.assertEqual(self.take(client, 12432)[55], 17)
+                client.send(11173, integer(1, 820101))
+                self.flush_commands(client)
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[104], 17)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.take(client, 12035)
+                self.assertEqual(self.take(client, 11489)[7], 820101)
+                self.read_scene(client, role, class_id=scene.class_id, include_config=False, title_id=820101)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432)[55], 17)
+                self.take(client, 11306)
+                client.send(12356)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[104], 17)
+            with closing(web.connect()) as database:
+                stored = database.execute("SELECT luck FROM global_role_stats WHERE character_id = ?", (role,))
+                self.assertIsNone(stored.fetchone()[0])
+
     def test_quest_titles_are_granted_once_and_restore_the_current_title(self):
         scene = Scene(41, (0, 0, 0))
         quests = [dict(LAB_QUEST, mission_id=mission, title_id=title, experience=experience,

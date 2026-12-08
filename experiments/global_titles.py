@@ -29,6 +29,32 @@ TITLE_SELECTION_SCHEMA = """
 """
 
 
+def parse_title_luck_bonuses(profile, maximum):
+    """Parse an optional mapping of authored title IDs to luck bonuses.
+
+    Args:
+        profile: JSON object with decimal title IDs and positive integer bonuses.
+        maximum: Inclusive bound on IDs and bonuses.
+
+    Returns:
+        Bonuses indexed by integer title ID.
+
+    Raises:
+        ValueError: The profile contains an invalid title ID or bonus.
+    """
+    if profile is None:
+        return {}
+    if not isinstance(profile, dict):
+        raise ValueError("Title luck bonuses require a JSON object")
+    bonuses = {}
+    for key, bonus in profile.items():
+        if (not isinstance(key, str) or not key.isascii() or not key.isdecimal() or key.startswith("0")
+                or len(key) > 10 or int(key) > maximum or type(bonus) is not int or not 1 <= bonus <= maximum):
+            raise ValueError("Invalid title ID or luck bonus")
+        bonuses[int(key)] = bonus
+    return bonuses
+
+
 def award_title(database, role_id, title_id, acquired_at):
     return bool(database.execute("""
         INSERT INTO global_role_titles (character_id, title_id, acquired_at) VALUES (?, ?, ?)

@@ -1311,6 +1311,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-level-gate", type=Path, help="JSON file with the local manual promotion gate")
     parser.add_argument("--game-starting-stats", type=Path,
                         help="JSON file with initial stats by profession and sex")
+    parser.add_argument("--game-title-luck-bonuses", type=Path, help="JSON file with authored luck bonuses by title ID")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
@@ -1357,7 +1358,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-auction requires --game-bag-data for item eligibility")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
-            or args.game_level_gate or args.game_starting_stats or args.game_bag or args.game_shop
+            or args.game_level_gate or args.game_starting_stats or args.game_title_luck_bonuses
+            or args.game_bag or args.game_shop
             or args.game_mail or args.game_market or args.game_auction or args.game_mall or args.game_exchange
             or args.game_token_shop or args.game_vouchers
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
@@ -1400,6 +1402,11 @@ def main(argv=None, *, game_factory=None):
                     starting_stats = json.loads(args.game_starting_stats.read_text(encoding="utf-8"))
                     if starting_stats is None:
                         raise ValueError("--game-starting-stats requires a JSON object")
+                title_luck_bonuses = None
+                if args.game_title_luck_bonuses is not None:
+                    title_luck_bonuses = json.loads(args.game_title_luck_bonuses.read_text(encoding="utf-8"))
+                    if title_luck_bonuses is None:
+                        raise ValueError("--game-title-luck-bonuses requires a JSON object")
                 quest = None
                 if args.game_quest is not None:
                     quest = json.loads(args.game_quest.read_text(encoding="utf-8"))
@@ -1501,6 +1508,7 @@ def main(argv=None, *, game_factory=None):
                     send_mask=load_send_mask(args.game_send_mask_file), extra_scenes=extra_scenes,
                     progression=progression, quest=quest, starting_stats=starting_stats,
                     world_chat_cooldown=args.game_world_chat_cooldown, bag=bag,
+                    **({"title_luck_bonuses": title_luck_bonuses} if title_luck_bonuses is not None else {}),
                     **({"item_combine": item_combine} if item_combine is not None else {}),
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),

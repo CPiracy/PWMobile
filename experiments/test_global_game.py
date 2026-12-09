@@ -4055,6 +4055,84 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12151, integer(1, 1) + integer(2, 1) + integer(3, 1))
                     self.flush_commands(client)
 
+    def test_common_limit_shop_publishes_offers_and_spends_one_role_quota(self):
+        """Check dynamic stock, quoted price, rollback, replay, and expiration."""
+        bag = {"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}}
+        offer = {"shop_type": 1, "tab_type": 2, "item_id": 73190, "price": 7, "limit": 2,
+                 "expires_at": 200, "min_level": 1}
+        profile = {"starting_silver": 50, "offers": {"71": offer, "72": offer | {"min_level": 2}}}
+        now = 150
+
+        def game_factory(world, *args, **kwargs):
+            """Use a controlled catalog clock and the real game listener."""
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, common_limit_shop=profile, **kwargs)
+
+        serve = partial(self.serve, bag=bag, game_factory=game_factory)
+
+        def confirm_shop(client, remain, *, bought=0):
+            """Expect one complete offer in the protocol's parallel lists."""
+            self.assertEqual(self.take(client, 11547, repeated=True), [
+                (1, 1), (2, 73190), (3, 2), (4, 0), (5, 7), (6, remain),
+                (7, 71), (8, 71), (9, 200 - now), (10, 0), (11, bought),
+            ])
+
+        purchase = integer(1, 71) + integer(2, 1) + integer(3, 7)
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LimitShelf")
+                self.read_scene(client, role)
+                client.send(12846, integer(1, 1))
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 50})
+                client.send(12846, integer(1, 2))
+                self.assertEqual(self.take(client, 11547), {11: 0})
+                client.send(12846, integer(1, 1))
+                confirm_shop(client, 2)
+                for index, count, cost in ((71, 1, 6), (71, 3, 21), (72, 1, 7)):
+                    client.send(11120, integer(1, index) + integer(2, count) + integer(3, cost))
+                    self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("CREATE TRIGGER skip_quota BEFORE INSERT ON global_common_limit_purchases "
+                                     "BEGIN SELECT RAISE(IGNORE); END")
+                    client.send(11120, purchase)
+                    self.flush_commands(client)
+                    self.assertFalse(database.execute("SELECT 1 FROM global_bag").fetchall())
+                    self.assertFalse(database.execute("SELECT 1 FROM global_wallet").fetchall())
+                    database.execute("DROP TRIGGER skip_quota")
+                sequence = client.sequence
+                client.send(11120, purchase)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((item[1], item[4]), (73190, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 43})
+                confirm_shop(client, 1, bought=1)
+                client.sequence = sequence
+                client.send(11120, purchase)
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), item)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 43})
+                client.send(12846, integer(1, 1))
+                confirm_shop(client, 1)
+                now = 200
+                client.send(11120, purchase)
+                self.flush_commands(client)
+                client.send(12846, integer(1, 1))
+                self.assertEqual(self.take(client, 11547), {11: 0})
+
     def test_mall_settles_original_goods_at_the_current_price_and_persists(self):
         mall = {
             "starting_yuanbao": 700,

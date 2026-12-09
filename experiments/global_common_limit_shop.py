@@ -1,0 +1,141 @@
+"""Dynamic offers and per-role quotas for the authored Common Limit Shop."""
+
+from dataclasses import dataclass
+from sqlite3 import IntegrityError
+
+from global_inventory import add_items, positive_item_integer
+from global_shop import MAX_BALANCE, MAX_PURCHASE_QUANTITY, SILVER_COIN, Trade, configured_id
+from global_shop import save_wallet_balance, wallet_balance
+from global_wire import integer, scalar_fields
+
+
+REQUEST_COMMON_LIMIT_SHOP = 12846
+SYNC_COMMON_LIMIT_SHOP = 11547
+BUY_COMMON_LIMIT_SHOP = 11120
+PURCHASE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_common_limit_purchases (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        goods_index INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        PRIMARY KEY (character_id, goods_index)
+    )
+"""
+
+
+@dataclass(frozen=True)
+class LimitOffer:
+    shop_type: int
+    tab_type: int
+    item_id: int
+    price: int
+    limit: int
+    expires_at: int
+    min_level: int
+
+    def available(self, level, now):
+        """Check the offer's role level and exclusive end of sale."""
+        return level >= self.min_level and now < self.expires_at
+
+
+@dataclass(frozen=True)
+class CommonLimitShop:
+    starting_silver: int
+    offers: dict[int, LimitOffer]
+
+    def snapshot(self, database, role, shop_type, now, *, bought=False):
+        """Report eligible offers and their current personal purchase limits.
+
+        Args:
+            database: SQLite connection used for the current purchase or read.
+            role: Authenticated character receiving the list.
+            shop_type: Requested shop represented in the client protocol.
+            now: World clock time in Unix seconds.
+            bought: Whether the list follows a committed purchase.
+        Returns:
+            A snapshot with parallel fields in the same offer order.
+        """
+        counts = dict(database.execute(
+            "SELECT goods_index, quantity FROM global_common_limit_purchases WHERE character_id = ?", (role["id"],),
+        ))
+        fields = []
+        for index, offer in sorted(self.offers.items()):
+            if offer.shop_type == shop_type and offer.available(role["level"], now):
+                values = (offer.shop_type, offer.item_id, offer.tab_type, SILVER_COIN, offer.price,
+                          max(0, offer.limit - counts.get(index, 0)), index, index, int(offer.expires_at - now), 0)
+                fields.extend(integer(tag, value) for tag, value in enumerate(values, 1))
+        return b"".join(fields) + integer(11, bought)
+
+    def buy(self, database, role, bag, index, count, quote, *, now):
+        """Update the wallet, item and personal quota in the same transaction.
+
+        Args:
+            database: SQLite connection in the caller's write transaction.
+            role: Authenticated character buying the offer.
+            bag: Backpack profile for item and capacity rules.
+            index: Goods index sent by the client.
+            count: Number of units requested.
+            quote: Client's total expected silver cost.
+            now: World clock time in Unix seconds.
+        Returns:
+            The trade and updated offer snapshot, or None on rejection.
+        Raises:
+            IntegrityError: A wallet, inventory, or quota write was skipped.
+        """
+        offer = self.offers.get(index)
+        if (offer is None or not offer.available(role["level"], now)
+                or not 1 <= count <= MAX_PURCHASE_QUANTITY or count * offer.price != quote
+                or not positive_item_integer(quote)):
+            return None
+        role_id = role["id"]
+        row = database.execute("""
+            SELECT quantity FROM global_common_limit_purchases WHERE character_id = ? AND goods_index = ?
+        """, (role_id, index)).fetchone()
+        purchased = (row[0] if row else 0) + count
+        balance = wallet_balance(database, role_id, SILVER_COIN, self.starting_silver) - quote
+        if purchased > offer.limit or balance < 0:
+            return None
+        slots = add_items(database, role_id, bag, offer.item_id, count)
+        if slots is None:
+            return None
+        save_wallet_balance(database, role_id, SILVER_COIN, balance)
+        saved = database.execute("""
+            INSERT INTO global_common_limit_purchases (character_id, goods_index, quantity) VALUES (?, ?, ?)
+            ON CONFLICT (character_id, goods_index) DO UPDATE SET quantity = excluded.quantity
+        """, (role_id, index, purchased))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save the limited shop quota")
+        return Trade(slots, SILVER_COIN, balance), self.snapshot(database, role, offer.shop_type, now, bought=True)
+
+
+def parse_common_limit_shop(config, bag):
+    """Load a configured dynamic catalog and validate its reference items."""
+    if config is None:
+        return None
+    if bag is None or not isinstance(config, dict) or config.keys() != {"starting_silver", "offers"}:
+        raise ValueError("Common Limit Shop requires a backpack, starting silver and offers")
+    silver, entries = config["starting_silver"], config["offers"]
+    if type(silver) is not int or not 0 <= silver <= MAX_BALANCE or not isinstance(entries, dict) or not entries:
+        raise ValueError("Invalid Common Limit Shop balance or offers")
+    offers = {}
+    for key, entry in entries.items():
+        if (not isinstance(entry, dict) or entry.keys() != LimitOffer.__dataclass_fields__.keys()
+                or not all(positive_item_integer(entry[key])
+                           for key in ("shop_type", "item_id", "price", "limit", "min_level"))
+                or type(entry["tab_type"]) is not int or not 0 <= entry["tab_type"] < 2**31
+                or type(entry["expires_at"]) is not int or not 0 < entry["expires_at"] < 2**53
+                or entry["item_id"] not in bag.items):
+            raise ValueError("Invalid Common Limit Shop offer")
+        offers[configured_id(key)] = LimitOffer(**entry)
+    return CommonLimitShop(silver, offers)
+
+
+def common_limit_arguments(payload, count):
+    """Decode consecutive varint fields in the query or purchase request."""
+    tags = dict.fromkeys(range(1, count + 1), 0)
+    try:
+        fields = list(scalar_fields(payload, wire_types=tags))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == count and values.keys() == tags.keys():
+        return tuple(values[tag] for tag in tags)

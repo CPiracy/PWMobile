@@ -1870,6 +1870,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
     parser.add_argument("--game-exchange", type=Path, help="JSON file with the Hero's Order exchange")
     parser.add_argument("--game-token-shop", type=Path, help="JSON file with a saved Global Token Exchange event")
+    parser.add_argument("--game-common-limit-shop", type=Path, help="JSON file with limited offers and per-role quotas")
     parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and crafting recipe")
     parser.add_argument("--game-constellation", type=Path, help="JSON profile for authored Constellation slots")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
@@ -1927,7 +1928,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_bag or args.game_meridians or args.game_shop
             or args.game_mail or args.game_market or args.game_auction or args.game_test_bid_credits is not None
             or args.game_mall or args.game_exchange
-            or args.game_token_shop or args.game_vouchers or args.game_test_recharges
+            or args.game_token_shop or args.game_common_limit_shop or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_starplate or args.game_recharge_catalog or args.game_airbus
             or args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
@@ -2057,6 +2058,11 @@ def main(argv=None, *, game_factory=None):
                     token_shop = json.loads(args.game_token_shop.read_text(encoding="utf-8"))
                     if not isinstance(token_shop, dict):
                         raise ValueError("--game-token-shop requires a JSON object")
+                common_limit_shop = None
+                if args.game_common_limit_shop is not None:
+                    common_limit_shop = json.loads(args.game_common_limit_shop.read_text(encoding="utf-8"))
+                    if not isinstance(common_limit_shop, dict):
+                        raise ValueError("--game-common-limit-shop requires a JSON object")
                 vouchers = None
                 if args.game_vouchers is not None:
                     vouchers = json.loads(args.game_vouchers.read_text(encoding="utf-8"))
@@ -2144,6 +2150,7 @@ def main(argv=None, *, game_factory=None):
                     **({"mall": mall} if mall is not None else {}),
                     **({"exchange": exchange} if exchange is not None else {}),
                     **({"token_shop": token_shop} if token_shop is not None else {}),
+                    **({"common_limit_shop": common_limit_shop} if common_limit_shop is not None else {}),
                     **({"craft": craft} if craft is not None else {}),
                     **({"activeness": activeness} if activeness is not None else {}),
                     **({"starplate": starplate} if starplate is not None else {}),

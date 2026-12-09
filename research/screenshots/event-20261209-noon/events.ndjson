@@ -1,0 +1,23 @@
+{"time": "2026-12-09T08:14:15+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 93, "instance": 1, "position": [256.0, 300.36, 280.0]}
+{"time": "2026-12-09T08:14:23+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T08:14:23+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 10408, "item_id": 802, "guid": 4, "bound": 1, "quantity": 1}
+{"time": "2026-12-09T08:14:23+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 12695, "points": 0, "claimed_mask": 0, "activity_20_count": 0}
+{"time": "2026-12-09T08:15:35+00:00", "event": "activity21_request", "role_id": 1, "message_id": 12890, "sequence": 34, "fields": {"1": 42001, "2": 2001007}}
+{"time": "2026-12-09T08:15:35+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 42001, "target_id": 2001007, "hp": 0, "damage": 5}
+{"time": "2026-12-09T08:15:35+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 12695, "points": 20, "claimed_mask": 0, "activity_20_count": 1}
+{"time": "2026-12-09T08:16:27+00:00", "event": "activity21_request", "role_id": 1, "message_id": 11174, "sequence": 48, "fields": {"1": 0}}
+{"time": "2026-12-09T08:16:27+00:00", "event": "game_activeness_claim", "role_id": 1, "claim_id": 0, "award_index": 0, "item_id": 802, "slots": [0]}
+{"time": "2026-12-09T08:16:27+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 10408, "item_id": 802, "guid": 4, "bound": 1, "quantity": 2}
+{"time": "2026-12-09T08:16:27+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 12695, "points": 20, "claimed_mask": 1, "activity_20_count": 1}
+{"time": "2026-12-09T08:18:37+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 93, "instance": 1, "position": [256.0, 300.36, 280.0]}
+{"time": "2026-12-09T08:18:44+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T08:18:44+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 10408, "item_id": 802, "guid": 4, "bound": 1, "quantity": 2}
+{"time": "2026-12-09T08:18:44+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 12695, "points": 20, "claimed_mask": 1, "activity_20_count": 1}
+{"time": "2026-12-09T08:22:17+00:00", "event": "activity21_request", "role_id": 1, "message_id": 12890, "sequence": 176, "fields": {"1": 42001, "2": 2001008}}
+{"time": "2026-12-09T08:22:17+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 42001, "target_id": 2001008, "hp": 0, "damage": 5}
+{"time": "2026-12-09T08:22:17+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 12695, "points": 40, "claimed_mask": 1, "activity_20_count": 2}
+{"time": "2026-12-09T08:22:44+00:00", "event": "activity21_request", "role_id": 1, "message_id": 11174, "sequence": 184, "fields": {"1": 1}}
+{"time": "2026-12-09T08:22:44+00:00", "event": "game_activeness_claim", "role_id": 1, "claim_id": 1, "award_index": 1, "item_id": 2000, "slots": [1]}
+{"time": "2026-12-09T08:22:44+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 10408, "item_id": 2000, "guid": 5, "bound": 1, "quantity": 1}
+{"time": "2026-12-09T08:22:44+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 12695, "points": 40, "claimed_mask": 3, "activity_20_count": 2}
+{"time": "2026-12-09T09:00:02+00:00", "event": "activity21_reply", "role_id": 1, "message_id": 12695, "points": 0, "claimed_mask": 0, "activity_20_count": 0}

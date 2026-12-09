@@ -163,6 +163,7 @@ QUIT_GAME = 11386
 QUIT_GAME_RESULT = 12737
 QUIT_TO_ROLE_LIST = 2
 GAME_CONFIG = 12035
+OPEN_ACHIEVEMENT = 448
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
 OPEN_FASHION = 801
@@ -198,6 +199,8 @@ RECHARGE_CATALOG_VISIBILITY = 10289
 SYNC_RECHARGE_DATA = 12229
 MANUAL_LEVEL_UP = 10381
 BROADCAST_ATTRIBUTES = 10716
+ACHIEVEMENT_VALUE_INFO = 12428
+ACHIEVEMENT_LEVEL_TYPE = 0
 BROADCAST_WEAPON_VISUAL = 9
 GET_EXPERIENCE = 11468
 MOVE = 13032
@@ -342,11 +345,30 @@ class AutomaticProgression:
     max_auto_level: int
     server_level: int
     rules: dict
+    show_achievement_level: bool = False
 
     @classmethod
     def parse(cls, config):
-        if not isinstance(config, dict) or config.keys() != {"max_auto_level", "server_level", "levels"}:
+        """Validate the authored automatic progression settings.
+
+        Build profession-specific transition tables and verify that each
+        transition starts below the configured automatic level limit.
+
+        Args:
+            config: Level limits, transition rows and optional display settings.
+
+        Returns:
+            The automatic progression settings for the game server.
+
+        Raises:
+            ValueError: A level limit, transition, or display setting is invalid.
+        """
+        if (not isinstance(config, dict)
+                or config.keys() - {"show_achievement_level"} != {"max_auto_level", "server_level", "levels"}):
             raise ValueError("Automatic progression requires two level limits and level rules")
+        show_achievement_level = config.get("show_achievement_level", False)
+        if type(show_achievement_level) is not bool:
+            raise ValueError("show_achievement_level must be a boolean")
         auto, server, levels = config["max_auto_level"], config["server_level"], config["levels"]
         if (type(auto) is not int or type(server) is not int or not 1 < auto <= server <= MAX_STAT
                 or not isinstance(levels, dict) or not levels):
@@ -368,7 +390,7 @@ class AutomaticProgression:
         rules = {profession: parse_progression(rows) for profession, rows in by_profession.items()}
         if any(max(rows) >= auto for rows in rules.values()):
             raise ValueError("An automatic transition must start below max_auto_level")
-        return cls(auto, server, rules)
+        return cls(auto, server, rules, show_achievement_level)
 
 
 def valid_position(position):
@@ -1332,6 +1354,8 @@ class GameHandler(BaseRequestHandler):
             if first_ack and self.practice_aircraft is not None:
                 self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
             self.sync_attributes(role)
+            if first_ack and role is not None:
+                self.sync_achievement_level(role)
             if (self.server.missions and role is not None and self.scene_acknowledged
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
                 self.sync_missions(send_list=not self.mission_list_sent)
@@ -2857,12 +2881,25 @@ class GameHandler(BaseRequestHandler):
             if profile is not None and profile.unlock_mission == mission_id:
                 self.sync_combat_skills(role)
 
+    def sync_achievement_level(self, role):
+        """Publish the saved level as the numeric progress of level achievements.
+
+        Use the same committed role row as the scene and level updates, so the
+        display recovers its value on login and only advances after a save.
+
+        Args:
+            role: Committed role row containing the current level.
+        """
+        if self.server.show_achievement_level:
+            self.reply(ACHIEVEMENT_VALUE_INFO, integer(1, ACHIEVEMENT_LEVEL_TYPE) + integer(2, role["level"]))
+
     def publish_level(self, role):
         """Publish the committed public level to the owner and visible scene peers.
 
         Args:
             role: Committed role row with the new level.
         """
+        self.sync_achievement_level(role)
         record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
         announcement = integer(1, role["id"]) + integer(20, role["level"])
         self.reply(BROADCAST_ATTRIBUTES, announcement)
@@ -3478,6 +3515,8 @@ class GameHandler(BaseRequestHandler):
                     early_event = copy_quest.copy_scene.events[0].start
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
+            if self.server.show_achievement_level:
+                config += integer(OPEN_ACHIEVEMENT, 1)
             if self.server.bag is not None and self.server.bag.mount_skins_enabled:
                 config += integer(OPEN_FASHION, 1)
             if self.server.kitbag_items is not None:
@@ -3758,6 +3797,9 @@ class GlobalGameServer(ThreadingTCPServer):
         if isinstance(progression, dict) and "automatic" in progression:
             self.automatic_progression = AutomaticProgression.parse(progression["automatic"])
             progression = {key: rule for key, rule in progression.items() if key != "automatic"} or None
+        self.show_achievement_level = (
+            self.automatic_progression is not None and self.automatic_progression.show_achievement_level
+        )
         self.progression = parse_progression(progression)
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)

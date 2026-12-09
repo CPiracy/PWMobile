@@ -10497,6 +10497,41 @@ class GlobalGameTest(unittest.TestCase):
                                  (2, 369, 369, 355, 355, 2, 79, 79, 59))
                 self.assertEqual(view[113], 5000)
 
+    def test_authored_achievement_level_tracks_committed_level_and_restores_after_restart(self):
+        progression = {"automatic": {
+            "max_auto_level": 59, "server_level": 79, "show_achievement_level": True,
+            "levels": {"39": {"exp_required": 100, "stat_increases_by_profession": {"4": {}}}},
+        }}
+        for level, experience in ((39, 93), (40, 0)):
+            with self.serve(progression=progression) as (web, game):
+                if level == 39:
+                    role = game.create_role("local", "AchievementLevel", {2: 0, 3: 4}, [])["id"]
+                    self.seed_progression_role(web, role, experience)
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?",
+                                         (level, role))
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.assertEqual(self.take(client, 12035), {587: 0, 448: 1})
+                    self.assertEqual(self.take(client, 10954)[5], role)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 12507)[1]))[11], level)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12432)[9], experience)
+                    self.assertEqual(self.take(client, 12428), {1: 0, 2: level})
+                    self.flush_commands(client)
+                    if level == 39:
+                        self.assertFalse(game.grant_experience("second", role, 7))
+                        self.flush_commands(client)
+                        self.assertTrue(game.grant_experience("local", role, 7))
+                        self.assertEqual(self.take(client, 12432)[9], 0)
+                        self.assertEqual(self.take(client, 12428), {1: 0, 2: 40})
+                        self.assertEqual(self.take(client, 10716), {1: role, 20: 40})
+                        self.assertEqual(self.take(client, 11468), {1: 7})
+                        self.flush_commands(client)
+
     def test_server_experience_advances_only_supported_professions_and_thresholds(self):
         options = dict(progression=EARLY_CONQUEST_PROGRESSION, starting_stats=EARLY_CONQUEST_STARTING_STATS)
         with self.serve(**options) as (_, game):

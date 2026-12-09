@@ -15919,6 +15919,194 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
 
+    def test_story_copy_preserves_party_phases_if_completion_write_is_skipped(self):
+        """Keep a late member's phase and retry the leader's uncommitted completion."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        source = Scene(6091, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        early = SceneNpc(84101, 70101, (0.75, 2.5, 0.25), 50, 1)
+        late = SceneNpc(84102, 70102, early.position, 50, 1)
+        destination = Scene(6092, early.position, ground=ground, require_ground_contact=True,
+                            exit_to=source.class_id, environment_id=9, npcs=(early, late))
+        mission_id, story_id, cutscene_id = 6171, 40931, 40932
+        npc = {"data_id": 70103, "position": list(source.spawn), "radius": 0.25}
+        quest = {"mission_id": mission_id, "scene_class": source.class_id, "npc": npc,
+                 "experience": 5, "silver": 7,
+                 "action": {"copy_scene": {"scene_class": destination.class_id, "min_level": 1,
+                                          "profession": 1, "excluded_missions": [],
+                                          "return_position": list(source.spawn),
+                                          "events": [{"story": story_id, "npcs": [early.server_id]},
+                                                     {"cutscene": cutscene_id, "npcs": [late.server_id]}]}}}
+        run = partial(self.serve, source, extra_scenes=(destination,), quest=quest,
+                      game_factory=partial(GlobalGameServer, scene_players=True), starting_stats=LAB_STARTING_STATS)
+        mission = integer(1, mission_id)
+
+        def replies(client):
+            """Read the packets queued before the client's heartbeat response.
+
+            Args:
+                client: Connected TCP client issuing the heartbeat.
+
+            Returns:
+                Ordered application packets sent before the heartbeat response.
+            """
+            client.send(1)
+            packets = []
+            while True:
+                packet = client.receive()
+                self.assertIsNotNone(packet)
+                if packet[0] == 2:
+                    return packets
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    packets.append(packet)
+
+        def states(packets, message):
+            """Decode the packets of the requested type.
+
+            Args:
+                packets: Ordered application packets.
+                message: Expected packet type.
+
+            Returns:
+                Decoded fields of the matching packets.
+            """
+            return [dict(scalar_fields(body)) for identifier, body in packets if identifier == message]
+
+        def acknowledge(client, event=None):
+            """Acknowledge assignment and check the only visible scripted actor.
+
+            Args:
+                client: Connected TCP client entering the assigned scene.
+                event: Expected actor, opcode and event ID, or None outside the story.
+
+            Returns:
+                The packets sent while synchronizing the selected role.
+            """
+            client.send(10276, integer(1, 1))
+            packets = replies(client)
+            actors = [dict(scalar_fields(packet[1]))[1] for packet in states(packets, 10870)]
+            if event is None:
+                self.assertEqual(actors, [])
+            else:
+                actor, message, value = event
+                self.assertEqual(actors, [actor.server_id])
+                self.assertEqual(states(packets, message), [{1: value}])
+            return packets
+
+        def enter_copy(client, role):
+            """Accept and enter the first phase through the native mission request.
+
+            Args:
+                client: Connected TCP client at the quest NPC.
+                role: Selected role accepting the quest.
+            """
+            client.send(11257, mission)
+            packets = replies(client)
+            self.assert_mission_entry(states(packets, 10482)[0][1], mission_id, 1)
+            self.assertEqual([(item[1], item[5]) for item in states(packets, 10954)],
+                             [(destination.class_id, role)])
+            acknowledge(client, (early, 12974, story_id))
+
+        def persisted(web):
+            """Read both roles' recorded quest, scene, experience and silver.
+
+            Args:
+                web: Local server owning the test database.
+
+            Returns:
+                The rows ordered by character ID.
+            """
+            with closing(web.connect()) as database:
+                return [tuple(row) for row in database.execute("""
+                    SELECT m.stage, m.copy_event, c.scene_class, s.experience, COALESCE(w.balance, 0)
+                    FROM global_missions AS m
+                    JOIN global_roles AS c USING (character_id)
+                    JOIN global_role_stats AS s USING (character_id)
+                    LEFT JOIN global_wallet AS w ON w.character_id = m.character_id AND w.currency_type = 0
+                    WHERE m.mission_id = ? ORDER BY m.character_id
+                """, (mission_id,))]
+
+        with run() as (web, game), ExitStack() as stack:
+            leader, member = [stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                              for key in (TEST_KEY, OTHER_KEY)]
+            self.take(leader, 10003)
+            leader_id = self.create(leader, "SignalLeader")
+            self.read_scene(leader, leader_id, class_id=source.class_id)
+            acknowledge(leader)
+            enter_copy(leader, leader_id)
+            leader.send(11566, integer(1, story_id))
+            next_phase = replies(leader)
+            self.assertEqual(states(next_phase, 11370), [{1: cutscene_id}])
+            self.assertEqual([dict(scalar_fields(packet[1]))[1] for packet in states(next_phase, 10870)],
+                             [late.server_id])
+            self.assertEqual(states(next_phase, 10528), [{1: early.server_id}])
+
+            self.take(member, 10003)
+            member_id = self.create(member, "SignalMember")
+            self.read_scene(member, member_id, class_id=source.class_id)
+            acknowledge(member)
+            leader.send(11649, integer(1, member_id))
+            invitation = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            roster = self.take(leader, 11665, repeated=True)
+            self.assertEqual([value for key, value in roster if key == 5], [leader_id, member_id])
+            self.take(member, 11665)
+            self.take(member, 10936)
+            enter_copy(member, member_id)
+            self.take_team_and_scene_update(leader, 12507, member_id)
+
+            member.send(10775)
+            self.take(member, 11665)
+            self.take(leader, 11665)
+            member.send(10449)
+            departure = replies(member)
+            self.assertEqual(states(departure, 11827), [{1: mission_id, 2: 0, 3: 3}] * 2)
+            self.assertEqual(states(departure, 10954)[0][1], source.class_id)
+            self.assertEqual(self.take(leader, 10528), {1: member_id})
+            acknowledge(member)
+            before = [(1, 1, destination.class_id, 0, 0), (1, 0, source.class_id, 0, 0)]
+            self.assertEqual(persisted(web), before)
+
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_story_completion BEFORE UPDATE OF stage ON global_missions
+                    WHEN NEW.stage = 2
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            leader.send(11841, integer(1, cutscene_id))
+            phantom = [message for message, _ in replies(leader) if message in (11827, 10167, 10954)]
+            self.assertEqual((phantom, persisted(web)), ([], before))
+            with closing(web.connect()) as database:
+                database.execute("DROP TRIGGER skip_story_completion")
+
+            leader.send(11841, integer(1, cutscene_id))
+            completion = replies(leader)
+            self.assertEqual(states(completion, 11827), [{1: mission_id, 2: 0, 3: 2}])
+            self.assertEqual(states(completion, 10954)[0][1], source.class_id)
+            self.assertEqual(persisted(web), [(2, 1, source.class_id, 0, 0), before[1]])
+
+        with run() as (web, game), ExitStack() as stack:
+            leader, member = [stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                              for key in (TEST_KEY, OTHER_KEY)]
+            for client, role, stage in ((leader, leader_id, 2), (member, member_id, 3)):
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=source.class_id)
+                self.assert_mission_entry(states(acknowledge(client), 11306)[0][1], mission_id, stage)
+                client.send(12895, mission)
+                self.assertEqual(states(replies(client), 12550), [{1: mission_id, 2: stage == 2}])
+            leader.send(12895, mission)
+            self.assertEqual(states(replies(leader), 12550), [{1: mission_id, 2: 0}])
+            member.send(11385, mission)
+            self.assertEqual(states(replies(member), 10954)[0][1], destination.class_id)
+            acknowledge(member, (early, 12974, story_id))
+            self.assertEqual(persisted(web), [(3, 1, source.class_id, 5, 7), (1, 0, destination.class_id, 0, 0)])
+
     def test_client_accepted_story_copy_restores_the_selected_roles_pending_event(self):
         """Follow an authored story without an acceptance NPC across scene changes and restarts."""
         from inspect_poles import PoleGrid

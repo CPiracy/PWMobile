@@ -6280,7 +6280,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Returns:
             The acknowledged event index and the updated role on completion,
-            or None when the request does not match the saved state.
+            or None when the request cannot advance the saved state.
 
         Raises:
             sqlite3.Error: The event or return position could not be committed.
@@ -6295,7 +6295,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None or role["scene_class"] != copy.scene_class:
                 return None
             if phase + 1 == len(copy.events) and not copy.defeat_targets:
-                quest.advance(database, role_id, ACCEPTED, COMPLETED)
+                if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
+                    database.rollback()
+                    return None
                 returned = self.save_copy_position(database, account_id, role, self.scenes[quest.copy_source_scene_class],
                                                    position=copy.return_position)
                 return phase, returned

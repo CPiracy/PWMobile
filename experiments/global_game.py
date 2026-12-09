@@ -25,6 +25,7 @@ import global_duels
 import global_guild_training
 import global_meridians
 import global_party
+import global_pet_feeding
 import global_practice
 import global_sacred_books
 import global_starplate
@@ -475,13 +476,25 @@ class PracticePet:
     data_id: int
     name: str
     tame_target_id: int | None = None
+    food: global_pet_feeding.PracticePetFood | dict[str, int] | None = None
 
     def __post_init__(self):
-        """Validate the identifiers and display name of the authored pet."""
+        """Validate the pet identity and optional feeding rules.
+
+        Raises:
+            ValueError: A pet identifier, name, or food profile is invalid.
+        """
         if (not all(positive_item_integer(value) for value in (self.role_id, self.data_id))
                 or not isinstance(self.name, str) or not self.name.strip()
                 or (self.tame_target_id is not None and not positive_item_integer(self.tame_target_id))):
             raise ValueError("Invalid practice pet profile")
+        if self.food is not None:
+            if self.tame_target_id is None:
+                raise ValueError("Practice pet food requires a persistent tame profile")
+            if isinstance(self.food, dict):
+                object.__setattr__(self, "food", global_pet_feeding.PracticePetFood(**self.food))
+            elif not isinstance(self.food, global_pet_feeding.PracticePetFood):
+                raise ValueError("Invalid practice pet food profile")
 
     @property
     def object_id(self):
@@ -1279,6 +1292,7 @@ class GameHandler(BaseRequestHandler):
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
                                         PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_SCORE,
+                                        global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
                                     )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
@@ -1430,6 +1444,25 @@ class GameHandler(BaseRequestHandler):
             self.sync_practice_pet_roster(expected_player=player)
             self.write_reply(PET_TAME_NOTICE, integer(1, pet.data_id), expected_player=player)
 
+    def feed_practice_pet(self, payload):
+        """Publish the backpack and pet updates after an authorized meal commits.
+
+        Args:
+            payload: Protobuf body with the pet GUID and food selection.
+        """
+        player = self.scene_player
+        if (not self.owns_scene_player(player) or self.role_selection_pending
+                or (pet := player.scene.practice_pet) is None or pet.food is None):
+            return
+        result = self.server.feed_practice_pet(self.account.id, self.role_id, pet, payload)
+        if result is not None:
+            slots, hunger = result
+            self.publish_bag_slots(slots)
+            guid = integer(1, self.role_id)
+            self.write_reply(global_pet_feeding.HUNGER_UPDATE, guid + integer(2, hunger), expected_player=player)
+            self.write_reply(global_pet_feeding.FEED_RESULT, guid + integer(2, pet.food.item_id),
+                             expected_player=player)
+
     def sync_practice_pet_roster(self, *, expected_player=None):
         """Send the authenticated role's one-slot authored pet roster.
 
@@ -1440,7 +1473,7 @@ class GameHandler(BaseRequestHandler):
         pet = self.server.tamed_practice_pet(self.account.id, self.role_id)
         body = b""
         if pet is not None:
-            body = blob(1, integer(1, pet["data_id"]) + integer(2, 0) + integer(3, 0)
+            body = blob(1, integer(1, pet["data_id"]) + integer(2, pet["hunger"]) + integer(3, 0)
                         + blob(4, pet["name"].encode()) + integer(5, self.role_id))
         self.write_reply(PET_BASE_INFO, body + integer(2, 0) + integer(3, 1), expected_player=expected_player)
 
@@ -1527,6 +1560,9 @@ class GameHandler(BaseRequestHandler):
             return
         if message == PET_SUMMON_REQUEST and self.server.scene_players:
             self.handle_pet_request(transform(body, self.nonce))
+            return
+        if message == global_pet_feeding.FEED_REQUEST and self.server.scene_players:
+            self.feed_practice_pet(transform(body, self.nonce))
             return
         if (message == PRACTICE_RECOVERY_REQUEST and self.scene_acknowledged and not self.role_selection_pending
                 and self.scene.practice_recovery
@@ -4890,7 +4926,8 @@ PRACTICE_TAME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_tames (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
         data_id INTEGER NOT NULL CHECK (data_id BETWEEN 1 AND 2147483647),
-        name TEXT NOT NULL
+        name TEXT NOT NULL,
+        hunger INTEGER NOT NULL DEFAULT 0 CHECK (hunger BETWEEN 0 AND 2147483647)
     )
 """
 
@@ -5187,6 +5224,9 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Global duels require scene players")
         if not scene_players and any(profile.practice_pet is not None for profile in profiles):
             raise ValueError("Practice pets require scene players")
+        if any((pet := profile.practice_pet) is not None and pet.food is not None
+               and (self.bag is None or pet.food.item_id not in self.bag.items) for profile in profiles):
+            raise ValueError("Practice pet food requires the configured backpack item")
         tame_targets = [(profile.class_id, pet.tame_target_id) for profile in profiles
                         if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None]
         self.has_practice_tames = bool(tame_targets)
@@ -5411,6 +5451,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(FLIGHT_SCHEMA)
             if self.has_practice_tames:
                 database.execute(PRACTICE_TAME_SCHEMA)
+                columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
+                if "hunger" not in columns:
+                    database.execute("""
+                        ALTER TABLE global_practice_tames ADD COLUMN
+                        hunger INTEGER NOT NULL DEFAULT 0 CHECK (hunger BETWEEN 0 AND 2147483647)
+                    """)
             self.has_flight_table = database.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_practice_flights'"
             ).fetchone() is not None
@@ -6211,22 +6257,44 @@ class GlobalGameServer(ThreadingTCPServer):
         with closing(self.world.connect()) as database:
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
-    def tamed_practice_pet(self, account_id, role_id):
+    def tamed_practice_pet(self, account_id, role_id, *, database=None):
         """Read the acquired pet for the specified role and account.
 
         Args:
             account_id: Account expected to own the role.
             role_id: Character whose pet roster is requested.
+            database: Optional connection in the caller's transaction.
 
         Returns:
-            The saved pet data ID and name, or None if the role has no pet.
+            The saved pet data ID, name, and satiety, or None if the role has no pet.
         """
-        with closing(self.world.connect()) as database:
-            return database.execute("""
-                SELECT p.data_id, p.name FROM global_practice_tames p
+        with (closing(self.world.connect()) if database is None else nullcontext(database)) as reader:
+            return reader.execute("""
+                SELECT p.data_id, p.name, p.hunger FROM global_practice_tames p
                 JOIN characters c ON c.id = p.character_id
                 WHERE c.id = ? AND c.account_id = ?
             """, (role_id, account_id)).fetchone()
+
+    def feed_practice_pet(self, account_id, role_id, pet, payload):
+        """Update an owned authored pet and its owner's backpack atomically.
+
+        Args:
+            account_id: Account expected to own the current role.
+            role_id: Character attempting to feed the pet.
+            pet: Pet profile for the acknowledged scene.
+            payload: Protobuf body with the requested meal.
+
+        Returns:
+            Updated backpack slots and satiety, or None if the request is ineligible.
+        """
+        if role_id != pet.role_id or pet.food is None or not global_pet_feeding.matches_meal(payload, role_id, pet.food):
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            owned = self.tamed_practice_pet(account_id, role_id, database=database)
+            if owned is None or owned["data_id"] != pet.data_id:
+                return None
+            return global_pet_feeding.feed_owned_pet(database, role_id, owned["hunger"], pet.food)
 
     def grant_practice_tame(self, account_id, pet):
         """Commit the role's first authored pet for an eligible account.

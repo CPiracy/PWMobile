@@ -57,6 +57,12 @@ MERCHANT_OFFER_STATE = "/world/state?include=merchant_offer"
 
 class LocalAccount:
     def __init__(self, account_id, access_key=None):
+        """Initialize an account's authentication and in-process game state.
+
+        Args:
+            account_id: Local account identifier.
+            access_key: Optional key for a configured account.
+        """
         self.id = account_id
         self.access_key = access_key
         self.lock = RLock()
@@ -64,6 +70,7 @@ class LocalAccount:
         self.world_chat_deadline = 0
         self.character_id = None
         self.signal_selections = {}
+        self.practice_counter_buffs = {}
         self.clear_session()
 
     def clear_session(self):

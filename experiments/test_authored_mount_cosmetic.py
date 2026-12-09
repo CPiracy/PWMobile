@@ -68,6 +68,7 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
                                           token=handler.token, deadline=monotonic() + 60)
         handler.scene_acknowledged = True
         handler.next_mission_deadline = None
+        handler.next_practice_counter_buff_deadline = None
         handler.copy_mount = None
         handler.bag_slots = set()
         handler.mail_expirations = {}

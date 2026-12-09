@@ -155,6 +155,7 @@ SEND_IMPACT = 10263
 BUFF_SYNC_INFO = 11412
 BUFF_REMOVE_INFO = 11858
 COPY_MOUNT_BUFF_UID = 1
+PRACTICE_COUNTER_BUFF_UID = 2
 FORCE_POSITION = 12856
 FACE_DIRECTION = 10534
 SCENE_NOTICE = 10111
@@ -823,6 +824,7 @@ class GameHandler(BaseRequestHandler):
         self.guild_chat_membership_announced = False
         self.mission_list_sent = False
         self.next_mission_deadline = None
+        self.next_practice_counter_buff_deadline = None
         self.bag_slots = set()
         self.bag_capacity = 0
         self.kitbag_slots = set()
@@ -1078,7 +1080,11 @@ class GameHandler(BaseRequestHandler):
         close_game_socket(self.request)
 
     def periodic_update(self):
-        """Publish the session heartbeat and reconcile due character effects."""
+        """Publish the session heartbeat and reconcile due character effects.
+
+        Run under the active account lock so a pending tick cannot publish for
+        a replaced game connection.
+        """
         with self.account.lock:
             if (self.role_id is None or self.account.game_socket is not self.request
                     or not self.server.session_valid(self.account, self.token)):
@@ -1088,6 +1094,8 @@ class GameHandler(BaseRequestHandler):
                 effect_time = self.server.world.clock()
                 if self.mission_timer_due(effect_time):
                     self.sync_missions()
+                if self.practice_counter_buff_due(effect_time):
+                    self.sync_practice_counter_buff(int(effect_time * 1000))
                 if self.next_mount_skin_deadline is not None and effect_time >= self.next_mount_skin_deadline:
                     self.sync_mount_wardrobe(int(effect_time))
                 self.expire_mail(wall_time)
@@ -1384,6 +1392,8 @@ class GameHandler(BaseRequestHandler):
             self.sync_attributes(role)
             if first_ack and role is not None:
                 self.sync_practice_life_state(role)
+                if self.server.has_practice_counter_buffs:
+                    self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
                 self.sync_achievement_level(role)
             if (self.server.missions and role is not None and self.scene_acknowledged
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
@@ -1683,6 +1693,8 @@ class GameHandler(BaseRequestHandler):
 
         Shared authored targets publish committed health to their scene. Other
         targets, rewards and quest changes keep their existing scope.
+        Keep a newly applied counter buff before sending the attack replies so
+        a connection lost during publication can restore the remaining time.
 
         Args:
             payload: Encoded attack arguments from the acting role.
@@ -1704,7 +1716,14 @@ class GameHandler(BaseRequestHandler):
         result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen)
         if result is None:
             return
-        impacts, direction, position, progress, activeness, unlocked, return_scene, award, changed_role = result
+        impacts, direction, position, progress, activeness, unlocked, return_scene, award, changed_role, buff = result
+        buff_start_ms = None
+        if buff is not None:
+            now_ms = int(self.server.world.clock() * 1000)
+            active = self.account.practice_counter_buffs.get(self.role_id)
+            if active is None or now_ms >= active[1]:
+                buff_start_ms = now_ms
+                self.account.practice_counter_buffs[self.role_id] = (buff, now_ms + buff.duration_ms)
         animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
         self.reply(USE_SKILL_RESULT, animation)
         changed_shared = False
@@ -1743,6 +1762,8 @@ class GameHandler(BaseRequestHandler):
             self.sync_attributes(changed_role)
             if changed_role["hp"] == 0:
                 self.sync_practice_life_state(changed_role)
+        if buff_start_ms is not None:
+            self.sync_practice_counter_buff(buff_start_ms)
         if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             self.enter_scene(role, destination=return_scene)
 
@@ -2843,6 +2864,43 @@ class GameHandler(BaseRequestHandler):
         return (self.scene_acknowledged and self.next_mission_deadline is not None
                 and now >= self.next_mission_deadline)
 
+    def practice_counter_buff_due(self, now):
+        """Check whether an acknowledged connection has a buff removal due.
+
+        Args:
+            now: World clock in seconds.
+
+        Returns:
+            True when the client has seen this effect and its deadline passed.
+        """
+        deadline = self.next_practice_counter_buff_deadline
+        return self.scene_acknowledged and deadline is not None and int(now * 1000) >= deadline
+
+    def sync_practice_counter_buff(self, now_ms):
+        """Reconcile the character's effect with the acknowledged connection.
+
+        The account lock serializes changes with combat and socket replacement.
+
+        Args:
+            now_ms: World clock in milliseconds.
+        """
+        role = integer(1, self.role_id)
+        uid = integer(3, PRACTICE_COUNTER_BUFF_UID) + integer(4, 1)
+        shown_deadline = self.next_practice_counter_buff_deadline
+        if shown_deadline is not None and now_ms >= shown_deadline:
+            self.next_practice_counter_buff_deadline = None
+            self.reply(BUFF_REMOVE_INFO, role + uid)
+        buffs = self.account.practice_counter_buffs
+        if (state := buffs.get(self.role_id)) is None:
+            return
+        buff, deadline = state
+        if now_ms >= deadline:
+            del buffs[self.role_id]
+        elif deadline != shown_deadline:
+            self.next_practice_counter_buff_deadline = deadline
+            self.reply(BUFF_SYNC_INFO, role + integer(2, buff.id) + uid + integer(5, buff.duration_ms)
+                       + integer(6, deadline - now_ms) + integer(7, 0) + integer(8, 0))
+
     def sync_missions(self, *, send_list=False):
         now = self.server.world.clock()
         completed, active = (), ()
@@ -3492,6 +3550,7 @@ class GameHandler(BaseRequestHandler):
             self.world_chat_author = None
             self.selected_mount_skin = None
             self.next_mount_skin_deadline = None
+            self.next_practice_counter_buff_deadline = None
             self.copy_mount = None
             with self.scene_update_condition:
                 self.visible_scene_players.clear()
@@ -3627,6 +3686,7 @@ class GameHandler(BaseRequestHandler):
         self.next_mount_skin_deadline = None
         self.airbus_boarded = False
         self.next_mission_deadline = None
+        self.next_practice_counter_buff_deadline = None
         for quest in starting_missions:
             record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
             self.publish_mission_acceptance(quest, include_state=True)
@@ -4111,6 +4171,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.empty_probe_skills_role_id = self.auto_probe_role_id
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        self.has_practice_counter_buffs = any(target.practice_counter_buff for target in self.combat_targets.values())
         self.has_practice_upgrades = any(bar.practice_upgrades for bar in self.skill_bars.values())
         if self.has_practice_upgrades:
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
@@ -4785,12 +4846,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 pass
 
     def service_actions(self):
-        """Advance each live session's timers and heartbeat independently."""
+        """Advance each live session's timers and heartbeat independently.
+
+        Check mission and combat deadlines between normal heartbeats.
+        """
         if self.shared_targets:
             self.advance_shared_respawns()
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
-        if not heartbeat_due and not self.has_mission_timers:
+        has_timers = self.has_mission_timers or self.has_practice_counter_buffs
+        if not heartbeat_due and not has_timers:
             return
         if heartbeat_due:
             self.next_heartbeat = now + HEARTBEAT_SECONDS
@@ -4799,11 +4864,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 for role_id, queue in tuple(self.team_invites.items()):
                     if all((offer.shown_until or offer.wait_until) <= wall_time for offer in queue):
                         del self.team_invites[role_id]
-        wall_time = self.world.clock() if self.has_mission_timers else None
+        wall_time = self.world.clock() if has_timers else None
         with self.connections_lock:
             connections = tuple(self.connections)
         for handler in connections:
-            if not heartbeat_due and not handler.mission_timer_due(wall_time):
+            if not heartbeat_due and not (
+                handler.mission_timer_due(wall_time) or handler.practice_counter_buff_due(wall_time)
+            ):
                 continue
             if self.scene_players:
                 handler.queue_scene_update(tick=True)
@@ -4929,7 +4996,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Save both resource changes with the cooldown, target HP and rewards.
         An authored practice target can counter once if it survives the full
-        attack. The counter keeps the role alive so it can practice healing.
+        attack. Report its optional effect only when the counter reduces the
+        role's health without defeating the role.
         Scripted copies limit combat to actors in the role's saved event.
         Resolve outward skill IDs using the saved rank in the same transaction.
 
@@ -4943,7 +5011,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Returns:
             Combat impacts and progress with optional return, experience, and
-            role attributes, or None if the attack was rejected.
+            role attributes and counter buff, or None if the attack was rejected.
 
         Raises:
             sqlite3.IntegrityError: The role's updated HP and MP could not be saved.
@@ -5030,9 +5098,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             defeated = [actor for actor, hp, _ in impacts if not hp]
             remaining_hp = role["hp"]
+            buff = None
             if npc not in defeated:
-                counter = self.combat_targets[scene.class_id, target_id].practice_counter_damage
-                remaining_hp = max(0 if scene.practice_recovery else 1, remaining_hp - counter)
+                target = self.combat_targets[scene.class_id, target_id]
+                remaining_hp = max(0 if scene.practice_recovery else 1, remaining_hp - target.practice_counter_damage)
+                if 0 < remaining_hp < role["hp"]:
+                    buff = target.practice_counter_buff
             changed_role = None
             if cost or remaining_hp != role["hp"]:
                 role = changed_role = dict(role, hp=remaining_hp, mp=role["mp"] - cost)
@@ -5082,7 +5153,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         progress.append((quest.mission_id, None, COMPLETED))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
-            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award, changed_role
+            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award, changed_role, buff
 
     def scene_entry_flight(self, role, scene, *, transfer):
         """Return the aircraft to restore and whether to discard an invalid flight."""

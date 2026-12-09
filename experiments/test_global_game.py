@@ -13747,6 +13747,105 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12890, attack)
                 self.flush_commands(client)
 
+    def test_practice_counter_buff_restores_remaining_time_and_expires_once(self):
+        """Publish the personal effect once and catch the exact expiry after reconnect."""
+        target, skill, buff = 8001, 77001, 97001
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 2001, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": target, "hp": 10,
+                         "practice_counter_damage": 5,
+                         "practice_counter_buff": {"id": buff, "duration_ms": 8500}}],
+        }
+        attack = integer(1, skill) + integer(2, target)
+        serve = partial(self.serve, scene, combat=combat, starting_stats=LAB_STARTING_STATS)
+        now = 1_000_000
+
+        @contextmanager
+        def enter(web, game, role=None, *, name="CounterBuff"):
+            """Open a new TCP session with a scene ready for combat.
+
+            Args:
+                web: Local server issuing one-time game tickets.
+                game: Game server to connect to.
+                role: Existing role to select, or None to create one.
+                name: Name to use for a new role.
+
+            Yields:
+                The ready client and its selected role ID.
+            """
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, name)
+                else:
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                for message in (10870, 11754, 12914, 12432):
+                    self.take(client, message)
+                yield client, role
+
+        with patch("global_game.time_ns", side_effect=lambda: now * 1_000_000), serve() as (web, game):
+            web.clock = lambda: now / 1000
+            with enter(web, game) as (client, role):
+                client.send(12890, integer(1, skill + 1) + integer(2, target))
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_counter_hp BEFORE UPDATE OF hp ON global_role_stats
+                        WHEN NEW.hp < OLD.hp BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(12890, attack)
+                self.assertIsNone(client.receive_before_disconnect())
+                self.assertEqual(game.role("local", role)["hp"], 49)
+
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_counter_hp")
+            with enter(web, game, role) as (client, _):
+                self.flush_commands(client)
+                client.send(12890, attack)
+                self.take(client, 10639)
+                self.assertEqual(self.take(client, 10672), {1: target, 2: 7})
+                for message in (10708, 10937):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[2], 44)
+                applied = self.take(client, 11412)
+                uid = applied[3]
+                self.assertGreater(uid, 1)
+                self.assertEqual(applied, {1: role, 2: buff, 3: uid, 4: 1, 5: 8500, 6: 8500, 7: 0, 8: 0})
+                client.send(12890, attack)
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["hp"], 44)
+
+            now += 4500
+            with enter(web, game, name="NoCounterBuff") as (client, other_role):
+                self.assertNotEqual(other_role, role)
+                self.flush_commands(client)
+            with enter(web, game, role) as (client, _):
+                self.assertEqual(self.take(client, 11412), applied | {6: 4000})
+                client.send(12890, attack)
+                for message in (10639, 10672, 10708, 10937):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[2], 39)
+                now += 3999
+                self.flush_commands(client)
+                now += 1
+                self.assertEqual(self.take(client, 11858), {1: role, 3: uid, 4: 1})
+                self.flush_commands(client)
+                client.send(12890, attack)
+                for message in (10639, 10672, 10708, 10937):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[2], 34)
+                self.assertEqual(self.take(client, 11412), applied)
+
+            now += 8500
+            with enter(web, game, role) as (client, _):
+                self.flush_commands(client)
+
     def test_combat_defeat_rolls_back_if_target_health_write_is_skipped(self):
         target, skill = 10001, 42100
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(target, 1007, (0, 0, 1), 28, 3),))

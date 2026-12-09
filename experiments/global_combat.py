@@ -114,6 +114,14 @@ class PracticeSkillUpgrade:
 
 
 @dataclass(frozen=True)
+class PracticeCounterBuff:
+    """Define the client effect and full duration of an authored counter buff."""
+
+    id: int
+    duration_ms: int
+
+
+@dataclass(frozen=True)
 class CombatTarget:
     hp: int
     requires_mission: int | None = None
@@ -121,6 +129,7 @@ class CombatTarget:
     experience: int = 0
     practice_counter_damage: int = 0
     shared_respawn_ms: int | None = None
+    practice_counter_buff: PracticeCounterBuff | None = None
 
     def available(self, health):
         return all(health.get(server_id) == 0 for server_id in self.requires_defeated)
@@ -207,6 +216,7 @@ def parse_combat(profile, scenes, missions):
 
     Check target dependencies before play so a missing scene, missing target,
     or circular prerequisite cannot make a configured encounter unreachable.
+    Counter buffs are allowed on targets that deal authored counter damage.
 
     Args:
         profile: Optional JSON combat settings.
@@ -247,7 +257,7 @@ def parse_combat(profile, scenes, missions):
 
     targets = {}
     optional = {"requires_mission", "requires_defeated", "experience", "practice_counter_damage",
-                "shared_respawn_ms"}
+                "practice_counter_buff", "shared_respawn_ms"}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
                 or entry.keys() - optional != {"scene_class", "server_id", "hp"}
@@ -259,6 +269,13 @@ def parse_combat(profile, scenes, missions):
         counter = entry.get("practice_counter_damage", 0)
         if type(counter) is not int or not 0 <= counter <= MAX_ITEM_INTEGER:
             raise ValueError("Invalid practice counter damage")
+        buff = None
+        if "practice_counter_buff" in entry:
+            fields = entry["practice_counter_buff"]
+            if (not counter or not isinstance(fields, dict) or fields.keys() != {"id", "duration_ms"}
+                    or not all(map(positive_item_integer, fields.values()))):
+                raise ValueError("A practice counter buff requires damage, an effect ID, and positive duration")
+            buff = PracticeCounterBuff(**fields)
         scene_class, server_id = entry["scene_class"], entry["server_id"]
         scene = scenes.get(scene_class)
         if scene is None or all(npc.server_id != server_id for npc in scene.npcs):
@@ -278,7 +295,7 @@ def parse_combat(profile, scenes, missions):
             not positive_item_integer(respawn_ms) or mission_id is not None or predecessors or counter
         ):
             raise ValueError("A shared respawn requires a positive delay and an independent combat target")
-        targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter, respawn_ms)
+        targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter, respawn_ms, buff)
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]

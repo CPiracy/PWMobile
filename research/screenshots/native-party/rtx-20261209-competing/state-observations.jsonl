@@ -1,0 +1,12 @@
+{"utc": "2026-12-09T11:12:28.313452+00:00", "label": "fixture-created", "parties": [], "members": [], "invites": []}
+{"utc": "2026-12-09T11:17:54.481898+00:00", "label": "leaders-created", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": []}
+{"utc": "2026-12-09T11:19:50.567824+00:00", "label": "current-a-then-b-before-invitations", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": []}
+{"utc": "2026-12-09T11:19:51.875652+00:00", "label": "current-a-then-b-both-invitations", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": [[1, 1, 3, 1796815220]]}
+{"utc": "2026-12-09T11:19:52.175185+00:00", "label": "current-a-then-b-both-invitations", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": [[1, 1, 3, 1796815220], [2, 2, 3, 1796815221]]}
+{"utc": "2026-12-09T11:19:55.022315+00:00", "label": "current-a-then-b-after-both-taps", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2], [2, 3]], "invites": []}
+{"utc": "2026-12-09T11:21:49.255364+00:00", "label": "edge-current-85-ready", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": []}
+{"utc": "2026-12-09T11:21:51.727661+00:00", "label": "edge-current-85-end", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [1, 3], [2, 2]], "invites": []}
+{"utc": "2026-12-09T11:23:34.879633+00:00", "label": "edge-current-230-ready", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": []}
+{"utc": "2026-12-09T11:23:37.510303+00:00", "label": "edge-current-230-end", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": []}
+{"utc": "2026-12-09T11:25:12.522553+00:00", "label": "edge-current-230-retry-ready", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2]], "invites": []}
+{"utc": "2026-12-09T11:26:35.493836+00:00", "label": "edge-current-230-retry-end", "parties": [[1, 1], [2, 2]], "members": [[1, 1], [2, 2], [2, 3]], "invites": []}

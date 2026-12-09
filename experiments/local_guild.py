@@ -153,10 +153,10 @@ def members(database, guild_id):
         guild_id: The saved guild identifier.
 
     Returns:
-        A cursor over accepted characters and their invitation rights.
+        A cursor over accepted characters and their assigned permissions.
     """
     return database.execute("""
-        SELECT member.id, member.name, link.can_invite
+        SELECT member.id, member.name, link.can_invite, link.can_withdraw
         FROM local_guild_relationships AS link JOIN characters AS member ON member.id = link.character_id
         WHERE link.guild_id = ? AND link.accepted = 1
         ORDER BY member.id
@@ -179,8 +179,11 @@ def snapshot(database, character_id):
         roster = members(database, current["id"])
         guild = {
             "id": current["id"], "name": current["name"], "leader_id": current["leader_id"],
-            "members": [{"id": member["id"], "name": member["name"], "can_invite": bool(member["can_invite"])}
-                        for member in roster],
+            "members": [
+                dict(member, can_invite=bool(member["can_invite"]),
+                     can_withdraw=member["id"] == current["leader_id"] or bool(member["can_withdraw"]))
+                for member in roster
+            ],
         }
         relations = database.execute("""
             SELECT id, first_guild_id, second_guild_id, proposed_by, status, kind FROM local_guild_pacts

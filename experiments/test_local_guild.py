@@ -585,6 +585,45 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(self.storage("member"), receipt["guild_storage"] | {"can_withdraw": False})
             self.assertTrue(self.storage("leader")["can_withdraw"])
 
+    def test_private_roster_shows_withdrawal_grant_and_revocation_after_login(self):
+        """Show effective withdrawal rights to accepted members of the guild."""
+        grant = "set_withdraw_permission"
+        with self.serve():
+            roles = {account: self.enter(account) for account in ("leader", "member", "outsider")}
+            leader = roles["leader"] | {"can_invite": True, "can_withdraw": True}
+            ordinary = roles["member"] | {"can_invite": False, "can_withdraw": False}
+            approved = ordinary | {"can_withdraw": True}
+            guild = self.act("leader", "create", name="Workshop")["guild"]
+            self.act("leader", "invite", target=ordinary["id"])
+            self.assertIsNone(self.guild("member")["guild"])
+            joined = self.act("member", "accept", guild_id=guild["id"])
+            self.assertEqual(joined["guild"]["members"], [leader, ordinary])
+            self.assertEqual(self.act("member", grant, target=ordinary["id"], allowed=True, status=403),
+                             {"error": "guild_leader_required"})
+            self.assertEqual(self.act("outsider", grant, target=ordinary["id"], allowed=True, status=409),
+                             {"error": "guild_membership_required"})
+            granted = self.act("leader", grant, target=ordinary["id"], allowed=True)
+            self.assertEqual(granted["guild"]["members"], [leader, approved])
+            self.assertEqual(self.guild("member"), granted)
+            self.assertTrue(self.storage("member")["can_withdraw"])
+            self.assertEqual(self.guild("outsider"), EMPTY)
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.guild("member"), granted)
+            revoked = self.act("leader", grant, target=ordinary["id"], allowed=False)
+            self.assertEqual(revoked["guild"]["members"], [leader, ordinary])
+            self.assertEqual(self.guild("member"), revoked)
+            self.assertFalse(self.storage("member")["can_withdraw"])
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.guild("leader"), revoked)
+            self.assertEqual(self.guild("member"), revoked)
+            self.assertEqual(self.guild("outsider"), EMPTY)
+
     def test_withdrawal_permission_is_lost_on_leaving(self):
         """Require a new grant when the same character rejoins the same guild."""
         with self.serve():
@@ -750,9 +789,9 @@ class LocalGuildTest(unittest.TestCase):
             roles = {account: self.enter(account) for account in ACCOUNTS}
             guild = self.act("leader", "create", name="Workshop")["guild"]
             invitation = {"id": guild["id"], "name": "Workshop"}
-            leader = {**roles["leader"], "can_invite": True}
-            ordinary_member = {**roles["member"], "can_invite": False}
-            recruiter = {**roles["member"], "can_invite": True}
+            leader = {**roles["leader"], "can_invite": True, "can_withdraw": True}
+            ordinary_member = {**roles["member"], "can_invite": False, "can_withdraw": False}
+            recruiter = ordinary_member | {"can_invite": True}
             self.assertEqual(guild["leader_id"], leader["id"])
             self.assertEqual(guild["members"], [leader])
             self.act("leader", "invite", target=roles["member"]["id"])
@@ -786,7 +825,7 @@ class LocalGuildTest(unittest.TestCase):
                              {"error": "guild_invite_permission_required"})
             self.assertEqual(self.guild("outsider"), EMPTY)
             accepted = self.act("candidate", "accept", guild_id=guild["id"])
-            candidate = {**roles["candidate"], "can_invite": False}
+            candidate = {**roles["candidate"], "can_invite": False, "can_withdraw": False}
             self.assertEqual(accepted["guild"]["members"], [leader, ordinary_member, candidate])
 
             self.act("leader", "set_invite_permission", target=ordinary_member["id"], allowed=True)

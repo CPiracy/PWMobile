@@ -203,7 +203,7 @@
   },
   "plot": {
     "size": [3, 2],
-    "objects": {"waypost": {"costs": [2, 3]}}
+    "objects": {"waypost": {"costs": [2, 3], "wire_id": 732403}}
   },
   "instances": {
     "lab-vault": {

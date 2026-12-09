@@ -1,7 +1,10 @@
 """Empty Homestead Tribe map and private homes for the authored TCP profile."""
 
-from global_wire import blob, integer, scalar_fields
-from local_campaign import load
+from math import floor
+from struct import unpack
+
+from global_wire import blob, integer, real, scalar_fields
+from local_campaign import CONTENT, load
 from local_rules import RuleError
 
 
@@ -14,7 +17,12 @@ CHANNEL_MAP = 11251
 FREE_SETTLEMENT = 12640
 SYNC_HOME_DATA = 12510
 ENTER_HOME = 11866
+OPERATE_SCENE_BUILDING = 12712
+SCENE_BUILDING_UPDATE = 10971
 SELF_HOME_TYPE = 1
+SCENE_HOME_TYPE = 2
+MOVE_BUILDING = 2
+PLACED_BUILDING = 2
 OPEN_HOME_FIELD = 824
 OPEN_HOME_LEVEL_FIELD = 825
 OPEN_HOME_LEVEL = 79
@@ -130,6 +138,74 @@ def requested_home(payload):
     except (IndexError, ValueError):
         return None
     return guid if 0 < guid < NO_HOME_GUID else None
+
+
+def home_layout_message(home_guid, owner_id, campaign, spawn):
+    """Encode the current placed objects as a scene-home synchronization.
+
+    Args:
+        home_guid: Stable identifier of the home whose scene was assigned.
+        owner_id: Character who owns that home.
+        campaign: Authorized owner's loaded plot state.
+        spawn: Scene spawn used as the origin of the authored grid.
+
+    Returns:
+        Native SceneHome payload carrying the replacement element list.
+    """
+    base_x, base_y, base_z = map(floor, spawn)
+    payload = integer(1, SCENE_HOME_TYPE) + integer(2, home_guid) + integer(3, owner_id)
+    catalog = CONTENT["plot"]["objects"]
+    for item in campaign.plot_objects():
+        wire_id = catalog.get(item["kind"], {}).get("wire_id")
+        if wire_id is not None:
+            x, z = item["cell"]
+            element = (integer(1, item["guid"]) + integer(2, wire_id) + integer(3, 0)
+                       + real(4, base_x + x) + real(5, base_y) + real(6, base_z + z))
+            payload += blob(20, element)
+    return payload + integer(48, 1)
+
+
+def move_home_building(payload, home_guid, owner_id, campaign, spawn):
+    """Apply a single placed object's position change to the authored grid.
+
+    Args:
+        payload: Native editor save request body.
+        home_guid: Home of the selected master and current scene instance.
+        owner_id: Selected role proven to own the current scene.
+        campaign: Owner's plot state in a write transaction.
+        spawn: Scene spawn used as the origin of the authored grid.
+
+    Returns:
+        Native update payload if the object moved, or None for an unsupported or repeated edit.
+
+    Raises:
+        RuleError: The destination is outside the authorized plot or occupied.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 2}))
+        request = dict(fields)
+        if (len(fields) != 4 or request.get(1) != home_guid or request.get(2) != owner_id
+                or request.get(3) != MOVE_BUILDING or 4 not in request):
+            return None
+        fields = list(scalar_fields(request[4], wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 5, 6: 5, 7: 5}))
+        item = dict(fields)
+        if len(fields) != 7 or len(item) != 7 or item[3] != PLACED_BUILDING or item[4] != 0:
+            return None
+        x, y, z = (unpack("<f", item[field])[0] for field in (5, 6, 7))
+    except (IndexError, ValueError):
+        return None
+
+    base_x, base_y, base_z = map(floor, spawn)
+    if y != base_y or not x.is_integer() or not z.is_integer():
+        return None
+    current = next((entry for entry in campaign.plot_objects() if entry["guid"] == item[1]), None)
+    if current is None or CONTENT["plot"]["objects"].get(current["kind"], {}).get("wire_id") != item[2]:
+        return None
+    destination = [int(x) - base_x, int(z) - base_z]
+    if destination == current["cell"]:
+        return None
+    campaign.plot_move((current["cell"], destination))
+    return integer(2, home_guid) + integer(3, MOVE_BUILDING) + blob(4, request[4])
 
 
 def empty_map_reply(message, payload):

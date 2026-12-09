@@ -1720,10 +1720,42 @@ class Campaign:
         Raises:
             RuleError: The viewer has no access to the plot.
         """
+        self.require_plot_access(owner_id, viewer_id)
+        objects = self.data.get("plot", {}).get("objects", [])
+        return {
+            "owner_id": owner_id, "size": CONTENT["plot"]["size"],
+            "objects": [{key: value for key, value in item.items() if key != "guid"} for item in objects],
+        }
+
+    def require_plot_access(self, owner_id, viewer_id):
+        """Check the current owner or guest's permission to read the plot.
+
+        Args:
+            owner_id: Character who owns the plot.
+            viewer_id: Selected character requesting access.
+
+        Raises:
+            RuleError: The plot is locked or the selected role lacks a grant.
+        """
         plot = self.data.get("plot", {})
         require(owner_id == viewer_id or viewer_id in plot.get("guests", ()), "plot_not_found", 404)
         require(self.plot_unlocked, "plot_locked")
-        return {"owner_id": owner_id, "size": CONTENT["plot"]["size"], "objects": plot.get("objects", [])}
+
+    def plot_objects(self):
+        """Assign missing identities from the layout's persistent counter.
+
+        Legacy layouts store objects in insertion order. Assign their missing
+        identities before removal can change that order.
+
+        Returns:
+            The mutable objects installed on the plot.
+        """
+        plot = self.data.get("plot", {})
+        objects = plot.get("objects", [])
+        for item in objects:
+            if "guid" not in item:
+                item["guid"] = plot["last_object_guid"] = plot.get("last_object_guid", 0) + 1
+        return objects
 
     @staticmethod
     def require_plot_cell(cell):
@@ -1771,6 +1803,7 @@ class Campaign:
         self.data["coins"] -= cost
         if current is None:
             self.data.setdefault("plot", {})["objects"] = [*objects, {"kind": kind, "cell": cell, "level": 1}]
+            self.plot_objects()
         else:
             current["level"] += 1
 
@@ -1797,10 +1830,17 @@ class Campaign:
         current["cell"] = destination
 
     def plot_remove(self, target):
-        """Remove the matching building from the owner's plot."""
+        """Remove the matching building from the owner's plot.
+
+        Args:
+            target: Expected object kind and its current cell.
+
+        Raises:
+            RuleError: The cell lies outside the plot or holds a different object.
+        """
         kind, cell = target
         self.require_plot_cell(cell)
-        objects = self.data.get("plot", {}).get("objects", [])
+        objects = self.plot_objects()
         current = next((item for item in objects if item["cell"] == cell), None)
         require(current is not None, "plot_cell_empty")
         require(current["kind"] == kind, "plot_object_changed")

@@ -3,10 +3,13 @@
 from contextlib import closing
 from functools import partial
 import sqlite3
+from struct import unpack
 import unittest
+from unittest.mock import patch
 
 from global_game import GlobalGameServer, Scene
-from global_wire import integer
+from global_wire import blob, integer, real, scalar_fields
+import local_campaign
 import test_global_game as game_tests
 
 
@@ -216,3 +219,139 @@ class AuthoredHomeTest(unittest.TestCase):
                 "target": {"role_id": guest, "allowed": allowed}}
         status, response = game_tests.request(web.server_port, "POST", "/world/action", token, body)
         self.assertEqual(status, 200, response)
+
+    def test_owner_relocates_one_saved_object_through_the_native_editor(self):
+        """Move a legacy object in the owned scene and restore it from SQLite."""
+        factory = partial(GlobalGameServer, home_scene=HOME, home_min_level=MIN_LEVEL)
+        serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MapleArchitect")
+                self.assertEqual(self.take(client, 12035), CONFIG)
+                self.expect_scene(client, role, START)
+                self.acknowledge(client)
+                with closing(game.world.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (MIN_LEVEL, role))
+                    legacy = local_campaign.load(database, role, 0)
+                    legacy.data["coins"] = 9
+                    legacy.data["plot"] = {"objects": [
+                        {"kind": "waypost", "cell": [0, 0], "level": 2},
+                        {"kind": "waypost", "cell": [2, 1], "level": 1},
+                    ]}
+                    local_campaign.save(database, role, legacy)
+
+            token, ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.select(client, role)
+                home = self.assigned_home(client, role)
+                self.expect_scene(client, role, START)
+                self.acknowledge(client)
+                client.send(11866, integer(1, home))
+                self.expect_scene(client, role, HOME, instance=role)
+                before = self.expect_home_layout(client, home, role, acknowledge=True)
+                self.assertEqual(list(before.values()), [(11.0, 7.0, 81.0), (13.0, 7.0, 82.0)])
+                moving, stationary = before
+
+                def move(x, y, z, *, master=role, home_guid=home, object_guid=moving, object_id=732403):
+                    """Build the client save message with one Scene-status object."""
+                    item = (integer(1, object_guid) + integer(2, object_id) + integer(3, 2) + integer(4, 0)
+                            + real(5, x) + real(6, y) + real(7, z))
+                    return integer(1, home_guid) + integer(2, master) + integer(3, 2) + blob(4, item)
+
+                for refused in (move(12, 7, 82, master=role + 1), move(12, 7, 82, home_guid=home + 1),
+                                move(12, 7, 82, object_guid=999), move(12, 7, 82, object_id=732404),
+                                move(13, 7, 82), move(14, 7, 81), move(12, 8, 82), move(float("nan"), 7, 82)):
+                    client.send(12712, refused)
+                    self.flush_commands(client)
+
+                with closing(game.world.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_plot_write BEFORE UPDATE ON campaign_state
+                        BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+                    """)
+                    prior = database.execute("SELECT state FROM campaign_state WHERE character_id = ?", (role,)).fetchone()
+                    client.send(12712, move(12, 7, 82))
+                    self.flush_commands(client)
+                    self.assertEqual(database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
+                                                      (role,)).fetchone(), prior)
+                    database.execute("DROP TRIGGER reject_plot_write")
+
+                request = move(12, 7, 82)
+                client.send(12712, request)
+                building = dict(scalar_fields(request))[4]
+                self.assertEqual(self.take(client, 10971, repeated=True), [(2, home), (3, 2), (4, building)])
+                client.send(12712, move(12, 7, 82))
+                self.flush_commands(client)
+
+            status, _ = game_tests.request(web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"})
+            self.assertEqual(status, 200)
+            status, plot = game_tests.request(web.server_port, "GET", f"/world/plots/{role}", token)
+            self.assertEqual(status, 200)
+            self.assertEqual(plot["objects"], [
+                {"kind": "waypost", "cell": [1, 1], "level": 2},
+                {"kind": "waypost", "cell": [2, 1], "level": 1},
+            ])
+            with closing(game.world.connect()) as database:
+                self.assertEqual(local_campaign.load(database, role, 0).data["coins"], 9)
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.select(client, role)
+                self.assertEqual(self.assigned_home(client, role), home)
+                self.expect_scene(client, role, HOME, instance=role)
+                self.assertEqual(self.expect_home_layout(client, home, role, acknowledge=True),
+                                 {moving: (12.0, 7.0, 82.0), stationary: before[stationary]})
+
+                status, _ = game_tests.request(web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200)
+                with patch.dict(local_campaign.CONTENT["plot"], {"allow_remove": True}):
+                    for action in ("plot_remove", "plot_place"):
+                        status, _ = game_tests.request(web.server_port, "POST", "/world/action", token, {
+                            "character_id": role, "request_id": action, "action": action,
+                            "target": {"kind": "waypost", "cell": [1, 1]},
+                        })
+                        self.assertEqual(status, 200)
+                client.send(12712, move(11, 7, 81))
+                self.flush_commands(client)
+                status, replacement = game_tests.request(web.server_port, "GET", f"/world/plots/{role}", token)
+                self.assertEqual(status, 200)
+                self.assertCountEqual(replacement["objects"], [
+                    {"kind": "waypost", "cell": [1, 1], "level": 1},
+                    {"kind": "waypost", "cell": [2, 1], "level": 1},
+                ])
+
+    def expect_home_layout(self, client, home, role, *, acknowledge=False):
+        """Decode the native scene home synchronization and its placed elements.
+
+        Args:
+            client: Loopback TCP client receiving the snapshot.
+            home: Expected persistent home GUID.
+            role: Expected master of the scene home.
+            acknowledge: Send the scene acknowledgment that initiates the snapshot.
+
+        Returns:
+            Object GUIDs mapped to their three coordinates.
+        """
+        if acknowledge:
+            client.send(10276, integer(1, 1))
+            client.send(1)
+        fields = self.take(client, 12510, repeated=True)
+        self.assertEqual([(key, value) for key, value in fields if key != 20],
+                         [(1, 2), (2, home), (3, role), (48, 1)])
+        layout = {}
+        for tag, payload in fields:
+            if tag == 20:
+                element = dict(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 5, 5: 5, 6: 5}))
+                self.assertEqual((element[2], element[3]), (732403, 0))
+                self.assertNotIn(element[1], layout)
+                layout[element[1]] = tuple(unpack("<f", element[axis])[0] for axis in (4, 5, 6))
+        if acknowledge:
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet == (1, b""):
+                    client.send(2)
+        return layout

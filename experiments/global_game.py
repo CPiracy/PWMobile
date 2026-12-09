@@ -38,6 +38,7 @@ import lab_refinement
 import lab_test_recharges
 import lab_vouchers
 import local_auction_bid
+import local_campaign
 import local_friends
 import local_guild
 import local_partners
@@ -91,7 +92,8 @@ from global_ground_items import (
 )
 from global_homestead import (
     ENTER_HOME, FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD,
-    PERSONAL_HOME_SCHEMA, SYNC_HOME_DATA, can_visit_home, empty_map_reply, personal_home, personal_home_message,
+    OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, SCENE_BUILDING_UPDATE, SYNC_HOME_DATA, can_visit_home,
+    empty_map_reply, home_layout_message, move_home_building, personal_home, personal_home_message,
     personal_home_owner, prepare_personal_home, requested_home,
 )
 from global_inventory import (
@@ -1872,6 +1874,13 @@ class GameHandler(BaseRequestHandler):
             if (response := empty_map_reply(message, transform(body, self.nonce))) is not None:
                 self.reply(*response)
             return
+        if message == OPERATE_SCENE_BUILDING:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id
+                    and self.scene.instance == self.role_id
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.sync_home_layout(transform(body, self.nonce))
+            return
         if message == ENTER_HOME and self.server.home_scene is not None:
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.scene.class_id == self.server.scene.class_id and self.practice_aircraft is None
@@ -1904,6 +1913,8 @@ class GameHandler(BaseRequestHandler):
                     self.role_selection_pending = False
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    if self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id:
+                        self.sync_home_layout()
                     if role is not None and self.scene.copy_deadline is not None:
                         self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.scene.copy_deadline))
                     copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
@@ -5001,6 +5012,37 @@ class GameHandler(BaseRequestHandler):
         role = self.server.role(self.account.id, self.role_id)
         if role is not None:
             self.enter_scene(role, destination=replace(self.server.home_scene, instance=owner))
+
+    def sync_home_layout(self, edit=None):
+        """Publish a scene-home snapshot or its committed object update.
+
+        Args:
+            edit: Optional editor operation from the confirmed master.
+        """
+        owner = self.scene.instance
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN" if edit is None else "BEGIN IMMEDIATE")
+                guid = personal_home(database, owner)
+                if guid is None:
+                    return
+                layout = local_campaign.load(database, owner, int(self.server.world.clock()))
+                layout.require_plot_access(owner, self.role_id)
+                if edit is None:
+                    message = SYNC_HOME_DATA
+                    payload = home_layout_message(guid, owner, layout, self.scene.spawn)
+                else:
+                    message = SCENE_BUILDING_UPDATE
+                    payload = move_home_building(edit, guid, owner, layout, self.scene.spawn)
+                    if payload is None:
+                        return
+                    local_campaign.save(database, owner, layout)
+        except RuleError:
+            return
+        except sqlite3.Error:
+            record("game_home_layout_unavailable", role_id=self.role_id)
+            return
+        self.reply(message, payload)
 
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.

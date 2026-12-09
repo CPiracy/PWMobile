@@ -1770,6 +1770,58 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual((healed["health"], healed["items"]), (wounded["max_health"], {"tonic": 1}))
             self.assertEqual(healed["craft"], stacked["craft"])
 
+    def test_ranked_recipe_requires_learning_then_preserves_the_crafted_result(self):
+        recipe, item = "wayfarer-mix", "wayfarer-elixir"
+        guest_key = "g" * 40
+        accounts = {"local": TEST_KEY, "guest": guest_key}
+        entry = dict(CONTENT["recipes"][recipe], learning_cost=2)
+
+        with patch.dict(CONTENT["recipes"], {recipe: entry}):
+            with self.serve(accounts=accounts):
+                maker = self.create("Ranked Maker")
+                self.enter(maker)
+                self.command("talk", "lab-guide")
+                self.command("recipe_learn", "reed-cord")
+                self.walk(1, 2, 3)
+                self.command("travel", "field-path")
+                self.walk(1)
+                gathered = self.command("gather", "reed-bank")
+                self.assertEqual(gathered["items"], {"tonic": 1, "reed": 1})
+                self.assertEqual(self.command("recipe_make", recipe, status=409), {"error": "recipe_not_learned"})
+                learned = self.command("recipe_learn", recipe, key="learn-mix")
+                self.assertEqual(learned["learned_recipes"], ["reed-cord", recipe])
+                self.assertEqual(learned["coins"], gathered["coins"] - entry["learning_cost"])
+                self.assertEqual(learned["items"], gathered["items"])
+                self.assertEqual(self.command("recipe_make", recipe, status=409, key="make-mix"),
+                                 {"error": "recipe_rank_required"})
+                self.assertEqual(self.enter(maker), learned)
+                trained = self.command("recipe_make", "reed-cord")
+                self.assertEqual(trained["craft"], {"rank": 2, "experience": 1})
+                self.assertEqual(trained["items"], {"tonic": 1, "fiber": 1})
+
+            with self.serve(accounts=accounts):
+                self.assertEqual(self.enter(maker), trained)
+                self.assertEqual(self.command("recipe_learn", recipe, key="learn-mix"), learned)
+                self.assertEqual(self.enter(maker), trained)
+                made = self.command("recipe_make", recipe, key="make-mix")
+                self.assertEqual(made["items"], {"tonic": 1, item: 1})
+                self.assertEqual((made["coins"], made["craft"]), (trained["coins"], trained["craft"]))
+                self.assertEqual(self.command("recipe_make", recipe, status=409),
+                                 {"error": "recipe_materials_missing"})
+
+            with self.serve(accounts=accounts):
+                self.assertEqual(self.enter(maker), made)
+                self.assertEqual(self.command("recipe_make", recipe, key="make-mix"), made)
+                status, session = request(self.port, "POST", "/session", guest_key)
+                self.assertEqual(status, 201)
+                self.token = session["token"]
+                guest = self.create("Ranked Guest")
+                state = self.enter(guest)
+                self.assertNotIn("learned_recipes", state)
+                self.assertEqual(self.command("recipe_make", recipe, status=409, key="make-mix"),
+                                 {"error": "recipe_not_learned"})
+                self.assertEqual(self.enter(guest), state)
+
     def test_failed_command_receipt_rolls_back_the_game_state(self):
         with self.serve():
             avatar = self.create("Keeper")

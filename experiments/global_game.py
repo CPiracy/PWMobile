@@ -229,6 +229,7 @@ FRIEND_LIST_UPDATE = 10889
 WORLD_CHAT_CHANNEL = 1
 TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
+GUILD_HORN_CHANNEL = 17
 GUILD_INFO = 11279
 NO_GUILD = 2**64 - 1
 NEARBY_CHAT_CHANNEL = 0
@@ -1536,6 +1537,8 @@ class GameHandler(BaseRequestHandler):
                 self.server.send_team_chat(self, team_chat[0])
             elif self.server.scene_players and (guild_chat := plain_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None:
                 self.server.send_guild_chat(self, guild_chat[0])
+            elif self.server.guild_horn and (horn := plain_chat_request(payload, GUILD_HORN_CHANNEL)) is not None:
+                self.server.send_guild_chat(self, horn[0], channel=GUILD_HORN_CHANNEL)
             elif (self.server.nearby_chat_radius is not None
                   and (nearby_chat := plain_chat_request(payload, NEARBY_CHAT_CHANNEL)) is not None):
                 self.server.send_nearby_chat(self, nearby_chat[0])
@@ -4892,7 +4895,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
-                 home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None):
+                 home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
+                 guild_horn=False):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4940,6 +4944,7 @@ class GlobalGameServer(ThreadingTCPServer):
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
             guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
+            guild_horn: Enable authored plain Guild Horn messages for accepted members.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
             sacred_books: Authored first-rank activations keyed by book ID.
@@ -4963,6 +4968,8 @@ class GlobalGameServer(ThreadingTCPServer):
             or not 0 < nearby_chat_radius < math.inf
         ):
             raise ValueError("Nearby chat requires scene players and a positive finite radius")
+        if guild_horn and not scene_players:
+            raise ValueError("Guild Horn requires scene players")
         self.world = world
         self.scene = scene
         self.scene_players = scene_players
@@ -5103,6 +5110,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if item.wallet_credit is not None:
                 self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
         self.world_chat_cooldown = world_chat_cooldown
+        self.guild_horn = guild_horn
         self.homestead_map = homestead_map
         profiles = (scene, *extra_scenes)
         self.has_duels = any(profile.duel is not None for profile in profiles)
@@ -5873,8 +5881,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return membership is not None and membership["id"] == guild_id
         return False
 
-    def send_guild_chat(self, handler, content):
-        """Queue plain Guild chat for ready roles in the sender's accepted guild.
+    def send_guild_chat(self, handler, content, *, channel=GUILD_CHAT_CHANNEL):
+        """Queue Guild text for ready roles in the sender's accepted guild.
 
         Resolve the author and roster on the server so that a request cannot
         route the message to a guild selected by the client.
@@ -5882,6 +5890,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Args:
             handler: The ready game connection of the sender.
             content: The validated UTF-8 bytes from the chat request.
+            channel: The Guild or authored Guild Horn packet channel.
         """
         role_id = handler.role_id
         peers = self.team_peers()
@@ -5900,7 +5909,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         if author is None:
             return
-        body = blob(1, content) + integer(2, GUILD_CHAT_CHANNEL) + blob(5, chat_actor(author))
+        body = blob(1, content) + integer(2, channel) + blob(5, chat_actor(author))
         for recipient in peers.keys() & members:
             peer, player = peers[recipient]
             peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)

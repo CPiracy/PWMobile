@@ -1897,6 +1897,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-nearby-chat-radius", type=float,
                         help="enable local Nearby chat within this distance (requires --game-scene-players)")
     parser.add_argument("--game-artifacts", type=Path, help="JSON catalog for the authored artifact pack")
+    parser.add_argument("--game-guild-horn", action="store_true",
+                        help="enable free authored Guild Horn text (requires --game-scene-players)")
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
@@ -1936,7 +1938,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or args.game_home_scene is not None
             or args.game_guild_training is not None
-            or args.game_nearby_chat_radius is not None
+            or args.game_nearby_chat_radius is not None or args.game_guild_horn
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
@@ -2150,6 +2152,7 @@ def main(argv=None, *, game_factory=None):
                     **({"practice": practice} if practice is not None else {}),
                     **({"nearby_chat_radius": args.game_nearby_chat_radius}
                        if args.game_nearby_chat_radius is not None else {}),
+                    **({"guild_horn": True} if args.game_guild_horn else {}),
                     **({"item_combine": item_combine} if item_combine is not None else {}),
                     **({"meridians": meridians} if meridians is not None else {}),
                     **({"sacred_books": sacred_books} if sacred_books is not None else {}),

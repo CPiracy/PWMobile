@@ -21419,10 +21419,23 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_guild_chat_follows_local_membership_after_leaving_and_rejoining(self):
         """Synchronize confirmed HTTP membership before exchanging Guild text over TCP."""
+        self.guild_chat_membership_scenario(3)
+
+    def test_authored_guild_horn_reuses_membership_without_changing_channel(self):
+        """Deliver an opted-in Guild Horn on its own channel to accepted members."""
+        self.guild_chat_membership_scenario(17, guild_horn=True)
+
+    def guild_chat_membership_scenario(self, channel_id, *, guild_horn=False):
+        """Check delivery and queued membership changes for a Guild channel.
+
+        Args:
+            channel_id: Expected wire channel on send and receive.
+            guild_horn: Whether the authored Horn profile is enabled.
+        """
         third_key = "third-account-key-for-native-guild-chat"
         accounts = ACCOUNTS | {"third": third_key}
-        factory = partial(GlobalGameServer, scene_players=True)
-        channel = integer(2, 3)
+        factory = partial(GlobalGameServer, scene_players=True, **({"guild_horn": True} if guild_horn else {}))
+        channel = integer(2, channel_id)
 
         def guild_action(web, token, action, **fields):
             status, state = request(web.server_port, "POST", "/world/guild", token, {"action": action} | fields)
@@ -21435,7 +21448,7 @@ class GlobalGameTest(unittest.TestCase):
             for recipient in recipients:
                 received = self.take(recipient, 12560)
                 self.assertEqual(set(received), {1, 2, 5})
-                self.assertEqual((received[1], received[2]), (content.encode(), 3))
+                self.assertEqual((received[1], received[2]), (content.encode(), channel_id))
                 self.assertEqual(dict(scalar_fields(received[5])), actor)
             self.take(client, 2)
 
@@ -21477,6 +21490,10 @@ class GlobalGameTest(unittest.TestCase):
                 guild_action(web, member, "accept", guild_id=guild_id)
                 self.assertEqual(self.take(b, 11279), {1: guild_id})
 
+                if not guild_horn:
+                    a.send(10879, text(1, "Horn is disabled in this profile") + integer(2, 17))
+                    self.flush_commands(a)
+                    self.flush_commands(b)
                 exchange(a, "Привет гильдии", owner_actor, (a, b))
                 exchange(b, "Reply to guild", member_actor, (b, a))
                 self.flush_commands(c)

@@ -1278,8 +1278,8 @@ class WorldHandler(BaseHTTPRequestHandler):
     def matchmaking(self, *, update=False):
         """Serve the selected role's status or queue request.
 
-        Share the campaign transaction with party membership so manual and
-        automatic admission cannot consume the same role twice.
+        Hold the team lock from before the transaction until the committed
+        membership and its queue changes can be observed together.
 
         Args:
             update: Whether to apply the request body before reading status.
@@ -1295,13 +1295,18 @@ class WorldHandler(BaseHTTPRequestHandler):
             if update and body is None:
                 return
             try:
-                with closing(self.server.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
-                    self.owned_character(database, account, character_id)
-                    now = int(self.server.clock())
+                with self.server.team_lock, closing(self.server.connect()) as database:
+                    queue = self.server.matchmaking_queue
+                    with database:
+                        database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
+                        self.owned_character(database, account, character_id)
+                        now = int(self.server.clock())
+                        if update:
+                            queue = queue.copy()
+                            party.update_matchmaking(database, queue, character_id, account.id, now, body)
+                        result = party.matchmaking_status(database, queue, character_id, now)
                     if update:
-                        party.update_matchmaking(database, character_id, account.id, now, body)
-                    result = party.matchmaking_status(database, character_id, now)
+                        self.server.matchmaking_queue = queue
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1348,7 +1353,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         """Apply a party action and return only the rally visible to this role.
 
         Read the group, the leader's membership, and the viewer's location
-        in one database transaction.
+        in one database transaction. Close admitted roles' matchmaking entries
+        only once that transaction commits.
 
         Args:
             account: Authenticated account with a selected character.
@@ -1360,27 +1366,31 @@ class WorldHandler(BaseHTTPRequestHandler):
             campaign.RuleError: The action or character is invalid.
         """
         character_id = account.character_id
-        with closing(self.server.connect()) as database, database:
-            database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
-            now = int(self.server.clock())
-            self.owned_character(database, account, character_id)
-            if body is not None and body.get("action") == "rally":
-                if body.keys() != {"character_id", "action"}:
-                    raise campaign.RuleError("invalid_party_rally", 400)
-                game = campaign.refresh(database, character_id, now)
-                party.publish_rally(database, character_id, game)
-            elif body is not None:
-                leaving = body.get("action") == "leave"
-                if leaving:
-                    campaign.refresh(database, character_id, now)
-                party.apply(database, character_id, body, now)
-                if leaving:
-                    campaign.refresh(database, character_id, now)
-            state = party.snapshot(database, character_id, now)
-            if state["party"] and (rally := party.active_rally(database, state["party"]["id"], now)):
-                game = campaign.load(database, character_id, now)
-                if party.rally_location(database, game) == (rally["scene"], rally["instance_id"]):
-                    state["rally"] = rally
+        action = body.get("action") if body is not None else None
+        with self.server.team_lock, closing(self.server.connect()) as database:
+            with database:
+                database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
+                now = int(self.server.clock())
+                self.owned_character(database, account, character_id)
+                if action == "rally":
+                    if body.keys() != {"character_id", "action"}:
+                        raise campaign.RuleError("invalid_party_rally", 400)
+                    game = campaign.refresh(database, character_id, now)
+                    party.publish_rally(database, character_id, game)
+                elif body is not None:
+                    if action == "leave":
+                        campaign.refresh(database, character_id, now)
+                    party.apply(database, character_id, body, now)
+                    if action == "leave":
+                        campaign.refresh(database, character_id, now)
+                state = party.snapshot(database, character_id, now)
+                if state["party"] and (rally := party.active_rally(database, state["party"]["id"], now)):
+                    game = campaign.load(database, character_id, now)
+                    if party.rally_location(database, game) == (rally["scene"], rally["instance_id"]):
+                        state["rally"] = rally
+            if state["party"] and action in ("invite", "accept", "accept_join_request"):
+                for member in state["party"]["members"]:
+                    party.cancel_matchmaking(self.server.matchmaking_queue, member["id"])
             return state
 
     def read_campaign(self, account, character_id, *, include_party_companions=False):
@@ -1581,6 +1591,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         )
         self.accounts = self.configured_accounts.copy()
         self.accounts_lock = Lock()
+        self.team_lock = Lock()
+        self.matchmaking_queue = {}
         self.scene_chat_lock = Lock()
         self.scene_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.nearby_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)

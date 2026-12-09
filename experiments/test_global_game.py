@@ -18051,14 +18051,14 @@ class GlobalGameTest(unittest.TestCase):
                         """, (role,)).fetchone()), (49, 0))
 
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
-        """Verify role-bound invites and restore a rejoin whose reply was lost."""
+        """Verify role-bound invites, queue cleanup, and a rejoin whose reply was lost."""
         accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}
         with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
             now = 1000
             web.clock = lambda: now
-            _, invitee_ticket = self.ticket(web, TEST_KEY)
-            _, leader_ticket = self.ticket(web, OTHER_KEY)
-            _, observer_ticket = self.ticket(web, accounts["observer"])
+            invitee_token, invitee_ticket = self.ticket(web, TEST_KEY)
+            leader_token, leader_ticket = self.ticket(web, OTHER_KEY)
+            observer_token, observer_ticket = self.ticket(web, accounts["observer"])
             with (self.connect(game, invitee_ticket) as invitee, self.connect(game, leader_ticket) as leader,
                   self.connect(game, observer_ticket) as observer):
                 participants = (invitee, leader, observer)
@@ -18076,10 +18076,25 @@ class GlobalGameTest(unittest.TestCase):
                                          (roles[-1], 2**64 - 1, 2**64 - 1))
                     self.flush_commands(client)
                 invitee_id, leader_id, _ = roles
+                route = "/world/matchmaking"
+                queued = {"action": "join", "require_ready": True}
+                idle = (200, {"status": "idle"})
+                for token, role_id in zip((invitee_token, leader_token, observer_token), roles):
+                    status, world = request(web.server_port, "POST", "/world/enter", token,
+                                            {"character_id": role_id, "locale": "EN"})
+                    self.assertEqual(status, 200, world)
+                waiting = (200, {"status": "waiting", "expires_at": now + 60})
+                self.assertEqual(request(web.server_port, "POST", route, observer_token, queued), waiting)
+                status, proposal = request(web.server_port, "POST", route, leader_token, queued)
+                self.assertEqual((status, proposal["status"]), (200, "confirming"))
+                stale = {"action": "ready", "proposal_id": proposal["proposal_id"]}
                 create_request = integer(1, 2**64 - 1) + integer(2, 2**64 - 1) + integer(3, 1) + integer(4, 60)
                 leader.send(11649, create_request)
                 solo = self.take(leader, 11665, repeated=True)
                 self.assertEqual([value for field, value in solo if field == 5], [leader_id])
+                self.assertEqual(request(web.server_port, "GET", route, observer_token), idle)
+                self.assertEqual(request(web.server_port, "POST", route, observer_token, stale),
+                                 (409, {"error": "match_proposal_unavailable"}))
                 leader.send(11649, create_request)
                 self.assertEqual(self.take(leader, 11665, repeated=True), solo)
                 invite_request = (integer(1, invitee_id) + integer(2, 2**64 - 1)
@@ -18116,6 +18131,11 @@ class GlobalGameTest(unittest.TestCase):
                 for client in participants:
                     self.flush_commands(client)
 
+                waiting = (200, {"status": "waiting", "expires_at": now + 60})
+                self.assertEqual(request(web.server_port, "POST", route, observer_token, queued), waiting)
+                status, proposal = request(web.server_port, "POST", route, invitee_token, queued)
+                self.assertEqual((status, proposal["status"]), (200, "confirming"))
+                stale = {"action": "ready", "proposal_id": proposal["proposal_id"]}
                 respond(invitee, valid)
                 roster = self.take(invitee, 11665, repeated=True)
                 self.assertEqual(self.take(leader, 11665, repeated=True), roster)
@@ -18129,6 +18149,9 @@ class GlobalGameTest(unittest.TestCase):
                 for field in (21, 22):
                     self.assertEqual([value for tag, value in roster if tag == field], [0] * 6)
                 self.assertEqual(self.take(invitee, 10936), {1: invitee_id, 2: party_id})
+                self.assertEqual(request(web.server_port, "GET", route, observer_token), idle)
+                self.assertEqual(request(web.server_port, "POST", route, observer_token, stale),
+                                 (409, {"error": "match_proposal_unavailable"}))
                 self.flush_commands(observer)
                 respond(invitee, valid)
                 self.flush_commands(invitee)

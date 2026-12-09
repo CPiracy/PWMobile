@@ -4143,7 +4143,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.connections = set()
         self.connections_lock = Lock()
         self.duels = global_duels.Duels()
-        self.team_lock = Lock()
+        self.team_lock = self.world.team_lock
         self.team_invites = {}
         self.team_invite_signs = count(secrets.randbelow(global_party.INT32_MAX) + 1)
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
@@ -4594,10 +4594,14 @@ class GlobalGameServer(ThreadingTCPServer):
     def invite_to_team(self, inviter_id, invitee_id, peers):
         """Queue a native offer under the inviter's current leadership.
 
+        The caller holds the team lock. If the leader needs a new group,
+        commit its membership before closing their matchmaking entry.
+
         Args:
             inviter_id: Role issuing the invitation.
-            invitee_id: Role receiving it.
+            invitee_id: Role receiving the invitation.
             peers: Snapshot of ready game handlers and scene players.
+
         Returns:
             The next prompt to send if the offer is first in line, or an empty list.
         """
@@ -4616,6 +4620,7 @@ class GlobalGameServer(ThreadingTCPServer):
             team = global_party.inviting_team(database, inviter_id, invitee_id)
         if team is None:
             return []
+        local_party.cancel_matchmaking(self.world.matchmaking_queue, inviter_id)
         team_id, membership_id, leadership_revision = team
         sign = (next(self.team_invite_signs) - 1) % global_party.INT32_MAX + 1
         sender = peers[inviter_id][1]
@@ -4632,6 +4637,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Role answering the invitation.
             response: Parsed inviter, sign, and consent, or None for an invalid reply.
             peers: Snapshot of ready game handlers and scene players.
+
         Returns:
             Roster and acceptance packets after a join, the next prompt, or an empty list.
         """
@@ -4653,6 +4659,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if joined:
                     updates = self.team_updates(database, offer.team_id, peers)
             if joined:
+                local_party.cancel_matchmaking(self.world.matchmaking_queue, role_id)
                 del self.team_invites[role_id]
                 return updates + [(role_id, global_party.ACCEPTED, integer(1, role_id) + integer(2, offer.team_id))]
         queue.popleft()
@@ -4661,6 +4668,13 @@ class GlobalGameServer(ThreadingTCPServer):
         return self.next_team_invitation(role_id, peers)
 
     def update_team(self, handler, message, payload):
+        """Apply a native team request and publish the resulting updates.
+
+        Args:
+            handler: Connection sending the request for its current role.
+            message: Native team request message ID.
+            payload: Decoded request body.
+        """
         role_id = handler.role_id
         with self.team_lock:
             peers = self.team_peers()
@@ -4680,6 +4694,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     with closing(self.world.connect()) as database, database:
                         database.execute("BEGIN IMMEDIATE")
                         updates = self.apply_team_request(database, role_id, message, payload, peers)
+                    if message == global_party.INVITE:
+                        local_party.cancel_matchmaking(self.world.matchmaking_queue, role_id)
             except RuleError:
                 return
             self.send_team_updates(peers, updates)

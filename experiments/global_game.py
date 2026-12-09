@@ -33,11 +33,13 @@ from global_activeness import (
 )
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_combat import (
-    ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE,
-    SHARED_SPAWN_SCHEMA, SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
+    ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH,
+    PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHARED_SPAWN_SCHEMA, SHOW_DAMAGE,
+    SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
-    known_skill_message, load_shared_spawns, load_target_health, parse_combat, restore_due_shared_spawns,
-    shared_spawn_rooms_due, skill_bar_arguments, skill_bar_slots, skill_result_message,
+    known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health, parse_combat,
+    practice_skill_upgrade_argument, restore_due_shared_spawns, save_practice_skill_rank, shared_spawn_rooms_due,
+    skill_bar_arguments, skill_bar_slots, skill_result_message,
 )
 from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
@@ -1192,6 +1194,9 @@ class GameHandler(BaseRequestHandler):
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
             self.assign_skill_bar(transform(body, self.nonce))
             return
+        if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
+            self.upgrade_practice_skill(transform(body, self.nonce))
+            return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
             self.board_airbus(transform(body, self.nonce))
             return
@@ -1409,6 +1414,7 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database:
                 if profile.unlocked(database, self.role_id):
                     bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
+                    levels = profile.known_skills | load_practice_skill_ranks(database, self.role_id, profile)
                 else:
                     profile = None
         if profile is None:
@@ -1417,10 +1423,39 @@ class GameHandler(BaseRequestHandler):
                 self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
             return
         known_skills = ((basic_skill, 1),) if basic_skill > 0 else ()
-        known_skills += tuple(profile.known_skills.items())
+        known_skills += tuple(levels.items())
         self.reply(SYNC_SKILLS, b"".join(known_skill_message(skill, index, level)
                                         for index, (skill, level) in enumerate(known_skills)))
         self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
+
+    def upgrade_practice_skill(self, payload):
+        """Buy the second rank of an explicitly configured local skill."""
+        skill = practice_skill_upgrade_argument(payload)
+        if skill is None or self.role_id == self.server.empty_probe_skills_role_id:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None or not role["hp"] or self.server.basic_attack_for(role) is None:
+                return
+            profile = self.server.skill_bars.get(role["profession"])
+            if profile is None or (upgrade := profile.practice_upgrades.get(skill)) is None:
+                return
+            if not profile.unlocked(database, self.role_id):
+                return
+            if skill in load_practice_skill_ranks(database, self.role_id, profile):
+                return
+            balance = wallet_balance(database, self.role_id, SILVER_COIN, self.server.wallet_defaults[SILVER_COIN])
+            if balance < upgrade.silver_cost:
+                record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
+                       reason="insufficient_silver")
+                return
+            remaining = balance - upgrade.silver_cost
+            save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
+            save_practice_skill_rank(database, self.role_id, skill)
+        record("game_practice_skill_upgraded", role_id=self.role_id, skill_id=skill, rank=2)
+        self.publish_wallet({SILVER_COIN: remaining})
+        self.sync_combat_skills(role)
 
     def journal_auto_state(self, payload):
         """Record the selected probe role's reported Auto state."""
@@ -3748,6 +3783,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.empty_probe_skills_role_id = self.auto_probe_role_id
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        self.has_practice_upgrades = any(bar.practice_upgrades for bar in self.skill_bars.values())
+        if self.has_practice_upgrades:
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.shared_targets = {}
         for (scene_class, actor_id), target in self.combat_targets.items():
             if target.shared_respawn_ms is None:
@@ -3849,6 +3887,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(SHARED_SPAWN_SCHEMA)
             if self.skill_bars:
                 database.execute(SKILL_BAR_SCHEMA)
+            if self.has_practice_upgrades:
+                database.execute(PRACTICE_SKILL_RANK_SCHEMA)
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
@@ -4401,6 +4441,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (bar is None or (effect := bar.attack_skills.get(skill_id)) is None
                         or not bar.unlocked(database, role_id)):
                     return None
+                if skill_id in bar.practice_upgrades and skill_id in load_practice_skill_ranks(database, role_id, bar):
+                    effect = bar.practice_upgrades[skill_id].effect
             cost = effect.mana_cost
             if cost and (role["mp"] is None or role["mp"] < cost):
                 return None

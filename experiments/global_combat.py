@@ -11,6 +11,7 @@ from global_wire import integer, real, scalar_fields
 
 USE_SKILL = 12890
 ASSIGN_SKILL_BAR = 10579
+PRACTICE_SKILL_UPGRADE = 11967
 SYNC_SKILLS = 11754
 SYNC_SKILL_BAR = 12914
 USE_SKILL_RESULT = 10639
@@ -67,6 +68,15 @@ SKILL_BAR_SCHEMA = """
     )
 """
 
+PRACTICE_SKILL_RANK_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_skill_ranks (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        skill_id INTEGER NOT NULL CHECK (skill_id BETWEEN 1 AND 2147483647),
+        rank INTEGER NOT NULL CHECK (rank = 2),
+        PRIMARY KEY (character_id, skill_id)
+    )
+"""
+
 
 @dataclass(frozen=True)
 class AttackEffect:
@@ -83,6 +93,12 @@ class BasicAttack:
     skill_id: int
     followup_skill_ids: tuple[int, ...]
     min_level: int
+    effect: AttackEffect
+
+
+@dataclass(frozen=True)
+class PracticeSkillUpgrade:
+    silver_cost: int
     effect: AttackEffect
 
 
@@ -106,6 +122,7 @@ class SkillBar:
     default_slots: dict[int, int]
     unlock_mission: int | None
     attack_skills: dict[int, AttackEffect]
+    practice_upgrades: dict[int, PracticeSkillUpgrade]
     allow_slot_moves: bool = False
 
     def allows(self, slot, skill_id):
@@ -251,8 +268,8 @@ def parse_skill_bars(entries, attacks, missions):
         raise ValueError("Skill bar profiles must be a list")
     bars = {}
     for entry in entries:
-        if (not isinstance(entry, dict)
-                or entry.keys() - {"default_slots", "unlock_mission", "attack_skills", "allow_slot_moves"}
+        if (not isinstance(entry, dict) or entry.keys() - {
+                "default_slots", "unlock_mission", "attack_skills", "allow_slot_moves", "practice_upgrades"}
                 != {"profession", "known_skills", "editable_slots"}):
             raise ValueError("A skill bar profile requires a profession, known_skills and editable_slots")
         profession, skills, slots = (entry[key] for key in ("profession", "known_skills", "editable_slots"))
@@ -282,9 +299,21 @@ def parse_skill_bars(entries, attacks, missions):
         skills = entry.get("attack_skills", {})
         if not isinstance(skills, dict) or not skills.keys() <= {str(skill) for skill in levels}:
             raise ValueError("Attack effects require known combat skills")
+        upgrades = entry.get("practice_upgrades", {})
+        if not isinstance(upgrades, dict) or not upgrades.keys() <= skills.keys():
+            raise ValueError("Practice upgrades require a configured attack effect")
+        practice_upgrades = {}
+        for skill, upgrade in upgrades.items():
+            skill_id = int(skill)
+            if (levels[skill_id] != 1 or not isinstance(upgrade, dict)
+                    or upgrade.keys() != {"silver_cost", "effect"} or not positive_item_integer(upgrade["silver_cost"])):
+                raise ValueError("A practice upgrade requires a rank-one skill and a positive silver cost")
+            practice_upgrades[skill_id] = PracticeSkillUpgrade(
+                upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]),
+            )
         bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
                                     unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
-                                    allow_slot_moves)
+                                    practice_upgrades, allow_slot_moves)
     return bars
 
 
@@ -296,6 +325,32 @@ def skill_bar_arguments(payload):
     values = dict(fields)
     if len(fields) == len(values) and 1 in values and 2 in values and values.get(3, 0) == 0:
         return values[1], values[2]
+
+
+def practice_skill_upgrade_argument(payload):
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == len(values) == 2 and values.get(2) == 0 and positive_item_integer(values.get(1)):
+        return values[1]
+
+
+def load_practice_skill_ranks(database, role_id, profile):
+    if not profile.practice_upgrades:
+        return {}
+    return {skill: rank for skill, rank in database.execute("""
+        SELECT skill_id, rank FROM global_practice_skill_ranks WHERE character_id = ?
+    """, (role_id,)) if skill in profile.practice_upgrades}
+
+
+def save_practice_skill_rank(database, role_id, skill_id):
+    saved = database.execute("""
+        INSERT INTO global_practice_skill_ranks (character_id, skill_id, rank) VALUES (?, ?, 2)
+    """, (role_id, skill_id))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save practice skill rank")
 
 
 def skill_bar_slots(database, role_id, profile, basic_skill):

@@ -10901,6 +10901,133 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12914)
                 self.assertEqual(self.take(client, 12432)[3], 26)
 
+    def test_authored_practice_rank_persists_slot_cost_effect_and_active_cooldown(self):
+        skill, target = 876501, 806501
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 876601, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": target, "hp": 30}],
+            "skill_bar": [{
+                "profession": 1, "known_skills": [skill], "editable_slots": [1],
+                "attack_skills": {str(skill): {"damage": 3, "radius": 2.5,
+                                             "cooldown_ms": 1000, "mana_cost": 2}},
+                "practice_upgrades": {str(skill): {"silver_cost": 7, "effect": {
+                    "damage": 7, "radius": 2.5, "cooldown_ms": 4000, "mana_cost": 4,
+                }}},
+            }],
+        }
+        attack = integer(1, skill) + integer(2, target)
+        upgrade = integer(1, skill) + integer(2, 0)
+        role = None
+
+        def skill_state(client, level, slot_skill):
+            skills = self.take(client, 11754, repeated=True)
+            self.assertIn((1, skill), skills)
+            self.assertEqual([value for field, value in skills if field == 7], [1, level])
+            self.assertEqual([value for field, value in skills if field == 11], [1, level])
+            self.assertEqual(self.take(client, 12914, repeated=True)[1], (1, slot_skill))
+
+        @contextmanager
+        def entered(web, game, *, rank, slot, silver, mana):
+            nonlocal role
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, "PracticeRank")
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                skill_state(client, rank, slot)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: silver})
+                self.assertEqual(self.take(client, 12432)[3], mana)
+                yield client
+
+        def hit(client, hp, damage, mana):
+            client.send(12890, attack)
+            self.assertEqual(self.take(client, 10639)[1], skill)
+            self.assertEqual(self.take(client, 10672), {1: target, 2: hp})
+            self.assertEqual(self.take(client, 10708), {1: target, 2: 7, 3: damage})
+            self.take(client, 10937)
+            self.assertEqual(self.take(client, 12432)[3], mana)
+
+        with patch("global_game.time_ns", return_value=1_000_000_000) as clock:
+            with self.serve(scene, combat=combat, starting_stats=LAB_STARTING_STATS) as (web, game):
+                with entered(web, game, rank=1, slot=2**64 - 1, silver=0, mana=61) as client:
+                    client.send(10579, integer(1, 1) + integer(2, skill))
+                    self.assertEqual(self.take(client, 12914, repeated=True)[1], (1, skill))
+                    hit(client, 27, 3, 59)
+                    client.send(11967, upgrade)
+                    self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        self.assertEqual(database.execute("SELECT COUNT(*) FROM global_wallet").fetchone()[0], 0)
+                        self.assertEqual(database.execute("SELECT COUNT(*) FROM global_practice_skill_ranks")
+                                         .fetchone()[0], 0)
+                        database.execute("INSERT INTO global_wallet VALUES (?, 0, 13)", (role,))
+                        database.execute("""
+                            CREATE TRIGGER reject_practice_rank BEFORE INSERT ON global_practice_skill_ranks
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    client.send(11967, upgrade)
+                    self.assertIsNone(client.receive_before_disconnect())
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 13)
+                    database.execute("DROP TRIGGER reject_practice_rank")
+                with entered(web, game, rank=1, slot=skill, silver=13, mana=59) as client:
+                    for body in (integer(1, skill) + integer(2, 1), integer(1, skill + 100)):
+                        client.send(11967, body)
+                        self.flush_commands(client)
+                    client.send(11967, upgrade)
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: 6})
+                    skill_state(client, 2, skill)
+                    client.send(11967, upgrade)
+                    self.flush_commands(client)
+                    client.send(12890, attack)
+                    self.flush_commands(client)
+            with self.serve(scene, combat=combat, starting_stats=LAB_STARTING_STATS) as (web, game):
+                with entered(web, game, rank=2, slot=skill, silver=6, mana=59) as client:
+                    client.send(12890, attack)
+                    self.flush_commands(client)
+                    clock.return_value += 1_000_000_000
+                    hit(client, 20, 7, 55)
+                    with closing(web.connect()) as database:
+                        cooldown = database.execute("SELECT ready_at FROM global_combat_cooldowns").fetchone()[0]
+                    self.assertEqual(cooldown, 6000)
+
+    def test_normal_skill_profile_does_not_enable_practice_rank(self):
+        skill, target = 876501, 806501
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 876601, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": target, "hp": 30}],
+            "skill_bar": [{"profession": 1, "known_skills": [skill], "editable_slots": [1],
+                           "default_slots": {"1": skill}}],
+        }
+        with self.serve(scene, combat=combat, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "OrdinarySkill")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                skills = self.take(client, 11754, repeated=True)
+                self.assertIn((1, skill), skills)
+                self.assertEqual([value for field, value in skills if field == 7], [1, 1])
+                self.assertEqual(self.take(client, 12914, repeated=True)[1], (1, skill))
+                self.assertEqual(self.take(client, 12432)[3], 61)
+                client.send(11967, integer(1, skill) + integer(2, 0))
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertIsNone(database.execute("""
+                    SELECT name FROM sqlite_master WHERE name IN ('global_practice_skill_ranks', 'global_wallet')
+                """).fetchone())
+
     def test_only_visible_peers_receive_an_accepted_local_skill_animation(self):
         """Share an accepted animation with the witness while keeping combat effects personal."""
         target, skill = 8001, 77001

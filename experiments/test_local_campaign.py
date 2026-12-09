@@ -1482,6 +1482,49 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(healed["items"]["tonic"], 1)
             self.assertEqual(self.command("wait")["energy"], hurt["energy"] + 1)
 
+    def test_merchant_sells_part_of_one_stack_and_replays_its_receipt_after_restart(self):
+        """Use the same merchant, wallet, and receipt for a partial stack sale."""
+        single = {"item": "tonic", "quantity": 1}
+        bulk = single | {"quantity": 2}
+        with self.serve():
+            role = self.create("Bulk Seller")
+            self.enter(role)
+            self.finish_field()
+            self.walk(3, 4)
+            self.command("travel", "field-path")
+            self.command("buy", "tonic")
+            self.command("buy", "tonic")
+            before = self.command("sell", "tonic", key="legacy-sale")
+            amount = before["items"]["tonic"]
+            self.assertGreater(amount, 2)
+            for value in (0, -1, True, 1.5):
+                self.assertEqual(self.command("sell", single | {"quantity": value}, status=400),
+                                 {"error": "invalid_target"})
+            for invalid in (single | {"quantity": amount + 1}, {"item": "copper-tool", "quantity": 1}):
+                self.assertEqual(self.command("sell", invalid, status=409), {"error": "item_not_sellable"})
+            self.assertEqual(self.enter(role), before)
+
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_bulk_sale_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'bulk-sale' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command("sell", bulk, key="bulk-sale", status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(role), before)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_bulk_sale_receipt")
+            sold = self.command("sell", bulk, key="bulk-sale")
+            self.assertEqual(sold["items"], before["items"] | {"tonic": amount - 2})
+            self.assertEqual(sold["coins"], before["coins"] + 2)
+
+        with self.serve():
+            self.assertEqual(self.enter(role), sold)
+            self.assertEqual(self.command("sell", {"quantity": 2, "item": "tonic"}, key="bulk-sale"), sold)
+            self.assertEqual(self.command("sell", single, key="legacy-sale"), before)
+            self.assertEqual(self.command("sell", single, key="bulk-sale", status=409), {"error": "request_id_reused"})
+            self.assertEqual(self.enter(role), sold)
+
     def test_merchant_offer_opens_daily_and_sells_one_discounted_tonic_per_role(self):
         """Refresh a merchant offer, settle it once, and reopen it in the next UTC window."""
         path = "/world/state?include=merchant_offer"

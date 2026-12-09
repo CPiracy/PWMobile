@@ -1266,19 +1266,21 @@ class Campaign:
         self.data.setdefault("merchant_offer_purchases", {})[target] = offer["starts_at"]
 
     def sell(self, target):
-        """Sell one owned catalog item that the role is not wearing.
+        """Sell the requested quantity of an unequipped catalog item.
 
         Args:
-            target: Item identifier from the tutorial catalog.
+            target: Catalog item identifier for one unit, or item and quantity.
 
         Raises:
             RuleError: The merchant is out of reach or the item cannot be sold.
         """
+        item, quantity = (target, 1) if isinstance(target, str) else target
         self.reach_npc("field-merchant")
-        price = CONTENT["items"].get(target, {}).get("sell")
-        require(price and self.data["items"].get(target) and not self.is_equipped(target), "item_not_sellable")
-        self.change_item(target, -1)
-        self.data["coins"] += price
+        price = CONTENT["items"].get(item, {}).get("sell")
+        require(price and self.data["items"].get(item, 0) >= quantity and not self.is_equipped(item),
+                "item_not_sellable")
+        self.change_item(item, -quantity)
+        self.data["coins"] += price * quantity
 
     def is_equipped(self, item):
         """Return whether the role is wearing the item in either slot.
@@ -2027,6 +2029,11 @@ def parse_command(body, *, party_follow=False):
             isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()
         ), "invalid_target", 400)
         target = (target["quest"], target["reward"])
+    elif action == "sell" and isinstance(target, dict):
+        item, quantity = target.get("item"), target.get("quantity")
+        require(target.keys() == {"item", "quantity"} and isinstance(item, str) and ID_PATTERN.fullmatch(item)
+                and type(quantity) is int and quantity > 0, "invalid_target", 400)
+        target = item if quantity == 1 else (item, quantity)
     elif action in TARGET_ACTIONS:
         require(isinstance(target, str) and ID_PATTERN.fullmatch(target), "invalid_target", 400)
     else:

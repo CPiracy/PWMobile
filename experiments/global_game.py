@@ -2239,9 +2239,9 @@ class GameHandler(BaseRequestHandler):
     def publish_attack(self, skill_id, target_id, result, *, announced=False):
         """Publish the attack's committed damage, resources and rewards.
 
-        Shared authored targets publish committed health to their scene. Other
-        targets, rewards and quest changes keep their existing scope. Keep a
-        counter buff before publication so a disconnect can restore its time.
+        Shared authored targets publish committed health to their scene.
+        Personal victory drops and other personal rewards are sent to the attacker.
+        Keep a counter buff before publication so a disconnect can restore its time.
 
         Args:
             skill_id: Outward ID of the committed attack.
@@ -2250,7 +2250,7 @@ class GameHandler(BaseRequestHandler):
             announced: Whether the preparation already sent the animation start.
         """
         (impacts, direction, position, progress, activeness, unlocked,
-         return_route, award, changed_role, effect, buff) = result
+         return_route, award, changed_role, effect, buff, drops) = result
         shared = self.server.shared_targets.get(self.scene.class_id, {})
         buff_start_ms = None
         if buff is not None:
@@ -2304,6 +2304,8 @@ class GameHandler(BaseRequestHandler):
                 self.sync_practice_life_state(changed_role)
         if buff_start_ms is not None:
             self.sync_practice_counter_buff(buff_start_ms)
+        for drop in drops:
+            self.reply(DROP_ITEM_INFO, drop.packet())
         if return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             return_scene, return_position = return_route
             self.enter_scene(role, destination=return_scene, entry_position=return_position)
@@ -5173,6 +5175,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 continue
             if not self.scene_players or scene_class in self.copy_event_quests:
                 raise ValueError("Shared combat targets require an authored scene with scene observers and no script")
+            if (drop := target.victory_drop) is not None:
+                item = self.bag.items.get(drop.item_id) if self.bag is not None else None
+                if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
+                    raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
         for quest in self.missions.values():
             copy = quest.copy_scene
@@ -6079,11 +6085,11 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Returns:
             A preparation with its animation, or committed combat impacts and
-            progress with optional return, experience, role changes and counter
-            buff. Return None if the attack was rejected.
+            progress with optional return, experience, role changes, counter buff
+            and personal ground drops. Return None if the attack was rejected.
 
         Raises:
-            sqlite3.IntegrityError: The role's updated HP and MP could not be saved.
+            sqlite3.IntegrityError: A combat state or reward could not be saved.
         """
         if ((scene.class_id, target_id) not in self.combat_targets or target_id == role_id
                 or self.scenes.get(scene.class_id) is not scene):
@@ -6202,8 +6208,16 @@ class GlobalGameServer(ThreadingTCPServer):
             activeness = None
             unlocked = []
             return_route = None
+            drops = []
             for actor in defeated:
-                if actor.server_id in shared:
+                if (shared_target := shared.get(actor.server_id)) is not None:
+                    if (reward := shared_target.victory_drop) is not None:
+                        item = self.bag.items[reward.item_id]
+                        drop = place_ground_drop(database, role_id, scene, reward.item_id, item.pickup_bound,
+                                                 reward.quantity, actor.position)
+                        if drop is None:
+                            raise sqlite3.IntegrityError("Could not allocate a victory drop object ID")
+                        drops.append(drop)
                     continue
                 if (activity := self.activeness) is not None:
                     activeness = activity.award_defeat(database, role, activity.day(time()), actor.data_id) or activeness
@@ -6234,7 +6248,7 @@ class GlobalGameServer(ThreadingTCPServer):
                                                 position=return_position)
                         progress.append((quest.mission_id, None, COMPLETED))
             return (impacts, direction, npc.position, progress, activeness, unlocked,
-                    return_route, award, changed_role, effect, buff)
+                    return_route, award, changed_role, effect, buff, drops)
 
     def scene_entry_flight(self, role, scene, *, transfer):
         """Return the aircraft to restore and whether to discard an invalid flight."""

@@ -15039,6 +15039,163 @@ class GlobalGameTest(unittest.TestCase):
                 for role, account in ((first_role, "local"), (second_role, "second")):
                     self.assertEqual(game.role(account, role)["experience"], 2 if role == winner else 0)
 
+    def test_shared_victory_personal_drop_can_only_be_claimed_once_by_the_finisher(self):
+        """Keep a shared target's personal reward private and durable through TCP."""
+        from global_inventory import BagItem, BagProfile
+
+        actor_id, skill_id, item_id = 84301, 84302, 84303
+        target_position = (1, 0, 0)
+        scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor_id, 84305, target_position, 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": actor_id, "hp": 5,
+                         "experience": 7, "shared_respawn_ms": 60_000,
+                         "victory_drop": {"item_id": item_id, "quantity": 2}}],
+        }
+        bag = BagProfile(2, {item_id: BagItem(10, False, pickup_bound=True)})
+        serve = partial(self.serve, scene, combat=combat, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+        attack = integer(1, skill_id) + integer(2, actor_id)
+        now = 100
+
+        def through(client, marker=2):
+            """Read application packets through a scene update or command barrier.
+
+            Args:
+                client: Connected TCP client.
+                marker: Final frame, with 2 requesting a command barrier.
+
+            Returns:
+                Parsed packets through the marker in arrival order.
+            """
+            if marker == 2:
+                client.send(1)
+            frames = []
+            while True:
+                message, body = client.receive()
+                if message == 1:
+                    client.send(2)
+                else:
+                    frames.append((message, dict(scalar_fields(body))))
+                if message == marker:
+                    return frames
+
+        def enter(client, role, name):
+            """Select or create a role and read its acknowledged scene.
+
+            Args:
+                client: Connected TCP client.
+                role: Existing role ID, or None for a new role.
+                name: Name for a new role.
+
+            Returns:
+                The selected role ID and initial scene packets.
+            """
+            self.take(client, 10003)
+            if role is None:
+                role = self.create(client, name)
+            else:
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+            self.read_scene(client, role, class_id=scene.class_id)
+            client.send(10276, integer(1, 1))
+            return role, through(client)
+
+        with (patch("local_world.time", lambda: now),
+              patch("global_game.time_ns", side_effect=lambda: now * 1_000_000_000)):
+            with serve() as (web, game), ExitStack() as stack:
+                first = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+                contributor, _ = enter(first, None, "GlassCreekScout")
+                second = stack.enter_context(self.connect(game, self.ticket(web, OTHER_KEY)[1]))
+                winner, _ = enter(second, None, "GlassCreekWarden")
+
+                first.send(12890, attack)
+                for frames in (through(first, 10672), through(second, 10672)):
+                    self.assertIn((10672, {1: actor_id, 2: 2}), frames)
+                    self.assertNotIn(11292, dict(frames))
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
+
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_victory_drop BEFORE INSERT ON global_ground_drops
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                second.send(12890, attack)
+                self.assertIsNone(second.receive_before_disconnect())
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT hp FROM global_shared_combat_spawns").fetchone()[0], 2)
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_combat_cooldowns").fetchone()[0], 1)
+                    self.assertEqual(database.execute("SELECT experience FROM global_role_stats WHERE character_id = ?",
+                                                      (winner,)).fetchone()[0], 0)
+                    database.execute("DROP TRIGGER skip_victory_drop")
+
+                second = stack.enter_context(self.connect(game, self.ticket(web, OTHER_KEY)[1]))
+                enter(second, winner, None)
+                second.send(12890, attack)
+                winner_frames = through(second)
+                self.assertIn((11468, {1: 7}), winner_frames)
+                drops = [body for message, body in winner_frames if message == 11292]
+                self.assertEqual(len(drops), 1)
+                drop = drops[0]
+                drop_id = drop[1]
+                self.assertEqual((drop[2], drop[3], drop[7], drop[8]), (winner, item_id, 1, 2))
+                self.assertEqual(tuple(struct.unpack("<f", drop[field])[0] for field in (4, 5, 6)), target_position)
+                self.assertNotIn(11292, dict(through(first, 10528) + through(first)))
+
+                first.send(10483, integer(1, drop_id))
+                denied = through(first)
+                self.assertIn((12749, {1: drop_id, 2: 1}), denied)
+                self.assertNotIn(10408, dict(denied))
+                with closing(web.connect()) as database:
+                    rows = database.execute("""
+                        SELECT obj_id, character_id, scene_class, scene_instance, item_id, bound, quantity
+                        FROM global_ground_drops
+                    """)
+                    self.assertEqual([tuple(row) for row in rows],
+                                     [(drop_id, winner, scene.class_id, scene.instance, item_id, 1, 2)])
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+                    self.assertEqual(database.execute("SELECT hp FROM global_shared_combat_spawns").fetchone()[0], 0)
+
+            now += 1
+            with serve() as (web, game), ExitStack() as stack:
+                first = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+                self.assertNotIn(11292, dict(enter(first, contributor, None)[1]))
+                second = stack.enter_context(self.connect(game, self.ticket(web, OTHER_KEY)[1]))
+                _, frames = enter(second, winner, None)
+                self.assertEqual([body for message, body in frames if message == 11292], [drop])
+                self.assertNotIn(10870, dict(frames))
+                second.send(12890, attack)
+                self.assertFalse({10639, 11292, 11468} & dict(through(second)).keys())
+                first.send(10483, integer(1, drop_id))
+                self.assertIn((12749, {1: drop_id, 2: 1}), through(first))
+                second.send(10483, integer(1, drop_id))
+                picked = through(second)
+                self.assertIn((12749, {1: drop_id, 2: 0}), picked)
+                update, = [body for message, body in picked if message == 10408]
+                stack_item = dict(scalar_fields(update[3]))
+                self.assertGreater(stack_item.pop(2), 0)
+                self.assertEqual(stack_item, {1: item_id, 3: 1, 4: 2})
+                second.send(10483, integer(1, drop_id))
+                repeated = through(second)
+                self.assertIn((12749, {1: drop_id, 2: 1}), repeated)
+                self.assertNotIn(10408, dict(repeated))
+
+            with serve() as (web, game), self.connect(game, self.ticket(web, OTHER_KEY)[1]) as second:
+                _, frames = enter(second, winner, None)
+                self.assertNotIn(11292, dict(frames))
+                self.assertEqual([body for message, body in frames if message == 10408], [update])
+                second.send(10483, integer(1, drop_id))
+                self.assertIn((12749, {1: drop_id, 2: 1}), through(second))
+                with closing(web.connect()) as database:
+                    items = database.execute("SELECT character_id, item_id, bound, quantity FROM global_bag")
+                    self.assertEqual([tuple(row) for row in items], [(winner, item_id, 1, 2)])
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
+                    experience = database.execute("SELECT character_id, experience FROM global_role_stats")
+                    self.assertEqual(dict(experience), {contributor: 0, winner: 7})
+
     def test_shared_target_snapshot_is_isolated_across_active_scene_transfers(self):
         scene_id, actor_id, skill_id = 1201, 77021, 77022
         scene = Scene(scene_id, (0, 0, 0), instance=1, npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))

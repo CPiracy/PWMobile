@@ -69,18 +69,36 @@ def load_ground_drops(database, role_id, scene, *, obj_id=None):
 
 
 def place_ground_drop(database, role_id, scene, item_id, bound, quantity, position):
-    """Reserve a positive scene object ID and persist a personal drop in the caller's transaction."""
+    """Persist a personal drop in the caller's transaction.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Character that owns the drop.
+        scene: Scene and instance where the drop is placed.
+        item_id: Configured bag item.
+        bound: Binding to apply on pickup.
+        quantity: Number of items in the drop.
+        position: Drop coordinates in the scene.
+
+    Returns:
+        The saved drop, or None if no positive object ID is available.
+
+    Raises:
+        IntegrityError: The drop could not be inserted.
+    """
     floor = max(GROUND_OBJECT_FLOOR, role_id, max((npc.server_id for npc in scene.npcs), default=0))
     obj_id = database.execute("""
         SELECT max(?, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'global_ground_drops'), 0)) + 1
     """, (floor,)).fetchone()[0]
     if not positive_item_integer(obj_id):
         return None
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO global_ground_drops (obj_id, character_id, scene_class, scene_instance,
                                          item_id, bound, quantity, x, y, z)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (obj_id, role_id, scene.class_id, scene.instance, item_id, bound, quantity, *position))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the ground drop")
     return GroundDrop(obj_id, role_id, item_id, bound, quantity, position)
 
 

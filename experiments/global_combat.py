@@ -149,6 +149,14 @@ class PracticeCounterBuff:
 
 
 @dataclass(frozen=True)
+class VictoryDrop:
+    """Define the personal ground reward for defeating a shared target."""
+
+    item_id: int
+    quantity: int
+
+
+@dataclass(frozen=True)
 class CombatTarget:
     hp: int
     requires_mission: int | None = None
@@ -158,6 +166,7 @@ class CombatTarget:
     shared_respawn_ms: int | None = None
     practice_counter_buff: PracticeCounterBuff | None = None
     shared_corpse_ms: int = 0
+    victory_drop: VictoryDrop | None = None
 
     def available(self, health):
         return all(health.get(server_id) == 0 for server_id in self.requires_defeated)
@@ -252,6 +261,7 @@ def parse_combat(profile, scenes, missions):
     Check target dependencies before play so a missing scene, missing target,
     or circular prerequisite cannot make a configured encounter unreachable.
     Counter buffs are allowed on targets that deal authored counter damage.
+    Personal victory drops require a shared target and a valid ground position.
 
     Args:
         profile: Optional JSON combat settings.
@@ -292,7 +302,7 @@ def parse_combat(profile, scenes, missions):
 
     targets = {}
     optional = {"requires_mission", "requires_defeated", "experience", "practice_counter_damage",
-                "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms"}
+                "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms", "victory_drop"}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
                 or entry.keys() - optional != {"scene_class", "server_id", "hp"}
@@ -313,7 +323,8 @@ def parse_combat(profile, scenes, missions):
             buff = PracticeCounterBuff(**fields)
         scene_class, server_id = entry["scene_class"], entry["server_id"]
         scene = scenes.get(scene_class)
-        if scene is None or all(npc.server_id != server_id for npc in scene.npcs):
+        npc = next((npc for npc in scene.npcs if npc.server_id == server_id), None) if scene is not None else None
+        if npc is None:
             raise ValueError("Combat target is missing from its scene")
         mission_id = entry.get("requires_mission")
         if mission_id is not None and (not positive_item_integer(mission_id) or mission_id not in missions):
@@ -333,8 +344,16 @@ def parse_combat(profile, scenes, missions):
         corpse_ms = entry.get("shared_corpse_ms", 0)
         if "shared_corpse_ms" in entry and (respawn_ms is None or not positive_item_integer(corpse_ms)):
             raise ValueError("A shared corpse requires a positive lifetime and a shared respawn")
+        victory_drop = None
+        if "victory_drop" in entry:
+            fields = entry["victory_drop"]
+            if (respawn_ms is None or not isinstance(fields, dict) or fields.keys() != {"item_id", "quantity"}
+                    or not all(map(positive_item_integer, fields.values()))
+                    or not scene.accepts_saved_position(npc.position, scene.ground_profile)):
+                raise ValueError("A victory drop requires a shared target, a ground position, and a valid item")
+            victory_drop = VictoryDrop(**fields)
         targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter,
-                                    respawn_ms, buff, corpse_ms)
+                                    respawn_ms, buff, corpse_ms, victory_drop)
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]

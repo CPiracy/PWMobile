@@ -1776,12 +1776,13 @@ class GameHandler(BaseRequestHandler):
             record("game_auto_probe_state", role_id=self.role_id, active=bool(values[1]))
 
     def assign_skill_bar(self, payload):
-        """Assign or move a known skill to an empty editable slot.
+        """Update a single slot or restore the profile's default skill layout.
 
         Replace hidden saved assignments in the same transaction so the
         previous configuration can be restored if the new assignment fails.
         A profile can also allow moves from a visible editable slot. Resolve
         the requested ID under the same lock used to save its canonical binding.
+        An opted-in full reset clears saved overrides for the selected character.
 
         Args:
             payload: Protobuf body containing the requested slot and skill.
@@ -1797,9 +1798,9 @@ class GameHandler(BaseRequestHandler):
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
             return
-        slot, skill_id = arguments
+        slot, skill_id, restore_defaults = arguments
         profile = self.server.skill_bars.get(role["profession"])
-        if profile is None:
+        if profile is None or (restore_defaults and not profile.allow_quick_config):
             return
         attack = self.server.basic_attack_for(role)
         basic_skill = attack.skill_id if attack is not None else -1
@@ -1808,28 +1809,32 @@ class GameHandler(BaseRequestHandler):
             if not profile.unlocked(database, self.role_id):
                 return
             active_ids = profile.active_skill_ids(load_practice_skill_ranks(database, self.role_id, profile))
-            skill_id = active_ids.get(skill_id)
-            if not profile.allows(slot, skill_id):
-                return
-            bar = skill_bar_slots(database, self.role_id, profile, basic_skill, active_ids.values())
-            if bar[slot] != -1:
-                return
-            if skill_id in bar:
-                previous = bar.index(skill_id)
-                if not profile.allow_slot_moves or previous not in profile.editable_slots:
+            if restore_defaults:
+                database.execute("DELETE FROM global_skill_bar WHERE character_id = ?", (self.role_id,))
+            else:
+                skill_id = active_ids.get(skill_id)
+                if not profile.allows(slot, skill_id):
                     return
-                bar[previous] = -1
-            conflicts = database.execute("""
-                SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ? AND (slot = ? OR skill_id = ?)
-            """, (self.role_id, slot, skill_id)).fetchall()
-            if conflicts:
-                database.executemany("DELETE FROM global_skill_bar WHERE character_id = ? AND slot = ?",
-                                     ((self.role_id, old_slot) for old_slot, _ in conflicts))
-            saved = database.execute("INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
-                                     (self.role_id, slot, skill_id))
-            if saved.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save the skill bar assignment")
-            bar[slot] = skill_id
+            bar = skill_bar_slots(database, self.role_id, profile, basic_skill, active_ids.values())
+            if not restore_defaults:
+                if bar[slot] != -1:
+                    return
+                if skill_id in bar:
+                    previous = bar.index(skill_id)
+                    if not profile.allow_slot_moves or previous not in profile.editable_slots:
+                        return
+                    bar[previous] = -1
+                database.execute(
+                    "DELETE FROM global_skill_bar WHERE character_id = ? AND (slot = ? OR skill_id = ?)",
+                    (self.role_id, slot, skill_id),
+                )
+                saved = database.execute(
+                    "INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
+                    (self.role_id, slot, skill_id),
+                )
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save the skill bar assignment")
+                bar[slot] = skill_id
         self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
 
     def use_skill(self, payload, sequence):

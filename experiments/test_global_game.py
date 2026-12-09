@@ -11994,6 +11994,63 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11754)
                 verify_bar(client, empty, chosen)
 
+    def test_opt_in_quick_config_restores_default_skill_slots_across_restart(self):
+        """Restore the configured layout through the full-panel request."""
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
+        basic, chosen, fixed = 25001, 25101, 25201
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": basic, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": 1100, "hp": 10}],
+            "skill_bar": [{"profession": 4, "known_skills": [chosen, fixed], "editable_slots": [1, 2],
+                           "default_slots": {"1": chosen, "3": fixed}, "allow_slot_moves": True}],
+        }
+        empty = 2**64 - 1
+        restore = integer(1, 0) + integer(2, empty) + integer(3, 1)
+
+        def verify_bar(client, first, second):
+            """Expect complete serialized positions, including the fixed skill."""
+            self.assertEqual(self.take(client, 12914, repeated=True),
+                             [(1, basic), (1, first), (1, second), (1, fixed)] + [(1, empty)] * 24)
+
+        @contextmanager
+        def enter(profile, existing_role=None):
+            """Start a server with the chosen profile and select the role."""
+            with self.serve(scene, combat=profile) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    if existing_role is None:
+                        role = self.create(client, "LabDefaults", profession=4)
+                    else:
+                        role = existing_role
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                    self.read_scene(client, role, class_id=scene.class_id)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 10870)
+                    self.take(client, 11754)
+                    yield client, role
+
+        with enter(combat) as (client, role):
+            verify_bar(client, chosen, empty)
+            client.send(10579, integer(1, 2) + integer(2, chosen))
+            verify_bar(client, empty, chosen)
+            client.send(10579, restore)
+            self.flush_commands(client)
+
+        enabled = combat | {"skill_bar": [combat["skill_bar"][0] | {"allow_quick_config": True}]}
+        with enter(enabled, role) as (client, _):
+            verify_bar(client, empty, chosen)
+            client.send(10579, integer(1, 2) + integer(2, empty) + integer(3, 1))
+            self.flush_commands(client)
+            for _ in range(2):
+                client.send(10579, restore)
+                verify_bar(client, chosen, empty)
+
+        with enter(enabled, role) as (client, _):
+            verify_bar(client, chosen, empty)
+
     def test_skill_bar_reuses_only_hidden_conflicts_after_a_profile_restart(self):
         """Restore the hidden entry if moving it to a visible slot fails."""
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))

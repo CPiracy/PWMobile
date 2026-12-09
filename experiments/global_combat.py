@@ -155,6 +155,7 @@ class SkillBar:
     attack_skills: dict[int, AttackEffect]
     practice_upgrades: dict[int, PracticeSkillUpgrade]
     allow_slot_moves: bool = False
+    allow_quick_config: bool = False
 
     @property
     def learning_skills(self):
@@ -329,7 +330,8 @@ def parse_skill_bars(entries, attacks, missions):
 
     Moving a visible binding is an explicit choice for a local profile. Keep
     the basic attack and fixed positions outside that operation. A rank-two
-    outward ID must be unique within its profession.
+    outward ID must be unique within its profession. Quick configuration is
+    opt-in because it replaces saved assignments with the local profile's defaults.
 
     Args:
         entries: JSON skill bar definitions.
@@ -347,16 +349,19 @@ def parse_skill_bars(entries, attacks, missions):
     bars = {}
     for entry in entries:
         if (not isinstance(entry, dict) or entry.keys() - {
-                "default_slots", "unlock_mission", "attack_skills", "allow_slot_moves", "practice_upgrades"}
+                "default_slots", "unlock_mission", "attack_skills", "allow_slot_moves", "practice_upgrades",
+                "allow_quick_config"}
                 != {"profession", "known_skills", "editable_slots"}):
             raise ValueError("A skill bar profile requires a profession, known_skills and editable_slots")
         profession, skills, slots = (entry[key] for key in ("profession", "known_skills", "editable_slots"))
         allow_slot_moves = entry.get("allow_slot_moves", False)
+        allow_quick_config = entry.get("allow_quick_config", False)
         if (type(profession) is not int or profession not in attacks or profession in bars
                 or not isinstance(skills, list) or not skills or not all(map(positive_item_integer, skills))
                 or len(set(skills)) != len(skills) or not isinstance(slots, list) or not slots
                 or not all(type(slot) is int and slot in NORMAL_SKILL_BAR_SLOTS for slot in slots)
-                or len(set(slots)) != len(slots) or type(allow_slot_moves) is not bool):
+                or len(set(slots)) != len(slots) or type(allow_slot_moves) is not bool
+                or type(allow_quick_config) is not bool):
             raise ValueError("Invalid normal skill bar profile")
         attack = attacks[profession]
         if {attack.skill_id, *attack.followup_skill_ids}.intersection(skills):
@@ -410,18 +415,31 @@ def parse_skill_bars(entries, attacks, missions):
             )
         bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
                                     unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
-                                    practice_upgrades, allow_slot_moves)
+                                    practice_upgrades, allow_slot_moves, allow_quick_config)
     return bars
 
 
 def skill_bar_arguments(payload):
+    """Decode a single assignment or a full-layout request.
+
+    Quick Config uses the empty skill ID with the full-layout flag and slot
+    zero. Keep that tuple distinct from an assignment to an editable slot.
+
+    Args:
+        payload: Protobuf body of the panel request.
+    Returns:
+        The requested slot, skill ID and full-layout flag, or None if malformed.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
     except (IndexError, ValueError):
         return None
     values = dict(fields)
-    if len(fields) == len(values) and 1 in values and 2 in values and values.get(3, 0) == 0:
-        return values[1], values[2]
+    if len(fields) != len(values) or 1 not in values or 2 not in values:
+        return None
+    slot, skill, change_all = values[1], values[2], values.get(3, 0)
+    if change_all == 0 or (slot, skill, change_all) == (0, 2**64 - 1, 1):
+        return slot, skill, bool(change_all)
 
 
 def practice_skill_upgrade_argument(payload):

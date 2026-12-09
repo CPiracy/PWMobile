@@ -61,6 +61,66 @@ class LocalRoundTest(unittest.TestCase):
     def act(self, account, action, *, status=200, **details):
         return self.call("POST", ROUTE, self.tokens[account], {"action": action, **details}, status=status)
 
+    def test_prepared_round_starts_for_both_roles_after_restart(self):
+        """Keep the shared countdown and reject scoring until the start."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            pending = self.act("first", "invite", target=roles["second"]["id"],
+                               preparation_seconds=4, status=201)["round"]
+            round_id = pending["id"]
+            self.assertEqual((pending["status"], pending["preparation_seconds"]), ("pending", 4))
+            preparing = self.act("second", "accept", round_id=round_id)["round"]
+            self.assertEqual((preparing["status"], preparing["starts_at"], preparing["deadline"],
+                              preparing["remaining"], preparing["marker"]), ("preparing", 10_004, 10_034, 4, None))
+            self.assertEqual(self.rounds("first"), [preparing])
+            self.assertEqual(self.rounds("outsider"), [])
+            self.assertEqual(self.act("first", "score", round_id=round_id, marker=f"marker-{round_id}", status=409),
+                             {"error": "round_not_started"})
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.now = 10_003
+            ready, = self.rounds("first")
+            self.assertEqual((ready["status"], ready["remaining"]), ("preparing", 1))
+            self.assertEqual(ready, self.rounds("second")[0])
+            self.assertEqual(self.act("second", "leave", round_id=round_id, status=409),
+                             {"error": "round_not_started"})
+            self.now = 10_004
+            started, = self.rounds("second")
+            self.assertEqual((started["status"], started["remaining"]), ("active", 30))
+            self.assertEqual(started, self.rounds("first")[0])
+            scored = self.act("second", "score", round_id=round_id, marker=started["marker"])["round"]
+            self.assertEqual([player["score"] for player in scored["players"]], [0, 1])
+            self.now = 10_034
+            self.assertEqual(self.act("first", "score", round_id=round_id, marker=started["marker"], status=409),
+                             {"error": "round_finished"})
+            finished, = self.rounds("second")
+            self.assertEqual(finished, self.rounds("first")[0])
+            self.assertEqual(finished["result"], {"winner_id": roles["second"]["id"], "draw": False})
+
+    def test_preparation_does_not_consume_the_last_instant_in_a_season(self):
+        """Keep a seasonal invitation pending if no play time would remain."""
+        with self.serve(round_seasons=[{"starts_at": 10_000, "ends_at": 10_004}]):
+            self.enter("first")
+            target = self.enter("second")["id"]
+            for seconds in (True, -1, 31, None):
+                with self.subTest(seconds=seconds):
+                    self.assertEqual(self.act("first", "invite", target=target, preparation_seconds=seconds,
+                                              status=400), {"error": "invalid_round_mode"})
+            pending = self.act("first", "invite", target=target, seasonal=True, preparation_seconds=4,
+                               status=201)["round"]
+            self.assertEqual(self.act("second", "accept", round_id=pending["id"], status=409),
+                             {"error": "round_season_unavailable"})
+            self.assertEqual(self.rounds("first"), [pending])
+            shorter = self.act("first", "invite", target=target, seasonal=True, preparation_seconds=3,
+                               status=201)["round"]
+            accepted = self.act("second", "accept", round_id=shorter["id"])["round"]
+            self.assertEqual((accepted["status"], accepted["starts_at"], accepted["deadline"]),
+                             ("preparing", 10_003, 10_004))
+            self.now = 10_003
+            self.assertEqual(self.rounds("second")[1]["remaining"], 1)
+
     def test_round_closes_at_the_deadline_and_preserves_a_private_winner_after_restart(self):
         """Score once before the deadline and preserve the winner across a restart."""
         with self.serve():

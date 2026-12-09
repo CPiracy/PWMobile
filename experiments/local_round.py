@@ -9,6 +9,7 @@ from local_rules import require
 
 
 ROUND_SECONDS = 30
+MAX_PREPARATION_SECONDS = 30
 BALL_EDGE = 3
 BALL_POSITION_SQL = f"INTEGER NOT NULL DEFAULT 0 CHECK (ball_position BETWEEN {1 - BALL_EDGE} AND {BALL_EDGE - 1})"
 
@@ -120,6 +121,9 @@ def initialize(database):
             first_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
             second_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
             deadline INTEGER,
+            preparation_seconds INTEGER NOT NULL DEFAULT 0
+                CHECK (preparation_seconds BETWEEN 0 AND {MAX_PREPARATION_SECONDS}),
+            starts_at INTEGER,
             first_score INTEGER NOT NULL DEFAULT 0 CHECK (first_score IN (0, 1)),
             second_score INTEGER NOT NULL DEFAULT 0 CHECK (second_score IN (0, 1)),
             finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1)),
@@ -163,6 +167,13 @@ def initialize(database):
             database.execute(f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
         if "ball_goals" not in columns:
             database.execute("ALTER TABLE local_rounds ADD COLUMN ball_goals TEXT")
+        if "preparation_seconds" not in columns:
+            database.execute(f"""
+                ALTER TABLE local_rounds ADD COLUMN preparation_seconds INTEGER NOT NULL DEFAULT 0
+                CHECK (preparation_seconds BETWEEN 0 AND {MAX_PREPARATION_SECONDS})
+            """)
+        if "starts_at" not in columns:
+            database.execute("ALTER TABLE local_rounds ADD COLUMN starts_at INTEGER")
 
 
 def ball_turn(row):
@@ -205,7 +216,8 @@ def ball_scores(row):
 def view(row, now):
     """Report the time, server-owned marker, scores and final outcome.
 
-    Both participants see the mode, season, and any recorded departure.
+    Both participants use the same stored start and deadline. The server
+    publishes the marker only once play becomes available.
 
     Args:
         row: An authorized round record.
@@ -215,9 +227,12 @@ def view(row, now):
         A JSON-ready snapshot seen identically by both participants.
     """
     deadline = row["deadline"]
+    starts_at = row["starts_at"]
     target_score, first, second = ball_scores(row)
     status = "pending" if deadline is None else "active"
     remaining = None if deadline is None else max(0, deadline - now)
+    if starts_at is not None and now < starts_at:
+        status, remaining = "preparing", starts_at - now
     result = None
     if row["finished"]:
         status, remaining = "finished", 0
@@ -238,6 +253,8 @@ def view(row, now):
         **({"target_score": target_score} if target_score is not None else {}),
         **({"finish_on_marker": True} if row["finish_on_marker"] else {}),
         **({"season_id": row["season_id"]} if row["season_id"] is not None else {}),
+        **({"preparation_seconds": row["preparation_seconds"], "starts_at": starts_at}
+           if row["preparation_seconds"] else {}),
     }
 
 
@@ -317,6 +334,7 @@ def active(database, row, now):
     require(row["deadline"] is not None, "round_not_started")
     if row["finished"]:
         return False
+    require(row["starts_at"] is None or now >= row["starts_at"], "round_not_started")
     if now < row["deadline"]:
         return True
     updated = database.execute("UPDATE local_rounds SET finished = 1 WHERE id = ? AND finished = 0", (row["id"],))
@@ -485,7 +503,9 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         finish_on_marker = body.get("finish_on_marker", False)
         seasonal = body.get("seasonal", False)
         target_score = body.get("target_score")
+        preparation = body.get("preparation_seconds", 0)
         require(type(finish_on_marker) is bool and type(seasonal) is bool and mode in (None, "ball")
+                and type(preparation) is int and 0 <= preparation <= MAX_PREPARATION_SECONDS
                 and not (mode == "ball" and finish_on_marker)
                 and ("target_score" not in body or (mode == "ball" and type(target_score) is int
                                                     and target_score in (2, 3))),
@@ -498,11 +518,12 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         season = active_season(seasons, now) if seasonal else None
         require(not seasonal or season is not None, "round_season_unavailable")
         round_id = database.execute("""
-            INSERT INTO local_rounds (first_id, second_id, finish_on_marker, season_id, ball_version, ball_goals)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO local_rounds
+                (first_id, second_id, finish_on_marker, season_id, ball_version, ball_goals, preparation_seconds)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (character_id, target, finish_on_marker, season.id if season is not None else None,
               0 if mode == "ball" else None,
-              json.dumps([target_score, 0, 0]) if target_score is not None else None)).lastrowid
+              json.dumps([target_score, 0, 0]) if target_score is not None else None, preparation)).lastrowid
         return 201, {"round": view(owned_round(database, character_id, round_id), now)}
 
     round_id = body.get("round_id")
@@ -510,12 +531,18 @@ def apply(database, character_id, account_id, now, body, seasons=()):
     row = owned_round(database, character_id, round_id)
     if action == "accept":
         require(row["second_id"] == character_id and row["deadline"] is None, "round_invitation_not_found", 404)
-        deadline = now + ROUND_SECONDS
+        preparation = row["preparation_seconds"]
+        starts_at = now + preparation
+        deadline = starts_at + ROUND_SECONDS
         if row["season_id"] is not None:
             season = active_season(seasons, now)
-            require(season is not None and season.id == row["season_id"], "round_season_unavailable")
+            require(season is not None and season.id == row["season_id"] and starts_at < season.ends_at,
+                    "round_season_unavailable")
             deadline = min(deadline, season.ends_at)
-        database.execute("UPDATE local_rounds SET deadline = ? WHERE id = ?", (deadline, round_id))
+        saved = database.execute("UPDATE local_rounds SET deadline = ?, starts_at = ? WHERE id = ?",
+                                 (deadline, starts_at if preparation else None, round_id))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save round timing")
     elif action == "leave":
         require(body.keys() == {"action", "round_id"}, "invalid_round_event", 400)
         if not active(database, row, now):

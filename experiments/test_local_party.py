@@ -2076,6 +2076,68 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(self.world("west")["position"], restored["position"])
                 self.assertEqual(self.command("west", "travel", late)["position"], [0, 0, 1])
 
+    def test_former_leader_can_reenter_after_accepting_a_fresh_membership(self):
+        """Recover shared progress through a fresh portal without restoring the old membership."""
+        with self.serve():
+            self.reach_vault("north", "study-gate")
+            self.reach_vault("west", "vault-gate")
+            self.reach_vault("south", "study-gate")
+            party = self.join_party("north", "west")
+            instance = self.command("north", "party_travel", "study-gate")["instance"]
+            self.assertEqual(instance["return_to"], {"scene": "lab-entry", "position": [0, 0, 3]})
+            self.assertEqual(self.command("west", "party_travel", "vault-gate")["instance"], instance | {
+                "return_to": {"scene": "lab-field", "position": [6, 0, 0]},
+            })
+            solo = self.command("south", "travel", "study-gate")
+            self.assertNotEqual(solo["instance"]["id"], instance["id"])
+            for x in (1, 2, 3):
+                self.command("west", "move", [x, 0, 0])
+            self.command("west", "use_skill", "vault-sentinel", skill="strike")
+            self.command("west", "use_skill", "vault-sentinel", skill="strike")
+            self.command("west", "move", [4, 0, 0])
+            damaged = self.command("west", "use_skill", "vault-keeper", skill="strike")
+            self.assertEqual(damaged["instance"]["phase"], "warden")
+            self.assertEqual(self.world("north")["monsters"], damaged["monsters"])
+            old_membership = self.party("north")["membership_id"]
+            old_leave = {
+                "character_id": self.roles["north"], "action": "leave",
+                "target": party, "membership_id": old_membership,
+            }
+            self.call("north", "POST", "/world/party", old_leave)
+            abandoned = self.world("north")
+            self.assertEqual((abandoned["scene"], abandoned["position"]), ("lab-entry", [0, 0, 3]))
+            self.assertIsNone(abandoned["instance"])
+            self.assertEqual(abandoned["last_instance"], {"id": instance["id"], "status": "abandoned"})
+            self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
+            self.act("west", "invite", self.roles["north"])
+            invitation, = self.party("north")["invitations"]
+            self.assertEqual(self.command("north", "party_travel", "study-gate", status=409),
+                             {"error": "party_required"})
+            self.assertEqual(self.world("north"), abandoned)
+            self.act("north", "accept", invitation["id"])
+            self.assertNotEqual(self.party("north")["membership_id"], old_membership)
+            self.assertIsNone(self.world("north")["instance"])
+
+        self.now += 3
+        with self.serve():
+            self.assertEqual(self.enter("north")["campaign"], abandoned)
+            west = self.enter("west")["campaign"]
+            self.assertEqual(west["instance"], damaged["instance"] | {"remaining": 57})
+            entrant = self.command("north", "party_travel", "study-gate")
+            self.assertEqual(entrant["instance"], west["instance"] | {"return_to": instance["return_to"]})
+            self.assertEqual(entrant["monsters"], damaged["monsters"])
+            self.assertEqual(entrant["quests"]["vault-trial"]["progress"], [0])
+            self.call("north", "POST", "/world/party", old_leave, status=409)
+            self.assertEqual(self.world("north"), entrant)
+            self.assertEqual(self.party("west")["party"]["leader_id"], self.roles["west"])
+            outsider = self.enter("south")["campaign"]
+            self.assertEqual(outsider["instance"], solo["instance"] | {"remaining": 57})
+            self.assertEqual(outsider["monsters"], solo["monsters"])
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertEqual(database.execute("""
+                    SELECT id, phase, deadline FROM party_instances WHERE party_id = ?
+                """, (party,)).fetchall(), [(instance["id"], "warden", instance["deadline"])])
+
     def test_vault_shares_damage_phase_and_objective_across_two_entrances(self):
         """Restore the shared victory and grant each eligible survivor one quest reward."""
         quest = "vault-trial"

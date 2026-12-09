@@ -2135,14 +2135,27 @@ class GlobalGameTest(unittest.TestCase):
             seller = (self.ticket(web, TEST_KEY)[0], seller[1])
             bidder = (self.ticket(web, OTHER_KEY)[0], bidder[1])
             self.assertEqual(action(web, bidder, "close", lot_id=lot), (503, {"error": "storage_unavailable"}))
-            self.assertEqual(action(web, bidder, "read", lot_id=lot), active)
+            self.assertEqual(action(web, bidder, "read", lot_id=lot), (503, {"error": "storage_unavailable"}))
             self.assertEqual(action(web, seller, "balance"), (200, {"available": 100}))
             self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
             self.assertEqual(inventory(web, bidder[1]), [])
             with closing(web.connect()) as database, database:
+                held = database.execute("""
+                    SELECT bidder_id, amount, closed_at FROM lab_auction_bid_lots WHERE id = ?
+                """, (lot,)).fetchone()
+                self.assertEqual(tuple(held), tuple(active[1][key] for key in ("bidder_id", "amount", "closed_at")))
                 database.execute("DROP TRIGGER skip_bid_delivery")
-            self.assertEqual(action(web, bidder, "close", lot_id=lot), (200, {"lot_id": lot, "closed": True}))
-            settled = action(web, bidder, "read", lot_id=lot)
+            boundary = Barrier(2)
+
+            def read(participant):
+                """Observe the expired lot from a separate live account."""
+                boundary.wait(timeout=5)
+                return action(web, participant, "read", lot_id=lot)
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                settled, parallel = workers.map(read, (seller, bidder))
+            self.assertEqual(settled, parallel)
+            self.assertEqual((settled[0], settled[1]["closed_at"]), (200, 10_050))
             self.assertEqual(settled[1]["delivery"], {"item_id": item, "recipient_id": bidder[1], "price": 40})
             delivered = inventory(web, bidder[1])
             self.assertEqual([quantity for _, quantity in delivered], [1])
@@ -2209,7 +2222,8 @@ class GlobalGameTest(unittest.TestCase):
             token, _ = self.ticket(web, OTHER_KEY)
             second_token, _ = self.ticket(web, third_key)
             self.assertEqual(action(web, second_token, second[1], "balance"), (200, {"available": 30}))
-            self.assertEqual(action(web, token, first[1], "close", lot_id=lot), (200, {"lot_id": lot, "closed": True}))
+            status, state = action(web, token, first[1], "read", lot_id=lot)
+            self.assertEqual((status, state["closed_at"], state["bidder_id"], state["amount"]), (200, 10_050, None, 0))
             self.assertEqual(action(web, token, first[1], "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
             self.assertEqual(action(web, second_token, second[1], "balance"), (200, {"available": 100}))
             with closing(web.connect()) as database:

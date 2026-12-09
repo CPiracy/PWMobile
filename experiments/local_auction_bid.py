@@ -36,14 +36,14 @@ DELIVERY_SCHEMA = f"""
 """
 
 
-def create_bid_lot(database, owner_id, expires_at, now, *, bag=None, item_guid=None):
+def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid=None):
     """Create a synthetic lot and optionally hold one of the owner's items.
 
     Args:
         database: Synthetic profile connection outside a transaction.
         owner_id: Role creating the lot.
         expires_at: Future expiration time in Unix seconds.
-        now: Current time in Unix seconds.
+        clock: Callable returning Unix seconds after the write transaction begins.
         bag: Catalogue of backpack items accepted by the synthetic profile.
         item_guid: Optional unbound backpack stack from which to hold one item.
     Returns:
@@ -52,9 +52,9 @@ def create_bid_lot(database, owner_id, expires_at, now, *, bag=None, item_guid=N
         RuleError: The expiry, owner, or requested item is ineligible.
         sqlite3.Error: The lot could not be saved.
     """
-    require(type(expires_at) is int and now < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
     database.execute("BEGIN IMMEDIATE")
     with database:
+        require(type(expires_at) is int and int(clock()) < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
         _require_role(database, owner_id)
         if item_guid is not None:
             require(type(item_guid) is int and 0 < item_guid <= MAX_BAG_GUID, "invalid_auction_item_guid", 400)
@@ -102,10 +102,11 @@ def read_bid_lot(database, lot_id):
     return state
 
 
-def place_bid(database, lot_id, role_id, amount, now, *, initial, bag=None):
+def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None):
     """Reserve a strictly higher bid and release a replaced bidder's hold.
 
-    An immediate transaction serializes competing bids and closures.
+    An immediate transaction serializes competing bids and closures. Its time
+    sample governs the same saved balance and lot that the request updates.
     The leading bidder only pays the increase when raising their own bid.
 
     Args:
@@ -113,7 +114,7 @@ def place_bid(database, lot_id, role_id, amount, now, *, initial, bag=None):
         lot_id: Identifier of the bid lot.
         role_id: Bidder's role in the synthetic profile.
         amount: New total bid.
-        now: Current time in Unix seconds.
+        clock: Callable returning Unix seconds after the write transaction begins.
         initial: Profile credits for a role without a wallet row.
         bag: Current catalogue used to verify an escrowed item is still offered.
     Returns:
@@ -126,6 +127,7 @@ def place_bid(database, lot_id, role_id, amount, now, *, initial, bag=None):
     _require_initial_credits(initial)
     database.execute("BEGIN IMMEDIATE")
     with database:
+        now = int(clock())
         lot = database.execute("""
             SELECT l.owner_id, l.bidder_id, l.amount, d.item_id
             FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
@@ -152,7 +154,7 @@ def place_bid(database, lot_id, role_id, amount, now, *, initial, bag=None):
     return remaining
 
 
-def close_bid_lot(database, lot_id, now, *, initial, owner_id=None, bag=None):
+def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, bag=None):
     """Close a synthetic lot, settling delivery or releasing the hold once.
 
     An expired lot with an item and a winner pays the seller and delivers the
@@ -163,7 +165,7 @@ def close_bid_lot(database, lot_id, now, *, initial, owner_id=None, bag=None):
     Args:
         database: Synthetic profile connection outside a transaction.
         lot_id: Identifier of the bid lot.
-        now: Current time in Unix seconds.
+        clock: Callable returning Unix seconds after the write transaction begins.
         initial: Profile credits for a role without a wallet row.
         owner_id: Seller requesting closure before the deadline, if any.
         bag: Catalogue used to deliver or return an item to a backpack.
@@ -176,6 +178,7 @@ def close_bid_lot(database, lot_id, now, *, initial, owner_id=None, bag=None):
     _require_initial_credits(initial)
     database.execute("BEGIN IMMEDIATE")
     with database:
+        now = int(clock())
         lot = database.execute("""
             SELECT l.owner_id, l.expires_at, l.bidder_id, l.amount, d.item_id
             FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id

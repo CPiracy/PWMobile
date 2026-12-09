@@ -12,7 +12,7 @@ import secrets
 from socketserver import BaseRequestHandler, ThreadingTCPServer
 import sqlite3
 import struct
-from threading import Condition, Lock, Thread
+from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
 import global_auction
@@ -43,11 +43,12 @@ from global_flight import (
     practice_air_move, practice_air_position, practice_surface,
 )
 from global_combat import (
-    ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, GROUPED_COMBAT_COOLDOWN_SCHEMA,
-    NORMAL_FINISH,
+    ASSIGN_SKILL_BAR, BREAK_CURRENT_SKILL, BREAK_FINISH, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT,
+    GROUPED_COMBAT_COOLDOWN_SCHEMA, NORMAL_FINISH, NORMAL_SKILL_ID_RADIX,
     PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHOW_DAMAGE,
     SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
-    TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
+    TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, PreparedAttack, SharedSpawn,
+    apply_attack, attack_arguments, attack_is_ready,
     initialize_shared_spawns, known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health,
     parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, restore_due_shared_spawns,
     save_practice_skill_learn, save_practice_skill_rank, shared_spawn_rooms_due,
@@ -892,6 +893,7 @@ class GameHandler(BaseRequestHandler):
         """Serve the game session and refresh party presence when it closes.
 
         Detach the role from the scene before notifying remaining party members.
+        Discard any cast still in preparation when the connection ends.
         """
         self.account = None
         self.role_id = None
@@ -928,6 +930,7 @@ class GameHandler(BaseRequestHandler):
         self.equipment_slots = set()
         self.mail_expirations = {}
         self.attack_sequence = None
+        self.pending_cast = None
         self.airbus_boarded = False
         self.store_trade_sequence = None
         self.craft_sequence = None
@@ -956,6 +959,10 @@ class GameHandler(BaseRequestHandler):
             record("game_session_closed", reason=type(error).__name__)
         finally:
             if self.account is not None:
+                with self.account.lock:
+                    self.clear_pending_cast()
+                    if self.account.game_socket is self.request:
+                        self.account.game_socket = None
                 departing_player = self.scene_player
                 with self.server.connections_lock:
                     self.server.connections.discard(self)
@@ -963,9 +970,6 @@ class GameHandler(BaseRequestHandler):
                 if self.scene_update_thread is not None:
                     self.stop_scene_updates()
                     self.scene_update_thread.join()
-                with self.account.lock:
-                    if self.account.game_socket is self.request:
-                        self.account.game_socket = None
                 self.set_friend_presence(None)
                 if departing_player is not None:
                     self.server.refresh_team(departing_player.role["id"])
@@ -1505,6 +1509,10 @@ class GameHandler(BaseRequestHandler):
                 and (self.server.attacks or self.server.has_practice_tames)):
             self.use_skill(transform(body, self.nonce), sequence)
             return
+        if message == BREAK_CURRENT_SKILL and self.scene_acknowledged:
+            if not body and (cast := self.clear_pending_cast()) is not None:
+                self.publish_cast_break(cast.skill_id)
+            return
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
             self.assign_skill_bar(transform(body, self.nonce))
             return
@@ -1975,12 +1983,7 @@ class GameHandler(BaseRequestHandler):
             ))
 
     def use_skill(self, payload, sequence):
-        """Resolve one selected role's attack and publish its committed effects.
-
-        Shared authored targets publish committed health to their scene. Other
-        targets, rewards and quest changes keep their existing scope.
-        Keep a newly applied counter buff before sending the attack replies so
-        a connection lost during publication can restore the remaining time.
+        """Resolve one attack or announce an opted-in cast in preparation.
 
         Args:
             payload: Encoded attack arguments from the acting role.
@@ -1990,7 +1993,7 @@ class GameHandler(BaseRequestHandler):
                                 and not 0 < (sequence - self.attack_sequence) % (2**32) < 2**31):
             return
         self.attack_sequence = sequence
-        if (arguments := attack_arguments(payload)) is None:
+        if self.pending_cast is not None or (arguments := attack_arguments(payload)) is None:
             return
         skill_id, target_id = arguments
         if (skill_id == PRACTICE_TAME_SKILL and (pet := self.scene.practice_pet) is not None
@@ -2006,10 +2009,91 @@ class GameHandler(BaseRequestHandler):
                 seen = {actor_id: state.generation for actor_id, state in self.visible_shared_targets.items()
                         if state.hp}
         result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen)
-        if result is None:
-            return
+        if isinstance(result, PreparedAttack):
+            timer = Timer(result.effect.cast_ms / 1000, self.finish_pending_cast, (result,))
+            timer.daemon = True
+            self.pending_cast = result, timer
+            animation = skill_result_message(skill_id, self.role_id, target_id, result.direction, result.position)
+            self.reply(USE_SKILL_RESULT, animation)
+            self.publish_skill_animation((USE_SKILL_RESULT, animation))
+            timer.start()
+        elif result is not None:
+            self.publish_attack(skill_id, target_id, result)
+
+    def clear_pending_cast(self):
+        """Discard the current cast while the caller owns the account lock.
+
+        Returns:
+            The discarded preparation, or None if there was no pending cast.
+        """
+        if self.pending_cast is None:
+            return None
+        cast, timer = self.pending_cast
+        self.pending_cast = None
+        timer.cancel()
+        return cast
+
+    def finish_pending_cast(self, cast):
+        """Revalidate and finish the cast if its session still owns it.
+
+        Holding the account lock orders expiration with cancel, logout, and
+        scene transitions. A stale timer can never finish a later cast.
+
+        Args:
+            cast: The validated preparation belonging to this timer.
+        """
+        with self.account.lock:
+            if self.pending_cast is None or self.pending_cast[0] is not cast:
+                return
+            self.pending_cast = None
+            if (self.account.game_socket is not self.request
+                    or self.scene_updates_closed
+                    or not self.server.session_valid(self.account, self.token)):
+                return
+            try:
+                result = self.server.attack(
+                    self.account.id, self.role_id, self.scene, cast.skill_id, cast.target_id,
+                    visible_shared=cast.visible_shared, completing=cast,
+                )
+            except sqlite3.Error as error:
+                record("game_skill_commit_failed", role_id=self.role_id, skill_id=cast.skill_id,
+                       reason=type(error).__name__)
+                result = None
+            try:
+                if result is None:
+                    self.publish_cast_break(cast.skill_id)
+                else:
+                    self.publish_attack(cast.skill_id, cast.target_id, result, announced=True)
+            except OSError as error:
+                record("game_skill_reply_failed", role_id=self.role_id, skill_id=cast.skill_id,
+                       reason=type(error).__name__)
+
+    def publish_cast_break(self, skill_id):
+        """Publish the cast interruption using the base skill identifier.
+
+        Args:
+            skill_id: Outward rank-encoded skill ID of the interrupted cast.
+        """
+        body = integer(1, self.role_id) + integer(2, BREAK_FINISH) + integer(3, skill_id // NORMAL_SKILL_ID_RADIX)
+        self.reply(SKILL_FINISH, body)
+        self.publish_skill_animation((SKILL_FINISH, body))
+
+    def publish_attack(self, skill_id, target_id, result, *, announced=False):
+        """Publish the attack's committed damage, resources and rewards.
+
+        Shared authored targets publish committed health to their scene. Other
+        targets, rewards and quest changes keep their existing scope. Keep a
+        counter buff before publication so a disconnect can restore its time.
+
+        Args:
+            skill_id: Outward ID of the committed attack.
+            target_id: Primary target of the attack.
+            result: Committed impacts and updates from the combat transaction.
+            announced: Whether the preparation already sent the animation start.
+        """
         (impacts, direction, position, progress, activeness, unlocked,
          return_route, award, changed_role, effect, buff) = result
+        shared = self.server.shared_targets.get(self.scene.class_id, {})
         buff_start_ms = None
         if buff is not None:
             now_ms = int(self.server.world.clock() * 1000)
@@ -2017,10 +2101,13 @@ class GameHandler(BaseRequestHandler):
             if active is None or now_ms >= active[1]:
                 buff_start_ms = now_ms
                 self.account.practice_counter_buffs[self.role_id] = (buff, now_ms + buff.duration_ms)
-        animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
         if effect.cooldown_id is not None:
             self.reply(UPDATE_COOLDOWN, cooldown_message(effect.cooldown_id, effect.cooldown_ms))
-        self.reply(USE_SKILL_RESULT, animation)
+        events = []
+        if not announced:
+            animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
+            self.reply(USE_SKILL_RESULT, animation)
+            events.append((USE_SKILL_RESULT, animation))
         changed_shared = False
         for npc, hp, damage in impacts:
             record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=npc.server_id, hp=hp,
@@ -2033,7 +2120,7 @@ class GameHandler(BaseRequestHandler):
                        + integer(3, damage))
         completed = integer(1, self.role_id) + integer(2, NORMAL_FINISH) + integer(3, skill_id)
         self.reply(SKILL_FINISH, completed)
-        self.publish_skill_animation(animation, completed)
+        self.publish_skill_animation(*events, (SKILL_FINISH, completed))
         if changed_shared:
             self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
         for npc, hp, _ in impacts:
@@ -2063,16 +2150,15 @@ class GameHandler(BaseRequestHandler):
             return_scene, return_position = return_route
             self.enter_scene(role, destination=return_scene, entry_position=return_position)
 
-    def publish_skill_animation(self, animation, completed):
-        """Queue both animation events for peers that can see the acting role.
+    def publish_skill_animation(self, *events):
+        """Queue skill animation events for peers that can see the acting role.
 
         The scene reply queue checks sender and receiver visibility again when
         sending. Personal story copies can have different targets in the same
         room, so their NPC animations stay with the acting role.
 
         Args:
-            animation: The already accepted skill animation payload.
-            completed: The corresponding animation completion payload.
+            *events: Packet IDs and payloads in animation order.
         """
         with self.server.connections_lock:
             player = self.scene_player
@@ -2081,8 +2167,8 @@ class GameHandler(BaseRequestHandler):
             listeners = [(peer, peer.scene_player) for peer in self.server.connections if peer is not self
                          and peer.scene_player is not None and peer.scene_player.room == player.room]
         for peer, receiver in listeners:
-            peer.write_reply(USE_SKILL_RESULT, animation, expected_player=receiver, visible_player=player)
-            peer.write_reply(SKILL_FINISH, completed, expected_player=receiver, visible_player=player)
+            for message, payload in events:
+                peer.write_reply(message, payload, expected_player=receiver, visible_player=player)
 
     def trade_at_shop(self, message, payload):
         """Resolve a nearby NPC trade before publishing its committed changes.
@@ -4028,9 +4114,10 @@ class GameHandler(BaseRequestHandler):
     def return_to_role_list(self):
         """Return to the list and update the departing role's party presence.
 
-        Keep the game connection and detach the role before refreshing the
-        party roster for the remaining members.
+        Discard any pending cast and detach the role before refreshing the
+        party roster. Keep the game connection.
         """
+        self.clear_pending_cast()
         role_id = self.role_id
         had_scene_player = self.scene_player is not None
         with self.send_lock:
@@ -4118,9 +4205,9 @@ class GameHandler(BaseRequestHandler):
                     entry_position=None, starting_missions=()):
         """Persist the scene entry and publish it to the client.
 
-        A copy that announces its first event during assignment sends the
-        pending start after the scene and role. Actor updates wait for the
-        scene acknowledgement.
+        Discard any cast from the previous scene. A copy that announces its
+        first event during assignment sends the pending start after the scene
+        and role. Actor updates wait for the scene acknowledgement.
 
         Args:
             role: Character entering the scene.
@@ -4159,6 +4246,7 @@ class GameHandler(BaseRequestHandler):
         selected_mount_skin = self.server.persist_scene_entry(
             self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
         )
+        self.clear_pending_cast()
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
@@ -5629,8 +5717,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return 0
         return min(target.hp, health.get(actor.server_id, target.hp))
 
-    def attack(self, account_id, role_id, scene, skill_id, target_id, *, visible_shared=None):
-        """Apply an attack and any resulting copy scene victory.
+    def attack(self, account_id, role_id, scene, skill_id, target_id, *, visible_shared=None, completing=None):
+        """Validate an opted-in preparation or apply an attack and its rewards.
 
         Save both resource changes with the cooldown, target HP and rewards.
         An authored practice target can counter once if it survives the full
@@ -5646,10 +5734,11 @@ class GlobalGameServer(ThreadingTCPServer):
             skill_id: Requested attack skill.
             target_id: Primary target in the scene.
             visible_shared: Shared actor generations already published to the attacker.
+            completing: Previously validated preparation to recheck and commit.
 
         Returns:
-            Combat impacts and progress with optional return, experience, and
-            role attributes, the committed skill effect and optional counter
+            A preparation with its animation, or committed combat impacts and
+            progress with optional return, experience, role changes and counter
             buff. Return None if the attack was rejected.
 
         Raises:
@@ -5688,6 +5777,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 if ranks.get(canonical_id) == 2:
                     effect = bar.practice_upgrades[canonical_id].effect
+            if completing is not None and effect != completing.effect:
+                return None
             cost = effect.mana_cost
             if cost and (role["mp"] is None or role["mp"] < cost):
                 return None
@@ -5720,6 +5811,12 @@ class GlobalGameServer(ThreadingTCPServer):
 
             hp = available_health(npc)
             if not hp:
+                return None
+            direction = tuple((end - start) / distance if distance else 0.0
+                              for start, end in zip(position, npc.position))
+            if effect.cast_ms and completing is None:
+                if attack_is_ready(database, role_id, effect, time_ns() // 1_000_000):
+                    return PreparedAttack(skill_id, target_id, effect, direction, npc.position, visible_shared)
                 return None
             targets = [(npc, hp)]
             if effect.area_radius:
@@ -5795,8 +5892,6 @@ class GlobalGameServer(ThreadingTCPServer):
                         self.save_copy_position(database, account_id, arriving_role, return_scene,
                                                 position=return_position)
                         progress.append((quest.mission_id, None, COMPLETED))
-            direction = tuple((end - start) / distance if distance else 0.0
-                              for start, end in zip(position, npc.position))
             return (impacts, direction, npc.position, progress, activeness, unlocked,
                     return_route, award, changed_role, effect, buff)
 

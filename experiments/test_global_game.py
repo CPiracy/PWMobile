@@ -13677,6 +13677,209 @@ class GlobalGameTest(unittest.TestCase):
                     )], [(target, 99, 120)])
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_combat_targets").fetchone()[0], 0)
 
+    def test_opt_in_delayed_skill_commits_only_on_completion_and_clears_on_departure(self):
+        """Check live session packets and saved combat state with controlled time."""
+        skill, target, cooldown = 876501, 806501, 908
+        scene = Scene(41, (0, 0, 0), exit_to=42, npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
+        landing = Scene(42, (0, 0, 0))
+        effect = {"damage": 17, "radius": 2.5, "cooldown_ms": 1500, "mana_cost": 3,
+                  "cooldown_id": cooldown, "cooldown_by_id": True, "cast_ms": 750}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 876601, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 2000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": target, "hp": 70,
+                         "practice_counter_damage": 4}],
+            "skill_bar": [{"profession": 1, "known_skills": [skill], "editable_slots": [1],
+                           "default_slots": {"1": skill}, "attack_skills": {str(skill): effect}}],
+        }
+        attack = integer(1, skill) + integer(2, target)
+        timers = []
+        role = None
+
+        def timer_factory(delay, action, args):
+            """Record a scheduled cast callback for manual delivery.
+
+            Args:
+                delay: Cast interval in seconds.
+                action: Callback scheduled at the end of preparation.
+                args: Arguments bound to the callback.
+
+            Returns:
+                A timer substitute without a background thread.
+            """
+            self.assertEqual(delay, 0.75)
+            timer = Mock(fire=partial(action, *args))
+            timers.append(timer)
+            return timer
+
+        @contextmanager
+        def entered(web, game, mana):
+            """Enter the same role and verify its current resource snapshot.
+
+            Args:
+                web: Local authentication server.
+                game: Game server hosting the test role.
+                mana: Expected MP in the initial attribute update.
+
+            Yields:
+                The authenticated game connection with an acknowledged scene.
+            """
+            nonlocal role
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, "DeferredCombat")
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                for message in (10870, 11754, 12914):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[3], mana)
+                yield client
+
+        def saved(web):
+            """Read the caster's HP and MP, private target HP and group deadline.
+
+            Args:
+                web: Local server owning the temporary SQLite database.
+
+            Returns:
+                The four saved values in that order.
+            """
+            with closing(web.connect()) as database:
+                return tuple(database.execute("""
+                    SELECT hp, mp,
+                           (SELECT hp FROM global_combat_targets WHERE character_id = ? AND server_id = ?),
+                           (SELECT ready_at FROM global_combat_group_cooldowns WHERE character_id = ?
+                            AND cooldown_id = ?)
+                    FROM global_role_stats WHERE character_id = ?
+                """, (role, target, role, cooldown, role)).fetchone())
+
+        def start(client):
+            """Start a cast and verify that the server armed its timer.
+
+            Args:
+                client: Game client controlling the caster.
+
+            Returns:
+                The manually controlled cast timer.
+            """
+            client.send(12890, attack)
+            fields = self.take(client, 10639)
+            self.assertEqual((fields[1], fields[2], fields[3], fields[10]), (skill, role, target, 0))
+            self.flush_commands(client)
+            timers[-1].start.assert_called_once()
+            return timers[-1]
+
+        serve = partial(self.serve, scene, extra_scenes=(landing,), combat=combat, starting_stats=LAB_STARTING_STATS)
+        with (
+            patch("global_game.Timer", side_effect=timer_factory, create=True),
+            patch("global_game.time_ns", return_value=100_000_000_000) as clock,
+            serve() as (web, game),
+        ):
+            with entered(web, game, 61) as client:
+                client.send(10177)
+                client.send(12890, integer(1, skill) + integer(2, target + 1))
+                self.flush_commands(client)
+                interrupted = start(client)
+                client.send(12890, attack)
+                client.send(10177, integer(1, 1))
+                self.flush_commands(client)
+                self.assertEqual(len(timers), 1)
+                self.assertEqual(saved(web), (49, 61, None, None))
+                client.send(10177)
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 1, 3: skill // 100})
+                interrupted.cancel.assert_called_once()
+
+                rejected = start(client)
+                interrupted.fire()
+                self.flush_commands(client)
+                self.assertEqual(saved(web), (49, 61, None, None))
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER reject_cast_resources BEFORE UPDATE OF mp ON global_role_stats
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                clock.return_value = 100_750_000_000
+                rejected.fire()
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 1, 3: skill // 100})
+                self.assertEqual(saved(web), (49, 61, None, None))
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER reject_cast_resources")
+
+                out_of_range = start(client)
+                client.send(13032, position((5, 0, 0)))
+                self.flush_commands(client)
+                clock.return_value += 750_000_000
+                out_of_range.fire()
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 1, 3: skill // 100})
+                self.assertEqual(saved(web), (49, 61, None, None))
+                client.send(13032, position((0, 0, 0)))
+                self.flush_commands(client)
+
+                low_mana = start(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET mp = 2 WHERE character_id = ?", (role,))
+                clock.return_value += 750_000_000
+                low_mana.fire()
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 1, 3: skill // 100})
+                self.assertEqual(saved(web), (49, 2, None, None))
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET mp = 61 WHERE character_id = ?", (role,))
+
+                completing = start(client)
+                clock.return_value += 750_000_000
+                ready_at = clock.return_value // 1_000_000 + effect["cooldown_ms"]
+                completing.fire()
+                self.assertEqual(self.take(client, 10241), {1: cooldown, 2: 1500})
+                self.assertEqual(self.take(client, 10672), {1: target, 2: 53})
+                self.assertEqual(self.take(client, 10708), {1: target, 2: 7, 3: 17})
+                self.assertEqual(self.take(client, 10937), {1: role, 2: 2, 3: skill})
+                attributes = self.take(client, 12432)
+                self.assertEqual((attributes[2], attributes[3]), (45, 58))
+                completing.fire()
+                client.send(10177)
+                client.send(12890, attack)
+                self.flush_commands(client)
+                committed = (45, 58, 53, ready_at)
+                self.assertEqual(saved(web), committed)
+
+                clock.return_value = ready_at * 1_000_000
+                leaving = start(client)
+                client.send(11386, integer(1, 2))
+                self.assertEqual(self.take(client, 12737), {1: 2})
+                leaving.cancel.assert_called_once()
+                leaving.fire()
+                self.flush_commands(client)
+                self.assertEqual(saved(web), committed)
+
+            with entered(web, game, 58) as client:
+                disconnected = start(client)
+                client.socket.shutdown(socket.SHUT_WR)
+                self.assertIsNone(client.receive_before_disconnect())
+                disconnected.cancel.assert_called_once()
+                disconnected.fire()
+                self.assertEqual(saved(web), committed)
+
+            with entered(web, game, 58) as client:
+                replaced = start(client)
+                with entered(web, game, 58) as replacement:
+                    self.assertIsNone(client.receive_before_disconnect())
+                    replaced.cancel.assert_called_once()
+                    transferring = start(replacement)
+                    replaced.fire()
+                    self.flush_commands(replacement)
+                    self.assertEqual(saved(web), committed)
+                    replacement.send(10449)
+                    self.read_scene(replacement, role, class_id=landing.class_id, include_config=False)
+                    transferring.cancel.assert_called_once()
+                    transferring.fire()
+                    self.flush_commands(replacement)
+                    self.assertEqual(saved(web), committed)
+
     def test_opt_in_combat_cooldown_groups_allow_distinct_skills_and_persist(self):
         """Share each opted-in deadline by client cooldown ID across restarts."""
         tiger, flame, same_group, target = 41101, 40901, 876501, 806501

@@ -10,6 +10,7 @@ from global_wire import integer, real, scalar_fields
 
 
 USE_SKILL = 12890
+BREAK_CURRENT_SKILL = 10177
 ASSIGN_SKILL_BAR = 10579
 PRACTICE_SKILL_UPGRADE = 11967
 SYNC_SKILLS = 11754
@@ -20,6 +21,7 @@ SHOW_DAMAGE = 10708
 SKILL_FINISH = 10937
 DELETE_OBJECT = 10528
 TARGET_DAMAGE_FROM_PLAYER = 7
+BREAK_FINISH = 1
 NORMAL_FINISH = 2
 ATTACK_FIELDS = {1: 0, 2: 0} | dict.fromkeys(range(3, 13), 5)
 NORMAL_SKILL_BAR_SLOTS = range(1, 14)
@@ -106,6 +108,19 @@ class AttackEffect:
     mana_cost: int = 0
     cooldown_id: int | None = None
     cooldown_by_id: bool = False
+    cast_ms: int = 0
+
+
+@dataclass(frozen=True)
+class PreparedAttack:
+    """Keep the request and its validated animation until the cast finishes."""
+
+    skill_id: int
+    target_id: int
+    effect: AttackEffect
+    direction: tuple[float, float, float]
+    position: tuple[float, float, float]
+    visible_shared: dict[int, int] | None
 
 
 @dataclass(frozen=True)
@@ -201,7 +216,7 @@ class SkillBar:
 
 
 def parse_attack_effect(row):
-    """Validate the authored damage, geometry, cooldown, and MP cost.
+    """Validate authored damage, geometry, cooldown, MP cost and cast delay.
 
     A configured cooldown ID identifies the client's corresponding timer.
     When requested, the same ID selects an independent server deadline.
@@ -216,10 +231,11 @@ def parse_attack_effect(row):
         ValueError: The object contains an invalid key or numeric value.
     """
     required = {"damage", "radius", "cooldown_ms"}
-    optional = {"area_radius", "hits", "mana_cost", "cooldown_id", "cooldown_by_id"}
+    optional = {"area_radius", "hits", "mana_cost", "cooldown_id", "cooldown_by_id", "cast_ms"}
     if (not isinstance(row, dict) or row.keys() - optional != required
             or not all(positive_item_integer(row[key]) for key in ("damage", "cooldown_ms"))
             or ("cooldown_id" in row and not positive_item_integer(row["cooldown_id"]))
+            or ("cast_ms" in row and not positive_item_integer(row["cast_ms"]))
             or type(row.get("cooldown_by_id", False)) is not bool
             or (row.get("cooldown_by_id") and "cooldown_id" not in row)
             or type(row["radius"]) not in (int, float) or not 0 < row["radius"] <= 1e7
@@ -581,6 +597,29 @@ def load_target_health(database, role_id, scene):
         SELECT server_id, hp FROM global_combat_targets
         WHERE character_id = ? AND scene_class = ? AND scene_instance = ?
     """, (role_id, scene.class_id, scene.instance)).fetchall())
+
+
+def attack_is_ready(database, role_id, effect, now):
+    """Read the cooldown deadlines that would gate the attack.
+
+    Both legacy and current group deadlines apply to an opted-in skill.
+
+    Args:
+        database: SQLite connection used to validate the attack.
+        role_id: Attacking character.
+        effect: Authored attack effect.
+        now: Millisecond clock for the role's attack cooldown.
+
+    Returns:
+        Whether the active deadlines allow the attack.
+    """
+    group = effect.cooldown_id if effect.cooldown_by_id else None
+    return database.execute("""
+        SELECT 1 FROM global_combat_cooldowns WHERE character_id = ? AND ready_at > ?
+        UNION ALL
+        SELECT 1 FROM global_combat_group_cooldowns WHERE character_id = ? AND cooldown_id = ? AND ready_at > ?
+        LIMIT 1
+    """, (role_id, now, role_id, group, now)).fetchone() is None
 
 
 def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None, shared_now=None):

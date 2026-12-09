@@ -1,0 +1,24 @@
+{"time": "2026-12-09T12:45:30+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-09T12:45:30+00:00", "event": "achievement21_wire", "role_id": 1, "message_id": 12035, "fields": [[448, 1]]}
+{"time": "2026-12-09T12:45:39+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T12:45:39+00:00", "event": "achievement21_wire", "role_id": 1, "message_id": 12428, "fields": [[1, 0], [2, 39]]}
+{"time": "2026-12-09T12:45:39+00:00", "event": "achievement21_projection", "role_id": 1, "source": "entry", "type": 0, "level": 39}
+{"time": "2026-12-09T12:46:30+00:00", "event": "achievement21_client", "role_id": 1, "message_id": 11068, "size": 4}
+{"time": "2026-12-09T12:47:32+00:00", "event": "achievement21_client", "role_id": 1, "message_id": 11068, "size": 4}
+{"time": "2026-12-09T12:48:28+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 42001, "target_id": 2001007, "hp": 0, "damage": 5}
+{"time": "2026-12-09T12:48:28+00:00", "event": "achievement21_wire", "role_id": 1, "message_id": 10716, "fields": []}
+{"time": "2026-12-09T12:48:28+00:00", "event": "achievement21_wire", "role_id": 1, "message_id": 12428, "fields": [[1, 0], [2, 40]]}
+{"time": "2026-12-09T12:48:28+00:00", "event": "achievement21_projection", "role_id": 1, "source": "level_up", "type": 0, "level": 40}
+{"time": "2026-12-09T12:48:28+00:00", "event": "game_level_advanced", "role_id": 1, "level": 40, "experience": 0}
+{"time": "2026-12-09T12:48:28+00:00", "event": "achievement21_wire", "role_id": 1, "message_id": 10716, "fields": [[20, 40]]}
+{"time": "2026-12-09T12:48:33+00:00", "event": "achievement21_client", "role_id": 1, "message_id": 11068, "size": 5}
+{"time": "2026-12-09T12:49:34+00:00", "event": "achievement21_client", "role_id": 1, "message_id": 11068, "size": 5}
+{"time": "2026-12-09T12:50:05+00:00", "event": "game_role_returned_to_list", "role_id": 1}
+{"time": "2026-12-09T12:51:57+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-09T12:51:57+00:00", "event": "achievement21_wire", "role_id": 1, "message_id": 12035, "fields": [[448, 1]]}
+{"time": "2026-12-09T12:52:05+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T12:52:05+00:00", "event": "achievement21_wire", "role_id": 1, "message_id": 12428, "fields": [[1, 0], [2, 40]]}
+{"time": "2026-12-09T12:52:05+00:00", "event": "achievement21_projection", "role_id": 1, "source": "entry", "type": 0, "level": 40}
+{"time": "2026-12-09T12:52:06+00:00", "event": "achievement21_client", "role_id": 1, "message_id": 11068, "size": 0}
+{"time": "2026-12-09T12:53:21+00:00", "event": "achievement21_client", "role_id": 1, "message_id": 11068, "size": 4}
+{"time": "2026-12-09T12:54:21+00:00", "event": "achievement21_client", "role_id": 1, "message_id": 11068, "size": 4}

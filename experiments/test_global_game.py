@@ -9393,6 +9393,7 @@ class GlobalGameTest(unittest.TestCase):
                 initial = dict(scalar_fields(initial_slot[3]))
                 self.assertEqual((initial[1], initial[4]), (food, 2))
                 for denied in (feed[:-2], feed + integer(3, 0), feed[:-2] + integer(3, 1),
+                               integer(1, star) + integer(2, 4) + integer(3, 0),
                                integer(1, neighbor) + integer(2, 0) + integer(3, 0)):
                     client.send(10309, denied)
                     self.flush_commands(client)
@@ -9423,6 +9424,93 @@ class GlobalGameTest(unittest.TestCase):
             verify_state(client, opened=1, points=7, active=neighbor)
             client.send(10309, integer(1, neighbor) + integer(2, 3) + integer(3, 0))
             verify_state(client, opened=1, points=7, sync_type=3)
+
+    def test_authored_starplate_one_level_feed_extends_legacy_experience(self):
+        """Keep the old experience, the neighbor's trait, and exactly one promoted level."""
+        from dataclasses import replace
+
+        from global_inventory import EquipmentRule, parse_bag
+
+        plate, food, star, neighbor = 739843, 739844, 843, 844
+        bag = parse_bag({"slots": 3, "items": {
+            str(plate): {"max_stack": 1, "bound": True}, str(food): {"max_stack": 8, "bound": True},
+        }})
+        bag = replace(bag, equipment={plate: EquipmentRule(16, 1, 10, 1)})
+        rules = {"item_id": plate, "min_star_level": 4, "stars": {str(star): 3, str(neighbor): 5},
+                 "experience_feed": {"star_id": star, "item_id": food, "points": 5, "limit": 30, "level_up_at": 9}}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, starplate=rules))
+
+        def verify_state(client, *, level=3, points=0, sync_type=0, active=neighbor):
+            """Read both stars, the active trait and the experience update type."""
+            fields = self.take(client, 11980, repeated=True)
+            self.assertEqual({tag: value for tag, value in fields if tag != 1},
+                             {2: 1, 3: 0, 4: active, 5: sync_type, 6: 1, 7: 0})
+            self.assertEqual([dict(scalar_fields(value)) for tag, value in fields if tag == 1],
+                             [{1: star, 2: level, 3: points, 4: 0}, {1: neighbor, 2: 5, 3: 0, 4: 0}])
+
+        selector = integer(1, star)
+        feed = selector + integer(2, 0) + integer(3, 0)
+        level_feed = selector + integer(2, 4) + integer(3, 0)
+        with serve() as (web, game):
+            role = game.create_role("local", "Flint Surveyor", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, plate, 1))
+            self.assertTrue(game.grant_item("local", role, food, 4))
+            with self.gem_socket_client(web, game, role) as (_, client, slots):
+                self.take(client, 11980)
+                client.send(11816, integer(1, slots[0, 0][2]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                verify_state(client, active=0)
+                client.send(10309, integer(1, neighbor) + integer(2, 2) + integer(3, 0))
+                verify_state(client, sync_type=3)
+                client.send(10309, level_feed)
+                self.flush_commands(client)
+                client.send(10309, feed)
+                initial = self.take(client, 10408)
+                stack = dict(scalar_fields(initial[3]))
+                self.assertEqual((stack[1], stack[4]), (food, 3))
+                verify_state(client, points=5, sync_type=2)
+
+        with closing(sqlite3.connect(self.database)) as database, database:
+            if any(row[1] == "level" for row in database.execute("PRAGMA table_info(global_starplate_experience)")):
+                database.execute("ALTER TABLE global_starplate_experience DROP COLUMN level")
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+            self.assertEqual(slots[initial[1], initial[2]], stack)
+            verify_state(client, points=5)
+            for denied in (level_feed[:-2], level_feed + integer(3, 0), level_feed[:-2] + integer(3, 1),
+                           integer(1, neighbor) + integer(2, 4) + integer(3, 0)):
+                client.send(10309, denied)
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER ignore_starplate_level BEFORE UPDATE OF level ON global_starplate_experience
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                client.send(10309, level_feed)
+                self.flush_commands(client)
+                self.assertEqual(tuple(database.execute("SELECT experience, level FROM global_starplate_experience")
+                                       .fetchone()), (5, None))
+                self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?",
+                                                  (stack[2],)).fetchone()[0], 3)
+                database.execute("DROP TRIGGER ignore_starplate_level")
+            client.send(10309, level_feed)
+            client.send(1)
+            self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stack | {4: 2})
+            verify_state(client, level=4, points=10, sync_type=2)
+            self.assertEqual(self.take(client, 2), {})
+            client.send(10309, level_feed)
+            self.flush_commands(client)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+            self.assertEqual(slots[initial[1], initial[2]], stack | {4: 2})
+            verify_state(client, level=4, points=10)
+            client.send(10309, selector + integer(2, 2) + integer(3, 0))
+            verify_state(client, level=4, points=10, active=star, sync_type=3)
+            client.send(10309, feed)
+            self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stack | {4: 1})
+            verify_state(client, level=4, points=15, active=star, sync_type=2)
 
     def test_authored_physical_attack_tracks_the_private_equipped_weapon(self):
         """Restore the same weapon and exact derived range on reconnect."""

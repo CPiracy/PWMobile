@@ -2322,8 +2322,9 @@ class GameHandler(BaseRequestHandler):
                     return
                 slots = {}
                 sync_type = global_starplate.TRAIT_CHANGED
-                if operation == global_starplate.FEED_EXPERIENCE:
-                    slots = profile.add_experience(database, self.role_id, star)
+                if operation in (global_starplate.FEED_EXPERIENCE, global_starplate.FEED_ONE_LEVEL):
+                    slots = profile.add_experience(database, self.role_id, star,
+                                                   gain_level=operation == global_starplate.FEED_ONE_LEVEL)
                     if slots is None:
                         return
                     sync_type = global_starplate.EXPERIENCE_CHANGED
@@ -5774,7 +5775,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(global_costumes.COSTUME_SELECTION_SCHEMA)
             if self.starplate is not None:
                 database.execute(global_starplate.STARPLATE_SCHEMA)
-                database.execute(global_starplate.STARPLATE_EXPERIENCE_SCHEMA)
+                global_starplate.create_experience_schema(database)
             if self.meridians is not None:
                 database.execute(global_meridians.SCHEMA)
                 if self.meridians.upgrade_cost is not None:

@@ -503,6 +503,8 @@ class Campaign:
                 "command": self.story_timing["command"],
                 "deadline": self.now + self.story_timing["duration_seconds"],
             }
+            if "skip_command" in self.story_timing:
+                self.data["story_prompt"]["skip_command"] = self.story_timing["skip_command"]
             return
         if following := choice.get("next"):
             state["node"] = following
@@ -512,7 +514,7 @@ class Campaign:
         self.data.pop("dialogue")
 
     def story_respond(self, target):
-        """Complete the current route-note choice with its exact timed response.
+        """Answer the current route-note prompt or use its authored leave choice.
 
         A saved attempt carries its original command and deadline across restarts.
 
@@ -527,9 +529,10 @@ class Campaign:
         require(pending is not None, "story_prompt_not_pending")
         require(attempt_id == pending["attempt_id"], "story_prompt_attempt_mismatch")
         require(self.now < pending["deadline"], "story_prompt_expired")
-        require(command == pending["command"], "story_prompt_command_invalid")
+        skip = command == pending.get("skip_command")
+        require(command == pending["command"] or skip, "story_prompt_command_invalid")
         require(self.data.get("dialogue") == STORY_PROMPT_DIALOGUE, "story_prompt_dialogue_unavailable")
-        self.dialogue_choose(pending["target"], story_response=True)
+        self.dialogue_choose("leave" if skip else pending["target"], story_response=True)
         del self.data["story_prompt"]
 
     def entry_limit(self):
@@ -1961,12 +1964,11 @@ def parse_plot_target(action, target):
     return role_id, allowed
 
 
-def parse_command(body, *, story_timing=None, party_follow=False):
+def parse_command(body, *, party_follow=False):
     """Validate the request and normalize its action arguments.
 
     Args:
         body: JSON object describing a campaign action.
-        story_timing: Author profile enabling the timed response action.
         party_follow: Whether the server enabled explicit party following.
 
     Returns:
@@ -1983,10 +1985,8 @@ def parse_command(body, *, story_timing=None, party_follow=False):
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
     supported_actions = (
         TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS
-        | {"guild_train", "dye_costume"}
+        | {"guild_train", "dye_costume", "story_respond"}
     )
-    if story_timing is not None:
-        supported_actions.add("story_respond")
     if party_follow:
         supported_actions.update(FOLLOW_ACTIONS)
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
@@ -2399,9 +2399,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         RuleError: The request is invalid or conflicts with the character's state.
         IntegrityError: The resulting state or action receipt was not saved.
     """
-    key, action, target, skill, expected_version = parse_command(
-        body, story_timing=story_timing, party_follow=online_roles is not None,
-    )
+    key, action, target, skill, expected_version = parse_command(body, party_follow=online_roles is not None)
     command = [action, target, skill]
     stock = None
     if action in guild.STORAGE_ACTIONS:
@@ -2423,6 +2421,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         require("requires" in CONTENT.get("plot", {}), "unknown_action", 400)
     elif action == "claim_trial_progress":
         require("trial_progress" in CONTENT, "unknown_action", 400)
+    elif action == "story_respond":
+        require(story_timing is not None, "unknown_action", 400)
 
     campaign = load(database, character_id, now, story_timing=story_timing)
     changed = campaign.expire_scheduled_quests()

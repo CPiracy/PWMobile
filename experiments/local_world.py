@@ -1534,13 +1534,18 @@ class LocalWorldServer(ThreadingHTTPServer):
         ):
             raise ValueError("Partnership proposal lifetime must be an integer from 1 to 2147483647 seconds")
         if story_timing is not None and (
-            not isinstance(story_timing, dict) or story_timing.keys() != {"command", "duration_seconds"}
+            not isinstance(story_timing, dict)
+            or not {"command", "duration_seconds"} <= story_timing.keys() <= {"command", "duration_seconds", "skip_command"}
             or not isinstance(story_timing["command"], str)
             or not campaign.ID_PATTERN.fullmatch(story_timing["command"])
             or type(story_timing["duration_seconds"]) is not int
             or not 1 <= story_timing["duration_seconds"] < 2**31
         ):
             raise ValueError("Invalid story timing profile: expected a literal command and positive duration_seconds")
+        if story_timing is not None and "skip_command" in story_timing:
+            skip = story_timing["skip_command"]
+            if not isinstance(skip, str) or not campaign.ID_PATTERN.fullmatch(skip) or skip == story_timing["command"]:
+                raise ValueError("Invalid story timing profile: skip_command must differ from command")
         self.state = state
         self.story_timing = story_timing.copy() if story_timing is not None else None
         self.allow_registration = allow_registration

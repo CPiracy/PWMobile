@@ -186,6 +186,41 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual([choice["id"] for choice in reopened["dialogue"]["choices"]], ["leave"])
             self.assertEqual(reopened["items"]["trail-note"], 1)
 
+    def test_story_skip_uses_the_saved_command_and_leaves_without_a_note(self):
+        """Use the authored leave branch, consume the attempt, and replay the receipt."""
+        profile = {"command": "signal-ready", "duration_seconds": 9, "skip_command": "skip-intro"}
+        with self.serve(story_timing=profile):
+            hiker = self.create("Skip Hiker")
+            self.enter(hiker)
+            self.open_note_dialogue()
+            prompt = self.command("dialogue_choose", "take-note")["story_prompt"]
+            self.assertEqual((prompt["skip_command"], prompt["deadline"]), ("skip-intro", 2_009))
+
+        self.now = 2_009
+        with self.serve(story_timing=profile):
+            restored = self.enter(hiker)
+            self.assertNotIn("story_prompt", restored)
+            expired = {"attempt_id": prompt["attempt_id"], "command": "skip-intro"}
+            self.assertEqual(self.command("story_respond", expired, status=409), {"error": "story_prompt_expired"})
+            pending = self.command("dialogue_choose", "take-note")["story_prompt"]
+
+        with self.serve(story_timing=profile | {"skip_command": "new-skip"}):
+            self.assertEqual(self.enter(hiker)["story_prompt"], pending)
+            answer = {"attempt_id": pending["attempt_id"], "command": "skip-intro"}
+            self.assertEqual(self.command("story_respond", answer | {"command": "new-skip"}, status=409),
+                             {"error": "story_prompt_command_invalid"})
+            skipped = self.command("story_respond", answer, key="skip-story")
+            self.assertNotIn("dialogue", skipped)
+            self.assertNotIn("story_prompt", skipped)
+            self.assertNotIn("trail-note", skipped["items"])
+            self.assertEqual(self.command("story_respond", answer | {"command": "signal-ready"}, status=409),
+                             {"error": "story_prompt_not_pending"})
+
+        with self.serve():
+            self.assertEqual(self.enter(hiker), skipped)
+            self.assertEqual(self.command("story_respond", answer, key="skip-story"), skipped)
+            self.assertEqual(self.command("story_respond", answer, status=400), {"error": "unknown_action"})
+
     def test_story_prompt_expires_at_deadline_and_rejects_the_previous_attempt(self):
         """An expired command cannot affect the next attempt or its reward."""
         profile = {"command": "mark-path", "duration_seconds": 4}
@@ -246,6 +281,8 @@ class CampaignTest(unittest.TestCase):
             {"command": "signal-ready", "duration_seconds": 0},
             {"command": "", "duration_seconds": 5},
             {"command": "signal-ready", "duration_seconds": 5, "extra": 1},
+            {"command": "signal-ready", "duration_seconds": 5, "skip_command": "signal-ready"},
+            {"command": "signal-ready", "duration_seconds": 5, "skip_command": ""},
         ):
             with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "story timing"):
                 with self.serve(story_timing=profile):

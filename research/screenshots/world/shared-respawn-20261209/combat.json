@@ -1,0 +1,25 @@
+{
+  "attacks": [
+    {
+      "profession": 9,
+      "skill_id": 95101,
+      "followup_skill_ids": [
+        95201,
+        95301
+      ],
+      "min_level": 1,
+      "damage": 27,
+      "radius": 8,
+      "cooldown_ms": 567
+    }
+  ],
+  "targets": [
+    {
+      "scene_class": 592,
+      "server_id": 2006667,
+      "hp": 80,
+      "experience": 7,
+      "shared_respawn_ms": 300000
+    }
+  ]
+}

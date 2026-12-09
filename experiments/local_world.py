@@ -392,7 +392,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(200, inventory)
 
     def change_inventory_stack(self, role_id):
-        """Process a move or split in an owned backpack through the local JSON API.
+        """Organize an owned backpack through the local JSON API.
 
         Args:
             role_id: Role whose backpack contains the source and destination.
@@ -407,21 +407,29 @@ class WorldHandler(BaseHTTPRequestHandler):
             body = self.read_body()
             if body is None:
                 return
-            action, key, guid = body.get("action"), body.get("request_id"), body.get("guid")
+            action, key = body.get("action"), body.get("request_id")
+            guid, destination_guid = body.get("guid"), body.get("destination_guid")
             quantity, destination_slot = body.get("quantity"), body.get("destination_slot")
-            fields = {"action", "request_id", "guid", "destination_slot"}
-            if action == "split":
-                fields.add("quantity")
-            if (action not in ("move", "split") or body.keys() != fields
+            arguments = {
+                "move": ("guid", "destination_slot"),
+                "split": ("guid", "quantity", "destination_slot"),
+                "merge": ("guid", "destination_guid"),
+                "sort": (),
+            }
+            fields = arguments.get(action) if isinstance(action, str) else None
+            if (fields is None or body.keys() != {"action", "request_id", *fields}
                     or not isinstance(key, str) or not campaign.ID_PATTERN.fullmatch(key)
-                    or type(guid) is not int or not 0 < guid <= MAX_BAG_GUID
+                    or (action != "sort" and (type(guid) is not int or not 0 < guid <= MAX_BAG_GUID))
+                    or (action == "merge" and (type(destination_guid) is not int
+                                               or not 0 < destination_guid <= MAX_BAG_GUID))
                     or (action == "split" and not positive_item_integer(quantity))
-                    or type(destination_slot) is not int or not 0 <= destination_slot < MAX_ITEM_INTEGER):
-                self.reply(400, {"error": "invalid_inventory_move" if action == "move" else "invalid_inventory_split"})
+                    or (action in ("move", "split") and (type(destination_slot) is not int
+                                                        or not 0 <= destination_slot < MAX_ITEM_INTEGER))):
+                error = action if fields is not None else "split"
+                self.reply(400, {"error": f"invalid_inventory_{error}"})
                 return
             try:
-                state = game.change_inventory_stack(account, role_id, key, guid, destination_slot,
-                                                    split_quantity=quantity)
+                state = game.change_inventory_stack(account, role_id, key, action, *(body[name] for name in fields))
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
             except sqlite3.Error:

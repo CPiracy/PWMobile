@@ -5103,8 +5103,8 @@ class GlobalGameServer(ThreadingTCPServer):
                      if (item := self.bag.items.get(stack.item_id)) is not None and item.restore_resource == restore}
         return pack_view(self.bag.slots, slots)
 
-    def change_inventory_stack(self, account, role_id, request_id, guid, destination_slot, *, split_quantity=None):
-        """Move or split a stack and save its receipt in the same transaction.
+    def change_inventory_stack(self, account, role_id, request_id, action, *arguments):
+        """Organize a backpack and save its receipt in the same transaction.
 
         Preserve the existing command format for replaying saved split receipts.
 
@@ -5112,9 +5112,8 @@ class GlobalGameServer(ThreadingTCPServer):
             account: Authenticated account owning the role, with its lock held.
             role_id: Role whose backpack contains the source and destination.
             request_id: Identifier for replaying the recorded response.
-            guid: Identifier of the source stack.
-            destination_slot: Requested zero-based slot for the stack.
-            split_quantity: Number of units to separate, or None for a whole-stack move.
+            action: Validated operation name from the local inventory route.
+            arguments: Validated stack identifiers, quantity or destination slot in command order.
 
         Returns:
             The backpack snapshot at the time of the operation.
@@ -5125,8 +5124,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if self.bag is None:
             raise RuleError("inventory_unavailable", 404)
-        moving = split_quantity is None
-        command = json.dumps(["move", guid, destination_slot] if moving else [guid, split_quantity, destination_slot])
+        command = json.dumps(arguments if action == "split" else (action, *arguments))
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
@@ -5138,12 +5136,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 if receipt["command"] != command:
                     raise RuleError("request_id_reused", 409)
                 return json.loads(receipt["response"])
-            if moving:
-                changes = move_bag_stack(database, role_id, self.bag, guid, destination_slot)
+            if action == "move":
+                changes = move_bag_stack(database, role_id, self.bag, *arguments)
+            elif action == "split":
+                changes = split_stack(database, role_id, self.bag, *arguments)
+            elif action == "merge":
+                guid, destination_guid = arguments
+                changes = merge_stacks(database, role_id, self.bag, guid, destination_guid=destination_guid)
             else:
-                changes = split_stack(database, role_id, self.bag, guid, split_quantity, destination_slot)
+                changes = sort_bag(database, role_id)
             if changes is None:
-                raise RuleError("inventory_move_unavailable" if moving else "inventory_split_unavailable", 409)
+                raise RuleError(f"inventory_{action}_unavailable", 409)
             state = pack_view(self.bag.slots, load_bag(database, role_id))
             recorded = database.execute("""
                 INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)

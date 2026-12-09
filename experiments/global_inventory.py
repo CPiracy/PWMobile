@@ -411,8 +411,8 @@ def stack_request_guid(payload):
     return None
 
 
-def merge_stacks(database, role_id, profile, guid):
-    """Merge a fitting pair into its bound stack.
+def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
+    """Merge a fitting pair and keep the recipient's identity.
 
     Both slot writes must succeed in the caller's transaction before the
     result can be sent to the client.
@@ -422,6 +422,8 @@ def merge_stacks(database, role_id, profile, guid):
         role_id: Character who owns both stacks.
         profile: Backpack catalogue with the stack limit.
         guid: Selected stack's GUID.
+        destination_guid: Explicit recipient with matching binding for the local operation.
+            Without it, use the existing automatic bound-stack selection.
 
     Returns:
         Changed slots, or None if the selected stack cannot be merged.
@@ -430,31 +432,40 @@ def merge_stacks(database, role_id, profile, guid):
         IntegrityError: A validated slot write did not affect exactly one row.
     """
     occupied = load_bag(database, role_id)
-    selected = next((stack for stack in occupied.values() if stack.guid == guid), None)
+    selected_slot, selected = next(((slot, stack) for slot, stack in occupied.items() if stack.guid == guid),
+                                   (None, None))
     if selected is None or (item := profile.items.get(selected.item_id)) is None:
         return None
     if selected.quantity >= item.max_stack:
         return None
-    partial = [(slot, stack) for slot, stack in occupied.items()
-               if stack.item_id == selected.item_id and stack.quantity < item.max_stack]
-    if len(partial) != 2:
-        return None
-    first, second = partial
-    if first[1].bound == second[1].bound:
-        return None
-    (bound_slot, bound), (unbound_slot, unbound) = (first, second) if first[1].bound else (second, first)
-    quantity = bound.quantity + unbound.quantity
+    if destination_guid is None:
+        partial = [(slot, stack) for slot, stack in occupied.items()
+                   if stack.item_id == selected.item_id and stack.quantity < item.max_stack]
+        if len(partial) != 2:
+            return None
+        first, second = partial
+        if first[1].bound == second[1].bound:
+            return None
+        (recipient_slot, recipient), (donor_slot, donor) = (first, second) if first[1].bound else (second, first)
+    else:
+        recipient_slot, recipient = next(((slot, stack) for slot, stack in occupied.items()
+                                          if stack.guid == destination_guid), (None, None))
+        if (recipient is None or recipient_slot == selected_slot or recipient.item_id != selected.item_id
+                or recipient.bound != selected.bound):
+            return None
+        donor_slot, donor = selected_slot, selected
+    quantity = recipient.quantity + donor.quantity
     if quantity > item.max_stack:
         return None
 
     updated = database.execute("UPDATE global_bag SET quantity = ? WHERE character_id = ? AND guid = ?",
-                               (quantity, role_id, bound.guid))
+                               (quantity, role_id, recipient.guid))
     if updated.rowcount != 1:
         raise IntegrityError("Could not update the merge recipient stack")
-    removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, unbound.guid))
+    removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, donor.guid))
     if removed.rowcount != 1:
         raise IntegrityError("Could not remove the merge donor stack")
-    return {bound_slot: Stack(bound.item_id, bound.guid, True, quantity), unbound_slot: None}
+    return {recipient_slot: Stack(recipient.item_id, recipient.guid, recipient.bound, quantity), donor_slot: None}
 
 
 def resize_message(slots, *, pack_type=BACKPACK):

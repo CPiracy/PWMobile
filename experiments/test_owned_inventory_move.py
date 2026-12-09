@@ -163,3 +163,52 @@ class OwnedInventoryMoveTest(unittest.TestCase):
 
             after = before | {"items": [neighbour, stack | {"slot": 2}]}
             self.assertEqual(self.inventory(world, owner, role, command), (200, after))
+
+    def test_merge_and_sort_preserve_stack_identity_and_replay_after_restart(self):
+        """Restore a split and reorder whole stacks through the owned HTTP inventory."""
+        with self.serve() as (world, game):
+            owner, foreign = self.owner(world), self.owner(world, "other")
+            role = game.create_role("local", "Training Satchel", {2: 0, 3: 1}, ())["id"]
+            self.assertTrue(game.grant_item("local", role, 78032, 3))
+            self.assertTrue(game.grant_item("local", role, 78031, 5))
+            _, before = self.inventory(world, owner, role)
+            neighbour, recipient = before["items"]
+            split = {"action": "split", "request_id": "separate-for-merge", "guid": recipient["guid"],
+                     "quantity": 2, "destination_slot": 3}
+            status, separated = self.inventory(world, owner, role, split)
+            self.assertEqual(status, 200, separated)
+            donor = separated["items"][-1]
+            self.assertNotEqual(donor["guid"], recipient["guid"])
+
+            merge = {"action": "merge", "request_id": "merge-split", "guid": donor["guid"],
+                     "destination_guid": recipient["guid"]}
+            sort = {"action": "sort", "request_id": "sort-pack"}
+            self.assertEqual(self.inventory(world, foreign, role, merge), (404, {"error": "character_not_found"}))
+            self.assertEqual(self.inventory(world, foreign, role, sort), (404, {"error": "character_not_found"}))
+            for guid in (donor["guid"], neighbour["guid"]):
+                self.assertEqual(self.inventory(world, owner, role, merge | {"destination_guid": guid}),
+                                 (409, {"error": "inventory_merge_unavailable"}))
+            self.assertEqual(self.inventory(world, owner, role), (200, separated))
+            self.assertEqual(self.inventory(world, owner, role, merge), (200, before))
+            self.assertEqual(self.inventory(world, owner, role, split), (200, separated))
+            self.assertEqual(self.inventory(world, owner, role), (200, before))
+
+            with closing(world.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_sort_receipt BEFORE INSERT ON global_bag_split_receipts
+                    WHEN NEW.request_id = 'sort-pack' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.inventory(world, owner, role, sort), (503, {"error": "storage_unavailable"}))
+            self.assertEqual(self.inventory(world, owner, role), (200, before))
+            with closing(world.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_sort_receipt")
+            sorted_pack = before | {"items": [recipient | {"slot": 0}, neighbour | {"slot": 1}]}
+            self.assertEqual(self.inventory(world, owner, role, sort), (200, sorted_pack))
+            self.assertEqual(self.inventory(world, owner, role, sort | {"request_id": merge["request_id"]}),
+                             (409, {"error": "request_id_reused"}))
+
+        with self.serve() as (world, _):
+            owner = self.owner(world)
+            self.assertEqual(self.inventory(world, owner, role, merge), (200, before))
+            self.assertEqual(self.inventory(world, owner, role, sort), (200, sorted_pack))
+            self.assertEqual(self.inventory(world, owner, role), (200, sorted_pack))

@@ -7,6 +7,7 @@ import re
 import secrets
 from sqlite3 import IntegrityError
 
+from global_inventory import Stack, consume_item_stack
 import local_guild as guild
 from local_party import members as party_members, party_for, rally_location
 from local_rules import RuleError, require
@@ -71,6 +72,77 @@ def event_rewards():
     if legacy := CONTENT.get("event_reward"):
         return {**rewards, legacy["quest"]: legacy["choices"]}
     return rewards
+
+
+def learn_practice_pet_skill(database, character_id, target):
+    """Spend one authored backpack book to teach the role's tamed practice pet.
+
+    The book mapping is opt-in in the local campaign profile. Updating the
+    Global backpack and pet row here keeps both changes in the caller's action
+    transaction and uses the same character ID as the TCP pet roster.
+
+    Args:
+        database: SQLite connection in the current write transaction.
+        character_id: Role that owns the pet and backpack.
+        target: Authored book key from the HTTP action.
+
+    Returns:
+        The pet identity and learned skill saved by this action.
+
+    Raises:
+        RuleError: The book, pet, slot, or item stack is not eligible.
+        IntegrityError: The inventory or pet update could not be saved.
+    """
+    book = CONTENT.get("practice_pet_skill_books", {}).get(target)
+    require(isinstance(book, dict) and book.keys() == {"item_id", "pet_data_id", "skill_id", "slot"}
+            and all(type(book.get(field)) is int and 0 < book[field] < 2**31
+                    for field in ("item_id", "pet_data_id"))
+            and isinstance(book.get("skill_id"), str) and ID_PATTERN.fullmatch(book["skill_id"])
+            and isinstance(book.get("slot"), str) and ID_PATTERN.fullmatch(book["slot"]),
+            "companion_book_not_found", 404)
+    tables = {row[0] for row in database.execute(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('global_practice_tames', 'global_bag')"
+    )}
+    require(tables == {"global_practice_tames", "global_bag"}, "practice_pet_not_available")
+    pet = practice_pet_skill_view(database, character_id)
+    require(pet is not None, "companion_not_owned")
+    require(pet["data_id"] == book["pet_data_id"], "companion_book_incompatible")
+    require(pet["skill"] is None, "companion_skill_slot_occupied")
+    item = database.execute("""
+        SELECT slot, item_id, guid, bound, quantity FROM global_bag
+        WHERE character_id = ? AND item_id = ? ORDER BY slot LIMIT 1
+    """, (character_id, book["item_id"])).fetchone()
+    require(item is not None, "companion_book_missing")
+    consume_item_stack(database, character_id, item[0], Stack(*item[1:]), 1)
+    saved = database.execute("""
+        UPDATE global_practice_tames SET skill_id = ?, skill_slot = ?
+        WHERE character_id = ? AND skill_id IS NULL AND skill_slot IS NULL
+    """, (book["skill_id"], book["slot"], character_id))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the practice pet skill")
+    return pet | {"skill": {"id": book["skill_id"], "slot": book["slot"]}}
+
+
+def practice_pet_skill_view(database, character_id):
+    """Return the role's saved practice pet and its learned skill, if present.
+
+    Args:
+        database: SQLite connection to the shared role state.
+        character_id: Role whose tamed pet is requested.
+
+    Returns:
+        The pet identity and optional learned skill, or None if no pet is saved.
+    """
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
+    if not {"skill_id", "skill_slot"} <= columns:
+        return None
+    pet = database.execute("""
+        SELECT data_id, name, skill_id, skill_slot FROM global_practice_tames WHERE character_id = ?
+    """, (character_id,)).fetchone()
+    if pet is None:
+        return None
+    skill = {"id": pet["skill_id"], "slot": pet["skill_slot"]} if pet["skill_id"] is not None else None
+    return {"data_id": pet["data_id"], "name": pet["name"], "skill": skill}
 
 
 def distance(left, right):
@@ -2734,6 +2806,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             save(database, character_id, campaign)
         return response
     trade_result = None
+    practice_pet = None
     if expired and action not in {"trade_cancel", "follow_stop"}:
         event = "instance_timeout"
     else:
@@ -2761,6 +2834,9 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             shared_instance.pick_loot(database, campaign, target)
         elif action == "heal_party_member":
             heal_party_member(database, character_id, campaign, target)
+        elif (action == "learn_companion_skill" and isinstance(target, str)
+              and target in CONTENT.get("practice_pet_skill_books", {})):
+            practice_pet = learn_practice_pet_skill(database, character_id, target)
         elif action in trade.ACTIONS:
             trade_result = apply_trade(database, character_id, campaign, action, target)
         elif action in FOLLOW_ACTIONS:
@@ -2783,6 +2859,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     save(database, character_id, campaign)
     campaign.party_loot = shared_instance.loot_view(database, campaign)
     response = {"event": event, "campaign": campaign.view(locale=locale)}
+    if practice_pet is not None:
+        response["practice_pet"] = practice_pet
     if event in FOLLOW_ACTIONS:
         response["follow_target"] = follow_target
     if event == "claim_daily_reward":

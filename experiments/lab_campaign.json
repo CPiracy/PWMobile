@@ -192,6 +192,7 @@
       "companion_type": "shoal-guide", "id": "shoal-sense", "gather_reach_bonus": 1
     }}
   },
+  "practice_pet_skill_books": {},
   "skill_reset": {"requires": "lab-meet-guide"},
   "skills": {
     "strike": {"damage": 3, "range": 1, "energy": 0, "cooldown": 0},

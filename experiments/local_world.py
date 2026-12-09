@@ -1030,6 +1030,10 @@ class WorldHandler(BaseHTTPRequestHandler):
             try:
                 _, game = self.read_campaign(account, account.character_id, include_party_companions=True)
                 locale = account.locale
+                practice_pet = None
+                if self.path == "/world/state" and campaign.CONTENT.get("practice_pet_skill_books"):
+                    with closing(self.server.connect()) as database:
+                        practice_pet = campaign.practice_pet_skill_view(database, account.character_id)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1040,6 +1044,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         if game.party_companions:
             view["party_companions"] = game.party_companions
         result = {"campaign": view}
+        if practice_pet is not None:
+            result["practice_pet"] = practice_pet
         if self.path == MERCHANT_OFFER_STATE and (offer := game.merchant_offer_view()):
             result["merchant_offer"] = offer
         self.reply(200, result)

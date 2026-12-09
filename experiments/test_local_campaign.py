@@ -9,6 +9,8 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
+from global_game import GlobalGameServer, Scene, SceneNpc
+from global_inventory import add_items
 from local_campaign import CONTENT
 from local_world import LocalWorldServer
 from test_local_world import TEST_KEY, request
@@ -37,7 +39,7 @@ class CampaignTest(unittest.TestCase):
                 status, session = request(self.port, "POST", "/session", TEST_KEY)
                 self.assertEqual(status, 201)
                 self.token = session["token"]
-                yield
+                yield server
             finally:
                 server.shutdown()
                 thread.join()
@@ -1312,6 +1314,66 @@ class CampaignTest(unittest.TestCase):
                 "rank": 1, "gather_reach": 1, "skill": {"id": "lichen-sense", "slot": "fieldcraft"},
             })
             self.assertEqual(self.command("summon_companion", companion)["companion_progress"]["gather_reach"], 3)
+
+    def test_practice_pet_skill_book_uses_role_backpack_and_restores_skill(self):
+        """Spend a Global backpack book once and expose its saved pet skill after reentry."""
+        book, species = 930001, 930002
+        profile = {str(book): {"item_id": book, "pet_data_id": species, "skill_id": "sprout-sense",
+                          "slot": "forage"}}
+        spawn, npc_id = (1, 0, 1), 930003
+        scene = Scene(930004, spawn, npcs=(SceneNpc(npc_id, species, spawn, 1, 0),), practice_pet={
+            "role_id": 1, "data_id": species, "name": "Sproutfin", "tame_target_id": npc_id,
+        })
+        bag = {"slots": 2, "items": {str(book): {"max_stack": 10, "bound": True}}}
+        with patch.dict(CONTENT, {"practice_pet_skill_books": profile}):
+            with self.serve() as web, GlobalGameServer(
+                web, 0, scene, send_mask=b"local-test-mask", scene_players=True, bag=bag,
+            ) as game:
+                account_id = self.token.partition(".")[0]
+                owner = game.create_role(account_id, "SkillPetOwner", {2: 0, 3: 1}, ())["id"]
+                self.assertTrue(game.grant_practice_tame(account_id, scene.practice_pet))
+                other = self.create("Other Skill Role")
+                self.enter(other)
+                self.assertEqual(self.command("learn_companion_skill", str(book), status=409),
+                                 {"error": "companion_not_owned"})
+                self.assertNotIn("practice_pet", request(self.port, "GET", "/world/state", self.token)[1])
+                self.enter(owner)
+                self.assertEqual(self.command("learn_companion_skill", str(book), status=409),
+                                 {"error": "companion_book_missing"})
+                with closing(web.connect()) as database, database:
+                    self.assertIsNotNone(add_items(database, owner, game.bag, book, 2))
+                    database.execute("""
+                        CREATE TRIGGER skip_pet_skill BEFORE UPDATE OF skill_id ON global_practice_tames
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+
+                body = {"character_id": owner, "request_id": "learn-pet-rollback",
+                        "action": "learn_companion_skill", "target": str(book)}
+                failed = request(self.port, "POST", "/world/action", self.token, body)
+                self.assertEqual(failed, (503, {"error": "storage_unavailable"}))
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag").fetchone()[0], 2)
+                    database.execute("DROP TRIGGER skip_pet_skill")
+
+                body["request_id"] = "learn-pet-book"
+                status, learned = request(self.port, "POST", "/world/action", self.token, body)
+                self.assertEqual(status, 200, learned)
+                self.assertEqual(learned["practice_pet"], {"data_id": species, "name": "Sproutfin",
+                                                            "skill": {"id": "sprout-sense", "slot": "forage"}})
+                self.assertEqual(request(self.port, "POST", "/world/action", self.token, body), (200, learned))
+                self.assertEqual(self.command("learn_companion_skill", str(book), status=409),
+                                 {"error": "companion_skill_slot_occupied"})
+                self.assertEqual(request(self.port, "GET", "/world/state", self.token)[1]["practice_pet"],
+                                 learned["practice_pet"])
+
+            with self.serve():
+                self.enter(owner)
+                state = request(self.port, "GET", "/world/state", self.token)
+                self.assertEqual(state[0], 200)
+                self.assertEqual(state[1]["practice_pet"], learned["practice_pet"])
+                with closing(sqlite3.connect(self.database)) as database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE character_id = ?",
+                                                       (owner,)).fetchall(), [(1,)])
 
     def test_companion_dismissal_survives_profile_switch_for_second_role(self):
         """Restore each role's own companion only in the matching profile."""

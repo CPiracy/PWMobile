@@ -5546,7 +5546,9 @@ PRACTICE_TAME_SCHEMA = """
         data_id INTEGER NOT NULL CHECK (data_id BETWEEN 1 AND 2147483647),
         name TEXT NOT NULL,
         hunger INTEGER NOT NULL DEFAULT 0 CHECK (hunger BETWEEN 0 AND 2147483647),
-        battle_selected INTEGER NOT NULL DEFAULT 0 CHECK (battle_selected IN (0, 1))
+        battle_selected INTEGER NOT NULL DEFAULT 0 CHECK (battle_selected IN (0, 1)),
+        skill_id TEXT,
+        skill_slot TEXT
     )
 """
 
@@ -6178,6 +6180,10 @@ class GlobalGameServer(ThreadingTCPServer):
                         ALTER TABLE global_practice_tames ADD COLUMN
                         battle_selected INTEGER NOT NULL DEFAULT 0 CHECK (battle_selected IN (0, 1))
                     """)
+                if "skill_id" not in columns:
+                    database.execute("ALTER TABLE global_practice_tames ADD COLUMN skill_id TEXT")
+                if "skill_slot" not in columns:
+                    database.execute("ALTER TABLE global_practice_tames ADD COLUMN skill_slot TEXT")
             self.has_flight_table = database.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_practice_flights'"
             ).fetchone() is not None

@@ -9959,6 +9959,117 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10309, integer(1, neighbor) + integer(2, 3) + integer(3, 0))
             verify_state(client, opened=1, points=7, sync_type=3)
 
+    def test_starplate_weekly_feed_quota_persists_and_resets_at_utc_monday(self):
+        """Keep the role's weekly material quota across reconnect and reset it Monday UTC."""
+        from dataclasses import replace
+        from datetime import UTC, datetime
+
+        from global_item_data import EquipmentRule, parse_bag
+
+        plate, food, star = 739845, 739846, 845
+        bag = parse_bag({"slots": 3, "items": {
+            str(plate): {"max_stack": 1, "bound": True}, str(food): {"max_stack": 8, "bound": True},
+        }})
+        bag = replace(bag, equipment={plate: EquipmentRule(16, 1, 10, 1)})
+        rules = {"item_id": plate, "min_star_level": 1, "stars": {str(star): 1},
+                 "experience_feed": {"star_id": star, "item_id": food, "points": 1, "limit": 100,
+                                     "weekly_limit": 2}}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, starplate=rules))
+        now = int(datetime(2024, 1, 1, tzinfo=UTC).timestamp())
+        feed = integer(1, star) + integer(2, 0) + integer(3, 0)
+
+        def act(client):
+            """Spend one material and return the new experience.
+
+            Args:
+                client: Authenticated test client wearing the configured item.
+
+            Returns:
+                The persisted experience visible in the reply.
+            """
+            client.send(10309, feed)
+            consumed = False
+            while True:
+                packet = client.receive()
+                self.assertIsNotNone(packet)
+                message, body = packet
+                if message == 1:
+                    client.send(2)
+                elif message == 10408:
+                    consumed = True
+                elif message == 11980 and consumed:
+                    return dict(scalar_fields(dict(scalar_fields(body))[1]))[3]
+
+        def finish_equip(client):
+            """Drain the two inventory updates and trait snapshot after equipping.
+
+            Args:
+                client: Connected TCP client equipping the configured item.
+            """
+            bag_updates = 0
+            saw_snapshot = False
+            while bag_updates < 2 or not saw_snapshot:
+                message, _ = client.receive()
+                if message == 1:
+                    client.send(2)
+                elif message == 10408:
+                    bag_updates += 1
+                elif message == 11980:
+                    saw_snapshot = True
+
+        with serve() as (web, game):
+            web.clock = lambda: now
+            role = game.create_role("local", "Weekly Star Feeder", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                    [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, plate, 1))
+            self.assertTrue(game.grant_item("local", role, food, 4))
+            with self.gem_socket_client(web, game, role) as (_, client, slots):
+                client.send(11816, integer(1, slots[0, 0][2]))
+                finish_equip(client)
+                self.assertEqual(act(client), 1)
+                self.assertEqual(act(client), 2)
+                client.send(10309, feed)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(tuple(database.execute(
+                        "SELECT experience FROM global_starplate_experience WHERE character_id = ?", (role,),
+                    ).fetchone()), (2,))
+                    self.assertEqual(tuple(database.execute(
+                        "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = ?", (role, food),
+                    ).fetchone()), (2,))
+                    self.assertEqual(tuple(database.execute(
+                        "SELECT used FROM global_starplate_weekly_feeds WHERE character_id = ?", (role,),
+                    ).fetchone()), (2,))
+
+        with serve() as (web, game):
+            web.clock = lambda: now
+            with self.gem_socket_client(web, game, role) as (_, client, _):
+                self.take(client, 11980)
+                client.send(10309, feed)
+                self.flush_commands(client)
+                now += 7 * 86_400
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_weekly_feed BEFORE UPDATE ON global_starplate_weekly_feeds
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10309, feed)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute(
+                        "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = ?", (role, food),
+                    ).fetchone()[0], 2)
+                    database.execute("DROP TRIGGER skip_weekly_feed")
+                self.assertEqual(act(client), 3)
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute(
+                    "SELECT experience FROM global_starplate_experience WHERE character_id = ?", (role,),
+                ).fetchone()), (3,))
+                self.assertEqual(tuple(database.execute(
+                    "SELECT week_start, used FROM global_starplate_weekly_feeds WHERE character_id = ?", (role,),
+                ).fetchone()), (now, 1))
+
     def test_authored_starplate_one_level_feed_extends_legacy_experience(self):
         """Keep the old experience, the neighbor's trait, and exactly one promoted level."""
         from dataclasses import replace

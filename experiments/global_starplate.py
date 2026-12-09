@@ -31,6 +31,15 @@ STARPLATE_EXPERIENCE_SCHEMA = """
         PRIMARY KEY (character_id, star_id)
     )
 """
+STARPLATE_WEEKLY_FEED_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_starplate_weekly_feeds (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        week_start INTEGER NOT NULL,
+        used INTEGER NOT NULL CHECK (used > 0)
+    )
+"""
+SECONDS_PER_WEEK = 7 * 86_400
+EPOCH_WEEK_START = -3 * 86_400
 
 
 def create_experience_schema(database):
@@ -74,6 +83,7 @@ class ExperienceFeed:
     points: int
     limit: int
     level_up_at: int | None = None
+    weekly_limit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -116,7 +126,7 @@ class Starplate:
         feed = config.get("experience_feed")
         if feed is not None:
             required = {"star_id", "item_id", "points", "limit"}
-            if (not isinstance(feed, dict) or not required <= feed.keys() <= required | {"level_up_at"}
+            if (not isinstance(feed, dict) or not required <= feed.keys() <= required | {"level_up_at", "weekly_limit"}
                     or not all(positive_item_integer(value) for value in feed.values())
                     or feed["star_id"] not in stars or feed["item_id"] not in bag.items
                     or feed["item_id"] == item_id or feed["points"] > feed["limit"]):
@@ -188,22 +198,35 @@ class Starplate:
         """, (role_id, star))
         return star if saved.rowcount == 1 else None
 
-    def add_experience(self, database, role_id, star, *, gain_level=False):
-        """Spend one authored material and persist the experience together.
+    def add_experience(self, database, role_id, star, *, now, gain_level=False):
+        """Spend one authored material and persist experience and quota together.
+
+        Derive the optional quota window from UTC Mondays. The Unix epoch
+        was a Thursday, so its containing week began three days earlier.
 
         Args:
             database: SQLite connection in the caller's write transaction.
             role_id: ID of the authenticated and selected character.
             star: Star receiving experience.
+            now: World clock in Unix seconds.
             gain_level: Whether the command requires fulfilling the optional level threshold.
+
         Returns:
             The changed backpack slots, or None when the request is denied.
+
         Raises:
-            IntegrityError: A validated item or experience write was not stored.
+            IntegrityError: A validated item, experience, or quota write was not stored.
         """
         feed = self.experience_feed
         if feed is None or feed.star_id != star or not self.equipped(database, role_id):
             return None
+        week_start = now - (now - EPOCH_WEEK_START) % SECONDS_PER_WEEK
+        if feed.weekly_limit is not None:
+            quota = database.execute("""
+                SELECT week_start, used FROM global_starplate_weekly_feeds WHERE character_id = ?
+            """, (role_id,)).fetchone()
+            if quota is not None and quota[0] == week_start and quota[1] >= feed.weekly_limit:
+                return None
         row = database.execute("""
             SELECT experience, level FROM global_starplate_experience WHERE character_id = ? AND star_id = ?
         """, (role_id, star)).fetchone()
@@ -227,6 +250,16 @@ class Starplate:
         """, (role_id, star, experience, level))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save Starplate experience")
+        if feed.weekly_limit is not None:
+            saved_quota = database.execute("""
+                INSERT INTO global_starplate_weekly_feeds (character_id, week_start, used) VALUES (?, ?, 1)
+                ON CONFLICT (character_id) DO UPDATE SET
+                    week_start = excluded.week_start,
+                    used = CASE WHEN global_starplate_weekly_feeds.week_start = excluded.week_start
+                                THEN global_starplate_weekly_feeds.used + 1 ELSE 1 END
+            """, (role_id, week_start))
+            if saved_quota.rowcount != 1:
+                raise IntegrityError("Could not save Starplate weekly feed quota")
         return slots
 
     def packet(self, database, role_id, profession, *, sync_type=0):

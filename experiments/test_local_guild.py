@@ -135,6 +135,51 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(self.act("candidate", "accept_pact", target=renewed["id"], status=404),
                              {"error": "guild_pact_not_found"})
 
+    def test_guild_conflict_is_shared_exclusive_and_stale_end_cannot_change_a_new_one(self):
+        """Use accepted rosters and current leaders for one durable pair of guilds."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            first = self.act("leader", "create", name="Aster Workshop")["guild"]["id"]
+            second = self.act("candidate", "create", name="Birch Library")["guild"]["id"]
+            self.act("outsider", "create", name="Cairn Studio")
+            self.act("leader", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=first)
+            self.assertEqual(self.act("member", "declare_conflict", target=second, status=403),
+                             {"error": "guild_leader_required"})
+            conflict, = self.act("leader", "declare_conflict", target=second)["guild"]["conflicts"]
+            old_id = conflict["id"]
+            self.assertEqual(conflict, {"id": old_id, "guild_ids": [first, second],
+                                        "declared_by": first, "status": "active"})
+            for account in ("leader", "member", "candidate"):
+                self.assertEqual(self.guild(account)["guild"]["conflicts"], [conflict])
+            self.assertNotIn("conflicts", self.guild("outsider")["guild"])
+            self.assertEqual(self.act("outsider", "end_conflict", target=old_id, status=404),
+                             {"error": "guild_conflict_not_found"})
+            self.assertEqual(self.act("member", "end_conflict", target=old_id, status=403),
+                             {"error": "guild_leader_required"})
+            self.assertEqual(self.act("candidate", "propose_pact", target=first, status=409),
+                             {"error": "guild_conflict_exists"})
+            self.assertEqual(self.act("candidate", "end_pact", target=old_id, status=404),
+                             {"error": "guild_pact_not_found"})
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.guild("candidate")["guild"]["conflicts"], [conflict])
+            self.act("candidate", "end_conflict", target=old_id)
+            for account in ("leader", "member", "candidate"):
+                self.assertNotIn("conflicts", self.guild(account)["guild"])
+            pact, = self.act("candidate", "propose_pact", target=first)["guild"]["pacts"]
+            self.act("leader", "accept_pact", target=pact["id"])
+            self.assertEqual(self.act("leader", "declare_conflict", target=second, status=409),
+                             {"error": "guild_pact_exists"})
+            self.act("leader", "end_pact", target=pact["id"])
+            replacement, = self.act("candidate", "declare_conflict", target=first)["guild"]["conflicts"]
+            self.assertGreater(replacement["id"], old_id)
+            self.assertEqual(self.act("leader", "end_conflict", target=old_id, status=404),
+                             {"error": "guild_conflict_not_found"})
+            self.assertEqual(self.guild("leader")["guild"]["conflicts"], [replacement])
+
     def test_guild_training_buys_one_personal_energy_rank(self):
         """Use campaign coins once and keep the rank with the character."""
         def action(account, name, key, target=None, *, status=200):

@@ -1,12 +1,12 @@
-"""Persist local guild membership, permissions, pacts, and storage."""
+"""Persist local guild membership, permissions, relations, and storage."""
 
 from sqlite3 import IntegrityError
 
-from local_rules import require
+from local_rules import RuleError, require
 
 
 STORAGE_ACTIONS = {"guild_deposit", "guild_withdraw"}
-PACT_ACTIONS = {"propose_pact", "accept_pact", "end_pact"}
+RELATION_ACTIONS = {"propose_pact", "accept_pact", "end_pact", "declare_conflict", "end_conflict"}
 
 
 def initialize(database):
@@ -46,6 +46,7 @@ def initialize(database):
             second_guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE CASCADE,
             proposed_by INTEGER NOT NULL CHECK (proposed_by IN (first_guild_id, second_guild_id)),
             status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active')),
+            kind TEXT NOT NULL DEFAULT 'pact' CHECK (kind = 'pact' OR (kind = 'conflict' AND status = 'active')),
             CHECK (first_guild_id < second_guild_id),
             UNIQUE (first_guild_id, second_guild_id)
         );
@@ -57,6 +58,12 @@ def initialize(database):
             database.execute("""
                 ALTER TABLE local_guild_relationships ADD COLUMN can_withdraw INTEGER NOT NULL DEFAULT 0
                 CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted)
+            """)
+        columns = {row["name"] for row in database.execute("PRAGMA table_info(local_guild_pacts)")}
+        if "kind" not in columns:
+            database.execute("""
+                ALTER TABLE local_guild_pacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'pact'
+                CHECK (kind = 'pact' OR (kind = 'conflict' AND status = 'active'))
             """)
 
 
@@ -150,7 +157,7 @@ def members(database, guild_id):
 
 
 def snapshot(database, character_id):
-    """List the character's pending invitations, private guild roster, and pacts.
+    """List pending invitations, the private guild roster, and visible relations.
 
     Args:
         database: SQLite connection in the caller's transaction.
@@ -168,16 +175,17 @@ def snapshot(database, character_id):
             "members": [{"id": member["id"], "name": member["name"], "can_invite": bool(member["can_invite"])}
                         for member in roster],
         }
-        pacts = database.execute("""
-            SELECT id, first_guild_id, second_guild_id, proposed_by, status FROM local_guild_pacts
+        relations = database.execute("""
+            SELECT id, first_guild_id, second_guild_id, proposed_by, status, kind FROM local_guild_pacts
             WHERE first_guild_id = ? OR second_guild_id = ? ORDER BY id
-        """, (current["id"], current["id"])).fetchall()
-        if pacts:
-            guild["pacts"] = [
-                {"id": pact["id"], "guild_ids": [pact["first_guild_id"], pact["second_guild_id"]],
-                 "proposed_by": pact["proposed_by"], "status": pact["status"]}
-                for pact in pacts
-            ]
+        """, (current["id"], current["id"]))
+        for relation in relations:
+            view = {"id": relation["id"], "guild_ids": [relation["first_guild_id"], relation["second_guild_id"]],
+                    "status": relation["status"]}
+            if relation["kind"] == "pact":
+                guild.setdefault("pacts", []).append(view | {"proposed_by": relation["proposed_by"]})
+            else:
+                guild.setdefault("conflicts", []).append(view | {"declared_by": relation["proposed_by"]})
     invitations = database.execute("""
         SELECT guild.id, guild.name
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
@@ -275,40 +283,43 @@ def leave(database, current, character_id):
                          (guild_id, character_id))
 
 
-def change_pact(database, guild_id, action, target):
-    """Propose, accept, or end a single bilateral guild pact.
+def change_relation(database, guild_id, action, target):
+    """Maintain one pact or conflict for the pair of guilds.
 
-    Resolve acceptance and termination by pact ID so replays cannot mutate
-    a subsequent proposal between the same two guilds.
+    Resolve acceptance and termination by relation ID and kind.
 
     Args:
         database: SQLite connection in the authorized leader's write transaction.
         guild_id: Current guild of the authorized leader.
-        action: Name of the validated pact command.
-        target: Target guild ID for a proposal or pact ID for other commands.
+        action: Name of the validated relation command.
+        target: Target guild ID for a new relation or the saved relation ID.
 
     Raises:
-        local_rules.RuleError: The target, pact, or requested transition is unavailable.
+        local_rules.RuleError: The target, relation, or requested transition is unavailable.
         IntegrityError: The required change was not stored.
     """
-    if action == "propose_pact":
-        require(guild_id != target, "guild_pact_self_target", 400)
+    kind = "conflict" if action in ("declare_conflict", "end_conflict") else "pact"
+    if action in ("propose_pact", "declare_conflict"):
+        require(guild_id != target, f"guild_{kind}_self_target", 400)
         require(database.execute("SELECT 1 FROM local_guilds WHERE id = ?", (target,)).fetchone() is not None,
                 "guild_not_found", 404)
         pair = tuple(sorted((guild_id, target)))
         existing = database.execute("""
-            SELECT 1 FROM local_guild_pacts WHERE first_guild_id = ? AND second_guild_id = ?
+            SELECT kind FROM local_guild_pacts WHERE first_guild_id = ? AND second_guild_id = ?
         """, pair).fetchone()
-        require(existing is None, "guild_pact_exists")
+        if existing is not None:
+            raise RuleError(f"guild_{existing['kind']}_exists")
+        status = "active" if kind == "conflict" else "pending"
         changed = database.execute("""
-            INSERT INTO local_guild_pacts (first_guild_id, second_guild_id, proposed_by) VALUES (?, ?, ?)
-        """, (*pair, guild_id))
+            INSERT INTO local_guild_pacts (first_guild_id, second_guild_id, proposed_by, kind, status)
+            VALUES (?, ?, ?, ?, ?)
+        """, (*pair, guild_id, kind, status))
     else:
         pact = database.execute("""
             SELECT proposed_by, status FROM local_guild_pacts
-            WHERE id = ? AND (first_guild_id = ? OR second_guild_id = ?)
-        """, (target, guild_id, guild_id)).fetchone()
-        require(pact is not None, "guild_pact_not_found", 404)
+            WHERE id = ? AND kind = ? AND (first_guild_id = ? OR second_guild_id = ?)
+        """, (target, kind, guild_id, guild_id)).fetchone()
+        require(pact is not None, f"guild_{kind}_not_found", 404)
         if action == "accept_pact":
             require(guild_id != pact["proposed_by"], "guild_pact_recipient_required", 403)
             require(pact["status"] == "pending", "guild_pact_not_pending")
@@ -316,7 +327,7 @@ def change_pact(database, guild_id, action, target):
         else:
             changed = database.execute("DELETE FROM local_guild_pacts WHERE id = ?", (target,))
     if changed.rowcount != 1:
-        raise IntegrityError("Could not change the guild pact")
+        raise IntegrityError("Could not change the guild relation")
 
 
 def apply(database, character_id, account_id, body):
@@ -335,7 +346,7 @@ def apply(database, character_id, account_id, body):
     """
     action = body.get("action")
     require(action in ("create", "accept", "invite", "set_invite_permission", "set_withdraw_permission", "leave",
-                       *PACT_ACTIONS),
+                       *RELATION_ACTIONS),
             "invalid_guild_action", 400)
     current = membership(database, character_id)
     if action in ("create", "accept"):
@@ -358,8 +369,8 @@ def apply(database, character_id, account_id, body):
         invite(database, current, account_id, target)
         return
     require(character_id == current["leader_id"], "guild_leader_required", 403)
-    if action in PACT_ACTIONS:
-        change_pact(database, current["id"], action, target)
+    if action in RELATION_ACTIONS:
+        change_relation(database, current["id"], action, target)
         return
     permission = "withdraw" if action == "set_withdraw_permission" else "invite"
     allowed = body.get("allowed")

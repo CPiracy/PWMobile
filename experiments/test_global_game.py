@@ -8198,7 +8198,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in marks], [(weapon_guid,)])
 
     def test_authored_refinement_ladder_preserves_rank_and_material_on_refusal(self):
-        """Reach both authored ranks and keep the same item through refusal and restart."""
+        """Keep the item, material and effective attack consistent across two ranks."""
         from dataclasses import replace
 
         from global_inventory import EquipmentRule, parse_bag
@@ -8210,13 +8210,26 @@ class GlobalGameTest(unittest.TestCase):
                       str(material): {"max_stack": 5, "bound": True}},
             "refinement": {"item_id": weapon, "material_id": material, "material_quantity": 1, "min_level": 1,
                            "npc_data_id": 8201, "npc_radius": 2,
-                           "ladder": [{"material_quantity": 2, "min_level": 2}]},
+                           "ladder": [{"material_quantity": 2, "min_level": 2}],
+                           "physical_attack_bonus_by_rank": [9, 23]},
         }
         try:
             bag = parse_bag(profile)
         except ValueError as error:
             self.fail(f"The authored ladder should load: {error}")
-        bag = replace(bag, equipment={weapon: EquipmentRule(0, 1, 10, 1)})
+        bag = replace(bag, physical_attack_base=(100, 100),
+                      equipment={weapon: EquipmentRule(0, 1, 10, 1, physical_attack_bonus=(20, 20))})
+        for bonuses in ([], [1], [1, -1], [True, 1], [0, 2**31], None):
+            with self.subTest(bonuses=bonuses), self.assertRaisesRegex(ValueError, "physical attack"):
+                parse_bag(profile | {"refinement": profile["refinement"] | {"physical_attack_bonus_by_rank": bonuses}})
+        for invalid in (
+            replace(bag, physical_attack_base=None),
+            replace(bag, physical_attack_base=(2**31 - 21, 2**31 - 21)),
+            replace(bag, equipment={weapon: EquipmentRule(1, 1, 10, 1)}),
+        ):
+            with self.subTest(profile=invalid), self.assertRaisesRegex(ValueError, "physical attack"):
+                with self.serve(bag=invalid):
+                    pass
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(npc, 8201, (0, 0, 0), 7, 0),))
         serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS)
 
@@ -8232,6 +8245,13 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             self.take(client, 10870)
             self.take(client, 11606)
+
+        def assert_attack(client, expected):
+            """Compare the live update and a fresh Stats request."""
+            self.assertEqual(self.take(client, 12432)[39], expected)
+            client.send(12356)
+            view = dict(scalar_fields(self.take(client, 10333)[1]))
+            self.assertEqual((view[67], view[68]), (expected, expected))
 
         with serve() as (web, game):
             role = game.create_role("local", "Ladder Probe", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
@@ -8274,10 +8294,11 @@ class GlobalGameTest(unittest.TestCase):
                 ranked_item = {1: weapon, 2: weapon_guid, 3: 1, 4: 1, 14: 1}
                 self.assertEqual(slot(client), (0, 0, ranked_item))
                 self.assertEqual(slot(client), (0, 1, {1: material, 2: material_guid, 3: 1, 4: 4}))
-                self.take(client, 12432)
+                assert_attack(client, 100)
                 client.send(11816, integer(1, weapon_guid))
                 self.assertEqual(slot(client)[:2], (0, 0))
                 self.assertEqual(slot(client), (1, 0, ranked_item))
+                assert_attack(client, 129)
                 body = integer(1, 1) + integer(2, weapon_guid) + integer(3, material_guid) + integer(7, npc)
                 client.send(10180, body)
                 self.assertEqual(self.take(client, 10171), {1: 1, 2: 2})
@@ -8285,6 +8306,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(slot(client), (0, 1, leftover))
                 upgraded = (1, 0, ranked_item | {14: 2})
                 self.assertEqual(slot(client), upgraded)
+                assert_attack(client, 143)
                 client.send(10180, body)
                 self.flush_commands(client)
                 self.assertEqual(request(web.server_port, "POST", path, token, {}), (200, second))
@@ -8299,10 +8321,14 @@ class GlobalGameTest(unittest.TestCase):
                 enter(client)
                 self.assertEqual(slot(client), (0, 1, leftover))
                 self.assertEqual(slot(client), upgraded)
-                self.take(client, 12432)
+                assert_attack(client, 143)
+                status, snapshot = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+                self.assertEqual(status, 200)
+                self.assertEqual(snapshot["physical_attack"]["effective"], [143, 143])
                 client.send(10657, integer(1, weapon_guid))
                 self.assertEqual(slot(client)[:2], (1, 0))
                 self.assertEqual(slot(client), (0, 0, ranked_item | {14: 2}))
+                assert_attack(client, 100)
                 self.flush_commands(client)
 
     def test_authored_auto_refinement_stops_on_materials_and_replays_its_receipt(self):

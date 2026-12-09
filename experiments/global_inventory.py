@@ -120,6 +120,7 @@ class RefinementRule:
     ladder: tuple[RefinementStep, ...] = ()
     allow_transfer: bool = False
     allow_auto: bool = False
+    physical_attack_bonus_by_rank: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -268,7 +269,7 @@ def parse_refinement_rule(config, items):
     """Validate an authored rank ladder for an eligible target and material.
 
     Args:
-        config: First-rank requirements and any ladder, NPC, or transfer opt-in.
+        config: First-rank requirements and optional higher ranks, NPC, or bonuses.
         items: Parsed backpack catalog for the authored profile.
 
     Returns:
@@ -280,7 +281,7 @@ def parse_refinement_rule(config, items):
     step_fields = {"material_quantity", "min_level"}
     fields = {"item_id", "material_id"} | step_fields
     npc_fields = {"npc_data_id", "npc_radius"}
-    optional = {"ladder", "allow_transfer", "allow_auto"}
+    optional = {"ladder", "allow_transfer", "allow_auto", "physical_attack_bonus_by_rank"}
     if not isinstance(config, dict) or config.keys() - optional not in (fields, fields | npc_fields):
         raise ValueError("Invalid backpack refinement rule")
     allow_transfer = config.get("allow_transfer", False)
@@ -299,7 +300,14 @@ def parse_refinement_rule(config, items):
                     or not all(map(positive_item_integer, step.values()))):
                 raise ValueError("Invalid backpack refinement step")
             ladder.append(RefinementStep(**step))
-    rule = RefinementRule(**base, ladder=tuple(ladder), allow_transfer=allow_transfer, allow_auto=allow_auto)
+    attack_bonuses = config.get("physical_attack_bonus_by_rank", ())
+    if "physical_attack_bonus_by_rank" in config and (
+        not isinstance(attack_bonuses, list) or len(attack_bonuses) != 1 + len(ladder)
+        or any(type(bonus) is not int or not 0 <= bonus <= MAX_ITEM_INTEGER for bonus in attack_bonuses)
+    ):
+        raise ValueError("Refinement physical attack requires one nonnegative bonus per rank")
+    rule = RefinementRule(**base, ladder=tuple(ladder), allow_transfer=allow_transfer, allow_auto=allow_auto,
+                          physical_attack_bonus_by_rank=tuple(attack_bonuses))
     item = items.get(rule.item_id)
     if (item is None or not item.bound or item.max_stack != 1
             or rule.material_id == rule.item_id or rule.material_id not in items):

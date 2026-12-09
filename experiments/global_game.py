@@ -3766,6 +3766,13 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
         attack_base = self.bag.physical_attack_base if self.bag is not None else None
+        refinement = self.bag.refinement if self.bag is not None else None
+        if refinement is not None and refinement.physical_attack_bonus_by_rank:
+            weapon = self.bag.equipment.get(refinement.item_id)
+            if attack_base is None or weapon is None or weapon.slot != WEAPON_SLOT:
+                raise ValueError("Refinement physical attack requires a base range and a supported weapon")
+            if attack_base[1] + weapon.physical_attack_bonus[1] + max(refinement.physical_attack_bonus_by_rank) > MAX_STAT:
+                raise ValueError("The refined physical attack range is out of bounds")
         self.has_fixed_weapon_attack = (
             attack_base is not None and attack_base[0] == attack_base[1]
             and all(rule.physical_attack_bonus[0] == rule.physical_attack_bonus[1]
@@ -4928,8 +4935,10 @@ class GlobalGameServer(ThreadingTCPServer):
         role = self.role(account_id, role_id)
         if role is None:
             return None
-        report = role_property_report(role, self.role_view_attributes(role), self.role_live_attributes(role))
-        if (attack := self.physical_attack_report(role_id)) is not None:
+        attack = self.physical_attack_report(role_id)
+        report = role_property_report(role, self.role_view_attributes(role, attack=attack),
+                                      self.role_live_attributes(role, attack=attack))
+        if attack is not None:
             report["physical_attack"] = attack
         return report
 
@@ -4950,32 +4959,42 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if self.bag is None or (base := self.bag.physical_attack_base) is None:
             return None
-        with closing(self.world.connect()) as database:
-            weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
-        rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
         effective, weapon_guid = base, None
-        if rule is not None and rule.slot == WEAPON_SLOT:
-            bonus = rule.physical_attack_bonus
-            effective = base[0] + bonus[0], base[1] + bonus[1]
-            weapon_guid = weapon.guid
+        with closing(self.world.connect()) as database:
+            database.execute("BEGIN")
+            weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
+            rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
+            if rule is not None and rule.slot == WEAPON_SLOT:
+                rank_bonus = 0
+                refinement = self.bag.refinement
+                if (refinement is not None and refinement.item_id == weapon.item_id
+                        and (bonuses := refinement.physical_attack_bonus_by_rank)):
+                    ranks = lab_refinement.refinement_levels(database, role_id, weapon.item_id)
+                    rank = ranks.get(weapon.guid, 0)
+                    if 0 < rank <= len(bonuses):
+                        rank_bonus = bonuses[rank - 1]
+                bonus = rule.physical_attack_bonus
+                effective = base[0] + bonus[0] + rank_bonus, base[1] + bonus[1] + rank_bonus
+                weapon_guid = weapon.guid
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
-    def role_live_attributes(self, role):
+    def role_live_attributes(self, role, *, attack=None):
         """Project effective role attributes by live wire tag.
 
         Args:
             role: The saved attributes of the selected role.
+            attack: The shared attack snapshot for a combined property report.
 
         Returns:
             The live attributes, or None if the role has none to send.
         """
         attributes = live_attributes(self.role_with_title_luck(role), self.level_limits)
         if self.has_fixed_weapon_attack:
-            attack = self.physical_attack_report(role["id"])["effective"][0]
-            return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack}
+            attack = attack or self.physical_attack_report(role["id"])
+            return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack["effective"][0]}
         return attributes
 
-    def role_view_attributes(self, role):
+    def role_view_attributes(self, role, *, attack=None):
         """Project the Stats fields for both TCP replies and HTTP diagnostics.
 
         The progression gate supplies live eligibility when the profile
@@ -4983,13 +5002,14 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Args:
             role: The saved attributes of the selected role.
+            attack: The shared attack snapshot for a combined property report.
 
         Returns:
             The available Stats attributes indexed by wire tag.
         """
         display = self.role_with_display_stats(self.role_with_title_luck(role))
         attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
-        if (attack := self.physical_attack_report(role["id"])) is not None:
+        if (attack := attack or self.physical_attack_report(role["id"])) is not None:
             attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
         if (gate := self.level_gate) is not None:
             with closing(self.world.connect()) as database:
@@ -5735,6 +5755,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if pack == EQUIPMENT_PACK:
                     handler.publish_bag_slots(changes)
                     handler.publish_equipment_slot(slot, stack, refinement_level=level)
+                    if (slot == WEAPON_SLOT and self.has_fixed_weapon_attack
+                            and self.bag.refinement.physical_attack_bonus_by_rank):
+                        handler.sync_attributes(self.role(account.id, role_id))
                 else:
                     handler.publish_bag_slots(changes | {slot: stack}, refinement_levels={guid: level})
         return state

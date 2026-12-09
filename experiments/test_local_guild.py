@@ -115,6 +115,12 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(state["guild"]["pacts"], [active])
             self.assertEqual(self.act(recipient, "accept_pact", target=pact_id, status=409),
                              {"error": "guild_pact_not_pending"})
+            self.assertEqual(self.act("member", "end_pact", target=pact_id, status=403),
+                             {"error": "guild_leader_required"})
+            self.assertEqual(self.act("outsider", "end_pact", target=pact_id, status=404),
+                             {"error": "guild_pact_not_found"})
+            for account in ("leader", "candidate", "member"):
+                self.assertEqual(self.guild(account)["guild"]["pacts"], [active])
 
         with self.serve():
             for account, role in roles.items():
@@ -122,8 +128,21 @@ class LocalGuildTest(unittest.TestCase):
             for account in ("leader", "candidate"):
                 self.assertEqual(self.guild(account)["guild"]["pacts"], [active])
             self.act(recipient, "end_pact", target=pact_id)
-            for account in ("leader", "candidate"):
+            for account in ("leader", "candidate", "member"):
                 self.assertNotIn("pacts", self.guild(account)["guild"])
+
+            self.assertEqual(self.act(recipient, "end_pact", target=pact_id, status=404),
+                             {"error": "guild_pact_not_found"})
+            for account in ("leader", "candidate", "member"):
+                self.assertNotIn("pacts", self.guild(account)["guild"])
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            for account in ("leader", "candidate", "member"):
+                self.assertNotIn("pacts", self.guild(account)["guild"])
+            self.assertEqual(self.act(recipient, "end_pact", target=pact_id, status=404),
+                             {"error": "guild_pact_not_found"})
             renewed, = self.act("leader", "propose_pact", target=second)["guild"]["pacts"]
             self.assertNotEqual(renewed["id"], pact_id)
             self.assertEqual(self.act("candidate", "accept_pact", target=pact_id, status=404),

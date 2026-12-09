@@ -22,6 +22,7 @@ import global_daily_sign_in
 import global_duels
 import global_party
 import global_practice
+import global_sacred_books
 import global_starplate
 import lab_gem_socket
 import lab_refinement
@@ -791,8 +792,7 @@ def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
 def live_attributes(role, limits):
     """Return the attributes available for a role's immediate update.
 
-    Roles without a progression profile can still have earned Spirit.
-    Include only that value when the role does not have configured stats.
+    Roles without a progression profile can still earn Spirit or authored luck.
 
     Args:
         role: Saved role attributes read from the world database.
@@ -803,10 +803,10 @@ def live_attributes(role, limits):
     """
     if role["hp"] is not None:
         attributes = attribute_values(role, LIVE_ATTRIBUTES)
-    elif role["skill_soul"] is not None:
-        attributes = {1: role["id"], SKILL_SOUL_FIELD: role["skill_soul"]}
     else:
-        return None
+        attributes = attribute_values(role, ((1, "id"), (SKILL_SOUL_FIELD, "skill_soul"), (55, "luck")))
+        if len(attributes) == 1:
+            return None
     if limits is not None:
         attributes.update({8: limits.max_auto_level, 79: limits.server_level})
     return attributes
@@ -1462,6 +1462,10 @@ class GameHandler(BaseRequestHandler):
         if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
             self.combine_bag_items(transform(body, self.nonce), sequence)
             return
+        if message == global_sacred_books.ACTIVATE_BOOK:
+            if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
+                self.activate_sacred_book(transform(body, self.nonce))
+            return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
             if not transform(body, self.nonce):
                 self.sync_token_shop()
@@ -1577,6 +1581,10 @@ class GameHandler(BaseRequestHandler):
                                 self.reply(MOUNT_COLLECTED_FLAG, mount_collected(auto_mount, current))
                             if auto_mount:
                                 self.reply(SYNC_CHARM, charm_sync(sum(skin.charm_value for skin in skins)))
+                    if self.server.sacred_books and role is not None:
+                        with closing(self.server.world.connect()) as database:
+                            books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
+                        self.reply(global_sacred_books.BOOK_MASTER_INFO, global_sacred_books.book_master_info(books))
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
                     if self.server.wallet_defaults:
@@ -3003,6 +3011,29 @@ class GameHandler(BaseRequestHandler):
         record("game_bag_combined", role_id=self.role_id, recipe_id=recipe_id, product_id=recipe.product)
         self.publish_bag_slots(changes)
 
+    def activate_sacred_book(self, payload):
+        """Commit first-rank activation for the selected role and publish its effect.
+
+        Args:
+            payload: Encoded request containing a configured book identifier.
+        """
+        book_id = global_sacred_books.activation_request(payload)
+        if (book := self.server.sacred_books.get(book_id)) is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or not global_sacred_books.activate_book(database, self.role_id, book_id, book):
+                    return
+                books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
+        except sqlite3.IntegrityError:
+            record("game_sacred_book_write_rejected", role_id=self.role_id, book_id=book_id)
+            return
+        record("game_sacred_book_activated", role_id=self.role_id, book_id=book_id, rank=1)
+        self.reply(global_sacred_books.BOOK_MASTER_INFO, global_sacred_books.book_master_info(books))
+        self.sync_attributes(role)
+
     def pickup_item(self, payload):
         """Claim a ground item for the selected role if pickup is available.
 
@@ -4382,7 +4413,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  daily_sign_in=False,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
-                 starplate=None, practice=None):
+                 starplate=None, practice=None, sacred_books=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4428,6 +4459,7 @@ class GlobalGameServer(ThreadingTCPServer):
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
             starplate: Optional equipment-gated trait selection profile.
             practice: Optional authored Practice node and rank purchase rules.
+            sacred_books: Authored first-rank activations keyed by book ID.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -4509,6 +4541,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Account storage needs a backpack and a positive capacity")
         self.account_storage_slots = account_storage_slots
         self.item_combine = parse_item_combine(item_combine, self.bag)
+        self.sacred_books = global_sacred_books.parse_sacred_books(sacred_books, self.bag)
         self.kitbag_items = kitbag_items
         if kitbag_items is not None and (self.bag is None or not (
             DEFAULT_BACKPACK_SLOTS <= self.bag.slots <= MAX_BACKPACK_SLOTS_WITH_KITBAG
@@ -4748,6 +4781,8 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute(TITLE_SELECTION_SCHEMA)
             if self.chat_frame:
                 database.execute(global_chat_frames.CHAT_FRAME_SCHEMA)
+            if self.sacred_books:
+                database.execute(global_sacred_books.BOOK_SCHEMA)
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
@@ -5999,29 +6034,35 @@ class GlobalGameServer(ThreadingTCPServer):
         return attributes
 
     def role_with_effective_luck(self, role):
-        """Apply configured title and Practice luck to a role's base stats.
+        """Apply configured title, Practice and Sacred Book luck.
 
         The authored profile treats unset base luck as zero. Sending that
         base value when a title is hidden clears the previous live bonus.
+        Sacred Book activation can grant luck even to roles without base stats.
 
         Args:
             role: Stored role with its base attributes.
 
         Returns:
-            The effective role attributes with any configured title luck.
+            The effective role attributes with any configured luck bonuses.
         """
-        practice = self.practice
-        if role["hp"] is None or (not self.title_luck_bonuses and practice is None):
+        has_stats = role["hp"] is not None
+        title_enabled = has_stats and bool(self.title_luck_bonuses)
+        practice = self.practice if has_stats else None
+        if not title_enabled and practice is None and not self.sacred_books:
             return role
         bonus = 0
         with closing(self.world.connect()) as database:
-            if self.title_luck_bonuses:
+            if title_enabled:
                 titles = load_titles(database, role["id"])
                 title_id = selected_title(database, role["id"], titles)
                 bonus = self.title_luck_bonuses.get(title_id, 0)
             if practice is not None and practice.learned(database, role["id"]):
                 bonus += practice.luck_bonus
-        if not bonus and not self.title_luck_bonuses:
+            if self.sacred_books:
+                books = global_sacred_books.active_books(database, role["id"], self.sacred_books)
+                bonus += sum(self.sacred_books[book_id].luck_bonus for book_id in books)
+        if not bonus and not title_enabled:
             return role
         return dict(role, luck=min(MAX_STAT, (role["luck"] or 0) + bonus))
 

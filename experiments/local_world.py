@@ -1859,6 +1859,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
     parser.add_argument("--game-item-combine", type=Path, help="JSON profile for bound-material Item Combine")
+    parser.add_argument("--game-sacred-books", type=Path, help="JSON profile for authored Sacred Book activations")
     parser.add_argument("--game-mount-skins", type=Path, help="Global export of mount skin color arrays by FashionBase ID")
     parser.add_argument("--game-knapsack-catalog", type=Path,
                         help="APK row-identifiers.tsv.gz for displaying prepared personal Knapsack stacks")
@@ -1898,6 +1899,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
     if args.game_item_combine is not None and args.game_bag is None:
         parser.error("--game-item-combine requires --game-bag with the material and product items")
+    if args.game_sacred_books is not None and args.game_bag is None:
+        parser.error("--game-sacred-books requires --game-bag with the activation items")
     if args.game_mount_skins is not None and args.game_bag_data is None:
         parser.error("--game-mount-skins requires --game-bag-data for item eligibility")
     if args.game_knapsack_catalog is not None and args.game_bag is None:
@@ -2008,6 +2011,11 @@ def main(argv=None, *, game_factory=None):
                     item_combine = json.loads(args.game_item_combine.read_text(encoding="utf-8-sig"))
                     if not isinstance(item_combine, dict):
                         raise ValueError("--game-item-combine requires a JSON object")
+                sacred_books = None
+                if args.game_sacred_books is not None:
+                    sacred_books = json.loads(args.game_sacred_books.read_text(encoding="utf-8-sig"))
+                    if not isinstance(sacred_books, dict):
+                        raise ValueError("--game-sacred-books requires a JSON object")
                 shop = None
                 if args.game_shop is not None:
                     shop = json.loads(args.game_shop.read_text(encoding="utf-8"))
@@ -2101,6 +2109,7 @@ def main(argv=None, *, game_factory=None):
                     **({"nearby_chat_radius": args.game_nearby_chat_radius}
                        if args.game_nearby_chat_radius is not None else {}),
                     **({"item_combine": item_combine} if item_combine is not None else {}),
+                    **({"sacred_books": sacred_books} if sacred_books is not None else {}),
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),
                     **({"combat": combat} if combat is not None else {}),

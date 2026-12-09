@@ -5431,6 +5431,227 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def test_sacred_book_fixture_reaches_bag_without_enabling_the_feature(self):
+        """Check that the authored test item is delivered in one real Bag slot."""
+        item = 870501
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True}}}
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LanternKeeper")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertTrue(game.grant_item("local", role, item, 1))
+                slot = self.take(client, 10408)
+                stack = dict(scalar_fields(slot[3]))
+                self.assertEqual((slot[1], slot[2], stack[1], stack[3], stack[4]), (0, 0, item, 1, 1))
+                self.assertGreater(stack[2], 0)
+                client.send(11657, integer(1, 870601))
+                self.flush_commands(client)
+
+    def test_sacred_book_activation_persists_per_role_and_uses_profile_luck(self):
+        """Activate two authored books through Bag ownership and restore their effects."""
+        first_id, second_id = 870601, 870600
+        first_item, second_item = 870501, 870502
+        profile = {
+            str(first_id): {"item_id": first_item, "luck_bonus": 13},
+            str(second_id): {"item_id": second_item, "luck_bonus": 27},
+        }
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True}
+                                     for item in (first_item, second_item)}}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, sacred_books=profile))
+        first_request = integer(1, first_id)
+        first_books = [(1, first_id), (2, 1)]
+        both_books = [(1, second_id), (1, first_id), (2, 1), (2, 1)]
+
+        def verify_stats(client, expected):
+            """Query and verify the character's effective luck on the Stats wire."""
+            client.send(12356)
+            self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1])).get(104), expected)
+
+        def verify_bag_item(client, item, expected_slot):
+            """Check a Bag slot and return the book's GUID for relogin comparison."""
+            update = self.take(client, 10408)
+            stack = dict(scalar_fields(update[3]))
+            self.assertEqual((update[1], update[2], stack[1], stack[3], stack[4]), (0, expected_slot, item, 1, 1))
+            return stack[2]
+
+        def acknowledge(client, books, luck, items=()):
+            """Acknowledge entry and check its inventory, book, and live stat snapshots."""
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            guids = [verify_bag_item(client, item, slot) for slot, item in enumerate(items)]
+            self.assertEqual(self.take(client, 12638, repeated=True), books)
+            self.assertEqual(self.take(client, 12432).get(55), luck)
+            return guids
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LanternKeeper")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET luck = 3 WHERE character_id = ?", (role,))
+                self.assertTrue(game.grant_item("local", role, first_item, 1))
+                client.send(11657, first_request)
+                self.flush_commands(client)
+                first_guid, = acknowledge(client, [], 3, (first_item,))
+                for invalid in (b"", b"\x08\x80", integer(1, second_id), first_request * 2,
+                                first_request + integer(2, role), text(1, str(first_id)), integer(1, 870602)):
+                    with self.subTest(payload=invalid.hex()):
+                        client.send(11657, invalid)
+                        self.flush_commands(client)
+                verify_stats(client, 3)
+
+                client.send(11657, first_request)
+                self.assertEqual(self.take(client, 12638, repeated=True), first_books)
+                self.assertEqual(self.take(client, 12432)[55], 16)
+                client.send(11657, first_request)
+                self.flush_commands(client)
+                verify_stats(client, 16)
+
+                self.assertTrue(game.grant_item("local", role, second_item, 1))
+                second_guid = verify_bag_item(client, second_item, 1)
+                client.send(11657, integer(1, second_id))
+                self.assertEqual(self.take(client, 12638, repeated=True), both_books)
+                self.assertEqual(self.take(client, 12432)[55], 43)
+                verify_stats(client, 43)
+
+                sibling = self.create(client, "OtherLantern")
+                self.read_scene(client, sibling)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for slot in range(2):
+                    empty = self.take(client, 10408)
+                    self.assertEqual((empty[2], dict(scalar_fields(empty[3]))[4]), (slot, 0))
+                self.assertEqual(self.take_body(client, 12638), b"")
+                self.assertNotIn(55, self.take(client, 12432))
+                client.send(11657, first_request)
+                self.flush_commands(client)
+                verify_stats(client, None)
+
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 1})
+                other = self.create(client, "ForeignLantern")
+                self.read_scene(client, other)
+                acknowledge(client, [], None)
+                client.send(11657, first_request)
+                self.flush_commands(client)
+                verify_stats(client, None)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                self.assertEqual(acknowledge(client, both_books, 43, (first_item, second_item)),
+                                 [first_guid, second_guid])
+                client.send(11657, first_request)
+                self.flush_commands(client)
+                verify_stats(client, 43)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute(
+                    "SELECT luck FROM global_role_stats WHERE character_id = ?", (role,),
+                ).fetchone()[0], 3)
+
+    def test_sacred_book_luck_combines_with_practice_and_title_on_the_same_role(self):
+        """Check each source, title visibility, re-entry and roles without starting stats."""
+        node, book, item, title = 70123, 870601, 870501, 870701
+        factory = partial(
+            GlobalGameServer,
+            practice={"node_id": node, "min_level": 1, "silver_cost": 37, "luck_bonus": 11},
+            sacred_books={str(book): {"item_id": item, "luck_bonus": 13}},
+            title_luck_bonuses={str(title): 29},
+        )
+        serve = partial(self.serve, game_factory=factory, starting_stats=LAB_STARTING_STATS,
+                        bag={"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True}}})
+        rank = {1: node, 2: 1}
+        active_book = [(1, book), (2, 1)]
+
+        def verify_stats(client, luck):
+            """Query and check the effective Luck in the role's Stats reply."""
+            client.send(12356)
+            self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1])).get(104), luck)
+
+        def acknowledge(client, books, silver):
+            """Verify Bag, book state and the independently transmitted wallet."""
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], item)
+            self.assertEqual(self.take(client, 12638, repeated=True), books)
+            self.assertEqual(self.take(client, 12432)[10], silver)
+
+        with serve() as (web, game):
+            for profession in (1, 2):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, f"LanternPractice{profession}", profession=profession)
+                    self.take(client, 12035)
+                    self.assertEqual(self.take_body(client, 11515), b"")
+                    self.read_scene(client, role, include_config=False)
+                    with closing(web.connect()) as database, database:
+                        database.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
+                        database.execute("UPDATE global_role_stats SET luck = 7 WHERE character_id = ?", (role,))
+                        database.execute(
+                            "INSERT INTO global_role_titles (character_id, title_id, acquired_at) VALUES (?, ?, 1)",
+                            (role, title),
+                        )
+                    self.assertTrue(game.grant_item("local", role, item, 1))
+                    acknowledge(client, [], 100)
+
+                    if profession == 2:
+                        self.flush_commands(client)
+                        verify_stats(client, None)
+                        client.send(11710, integer(1, node))
+                        self.flush_commands(client)
+                        client.send(11657, integer(1, book))
+                        self.assertEqual(self.take(client, 12638, repeated=True), active_book)
+                        self.assertEqual(self.take(client, 12432), {1: role, 55: 13})
+                        verify_stats(client, 13)
+                        continue
+
+                    owner = role
+                    self.assertEqual(self.take(client, 12432)[55], 36)
+                    client.send(11710, integer(1, node))
+                    self.assertEqual(self.take(client, 10377), rank)
+                    self.assertEqual(self.take(client, 12432)[10], 63)
+                    self.assertEqual(self.take(client, 12432)[55], 47)
+                    client.send(11657, integer(1, book))
+                    self.assertEqual(self.take(client, 12638, repeated=True), active_book)
+                    self.assertEqual(self.take(client, 12432)[55], 60)
+                    verify_stats(client, 60)
+                    client.send(11849)
+                    self.assertEqual(self.take(client, 10574), {1: owner, 2: 0})
+                    self.assertEqual(self.take(client, 12432)[55], 31)
+                    verify_stats(client, 31)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, owner))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: owner})
+                self.take(client, 12035)
+                self.assertEqual(self.take(client, 11489)[7], 0)
+                self.assertEqual(dict(scalar_fields(self.take(client, 11515)[1])), rank)
+                self.read_scene(client, owner, include_config=False)
+                acknowledge(client, active_book, 63)
+                self.assertEqual(self.take(client, 12432)[55], 31)
+                client.send(11173, integer(1, title))
+                self.assertEqual(self.take(client, 10574), {1: owner, 2: title})
+                self.assertEqual(self.take(client, 12432)[55], 60)
+                verify_stats(client, 60)
+
     def test_item_combine_spends_bound_materials_and_publishes_inventory_once(self):
         bag = {"slots": 2, "items": {str(item): {"max_stack": 999, "bound": item != 5001}
                                      for item in (5000, 5001, 6000)}}

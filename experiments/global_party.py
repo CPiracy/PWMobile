@@ -96,7 +96,15 @@ def roster_message(team_id, members, rooms, scenes, default_scene):
 
 
 def inviting_team(database, inviter_id, invitee_id):
-    """Find or create the leader's team for a native invitation."""
+    """Find or create an eligible leader's team for a native invitation.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        inviter_id: Role issuing the invitation.
+        invitee_id: Role whose eligibility to join is being checked.
+    Returns:
+        The team ID, membership ID, and revision, or None if either role is ineligible.
+    """
     if local_party.party_for(database, invitee_id) is not None:
         return None
     current = local_party.party_for(database, inviter_id)
@@ -105,21 +113,48 @@ def inviting_team(database, inviter_id, invitee_id):
         current = local_party.party_for(database, inviter_id)
     if current["leader_id"] != inviter_id or len(local_party.members(database, current["id"])) >= TEAM_SIZE:
         return None
-    return current["id"], current["membership_id"]
+    return current["id"], current["membership_id"], current["leadership_revision"]
 
 
-def can_honor_invite(database, inviter_id, team_id, membership_id):
-    """Check that the invitation still belongs to the same leader with room."""
+def can_honor_invite(database, inviter_id, team_id, membership_id, leadership_revision):
+    """Check that the team has room and that the issuing leadership remains current.
+
+    Args:
+        database: SQLite connection used for the lookup.
+        inviter_id: Role that issued the invitation.
+        team_id: Team bound to the invitation.
+        membership_id: Inviter's membership when issuing it.
+        leadership_revision: Team's revision when issuing it.
+    Returns:
+        Whether the invitation can still be honored.
+    """
     current = local_party.party_for(database, inviter_id)
     return (current is not None and current["id"] == team_id and current["leader_id"] == inviter_id
             and current["membership_id"] == membership_id
+            and current["leadership_revision"] == leadership_revision
             and len(local_party.members(database, team_id)) < TEAM_SIZE)
 
 
-def accept_invite(database, invitee_id, inviter_id, team_id, membership_id):
-    """Save native membership and close durable HTTP invitations atomically."""
+def accept_invite(database, invitee_id, inviter_id, team_id, membership_id, leadership_revision):
+    """Save native membership and close durable HTTP invitations atomically.
+
+    Check the issuing leadership while holding the same write transaction
+    used to insert the new membership.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        invitee_id: Role accepting the invitation.
+        inviter_id: Role that issued it.
+        team_id: Team the invitee would join.
+        membership_id: Inviter's membership when issuing the invitation.
+        leadership_revision: Team's revision when issuing the invitation.
+    Returns:
+        Whether an eligible invitation was accepted.
+    Raises:
+        IntegrityError: A membership or invitation change did not persist.
+    """
     if (local_party.party_for(database, invitee_id) is not None
-            or not can_honor_invite(database, inviter_id, team_id, membership_id)):
+            or not can_honor_invite(database, inviter_id, team_id, membership_id, leadership_revision)):
         return False
     local_party.join(database, invitee_id, team_id)
     database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (invitee_id,))

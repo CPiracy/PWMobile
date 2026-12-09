@@ -25,7 +25,8 @@ def initialize(database):
         CREATE TABLE IF NOT EXISTS parties (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             leader_id INTEGER NOT NULL REFERENCES characters (id),
-            match_destination TEXT
+            match_destination TEXT,
+            leadership_revision INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS party_members (
             character_id INTEGER PRIMARY KEY REFERENCES characters (id),
@@ -84,11 +85,22 @@ def initialize(database):
         party_columns = {row["name"] for row in database.execute("PRAGMA table_info(parties)")}
         if "match_destination" not in party_columns:
             database.execute("ALTER TABLE parties ADD COLUMN match_destination TEXT")
+        if "leadership_revision" not in party_columns:
+            database.execute("ALTER TABLE parties ADD COLUMN leadership_revision INTEGER NOT NULL DEFAULT 0")
 
 
 def party_for(database, character_id):
+    """Read the character's membership and the party's leadership revision.
+
+    Args:
+        database: SQLite connection used for the lookup.
+        character_id: Character whose membership is requested.
+    Returns:
+        The membership row with its party metadata, or None if absent.
+    """
     return database.execute("""
-        SELECT parties.id, parties.leader_id, party_members.membership_id, parties.match_destination
+        SELECT parties.id, parties.leader_id, party_members.membership_id, parties.match_destination,
+               parties.leadership_revision
         FROM party_members JOIN parties ON parties.id = party_members.party_id
         WHERE party_members.character_id = ?
     """, (character_id,)).fetchone()
@@ -128,6 +140,7 @@ def snapshot(database, character_id, now):
         party = dict(party)
         result["membership_id"] = party.pop("membership_id")
         destination = party.pop("match_destination")
+        party.pop("leadership_revision")
         if destination is not None:
             party["destination"] = destination
         result["party"] = {**party, "members": [dict(row) for row in members(database, party["id"])]}
@@ -537,6 +550,8 @@ def change_leader(database, party_id, leader_id):
 
     Pending applications target the party, so the new leader can resolve
     them. Invitations and rally points are issued in the leader's name.
+    Advance the revision in the same transaction so pending native invitations
+    stay revoked even if the departing leader later regains leadership.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
@@ -546,7 +561,9 @@ def change_leader(database, party_id, leader_id):
     Raises:
         sqlite3.IntegrityError: The leadership change or revocation was not stored.
     """
-    if database.execute("UPDATE parties SET leader_id = ? WHERE id = ?", (leader_id, party_id)).rowcount != 1:
+    if database.execute("""
+        UPDATE parties SET leader_id = ?, leadership_revision = leadership_revision + 1 WHERE id = ?
+    """, (leader_id, party_id)).rowcount != 1:
         raise sqlite3.IntegrityError("Party leadership transfer did not update its party row")
     database.execute("DELETE FROM party_invites WHERE party_id = ?", (party_id,))
     database.execute("DELETE FROM party_rallies WHERE party_id = ?", (party_id,))

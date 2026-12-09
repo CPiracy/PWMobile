@@ -784,6 +784,7 @@ class TeamInvitation:
     inviter_id: int
     team_id: int
     membership_id: str
+    leadership_revision: int
     wait_until: float
     body: bytes
     recipient: ScenePlayer | None = None
@@ -4422,7 +4423,14 @@ class GlobalGameServer(ThreadingTCPServer):
             self.send_team_updates(peers, ((member["id"], RECEIVE_WORLD_CHAT, body) for member in members))
 
     def next_team_invitation(self, role_id, peers):
-        """Reserve the oldest eligible offer for this entry's writer."""
+        """Reserve the oldest eligible offer for this entry's writer.
+
+        Args:
+            role_id: Role whose invitation queue is being advanced.
+            peers: Snapshot of ready game handlers and scene players.
+        Returns:
+            The next prompt to send, or an empty list.
+        """
         queue = self.team_invites.get(role_id)
         if not queue:
             return []
@@ -4435,7 +4443,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     if ((offer.shown_until is not None and offer.recipient is not recipient)
                             or (offer.shown_until or offer.wait_until) <= now
                             or not global_party.can_honor_invite(
-                                database, offer.inviter_id, offer.team_id, offer.membership_id)):
+                                database, offer.inviter_id, offer.team_id, offer.membership_id,
+                                offer.leadership_revision)):
                         queue.popleft()
                         continue
                     if offer.recipient is recipient:
@@ -4455,7 +4464,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.send_team_updates(peers, self.next_team_invitation(handler.role_id, peers))
 
     def present_team_invite(self, recipient, sign):
-        """Start the reply window when the writer is ready to send the prompt."""
+        """Start the reply window when the writer is ready to send the prompt.
+
+        Args:
+            recipient: Scene entry receiving the invitation.
+            sign: Wire value identifying the queued invitation.
+        Returns:
+            Whether the invitation is still eligible and should be sent.
+        """
         with self.team_lock:
             if not (queue := self.team_invites.get(recipient.role["id"])):
                 return False
@@ -4469,7 +4485,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if local_party.party_for(database, recipient.role["id"]) is not None:
                     del self.team_invites[recipient.role["id"]]
                     return False
-                if not global_party.can_honor_invite(database, offer.inviter_id, offer.team_id, offer.membership_id):
+                if not global_party.can_honor_invite(
+                    database, offer.inviter_id, offer.team_id, offer.membership_id, offer.leadership_revision,
+                ):
                     queue.popleft()
                     if not queue:
                         del self.team_invites[recipient.role["id"]]
@@ -4481,6 +4499,15 @@ class GlobalGameServer(ThreadingTCPServer):
             return True
 
     def invite_to_team(self, inviter_id, invitee_id, peers):
+        """Queue a native offer under the inviter's current leadership.
+
+        Args:
+            inviter_id: Role issuing the invitation.
+            invitee_id: Role receiving it.
+            peers: Snapshot of ready game handlers and scene players.
+        Returns:
+            The next prompt to send if the offer is first in line, or an empty list.
+        """
         now = self.world.clock()
         if invitee_id in self.team_invites:
             self.send_team_updates(peers, self.next_team_invitation(invitee_id, peers))
@@ -4496,15 +4523,25 @@ class GlobalGameServer(ThreadingTCPServer):
             team = global_party.inviting_team(database, inviter_id, invitee_id)
         if team is None:
             return []
-        team_id, membership_id = team
+        team_id, membership_id, leadership_revision = team
         sign = (next(self.team_invite_signs) - 1) % global_party.INT32_MAX + 1
         sender = peers[inviter_id][1]
-        offer = TeamInvitation(sign, inviter_id, team_id, membership_id, now + local_party.INVITE_SECONDS,
+        offer = TeamInvitation(sign, inviter_id, team_id, membership_id, leadership_revision,
+                               now + local_party.INVITE_SECONDS,
                                global_party.invite_message(sender.role, sign, sender.room))
         self.team_invites.setdefault(invitee_id, deque()).append(offer)
         return self.next_team_invitation(invitee_id, peers)
 
     def respond_to_team_invite(self, role_id, response, peers):
+        """Resolve the recipient's active offer and advance its queue if needed.
+
+        Args:
+            role_id: Role answering the invitation.
+            response: Parsed inviter, sign, and consent, or None for an invalid reply.
+            peers: Snapshot of ready game handlers and scene players.
+        Returns:
+            Roster and acceptance packets after a join, the next prompt, or an empty list.
+        """
         if response is None or not (queue := self.team_invites.get(role_id)):
             return []
         inviter_id, sign, accept = response
@@ -4518,6 +4555,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 joined = (offer.shown_until > self.world.clock()
                           and global_party.accept_invite(
                               database, role_id, inviter_id, offer.team_id, offer.membership_id,
+                              offer.leadership_revision,
                           ))
                 if joined:
                     updates = self.team_updates(database, offer.team_id, peers)

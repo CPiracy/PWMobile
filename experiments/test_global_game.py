@@ -17952,6 +17952,87 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?",
                                                           (target_id,)).fetchone()[0], 0)
 
+    def test_native_team_invite_stays_revoked_after_http_leadership_round_trip(self):
+        """Discard the old prompt and advance the queue after leadership returns."""
+        accounts = ACCOUNTS | {"third": "target-account-test-key-for-round-trip", "fourth": "next-leader-test-key-for-round-trip"}
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as sockets:
+            web.clock = lambda: 1000
+            game.next_heartbeat = float("inf")
+            sessions = []
+            clients = []
+            roles = []
+            for key, name in zip(accounts.values(), ("RoundLeader", "RoundMember", "RoundTarget", "RoundNext"),
+                                 strict=True):
+                token, ticket = self.ticket(web, key)
+                client = sockets.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role)
+                status, state = request(web.server_port, "POST", "/world/enter", token,
+                                        {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, state)
+                client.send(10276, integer(1, 1))
+                for peer, peer_id in zip(clients, roles, strict=True):
+                    self.assertEqual(self.take(client, 12507)[4], peer_id)
+                    self.assertEqual(self.take(peer, 12507)[4], role)
+                self.flush_commands(client)
+                sessions.append(token)
+                clients.append(client)
+                roles.append(role)
+
+            def party(index, action=None, **fields):
+                path = "/world/party"
+                if action is None:
+                    status, state = request(web.server_port, "GET", path, sessions[index])
+                else:
+                    status, state = request(web.server_port, "POST", path, sessions[index],
+                                            {"character_id": roles[index], "action": action, **fields})
+                self.assertEqual(status, 200, state)
+                return state
+
+            leader, _, target, next_leader = clients
+            leader_id, member_id, target_id, next_leader_id = roles
+            original = party(0, "invite", target=member_id)
+            invitation = party(1)["invitations"][0]
+            member = party(1, "accept", target=invitation["id"])
+            original_party = member["party"]
+            party(0, "invite", target=target_id)
+            self.assertEqual(len(party(2)["invitations"]), 1)
+
+            leader.send(11649, integer(1, target_id))
+            stale = self.take(target, 11422)
+            self.assertEqual(stale[1], leader_id)
+            next_leader.send(11649, integer(1, target_id))
+            self.flush_commands(next_leader)
+            self.flush_commands(target)
+
+            self.assertEqual(party(0, "transfer_leadership", target=member_id,
+                                   membership_id=original["membership_id"])["party"]["leader_id"], member_id)
+            self.assertEqual(party(2)["invitations"], [])
+            returned = party(1, "transfer_leadership", target=leader_id, membership_id=member["membership_id"])
+            self.assertEqual(returned["party"], original_party)
+            self.assertEqual(party(0)["membership_id"], original["membership_id"])
+
+            stale_accept = integer(1, 1) + integer(3, leader_id) + integer(5, stale[3])
+            target.send(12720, stale_accept)
+            following = self.take(target, 11422)
+            self.assertEqual(following[1], next_leader_id)
+            self.assertEqual(party(2), {"party": None, "invitations": []})
+
+            leader.send(11649, integer(1, target_id))
+            self.flush_commands(leader)
+            target.send(12720, integer(1, 0) + integer(3, next_leader_id) + integer(5, following[3]))
+            fresh = self.take(target, 11422)
+            self.assertEqual(fresh[1], leader_id)
+            self.assertNotEqual(fresh[3], stale[3])
+            target.send(12720, stale_accept)
+            self.flush_commands(target)
+            target.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, fresh[3]))
+            roster = self.take(target, 11665, repeated=True)
+            self.assertEqual([value for field, value in roster if field == 5], [leader_id, member_id, target_id])
+            self.assertEqual(self.take(target, 10936), {1: target_id, 2: original_party["id"]})
+
     def test_competing_team_invitations_settle_once_and_preserve_the_surviving_team(self):
         accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
         run = partial(self.serve, accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True))

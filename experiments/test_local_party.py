@@ -855,6 +855,9 @@ class PartyTest(unittest.TestCase):
             invitation = self.party("south")["invitations"][0]
             self.act("south", "apply_to_join", party_id)
             application = self.party("north")["join_requests"][0]
+            revision_query = "SELECT leadership_revision FROM parties WHERE id = ?"
+            with closing(sqlite3.connect(self.database)) as database:
+                original_revision = database.execute(revision_query, (party_id,)).fetchone()
 
             def transfer(actor, target, status=200, membership=None):
                 return self.act(actor, "transfer_leadership", self.roles[target], status=status,
@@ -875,6 +878,9 @@ class PartyTest(unittest.TestCase):
                         self.assertEqual(self.party("north")["party"], original)
                         self.assertEqual(self.party("west")["rally"], rally)
                         self.assertEqual(self.party("south")["invitations"], [invitation])
+                        with closing(sqlite3.connect(self.database)) as database:
+                            self.assertEqual(database.execute(revision_query, (party_id,)).fetchone(),
+                                             original_revision)
                     finally:
                         with closing(sqlite3.connect(self.database)) as database, database:
                             database.execute("DROP TRIGGER skip_leadership")
@@ -1877,6 +1883,31 @@ class PartyTest(unittest.TestCase):
             self.assertNotEqual(first["id"], newer["id"])
             self.call("west", "POST", "/world/party", request_body, status=409)
             self.assertEqual(self.world("west")["instance"]["id"], newer["id"])
+
+    def test_leadership_revision_upgrade_preserves_membership_and_admissions(self):
+        """Keep legacy snapshots intact when adding the internal leadership revision."""
+        with self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+            party_id = self.join_party("north", "west")
+            self.act("north", "invite", self.roles["south"])
+            self.act("south", "apply_to_join", party_id)
+            before = {player: self.party(player) for player in ACCOUNTS}
+
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute("ALTER TABLE parties DROP COLUMN leadership_revision")
+
+        with self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+                self.assertEqual(self.party(player), before[player])
+            transferred = self.act("north", "transfer_leadership", self.roles["west"],
+                                   membership_id=before["north"]["membership_id"])
+            self.assertEqual(transferred["party"], {**before["north"]["party"], "leader_id": self.roles["west"]})
+            self.assertEqual(transferred["membership_id"], before["north"]["membership_id"])
+            self.assertEqual(self.party("west")["membership_id"], before["west"]["membership_id"])
+            self.assertEqual(self.party("west")["join_requests"], before["north"]["join_requests"])
+            self.assertEqual(self.party("south")["invitations"], [])
 
     def test_existing_party_members_are_assigned_membership_ids_on_upgrade(self):
         with self.serve():

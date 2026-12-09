@@ -2052,6 +2052,55 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(denied, {"error": "party_too_small"})
             self.assertIsNone(self.world("west")["instance"])
 
+    def test_authored_vault_counts_members_in_the_entrance_scene(self):
+        """Require a present leader and three accepted local roles to open the author copy.
+
+        Check that refusals leave SQLite unchanged and that every admitted role
+        uses the existing shared instance.
+        """
+        vault = CONTENT["scenes"]["lab-vault"]
+        scenes = CONTENT["scenes"] | {
+            "lab-vault": vault | {"party_min_members": 3, "party_entry_same_scene": True},
+        }
+        gate = "study-gate"
+
+        def denied(player, reason):
+            """Verify a refusal preserves the instance, positions and action receipts."""
+            with closing(sqlite3.connect(self.database)) as database:
+                before = tuple(database.iterdump())
+                reply = self.command(player, "party_travel", gate, request_id="open-vault", status=409)
+                self.assertEqual(reply, {"error": reason})
+                self.assertEqual(tuple(database.iterdump()), before)
+
+        with patch.dict(CONTENT, {"scenes": scenes}), self.serve():
+            for player in ("north", "west"):
+                self.reach_vault(player, gate)
+            self.reach_vault("south", "vault-gate")
+            party_id = self.join_party("north", "west")
+            self.act("north", "invite", self.roles["south"])
+            denied("north", "party_too_small")
+
+            invitation, = self.party("south")["invitations"]
+            self.act("south", "accept", invitation["id"])
+            self.assertEqual(self.world("south")["scene"], "lab-field")
+            denied("north", "party_too_small")
+            denied("west", "leader_required")
+
+            for x in range(5, -1, -1):
+                self.command("south", "move", [x, 0, 0])
+            self.command("south", "travel", "entry-path")
+            denied("west", "leader_required")
+            opened = self.command("north", "party_travel", gate, request_id="open-vault")["instance"]
+            joined = self.command("west", "party_travel", gate)["instance"]
+            self.assertEqual(joined, opened)
+            self.assertIsNone(self.world("south")["instance"])
+            for x, z in ((3, 0), (2, 0), (1, 0), (0, 0), (0, 1), (0, 2)):
+                self.command("south", "move", [x, 0, z])
+            self.assertEqual(self.command("south", "party_travel", gate)["instance"], opened)
+            with closing(sqlite3.connect(self.database)) as database:
+                rows = database.execute("SELECT id, party_id FROM party_instances").fetchall()
+            self.assertEqual(rows, [(opened["id"], party_id)])
+
     def test_shared_vault_limits_new_admissions_to_the_party_size(self):
         vault = CONTENT["scenes"]["lab-vault"]
         scenes = CONTENT["scenes"] | {"lab-vault": vault | {"party_max_members": 2}}

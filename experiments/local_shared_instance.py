@@ -42,7 +42,8 @@ def enter(database, character_id, game, portal):
 
     The instance must be saved before the caller can save the character's
     position and record a successful entry. Apply the destination's minimum
-    party size when opening and its maximum for every admission.
+    party size when opening and its maximum for every admission. A destination
+    can count only members in the leader's source scene toward its minimum.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -58,6 +59,7 @@ def enter(database, character_id, game, portal):
     require(party is not None, "party_required")
     require(game.data["instance"] is None, "use_instance_exit")
     party_id = party["id"]
+    source_scene = game.data["scene"]
     database.execute("""
         UPDATE party_instances SET status = 'timeout'
         WHERE party_id = ? AND status = 'active' AND deadline <= ?
@@ -76,7 +78,16 @@ def enter(database, character_id, game, portal):
     maximum = game.scene.get("party_max_members")
     if minimum is not None or maximum is not None:
         size = len(members(database, party_id))
-        require(minimum is None or size >= minimum, "party_too_small")
+        if minimum is not None:
+            eligible = size
+            if game.scene.get("party_entry_same_scene") is True:
+                eligible, = database.execute("""
+                    SELECT COUNT(*)
+                    FROM party_members JOIN campaign_state USING (character_id)
+                    WHERE party_id = ? AND json_extract(state, '$.scene') = ?
+                        AND json_extract(state, '$.instance') IS NULL
+                """, (party_id, source_scene)).fetchone()
+            require(eligible >= minimum, "party_too_small")
         require(maximum is None or size <= maximum, "party_too_large")
     instance["party_id"] = party_id
     game.data["party_instance_entry_id"] = instance["id"]

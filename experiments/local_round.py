@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
+import local_campaign as campaign
 from local_rules import require
 
 
@@ -17,6 +18,7 @@ class SeasonWindow:
 
     starts_at: int
     ends_at: int
+    reward: str | None = None
 
     @property
     def id(self):
@@ -27,6 +29,7 @@ class SeasonWindow:
 def configure_seasons(config):
     """Validate and sort the authored UTC windows for tutorial rounds.
 
+    One window may offer a tonic from the tutorial scenario.
     Args:
         config: JSON array of windows, or None to disable seasonal rounds.
 
@@ -41,13 +44,19 @@ def configure_seasons(config):
     if not isinstance(config, list) or not config:
         raise ValueError("--round-seasons requires a nonempty JSON array")
     seasons = []
+    bounds = {"starts_at", "ends_at"}
     for window in config:
-        if not isinstance(window, dict) or window.keys() != {"starts_at", "ends_at"}:
-            raise ValueError("A round season requires starts_at and ends_at")
+        if not isinstance(window, dict) or window.keys() not in (bounds, bounds | {"reward"}):
+            raise ValueError("A round season requires starts_at and ends_at, with an optional reward")
         start, end = window["starts_at"], window["ends_at"]
         if type(start) is not int or type(end) is not int or not 0 <= start < end < 2**63:
             raise ValueError("Round season bounds must be increasing UTC Unix seconds")
-        seasons.append(SeasonWindow(start, end))
+        reward = window.get("reward")
+        if "reward" in window and reward != "tonic":
+            raise ValueError("A round season reward must be tonic")
+        seasons.append(SeasonWindow(start, end, reward))
+    if sum(season.reward is not None for season in seasons) > 1:
+        raise ValueError("Only one round season may offer a reward")
     seasons.sort(key=lambda season: season.starts_at)
     if any(first.ends_at > second.starts_at for first, second in zip(seasons, seasons[1:])):
         raise ValueError("Round season windows must not overlap")
@@ -100,6 +109,7 @@ def initialize(database):
     """Create the durable records for tutorial rounds.
 
     Existing rounds retain their mode and outcomes. Only seasonal rounds count toward season totals.
+    Reward receipts are independent of round history and unique for each season and character.
 
     Args:
         database: SQLite connection used to initialize the local world.
@@ -123,6 +133,13 @@ def initialize(database):
         );
         CREATE INDEX IF NOT EXISTS local_rounds_by_first ON local_rounds (first_id);
         CREATE INDEX IF NOT EXISTS local_rounds_by_second ON local_rounds (second_id);
+        CREATE TABLE IF NOT EXISTS local_round_season_receipts (
+            season_id TEXT NOT NULL,
+            character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+            item TEXT NOT NULL,
+            quantity INTEGER NOT NULL CHECK (quantity > 0),
+            PRIMARY KEY (season_id, character_id)
+        );
     """)
     with database:
         database.execute("BEGIN IMMEDIATE")
@@ -371,8 +388,49 @@ def score(database, row, character_id, now, body):
     return True
 
 
+def claim_season_reward(database, character_id, now, season_id, seasons):
+    """Grant a tonic for a completed win or replay the saved receipt.
+
+    Use the same finalized results as the season tally. The caller's immediate
+    transaction covers round finalization, the campaign update, and the receipt.
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        character_id: Selected character receiving the reward.
+        now: Current server time in UTC Unix seconds.
+        season_id: Identifier of the configured reward season.
+        seasons: Configured UTC windows for seasonal rounds.
+    Returns:
+        HTTP 201 and a new receipt, or HTTP 200 and the existing receipt.
+    Raises:
+        local_rules.RuleError: The season does not offer a claimable reward to this character.
+        IntegrityError: A required write did not affect one row.
+    """
+    season = next((window for window in seasons if window.reward is not None and window.id == season_id), None)
+    require(season is not None, "round_season_reward_not_found", 404)
+    require(now >= season.ends_at, "round_season_not_finished")
+    receipt = database.execute("""
+        SELECT item, quantity FROM local_round_season_receipts WHERE season_id = ? AND character_id = ?
+    """, (season_id, character_id)).fetchone()
+    if receipt is not None:
+        return 200, {"reward": {"season_id": season_id, "character_id": character_id, **dict(receipt)}}
+
+    round_views = snapshot(database, character_id, now)["rounds"]
+    require(season_tally(season, round_views, character_id)["wins"] > 0, "round_season_reward_ineligible")
+    game = campaign.load(database, character_id, now)
+    game.change_item(season.reward, 1)
+    campaign.save(database, character_id, game)
+    saved = database.execute("""
+        INSERT INTO local_round_season_receipts (season_id, character_id, item, quantity)
+        VALUES (?, ?, ?, 1)
+    """, (season_id, character_id, season.reward))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save round season receipt")
+    return 201, {"reward": {"season_id": season_id, "character_id": character_id,
+                            "item": season.reward, "quantity": 1}}
+
+
 def apply(database, character_id, account_id, now, body, seasons=()):
-    """Handle an invitation, a turn, or a voluntary departure from a round.
+    """Apply a round action or claim a finished season's reward.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
@@ -388,9 +446,14 @@ def apply(database, character_id, account_id, now, body, seasons=()):
 
     Raises:
         local_rules.RuleError: The action, role, or round state is ineligible.
-        IntegrityError: The round update was not saved.
+        IntegrityError: A required round or reward write was not saved.
     """
     action = body.get("action")
+    if action == "claim_season_reward":
+        season_id = body.get("season_id")
+        require(body.keys() == {"action", "season_id"} and isinstance(season_id, str),
+                "invalid_round_season_claim", 400)
+        return claim_season_reward(database, character_id, now, season_id, seasons)
     require(action in ("invite", "accept", "score", "leave", "move_ball"), "invalid_round_action", 400)
     if action == "invite":
         target = body.get("target")

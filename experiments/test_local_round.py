@@ -598,3 +598,118 @@ class LocalRoundTest(unittest.TestCase):
             with self.subTest(windows=windows), self.assertRaises(ValueError):
                 with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, round_seasons=windows):
                     pass
+
+
+    def test_only_the_completed_season_winner_can_claim_one_reward(self):
+        """Keep the last old and first new results distinct through claims and restart."""
+        windows = [{"starts_at": 9_900, "ends_at": 10_005, "reward": "tonic"},
+                   {"starts_at": 10_005, "ends_at": 10_100}]
+        old_id = "9900:10005"
+        new_id = "10005:10100"
+        body = {"action": "claim_season_reward", "season_id": old_id}
+        with self.serve(round_seasons=windows):
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            pending = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
+                               finish_on_marker=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.now = 10_004
+            old = self.act("first", "score", round_id=started["id"], marker=started["marker"])["round"]
+            self.assertEqual((old["season_id"], old["result"]["winner_id"]), (old_id, roles["first"]["id"]))
+            self.assertEqual(self.call("POST", ROUTE, self.tokens["first"], body, status=409),
+                             {"error": "round_season_not_finished"})
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 1})
+            self.now = 10_005
+            pending = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
+                               finish_on_marker=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            new = self.act("second", "score", round_id=started["id"], marker=started["marker"])["round"]
+            self.assertEqual((new["season_id"], new["result"]["winner_id"]), (new_id, roles["second"]["id"]))
+            for account in ("second", "outsider"):
+                with self.subTest(account=account):
+                    self.assertEqual(self.call("POST", ROUTE, self.tokens[account], body, status=409),
+                                     {"error": "round_season_reward_ineligible"})
+                    state = self.call("GET", "/world/state", self.tokens[account])
+                    self.assertEqual(state["campaign"]["items"], {"tonic": 1})
+            self.assertEqual(self.act("second", "claim_season_reward", season_id=new_id, status=404),
+                             {"error": "round_season_reward_not_found"})
+            port, token = self.port, self.tokens["first"]
+            with self.serve(round_seasons=windows):
+                self.enter("first", roles["first"])
+                results = together(
+                    lambda: request(port, "POST", ROUTE, token, body),
+                    lambda: request(self.port, "POST", ROUTE, self.tokens["first"], body),
+                )
+                receipt = {"reward": {"season_id": old_id, "character_id": roles["first"]["id"],
+                                      "item": "tonic", "quantity": 1}}
+                self.assertCountEqual(results, [(201, receipt), (200, receipt)])
+                self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"],
+                                 {"tonic": 2})
+
+        with closing(sqlite3.connect(self.database)) as database:
+            self.assertEqual(database.execute("SELECT season_id, character_id FROM local_round_season_receipts")
+                             .fetchall(), [(old_id, roles["first"]["id"])])
+        with self.serve(round_seasons=windows):
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.call("POST", ROUTE, self.tokens["first"], body), receipt)
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
+            for account, old_wins, new_wins in (("first", 1, 0), ("second", 0, 1)):
+                state = self.call("GET", ROUTE, self.tokens[account])
+                self.assertEqual(state["rounds"], [old, new])
+                self.assertEqual(state["season"]["last_finished"]["wins"], old_wins)
+                self.assertEqual(state["season"]["current"]["wins"], new_wins)
+            self.assertEqual(self.rounds("outsider"), [])
+
+    def test_claim_can_be_retried_after_a_receipt_write_failure(self):
+        """Rollback the prize and due outcome together when recording a receipt fails."""
+        window = {"starts_at": 10_000, "ends_at": 10_005}
+        with self.serve(round_seasons=[window]):
+            first = self.enter("first")
+            second = self.enter("second")
+            pending = self.act("first", "invite", target=second["id"], seasonal=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.act("first", "score", round_id=started["id"], marker=started["marker"])
+
+        self.now = 10_005
+        with self.serve(round_seasons=[window | {"reward": "tonic"}]):
+            self.enter("first", first)
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_season_receipt BEFORE INSERT ON local_round_season_receipts
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            claim = {"season_id": "10000:10005"}
+            self.assertEqual(self.act("first", "claim_season_reward", **claim, status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 1})
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertEqual(database.execute("SELECT finished FROM local_rounds").fetchone(), (0,))
+                database.execute("DROP TRIGGER skip_season_receipt")
+            self.assertEqual(self.act("first", "claim_season_reward", **claim, status=201),
+                             {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}})
+            self.assertEqual(self.rounds("first")[0]["result"], {"winner_id": first["id"], "draw": False})
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
+
+    def test_unrewarded_season_keeps_its_existing_response(self):
+        """Reject a new claim without changing the existing season summary."""
+        windows = [{"starts_at": 9_900, "ends_at": 10_000}]
+        with self.serve(round_seasons=windows):
+            self.enter("first")
+            self.assertEqual(self.act("first", "claim_season_reward", season_id={}, status=400),
+                             {"error": "invalid_round_season_claim"})
+            self.assertEqual(self.act("first", "claim_season_reward", season_id="9900:10000", status=404),
+                             {"error": "round_season_reward_not_found"})
+            self.assertEqual(self.call("GET", ROUTE, self.tokens["first"]), {
+                "rounds": [],
+                "season": {"current": None, "last_finished": {"id": "9900:10000", **windows[0],
+                                                              "wins": 0, "losses": 0, "draws": 0}},
+            })
+
+    def test_rejects_multiple_or_unknown_season_rewards(self):
+        """Accept only a single configured prize from the tutorial scenario."""
+        old = {"starts_at": 9_900, "ends_at": 10_000, "reward": "tonic"}
+        current = {"starts_at": 10_000, "ends_at": 10_100, "reward": "tonic"}
+        for windows in ([old, current], [old | {"reward": None}], [old | {"reward": "missing-item"}]):
+            with self.subTest(windows=windows), self.assertRaises(ValueError):
+                with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, round_seasons=windows):
+                    pass

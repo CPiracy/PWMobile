@@ -3540,6 +3540,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(action(web, bidder, "bid", lot_id=lot_id, amount=value)[0], 200)
             sold, cancelled = lots
             sibling = select(web, bidder[0], sibling_id)
+            self.assertEqual(action(web, outsider, "read", lot_id=cancelled), unavailable)
+            self.assertEqual(action(web, outsider, "bid", lot_id=cancelled, amount=20), unavailable)
             for viewer in (outsider, sibling, bidder):
                 self.assertEqual(action(web, viewer, "read", lot_id=sold), unavailable)
                 self.assertEqual(action(web, viewer, "bid", lot_id=sold, amount=50), unavailable)

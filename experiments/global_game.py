@@ -411,7 +411,7 @@ class AutomaticProgression:
     server_level: int
     rules: dict
     show_achievement_level: bool = False
-    achievement_level_records: tuple[tuple[int, int], ...] = ()
+    achievement_level_records: tuple[global_achievements.LevelRecord, ...] = ()
 
     @classmethod
     def parse(cls, config):
@@ -1739,6 +1739,10 @@ class GameHandler(BaseRequestHandler):
         if message in (global_sacred_books.ACTIVATE_BOOK, global_sacred_books.UPGRADE_BOOK):
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
                 self.change_sacred_book(message, transform(body, self.nonce))
+            return
+        if message == global_achievements.CLAIM_ACHIEVEMENT_RECORD_REWARD:
+            if self.server.achievement_reward_requests and self.scene_acknowledged and not self.role_selection_pending:
+                self.claim_achievement_reward(transform(body, self.nonce))
             return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
             if not transform(body, self.nonce):
@@ -4254,12 +4258,39 @@ class GameHandler(BaseRequestHandler):
         records = self.server.automatic_progression.achievement_level_records
         if not records or not self.scene_acknowledged:
             return
+        with closing(self.server.world.connect()) as database:
+            claimed = global_achievements.claimed_records(database, role["id"])
         if snapshot:
-            self.reply(global_achievements.SYNC_ACHIEVEMENT_INFO, global_achievements.level_snapshot(records, level))
+            self.reply(global_achievements.SYNC_ACHIEVEMENT_INFO,
+                       global_achievements.level_snapshot(records, level, claimed))
         elif (previous := self.achievement_level_seen) is not None and previous[0] == role["id"]:
-            for body in global_achievements.level_updates(records, previous[1], level):
+            for body in global_achievements.level_updates(records, previous[1], level, claimed):
                 self.reply(global_achievements.UPDATE_ACHIEVEMENT_INFO, body)
         self.achievement_level_seen = role["id"], level
+
+    def claim_achievement_reward(self, payload):
+        """Publish the backpack and claimed record after a qualified grant commits.
+
+        Args:
+            payload: Request with the authored achievement record ID in field 1.
+        """
+        entry = self.server.achievement_reward_requests.get(payload)
+        if entry is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or role["level"] < entry.min_level:
+                    return
+                slots = global_achievements.claim_record_reward(database, self.role_id, self.server.bag, entry)
+        except sqlite3.Error as error:
+            record("game_achievement_claim_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if slots is not None:
+            self.publish_bag_slots(slots)
+            self.reply(global_achievements.UPDATE_ACHIEVEMENT_INFO,
+                       global_achievements.record_update(entry.record_id, claimed=True))
 
     def publish_level(self, role):
         """Publish the committed public level to the owner and visible scene peers.
@@ -5390,6 +5421,15 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        achievement_level_records = (
+            self.automatic_progression.achievement_level_records if self.automatic_progression is not None else ()
+        )
+        self.achievement_reward_requests = {
+            integer(1, entry.record_id): entry for entry in achievement_level_records if entry.reward is not None
+        }
+        if any(self.bag is None or entry.reward[0] not in self.bag.items
+               for entry in self.achievement_reward_requests.values()):
+            raise ValueError("Achievement rewards require items configured for the backpack")
         self.meridians = global_meridians.parse_profile(meridians, self.bag)
         self.costumes_enabled = self.bag is not None and any(
             item.costume is not None for item in self.bag.items.values()
@@ -5840,6 +5880,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.daily_sign_in:
                 database.execute(global_daily_sign_in.DAILY_SIGN_IN_SCHEMA if self.daily_sign_in.starts_at is None
                                  else global_daily_sign_in.CALENDAR_SCHEMA)
+            if achievement_level_records:
+                database.execute(global_achievements.CLAIMS_SCHEMA)
             if self.activeness is not None:
                 database.execute(ACTIVENESS_SCHEMA)
                 if self.activeness.additional_rewards:

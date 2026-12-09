@@ -13318,6 +13318,124 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, other, class_id=scene_class, config=config)
                 verify_entry(client, 1)
 
+    def test_authored_achievement_record_reward_is_atomic_and_role_owned(self):
+        """Check claims before completion, atomic award, retry and role isolation over TCP."""
+        achievement, item = 2401901, 2401902
+        claim = integer(1, achievement)
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": True}}}
+        progression = {"automatic": {
+            "max_auto_level": 9, "server_level": 9,
+            "levels": {"1": {"exp_required": 7, "stat_increases_by_profession": {"1": {}}}},
+            "achievement_level_records": {str(achievement): {"min_level": 2, "item_id": item, "quantity": 2}},
+        }}
+        profile = dict(bag=bag, progression=progression, starting_stats=LAB_STARTING_STATS)
+        config = {587: 0, 448: 1}
+        pending = integer(1, achievement) + integer(2, 1) + integer(3, 0)
+        confirmed = integer(1, achievement) + integer(2, 1) + integer(3, 1)
+
+        def claim_packets(client, message=None, body=b""):
+            """Read reward-related replies after an optional request.
+
+            Args:
+                client: Connected TCP client.
+                message: Optional opcode to send before the heartbeat barrier.
+                body: Request payload.
+            Returns:
+                Bag, achievement snapshot, update and aggregate reward packets in order.
+            """
+            if message is not None:
+                client.send(message, body)
+            client.send(1)
+            replies = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                elif packet[0] in (10408, 10511, 11798, 12627):
+                    replies.append(packet)
+            return replies
+
+        def check_inventory(web, token, role, expected):
+            """Check committed item counts through the world inventory endpoint.
+
+            Args:
+                web: Local world server for this TCP test.
+                token: Session token for the account owning the role.
+                role: Character whose inventory is read.
+                expected: Expected item ID and quantity pairs.
+            """
+            status, state = request(web.server_port, "GET", f"/characters/{role}/inventory", token)
+            self.assertEqual(status, 200)
+            self.assertEqual([(entry["item_id"], entry["quantity"]) for entry in state["items"]], expected)
+
+        with self.serve(**profile) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LanternReward", profession=1)
+                self.read_scene(client, role, config=config)
+                self.assertEqual(claim_packets(client, 10276, integer(1, 1)),
+                                 [(10511, integer(1, achievement) + integer(2, 0) + integer(3, 0))])
+                self.assertEqual(claim_packets(client, 10346, claim), [])
+                check_inventory(web, token, role, [])
+                self.assertTrue(game.grant_experience("local", role, 7))
+                self.assertEqual(claim_packets(client), [(11798, pending)])
+                for invalid in (b"", claim + claim, integer(1, achievement + 1)):
+                    self.assertEqual(claim_packets(client, 10346, invalid), [])
+
+                for table in ("global_bag", "global_achievement_claims"):
+                    with self.subTest(rejected_table=table):
+                        with closing(web.connect()) as database:
+                            database.execute(f"""
+                                CREATE TRIGGER skip_achievement_claim BEFORE INSERT ON {table}
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        self.assertEqual(claim_packets(client, 10346, claim), [])
+                        check_inventory(web, token, role, [])
+                        with closing(web.connect()) as database:
+                            count = database.execute("SELECT COUNT(*) FROM global_achievement_claims").fetchone()[0]
+                            self.assertEqual(count, 0)
+                            database.execute("DROP TRIGGER skip_achievement_claim")
+
+                replies = claim_packets(client, 10346, claim)
+                self.assertEqual([message for message, _ in replies], [10408, 11798])
+                item_data = dict(scalar_fields(dict(scalar_fields(replies[0][1]))[3]))
+                self.assertEqual((item_data[1], item_data[3], item_data[4]), (item, 1, 2))
+                self.assertEqual(replies[1][1], confirmed)
+                self.assertEqual(claim_packets(client, 10346, claim), [])
+                check_inventory(web, token, role, [(item, 2)])
+
+        with self.serve(**profile) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, config=config)
+                self.assertEqual(claim_packets(client, 10346, claim), [])
+                replies = claim_packets(client, 10276, integer(1, 1))
+                self.assertEqual([message for message, _ in replies], [10408, 10511])
+                self.assertEqual(dict(scalar_fields(dict(scalar_fields(replies[0][1]))[3])), item_data)
+                self.assertEqual(replies[1][1], confirmed)
+                self.assertEqual(claim_packets(client, 10346, claim), [])
+                check_inventory(web, token, role, [(item, 2)])
+
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                other = self.create(client, "LanternSecond", profession=1)
+                self.read_scene(client, other, config=config)
+                self.assertEqual(claim_packets(client, 10276, integer(1, 1)),
+                                 [(10511, integer(1, achievement) + integer(2, 0) + integer(3, 0))])
+                check_inventory(web, token, other, [])
+                self.assertTrue(game.grant_experience("local", other, 7))
+                self.assertEqual(claim_packets(client), [(11798, pending)])
+                replies = claim_packets(client, 10346, claim)
+                self.assertEqual([message for message, _ in replies], [10408, 11798])
+                self.assertEqual(replies[1][1], confirmed)
+                check_inventory(web, token, other, [(item, 2)])
+                check_inventory(web, token, role, [(item, 2)])
+
     def test_server_experience_advances_only_supported_professions_and_thresholds(self):
         options = dict(progression=EARLY_CONQUEST_PROGRESSION, starting_stats=EARLY_CONQUEST_STARTING_STATS)
         with self.serve(**options) as (_, game):

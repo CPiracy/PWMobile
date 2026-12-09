@@ -515,6 +515,36 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.enter("west")["campaign"]["instance"], joined["instance"])
             self.assertEqual(self.call("west", "GET", path), grouped)
 
+    def test_equivalent_default_destination_retry_preserves_fifo(self):
+        """Keep the original waiting position when a retry names the default destination."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        annex = join | {"destination": "lab-annex"}
+        with self.serve():
+            self.enter("north")
+            self.enter("south")
+            first = self.call("north", "POST", path, join)
+            second_role = self.call("north", "POST", "/characters", {"name": "north2"}, status=201)["id"]
+            status, session = request(self.port, "POST", "/session", TEST_KEY)
+            self.assertEqual(status, 201)
+            self.tokens["north2"] = session["token"]
+            status, _ = request(self.port, "POST", "/world/enter", self.tokens["north2"],
+                                {"character_id": second_role, "locale": "EN"})
+            self.assertEqual(status, 200)
+            self.call("north2", "POST", path, annex)
+            status, session = request(self.port, "POST", "/session", TEST_KEY)
+            self.assertEqual(status, 201)
+            self.tokens["north"] = session["token"]
+            self.enter("north")
+            repeated = self.call("north", "POST", path, annex)
+            self.assertEqual((repeated["status"], repeated["expires_at"]),
+                             (first["status"], first["expires_at"]))
+            proposal = self.call("south", "POST", path, annex)
+            self.assertEqual(proposal["status"], "confirming")
+            north_status = self.call("north", "GET", path)
+            self.assertEqual(north_status["status"], "confirming")
+            self.assertEqual(north_status["proposal_id"], proposal["proposal_id"])
+
     def test_legacy_annex_join_can_replay_an_explicit_annex_proposal(self):
         """Treat an omitted destination as annex when a waiter repeats a join."""
         path = "/world/matchmaking"

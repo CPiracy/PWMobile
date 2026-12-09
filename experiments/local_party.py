@@ -351,12 +351,9 @@ def update_matchmaking(database, queue, character_id, account_id, now, body):
         return
     if entry is not None and entry.expires_at > now:
         require(entry.require_ready == require_ready, "match_queue_mode_conflict")
-        if entry.destination == destination:
+        if (entry.destination or DEFAULT_MATCH_DESTINATION) == effective_destination:
             return
-        if entry.proposal_id is not None:
-            require((entry.destination or DEFAULT_MATCH_DESTINATION) == effective_destination,
-                    "match_proposal_destination_locked")
-            return
+        require(entry.proposal_id is None, "match_proposal_destination_locked")
     cancel_matchmaking(queue, character_id)
     partner_id = next((role for role, candidate in queue.items()
                        if candidate.expires_at > now and candidate.account_id != account_id

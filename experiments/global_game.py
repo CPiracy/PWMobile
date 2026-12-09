@@ -1380,6 +1380,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
             self.sync_attributes(role)
             if first_ack and role is not None:
+                self.sync_practice_life_state(role)
                 self.sync_achievement_level(role)
             if (self.server.missions and role is not None and self.scene_acknowledged
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
@@ -1709,6 +1710,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_experience(role, amount, advanced=advanced)
         elif changed_role is not None:
             self.sync_attributes(changed_role)
+            if changed_role["hp"] == 0:
+                self.sync_practice_life_state(changed_role)
         if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             self.enter_scene(role, destination=return_scene)
 
@@ -2454,6 +2457,18 @@ class GameHandler(BaseRequestHandler):
         """
         if role is not None and (attributes := self.server.role_live_attributes(role)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+
+    def sync_practice_life_state(self, role):
+        """Publish the saved life state for an authored recovery scene.
+
+        The client updates its defeat interface from the actor state field.
+        Live HP updates alone do not set that field.
+
+        Args:
+            role: Stored character attributes including the current HP.
+        """
+        if self.scene.practice_recovery:
+            self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(6, int(role["hp"] == 0)))
 
     def sort_backpack(self):
         with closing(self.server.world.connect()) as database, database:

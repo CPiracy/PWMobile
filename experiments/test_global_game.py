@@ -13067,7 +13067,7 @@ class GlobalGameTest(unittest.TestCase):
                 Scene(74201, (0, 0, 0), **({"practice_recovery": True} | settings))
 
     def test_opt_in_practice_defeat_and_recovery_persist_and_roll_back_together(self):
-        """Restore the checkpoint and allow a saved drop to be picked up only when alive."""
+        """Publish the saved life state and restore the role at its checkpoint."""
         from global_inventory import BagItem, BagProfile
 
         skill, target, keepsake = 876502, 806502, 908602
@@ -13103,6 +13103,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual((drop[1], drop[2], drop[3], drop[8]), (drop_id, role, keepsake, 1))
             attributes = self.take(client, 12432)
             self.assertEqual((attributes[2], attributes[3]), (hp, mp))
+            self.assertEqual(self.take(client, 10716), {1: role, 6: int(hp == 0)})
 
         @contextmanager
         def enter(web, game, xyz, hp, mp):
@@ -13156,6 +13157,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10937)
                 attributes = self.take(client, 12432)
                 self.assertEqual((attributes[2], attributes[3]), (0, 56))
+                self.assertEqual(self.take(client, 10716), {1: role, 6: 1})
                 defeated = ((scene.class_id, *defeat_position, 0, 56, 0), 17, 2000, items)
                 self.assertEqual(saved(web), defeated)
                 client.send(10483, pickup)

@@ -140,6 +140,10 @@ python3 -B -m unittest discover -s experiments -p test_local_campaign.py -k tele
 
 В Windows Global AppGallery 17990 / ASTC 3715 роль PracticeProbe проверила тот же механизм в отдельной сцене 6/1 с профилем `dae9da1`. Штатная кнопка базовой атаки запустила три удара. HP цели прошли 80 → 53 → 26 → 0. На HUD персонажа показаны 49/49 до боя, 24/49 после первого ответа и 1/49 после второго. После победы HP оставались 1/49. Одно применение Healing Pill из Bag восстановило 49/49. Выбор момента лечения до победы проверяет TCP-тест. [До боя](screenshots/practice-combat/windows-20261208/before.png) · [Первый ответ](screenshots/practice-combat/windows-20261208/first-counter.png) · [После победы](screenshots/practice-combat/windows-20261208/defeated-target.png) · [Расходник](screenshots/practice-combat/windows-20261208/heal-item.png) · [После лечения](screenshots/practice-combat/windows-20261208/restored.png) · [События](screenshots/practice-combat/windows-20261208/events.ndjson)
 
+### Состояние поражения и возвращение в город
+
+Профиль учебного возрождения публикует здоровье в `12432` и состояние поражения своей роли в `10716` после подтверждения сцены и после смертельного удара. TCP-проверка подтверждает статус при нулевом HP, после повторного входа и после запроса City `12399` с типом 2. Серверное состояние HP, MP и точки возврата меняется одной транзакцией. Контроль с ошибкой записи сохраняет прежнее поражение. [Проверка TCP](../experiments/test_global_game.py) · [Приёмка #13](https://github.com/CPiracy/PWMobile/issues/13)
+
 ## Личная добыча от полевой цели
 
 В боковую учебную поляну `lab-overlook` ведёт `overlook-path` из `lab-field`. Победа над `trail-lantern` начисляет опыт и оставляет один `fiber` на клетке цели. Каталог включает этот способ выдачи полем `item_on_ground`. Только победившая роль видит запись в `campaign.ground_items` и забирает предмет через `pick_item` с расстояния до одной клетки.

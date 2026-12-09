@@ -2853,7 +2853,7 @@ class GlobalGameTest(unittest.TestCase):
             "buyout_starting_balance": 75,
         }
         config = {485: 1, 587: 0, 2147: 1}
-        look = integer(1, 0) + integer(2, 4) + integer(4, 100)
+        look = integer(1, 0) + integer(2, 3) + integer(4, 100)
         third_key = "third-account-test-key-for-native-auction"
         keys = (TEST_KEY, OTHER_KEY, third_key)
         accounts = ACCOUNTS | {"third": third_key}
@@ -2885,7 +2885,11 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(displayed[19], 1)
             listing = dict(scalar_fields(displayed[18]))
             lot_id, price = listing[1], listing[7]
+            self.assertEqual(listing[2], 1)
             self.assertEqual(dict(scalar_fields(listing[4]))[1], item)
+            buyer.send(11944, integer(1, 0) + integer(2, 4) + integer(4, 100))
+            preview = dict(scalar_fields(self.take(buyer, 10892)[18]))
+            self.assertEqual((preview[1], preview[2], preview[7]), (lot_id, 4, price))
             rival.send(11944, look)
             other_display = self.take(rival, 10892)
             self.assertEqual(other_display[19], 1)

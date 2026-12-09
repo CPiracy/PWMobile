@@ -2075,7 +2075,9 @@ class GameHandler(BaseRequestHandler):
                     response = (global_auction.SELL_QUOTE, profile.quote(location[1].item_id)) if location else None
                 else:
                     now = int(auction_clock())
-                    response = global_auction.LOOK_RESULT, global_auction.look_message(database, request, now)
+                    response = global_auction.LOOK_RESULT, global_auction.look_message(
+                        database, request, now, fixed_price=local_fixed_price,
+                    )
             if response is not None:
                 self.reply(*response)
             return

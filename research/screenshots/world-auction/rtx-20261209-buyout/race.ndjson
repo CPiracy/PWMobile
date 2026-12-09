@@ -1,0 +1,19 @@
+{"time": "2026-12-09T12:09:00+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T12:09:00+00:00", "event": "game_scene_acknowledged", "role_id": 2, "scene": 592}
+{"time": "2026-12-09T12:09:25+00:00", "event": "lab_auction_request", "role_id": 1, "message": 11944, "fields": {"1": 0, "2": 3, "3": 1, "5": 18446744073709551615, "6": 18446744073709551615, "9": 18446744073709551615}, "monotonic_ns": 10398869586216}
+{"time": "2026-12-09T12:09:25+00:00", "event": "lab_auction_written", "role_id": 1, "message": 10892, "monotonic_ns": 10398871080942}
+{"time": "2026-12-09T12:09:25+00:00", "event": "lab_auction_request", "role_id": 2, "message": 11944, "fields": {"1": 0, "2": 3, "3": 1, "5": 18446744073709551615, "6": 18446744073709551615, "9": 18446744073709551615}, "monotonic_ns": 10398900965786}
+{"time": "2026-12-09T12:09:25+00:00", "event": "lab_auction_written", "role_id": 2, "message": 10892, "monotonic_ns": 10398901948524}
+{"time": "2026-12-09T12:11:18+00:00", "event": "lab_auction_request", "role_id": 1, "message": 12500, "fields": {"1": 1, "2": 1099511627777, "3": 30, "5": 2245}, "monotonic_ns": 10511374402797}
+{"time": "2026-12-09T12:11:18+00:00", "event": "lab_auction_request", "role_id": 2, "message": 12500, "fields": {"1": 1, "2": 1099511627777, "3": 30, "5": 2245}, "monotonic_ns": 10511395034149}
+{"time": "2026-12-09T12:11:18+00:00", "event": "lab_auction_start_settlement", "role_id": 2, "barrier_index": 1, "monotonic_ns": 10511395120242}
+{"time": "2026-12-09T12:11:18+00:00", "event": "lab_auction_start_settlement", "role_id": 1, "barrier_index": 0, "monotonic_ns": 10511395169154}
+{"time": "2026-12-09T12:11:18+00:00", "event": "lab_auction_written", "role_id": 2, "message": 10550, "monotonic_ns": 10511413015191}
+{"time": "2026-12-09T12:11:18+00:00", "event": "lab_auction_request", "role_id": 2, "message": 11944, "fields": {"1": 0, "2": 3, "3": 1, "5": 18446744073709551615, "6": 18446744073709551615, "9": 18446744073709551615}, "monotonic_ns": 10511463807158}
+{"time": "2026-12-09T12:11:18+00:00", "event": "lab_auction_written", "role_id": 2, "message": 10892, "monotonic_ns": 10511464532600}
+{"time": "2026-12-09T12:15:58+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T12:15:58+00:00", "event": "game_scene_acknowledged", "role_id": 2, "scene": 592}
+{"time": "2026-12-09T12:17:11+00:00", "event": "lab_auction_request", "role_id": 2, "message": 11944, "fields": {"1": 0, "2": 3, "3": 1, "5": 18446744073709551615, "6": 18446744073709551615, "9": 18446744073709551615}, "monotonic_ns": 10864617172506}
+{"time": "2026-12-09T12:17:11+00:00", "event": "lab_auction_written", "role_id": 2, "message": 10892, "monotonic_ns": 10864617856279}
+{"time": "2026-12-09T12:17:11+00:00", "event": "lab_auction_request", "role_id": 1, "message": 11944, "fields": {"1": 0, "2": 3, "3": 1, "5": 18446744073709551615, "6": 18446744073709551615, "9": 18446744073709551615}, "monotonic_ns": 10864631749964}
+{"time": "2026-12-09T12:17:11+00:00", "event": "lab_auction_written", "role_id": 1, "message": 10892, "monotonic_ns": 10864633124472}

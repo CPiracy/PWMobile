@@ -28,6 +28,7 @@ WORLD_TYPE = 1
 OPEN_WORLD_AUCTION = 485
 BIDDING_VIEW = 3
 PRESENTED_VIEW = 4
+BIDDING_STATE = 1
 PRESENTED_STATE = 4
 BOUGHT_RECORD = 1
 SOLD_RECORD = 3
@@ -449,20 +450,35 @@ def sale_history_message(database, role_id):
     return b"".join(reversed(entries))
 
 
-def lot_message(lot, now):
+def lot_message(lot, now, *, state=PRESENTED_STATE):
+    """Encode the current terms of the listed stack for the selected view.
+
+    Args:
+        lot: An auction row containing the reserved stack and prices.
+        now: Current time in Unix seconds.
+        state: State shown by the selected client view.
+
+    Returns:
+        A wire record for the lot.
+    """
     item = Stack(lot["item_id"], lot["source_guid"], False, lot["quantity"])
-    return (integer(1, LOT_GUID_BASE + lot["id"]) + integer(2, PRESENTED_STATE) + integer(3, lot["owner_id"])
+    return (integer(1, LOT_GUID_BASE + lot["id"]) + integer(2, state) + integer(3, lot["owner_id"])
             + blob(4, item.packet()) + integer(5, max(0, lot["presented_until"] - now)) + integer(6, lot["base_price"])
             + integer(7, lot["buyout_price"]) + integer(13, YUANBAO))
 
 
-def look_message(database, filters, now):
-    """Return the matching active lots from the ordinary All view.
+def look_message(database, filters, now, *, fixed_price=False):
+    """Return matching active lots from Presentation and opted-in buyout views.
+
+    Fixed-price profiles already allow immediate purchases within a lot's
+    display window. The actionable tab must show the same price and ID as
+    Presentation so a client can initiate that purchase.
 
     Args:
         database: SQLite connection used to read listings.
         filters: Requested view, item and pagination fields.
         now: Current time in Unix seconds.
+        fixed_price: Whether this local profile accepts immediate buyouts.
 
     Returns:
         The encoded page, with the total number of matching lots.
@@ -473,7 +489,9 @@ def look_message(database, filters, now):
     if item == MISSING_INT:
         item = 0
     page = filters.get(1, 0)
-    if (filters[2] == PRESENTED_VIEW and filters.get(4, 100) in (0, 100, MISSING_INT)
+    view = filters[2]
+    buyout_view = fixed_price and view == BIDDING_VIEW
+    if ((view == PRESENTED_VIEW or buyout_view) and filters.get(4, 100) in (0, 100, MISSING_INT)
             and item <= MAX_ITEM_INTEGER and page <= MAX_ITEM_INTEGER):
         matching = """
             FROM global_auction_lots
@@ -484,7 +502,8 @@ def look_message(database, filters, now):
         lots = database.execute("SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?",
                                 (now, item, item, LOOK_PAGE_SIZE, page * LOOK_PAGE_SIZE)).fetchall()
     body = b"".join(integer(field, value) for field, value in filters.items() if field <= 17)
-    body += b"".join(blob(18, lot_message(lot, now)) for lot in lots)
+    state = BIDDING_STATE if buyout_view else PRESENTED_STATE
+    body += b"".join(blob(18, lot_message(lot, now, state=state)) for lot in lots)
     body += integer(19, total) + integer(20, YUANBAO)
     return body + b"".join(integer(field, filters[request_field])
                            for field, request_field in ((21, 20), (22, 21), (23, 23), (24, 24))

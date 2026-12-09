@@ -218,6 +218,15 @@ def initialize_craft(database):
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_gather_depleted)")}
     if "ready_at" not in columns:
         database.execute("ALTER TABLE global_gather_depleted ADD COLUMN ready_at REAL")
+    initialize_craft_ranks(database)
+
+
+def initialize_craft_ranks(database):
+    """Prepare the shared Contribution store and its legacy craft rank rows.
+
+    Args:
+        database: Connection in the schema initialization transaction.
+    """
     database.execute("""
         CREATE TABLE IF NOT EXISTS global_craft_ranks (
             role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -239,16 +248,43 @@ def initialize_craft(database):
     """)
 
 
+def contribution_balance(database, role_id, default):
+    """Read the shared Contribution balance, preferring the craft rank row.
+
+    Args:
+        database: Open local world connection.
+        role_id: Character whose balance is being queried.
+        default: Starting balance for a character without any saved entry.
+
+    Returns:
+        Current Contribution amount.
+    """
+    return database.execute("""
+        SELECT COALESCE(
+            (SELECT contribution FROM global_craft_ranks WHERE role_id = :role_id),
+            (SELECT contribution FROM global_craft_contribution WHERE role_id = :role_id), :default
+        )
+    """, {"role_id": role_id, "default": default}).fetchone()[0]
+
+
 def craft_ranks(database, role_id, profile):
+    """Read saved craft levels and the shared Contribution balance.
+
+    Args:
+        database: Open local world connection.
+        role_id: Character whose craft levels and Contribution are read.
+        profile: Craft rules including the starting rank and balance.
+
+    Returns:
+        Skill levels and current Contribution.
+    """
     levels = {HERB_GATHERING: profile.gather_level, COOKING: profile.cooking_level, PRODUCT_DRUG: profile.potion_level}
     if profile.rank_up is None:
         return levels, 0
     state = database.execute("SELECT gathering,cooking,product_drug,contribution FROM global_craft_ranks "
                              "WHERE role_id=?", (role_id,)).fetchone()
     if state is None:
-        balance = database.execute("SELECT contribution FROM global_craft_contribution WHERE role_id=?",
-                                   (role_id,)).fetchone()
-        return levels, balance[0] if balance is not None else profile.rank_up.starting_contribution
+        return levels, contribution_balance(database, role_id, profile.rank_up.starting_contribution)
     gathering, cooking, potion, contribution = state
     levels.update({HERB_GATHERING: gathering, COOKING: cooking})
     if potion is not None:
@@ -257,13 +293,26 @@ def craft_ranks(database, role_id, profile):
 
 
 def save_craft_contribution(database, role_id, contribution):
-    updated = database.execute("UPDATE global_craft_ranks SET contribution=? WHERE role_id=?",
-                               (contribution, role_id))
-    if not updated.rowcount:
-        database.execute("""
+    """Write Contribution to the current storage row inside a transaction.
+
+    Args:
+        database: Connection in the caller's write transaction.
+        role_id: Character whose balance changes.
+        contribution: New shared balance.
+
+    Raises:
+        sqlite3.IntegrityError: The balance could not be saved.
+    """
+    if database.execute("SELECT 1 FROM global_craft_ranks WHERE role_id=?", (role_id,)).fetchone() is not None:
+        saved = database.execute("UPDATE global_craft_ranks SET contribution=? WHERE role_id=?",
+                                 (contribution, role_id))
+    else:
+        saved = database.execute("""
             INSERT INTO global_craft_contribution (role_id, contribution) VALUES (?,?)
             ON CONFLICT(role_id) DO UPDATE SET contribution=excluded.contribution
         """, (role_id, contribution))
+    if saved.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save Contribution balance")
 
 
 def save_craft_ranks(database, role_id, levels, contribution):

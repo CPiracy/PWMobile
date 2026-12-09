@@ -1,0 +1,202 @@
+"""Verify personal guild rank spending in an authored TCP profile."""
+
+from contextlib import closing
+from functools import partial
+import unittest
+
+from global_craft import contribution_balance, save_craft_contribution
+from global_game import GlobalGameServer, Scene
+from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
+from global_wire import integer, scalar_fields
+import local_guild
+import test_global_game as game_tests
+
+
+SCENE = Scene(739090, (5.0, 9.0, 14.0))
+INDEX = 4
+GUILD = 1
+TOKEN = 739091
+PROFILE = {
+    "attribute_index": INDEX,
+    "guild_limits": {str(GUILD): 2},
+    "rank_costs": [
+        {"contribution": 3, "silver": 7},
+        {"contribution": 9, "silver": 11},
+        {"contribution": 1, "silver": 1},
+    ],
+}
+BAG = {"slots": 2, "items": {str(TOKEN): {
+    "max_stack": 1, "bound": True, "can_batch_use": False, "grant_contribution": 2,
+}}}
+
+
+class AuthoredGuildTrainingTest(unittest.TestCase):
+    setUp = game_tests.GlobalGameTest.setUp
+    serve = game_tests.GlobalGameTest.serve
+    connect = game_tests.GlobalGameTest.connect
+    ticket = game_tests.GlobalGameTest.ticket
+    take_body = game_tests.GlobalGameTest.take_body
+    take = game_tests.GlobalGameTest.take
+
+    def replies(self, client):
+        """Return the application packets queued before a heartbeat response.
+
+        Args:
+            client: Authenticated loopback test client.
+
+        Returns:
+            Prior application packets in order.
+        """
+        client.send(1)
+        messages = []
+        while (packet := client.receive()) != (2, b""):
+            self.assertIsNotNone(packet)
+            if packet == (1, b""):
+                client.send(2)
+            else:
+                messages.append(packet)
+        return messages
+
+    def enter(self, client, role):
+        """Select a saved role's authored scene and confirm its arrival.
+
+        Args:
+            client: Authenticated loopback client for the selected role.
+            role: Character GUID.
+
+        Returns:
+            Application packets sent for the scene acknowledgement.
+        """
+        self.take(client, 10003)
+        client.send(11271, integer(1, role))
+        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+        self.take(client, 12035)
+        self.assertEqual(self.take(client, 10954)[1], SCENE.class_id)
+        self.take(client, 12507)
+        client.send(10276, integer(1, 1))
+        return self.replies(client)
+
+    def assert_snapshot(self, messages, rank):
+        """Verify the current hall and all indexed training lists.
+
+        Args:
+            messages: Packets received during scene confirmation or refresh.
+            rank: Expected personal rank in the configured attribute.
+        """
+        payload, = [payload for message, payload in messages if message == 11279]
+        fields = list(scalar_fields(payload))
+        self.assertEqual(dict(fields)[1], GUILD)
+        self.assertEqual(dict(fields)[26], 2)
+        for field, selected in ((28, 1), (29, rank), (30, 0)):
+            self.assertEqual([value for tag, value in fields if tag == field],
+                             [selected if index == INDEX else 0 for index in range(45)])
+
+    def seed_role(self, game, account_id, name, *, contribution, silver):
+        """Create a role funded through the shared Contribution and silver stores.
+
+        Args:
+            game: Open authored game service.
+            account_id: Owning account ID.
+            name: Synthetic role name.
+            contribution: Fixture's starting Contribution.
+            silver: Fixture's starting silver.
+
+        Returns:
+            The saved role GUID.
+        """
+        role = game.create_role(account_id, name, {2: 0, 3: 1}, ())["id"]
+        with closing(game.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            save_craft_contribution(database, role, contribution)
+            save_wallet_balance(database, role, SILVER_COIN, silver)
+        return role
+
+    def test_member_pays_both_balances_and_restores_rank_up_to_hall_limit(self):
+        """Keep refusals invisible to ranks and wallets, including after restart."""
+        factory = partial(GlobalGameServer, guild_training=PROFILE)
+        serve = partial(self.serve, SCENE, bag=BAG, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+        request = integer(1, INDEX) + integer(2, GUILD) + integer(3, 0)
+        with serve() as (web, game):
+            chief = game.create_role("local", "PineKeeper", {2: 0, 3: 1}, ())["id"]
+            member = self.seed_role(game, "second", "ReedMarker", contribution=11, silver=6)
+            outsider = self.seed_role(game, "local", "FallowMap", contribution=30, silver=30)
+            with closing(game.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                local_guild.create(database, chief, "Daystone Crew")
+                self.assertEqual(local_guild.membership(database, chief)["id"], GUILD)
+                local_guild.apply(database, chief, "local", {"action": "invite", "target": member})
+                local_guild.accept(database, member, GUILD)
+            _, ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.assertFalse(any(message == 11279 for message, _ in self.enter(client, outsider)))
+                client.send(12639, request)
+                self.assertEqual(self.replies(client), [])
+
+            _, ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.assert_snapshot(self.enter(client, member), 0)
+                client.send(12639, request)
+                self.assertEqual(self.replies(client), [])
+                client.send(11369)
+                self.assert_snapshot(self.replies(client), 0)
+
+                with closing(game.world.connect()) as database:
+                    save_wallet_balance(database, member, SILVER_COIN, 30)
+                for wrong in (integer(1, INDEX) + integer(2, GUILD + 1) + integer(3, 0),
+                              integer(1, INDEX + 1) + integer(2, GUILD) + integer(3, 0),
+                              integer(1, INDEX) + integer(2, GUILD) + integer(3, 1),
+                              request + integer(3, 0), request[:-1]):
+                    with self.subTest(payload=wrong.hex()):
+                        client.send(12639, wrong)
+                        self.assertEqual(self.replies(client), [])
+                client.send(12639, request)
+                self.assertEqual(self.take(client, 10152), {1: INDEX, 2: 1, 3: 0, 4: 8, 5: 23})
+                client.send(12639, request)
+                self.assertEqual(self.replies(client), [])
+
+                self.assertTrue(game.grant_item("second", member, TOKEN, 1))
+                stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                client.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: member, 32: 10})
+
+                with closing(game.world.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_training BEFORE UPDATE ON global_guild_training
+                        BEGIN
+                            SELECT RAISE(ABORT, 'fixture interrupted training');
+                        END
+                    """)
+                client.send(12639, request)
+                self.assertIsNone(client.receive_before_disconnect())
+                with closing(game.world.connect()) as database:
+                    self.assertEqual(contribution_balance(database, member, 0), 10)
+                    self.assertEqual(wallet_balance(database, member, SILVER_COIN, 0), 23)
+                    database.execute("DROP TRIGGER reject_training")
+
+            _, ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.assert_snapshot(self.enter(client, member), 1)
+                client.send(12639, request)
+                self.assertEqual(self.take(client, 10152), {1: INDEX, 2: 2, 3: 0, 4: 1, 5: 12})
+                client.send(12639, request)
+                self.assertEqual(self.replies(client), [])
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                messages = self.enter(client, member)
+                self.assert_snapshot(messages, 2)
+                self.assertIn({1: member, 10: 12, 32: 1},
+                              [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432])
+                client.send(12639, request)
+                self.assertEqual(self.replies(client), [])
+
+            with closing(game.world.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_guild_training").fetchone()[0], 1)
+                self.assertEqual([tuple(row) for row in database.execute("""
+                    SELECT role_id, contribution FROM global_craft_contribution ORDER BY role_id
+                """)], [(member, 1), (outsider, 30)])
+                self.assertEqual([tuple(row) for row in database.execute("""
+                    SELECT character_id, balance FROM global_wallet WHERE currency_type = 0 ORDER BY character_id
+                """)], [(member, 12), (outsider, 30)])

@@ -22,6 +22,7 @@ import global_constellation
 import global_costumes
 import global_daily_sign_in
 import global_duels
+import global_guild_training
 import global_meridians
 import global_party
 import global_practice
@@ -60,8 +61,8 @@ from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
     HERB_GATHERING, LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, LIFE_SKILL_LEVEL_UP, LIFE_SKILL_LEVEL_UP_RESULT,
     MAKE, MAKE_COUNT, MAKE_LIMIT_FIELD, PRODUCT_DRUG, VIGOR_FIELD, advance_craft_rank, craft_ranks, craft_request,
-    craft_state, gather_once, initialize_craft, make_recipe, parse_craft, save_craft_contribution, save_craft_state,
-    source_available,
+    contribution_balance, craft_state, gather_once, initialize_craft, initialize_craft_ranks, make_recipe, parse_craft,
+    save_craft_contribution, save_craft_state, source_available,
 )
 from global_depot import (
     ACCOUNT_STORAGE_SCHEMA, DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
@@ -1468,6 +1469,18 @@ class GameHandler(BaseRequestHandler):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
+        if (message in (global_guild_training.LEVEL_UP, global_guild_training.REQUEST_GUILD_INFO)
+                and self.server.guild_training is not None):
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                payload = transform(body, self.nonce)
+                if message == global_guild_training.LEVEL_UP:
+                    result = self.server.train_guild_rank(self.account.id, self.role_id, payload)
+                    if result is not None:
+                        self.reply(global_guild_training.TRAINING_RESULT, result)
+                elif not payload:
+                    self.publish_current_guild()
+            return
         if message == PRACTICE_ADMISSION_REQUEST:
             if (not body and self.scene_acknowledged and not self.role_selection_pending
                     and (admission := self.scene.practice_admission) is not None
@@ -1749,7 +1762,10 @@ class GameHandler(BaseRequestHandler):
                                 currency: wallet_balance(database, self.role_id, currency, initial)
                                 for currency, initial in sorted(self.server.wallet_defaults.items())
                             }
-                        self.publish_wallet(balances)
+                            contribution = (contribution_balance(database, self.role_id,
+                                                                 self.server.starting_contribution)
+                                            if self.server.guild_training is not None else None)
+                        self.publish_wallet(balances, contribution=contribution)
                     now = time()
                     self.sync_exchange_count(now)
                     self.sync_activeness(now)
@@ -1779,14 +1795,15 @@ class GameHandler(BaseRequestHandler):
             if (self.server.missions and role is not None and self.scene_acknowledged
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
                 self.sync_missions(send_list=not self.mission_list_sent)
-            if first_ack and self.server.scene_players and role is not None:
-                visual = self.server.weapon_visual(self.role_id)
-                self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
-                with closing(self.server.world.connect()) as database:
-                    guild = local_guild.membership(database, self.role_id)
-                self.publish_guild_chat_membership(guild["id"] if guild is not None else None)
-                self.server.refresh_team(self.role_id)
-                self.server.refresh_team_invite(self)
+            if first_ack and role is not None:
+                if self.server.scene_players:
+                    visual = self.server.weapon_visual(self.role_id)
+                    self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
+                if self.server.scene_players or self.server.guild_training is not None:
+                    self.publish_current_guild()
+                if self.server.scene_players:
+                    self.server.refresh_team(self.role_id)
+                    self.server.refresh_team_invite(self)
             if first_ack:
                 if role is not None:
                     self.set_friend_presence(self.role_id)
@@ -2663,8 +2680,16 @@ class GameHandler(BaseRequestHandler):
         self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, calendar.packet(day, claims))
         self.daily_sign_in_day = day
 
-    def publish_wallet(self, balances):
+    def publish_wallet(self, balances, *, contribution=None):
+        """Publish the role's current wallet and optional Contribution balance.
+
+        Args:
+            balances: Current amounts keyed by the wallet currency type.
+            contribution: Optional shared Contribution amount.
+        """
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
+        if contribution is not None:
+            fields[GUILD_CONTRIBUTION_FIELD] = contribution
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
 
     def publish_market_stall(self, market):
@@ -3941,8 +3966,14 @@ class GameHandler(BaseRequestHandler):
         return (player is not None and self.scene_acknowledged and self.scene_player is player
                 and self.account.game_socket is self.request and self.server.session_valid(self.account, self.token))
 
+    def publish_current_guild(self):
+        """Read and publish the current role's accepted guild, if any."""
+        with closing(self.server.world.connect()) as database:
+            guild = local_guild.membership(database, self.role_id)
+        self.publish_guild_chat_membership(guild["id"] if guild is not None else None)
+
     def publish_guild_chat_membership(self, guild_id):
-        """Publish the guild GUID used by the confirmed role's Guild chat tab.
+        """Publish the confirmed guild and any authored training fields.
 
         A fresh session without membership uses the client's default state.
         Once a GUID has been queued, clear it explicitly to cover role changes.
@@ -3954,6 +3985,13 @@ class GameHandler(BaseRequestHandler):
             return
         self.guild_chat_membership_announced = True
         body = integer(1, NO_GUILD if guild_id is None else guild_id)
+        profile = self.server.guild_training
+        if profile is not None and (cap := profile.guild_limits.get(guild_id)) is not None:
+            with closing(self.server.world.connect()) as database:
+                rank = global_guild_training.personal_rank(database, self.role_id, profile.attribute_index)
+            body += global_guild_training.guild_info_fields(profile.attribute_index, cap, rank)
+            self.write_reply(GUILD_INFO, body, expected_player=self.scene_player, guild_id=guild_id)
+            return
         self.write_reply(GUILD_INFO, body, expected_player=self.scene_player)
 
     def send_personal_chat(self, payload):
@@ -4818,7 +4856,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
-                 home_scene=None, home_min_level=None, common_limit_shop=None):
+                 home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4863,6 +4901,7 @@ class GlobalGameServer(ThreadingTCPServer):
             test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
+            guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
@@ -4962,6 +5001,11 @@ class GlobalGameServer(ThreadingTCPServer):
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
         self.craft_lock = Lock()
+        self.guild_training = global_guild_training.parse_training(guild_training)
+        if self.craft is not None and self.craft.rank_up is not None:
+            self.starting_contribution = self.craft.rank_up.starting_contribution
+        else:
+            self.starting_contribution = 0 if self.guild_training is not None else None
         self.constellation = global_constellation.Constellation.parse(constellation, self.bag)
         bag_items = self.bag.items if self.bag is not None else {}
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
@@ -5013,7 +5057,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.mail is not None or any(quest.silver for quest in self.missions.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.practice = global_practice.Practice.parse(practice)
-        if self.practice is not None or (self.craft is not None and self.craft.rank_up is not None):
+        if self.practice is not None or self.starting_contribution is not None:
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None or self.vouchers is not None or self.test_recharges is not None:
             self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
@@ -5331,6 +5375,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if self.craft.source.scene_class not in self.scenes:
                     raise ValueError("Gather source scene is missing from the game profile")
                 initialize_craft(database)
+            elif self.guild_training is not None:
+                initialize_craft_ranks(database)
+            if self.guild_training is not None:
+                database.execute(global_guild_training.SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def broadcast_gather_removed(self, scene, source):
@@ -7447,6 +7495,30 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             return global_meridians.activate_node(database, role_id, profile, slot)
 
+    def train_guild_rank(self, account_id, role_id, payload):
+        """Apply one validated training request for the current role.
+
+        Args:
+            account_id: Account expected to own the selected role.
+            role_id: Selected character requesting training.
+            payload: Protobuf body of the training request.
+
+        Returns:
+            The encoded rank and both balances after committing, or None if refused.
+        """
+        profile = self.guild_training
+        if profile is None or (guild_id := global_guild_training.training_request(
+                payload, profile.attribute_index)) is None:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+                return None
+            return global_guild_training.advance_rank(
+                database, role_id, guild_id, profile, starting_contribution=self.starting_contribution,
+                starting_silver=self.wallet_defaults[SILVER_COIN],
+            )
+
     def use_inventory_item(self, account_id, role_id, guid, count=1):
         """Commit a consumable's effect, stack and any cooldown together.
 
@@ -7506,8 +7578,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"])) is not None:
                 vigor, gathered, made = craft_state(database, role_id, self.craft.starting_vigor)
                 role = dict(role, vigor=vigor, max_vigor=cap)
-            if self.craft is not None and self.craft.rank_up is not None:
-                _, contribution = craft_ranks(database, role_id, self.craft)
+            if item.restore_resource == "contribution" and self.starting_contribution is not None:
+                contribution = contribution_balance(database, role_id, self.starting_contribution)
                 role = dict(role, contribution=contribution, max_contribution=MAX_ITEM_INTEGER)
             change = consume_restorative(database, role, slot, stack, item, count, time_ns() // 1_000_000)
             if change is None:

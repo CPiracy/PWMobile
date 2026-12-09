@@ -39,6 +39,7 @@ GROUP_SIGNAL_LENGTH = 64
 GROUP_SIGNAL_SECONDS = 3
 GROUP_SIGNAL_LIMIT = 32
 GROUP_SIGNAL_ROUTE = "/world/party/signal"
+INSTANCE_SIGNAL_ROUTE = "/world/party/instance/signal"
 PARTNERSHIP_APPOINTMENT_ROUTE = "/world/partner/appointment"
 DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
@@ -60,7 +61,7 @@ class LocalAccount:
         self.game_socket = None
         self.world_chat_deadline = 0
         self.character_id = None
-        self.group_signal = None
+        self.signal_selections = {}
         self.clear_session()
 
     def clear_session(self):
@@ -224,7 +225,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.scene_chat()
         elif self.path == "/world/chat/nearby":
             self.nearby_chat()
-        elif self.path == GROUP_SIGNAL_ROUTE:
+        elif self.path in (GROUP_SIGNAL_ROUTE, INSTANCE_SIGNAL_ROUTE):
             self.group_signal()
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
@@ -554,7 +555,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path == "/world/chat/nearby":
             self.nearby_chat(publish=True)
             return
-        if self.path == GROUP_SIGNAL_ROUTE:
+        if self.path in (GROUP_SIGNAL_ROUTE, INSTANCE_SIGNAL_ROUTE):
             self.group_signal(update=True)
             return
         if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
@@ -1160,7 +1161,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                     self.owned_character(database, account, account.character_id)
                     membership = party.party_for(database, account.character_id)
                     campaign.require(membership is not None, "party_membership_required", 403)
-                    result = self.server.exchange_group_signal(database, account, membership, enabled, samples)
+                    result = self.server.exchange_group_signal(database, account, membership, self.path,
+                                                               enabled, samples)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1536,7 +1538,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.nearby_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.guild_chat_lock = Lock()
         self.guild_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
-        self.group_signal_history = deque(maxlen=GROUP_SIGNAL_LIMIT)
+        self.signal_histories = {route: deque(maxlen=GROUP_SIGNAL_LIMIT)
+                                 for route in (GROUP_SIGNAL_ROUTE, INSTANCE_SIGNAL_ROUTE)}
         self.tls = tls
         self.clock = time
         self.game = None
@@ -1625,9 +1628,29 @@ class LocalWorldServer(ThreadingHTTPServer):
         """
         with self.accounts_lock:
             account.character_id = character_id
-            account.group_signal = None
+            account.signal_selections.clear()
 
-    def exchange_group_signal(self, database, account, membership, enabled, samples):
+    def instance_signal_members(self, database, character_id, party_id, members):
+        """Select current party members physically admitted to the same active instance."""
+        now = int(self.clock())
+        visitor = campaign.load(database, character_id, now)
+        instance = visitor.data["instance"]
+        campaign.require(instance is not None and instance.get("party_id") == party_id
+                         and party.rally_location(database, visitor) is not None, "active_party_instance_required")
+        instance_id = instance["id"]
+        admitted = {}
+        for member_id, membership_id in members.items():
+            peer = visitor if member_id == character_id else campaign.load(database, member_id, now)
+            peer_instance = peer.data["instance"]
+            if (peer_instance and peer_instance.get("party_id") == party_id and peer_instance["id"] == instance_id
+                    and peer_instance["status"] == "active" and now < peer_instance["deadline"]
+                    and peer.data["scene"] == visitor.data["scene"] and peer.data["health"] > 0):
+                entry_id = peer.data.get("party_instance_entry_id", instance_id)
+                admitted[member_id] = (membership_id, instance_id, entry_id)
+        campaign.require(character_id in admitted, "active_party_instance_required")
+        return admitted
+
+    def exchange_group_signal(self, database, account, membership, route, enabled, samples):
         """Scope a temporary signal to the current members and opt-in sessions.
 
         Recheck the recorded audience on read. A changed membership or opt-in
@@ -1637,6 +1660,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             database: Connection holding the current membership transaction.
             account: Caller whose selected session is locked.
             membership: Caller's active party membership.
+            route: Group-wide or shared-instance signal route.
             enabled: New opt-in state, or None to leave it unchanged.
             samples: Validated PCM samples to publish, or None to read.
 
@@ -1649,20 +1673,22 @@ class LocalWorldServer(ThreadingHTTPServer):
         members = dict(database.execute(
             "SELECT character_id, membership_id FROM party_members WHERE party_id = ?", (membership["id"],),
         ))
+        if route == INSTANCE_SIGNAL_ROUTE:
+            members = self.instance_signal_members(database, account.character_id, membership["id"], members)
         with self.accounts_lock:
             now = monotonic()
-            member_id = membership["membership_id"]
-            if account.group_signal is not None and account.group_signal[0] != member_id:
-                account.group_signal = None
-            if enabled is False:
-                account.group_signal = None
-            elif enabled is True and account.group_signal is None:
-                account.group_signal = (member_id, secrets.token_hex(16))
-            selection = account.group_signal
-            active = {peer.group_signal for peer in self.accounts.values()
-                      if peer.group_signal is not None and now < peer.deadline
-                      and members.get(peer.character_id) == peer.group_signal[0]}
-            history = self.group_signal_history
+            identity = members[account.character_id]
+            selection = account.signal_selections.get(route)
+            if enabled is False or (selection is not None and selection[0] != identity):
+                account.signal_selections.pop(route, None)
+                selection = None
+            if enabled is True and selection is None:
+                selection = (identity, secrets.token_hex(16))
+                account.signal_selections[route] = selection
+            active = {entry for peer in self.accounts.values()
+                      if (entry := peer.signal_selections.get(route)) is not None and now < peer.deadline
+                      and members.get(peer.character_id) == entry[0]}
+            history = self.signal_histories[route]
             while history and history[0][0] <= now:
                 history.popleft()
             if samples is not None:

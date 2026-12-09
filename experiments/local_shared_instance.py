@@ -72,6 +72,7 @@ def enter(database, character_id, game, portal):
     require(instance is not None, "not_instance_portal")
     require(party["match_destination"] in (None, game.data["scene"]), "match_destination_required")
     instance["party_id"] = party_id
+    game.data["party_instance_entry_id"] = instance["id"]
     if active is not None:
         require(active["scene"] == game.data["scene"], "party_instance_already_active")
         for field in ("id", "deadline", "phase"):

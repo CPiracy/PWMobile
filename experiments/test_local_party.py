@@ -28,15 +28,15 @@ class PartyTest(unittest.TestCase):
         self.sequence = 0
 
     @contextmanager
-    def serve(self, **options):
-        with LocalWorldServer(self.database, accounts=ACCOUNTS, port=0, **options) as server:
+    def serve(self, *, accounts=ACCOUNTS, **options):
+        with LocalWorldServer(self.database, accounts=accounts, port=0, **options) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
             thread = Thread(target=server.serve_forever)
             thread.start()
             try:
                 self.tokens = {}
-                for name, key in ACCOUNTS.items():
+                for name, key in accounts.items():
                     status, session = request(self.port, "POST", "/session", key)
                     self.assertEqual(status, 201)
                     self.tokens[name] = session["token"]
@@ -212,6 +212,67 @@ class PartyTest(unittest.TestCase):
         with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
             self.enter("west")
             self.assertEqual(self.call("west", "GET", path), empty)
+
+    def test_instance_signal_requires_current_admission_and_fresh_entry(self):
+        """Keep synthetic signals inside an active shared copy, including after reentry."""
+        path, group = "/world/party/instance/signal", "/world/party/signal"
+        accounts = ACCOUNTS | {"east": "another-key-for-instance-signal-only"}
+        inactive = {"error": "active_party_instance_required"}
+        empty = {"enabled": False, "samples": []}
+        enabled = empty | {"enabled": True}
+        sample = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve(accounts=accounts):
+            self.reach_annex(*accounts)
+            for player in ("west", "south", "east"):
+                party_id = self.join_party("north", player)
+            self.assertEqual(self.call("east", "GET", path, status=409), inactive)
+
+            instance = self.command("north", "party_travel", "annex-gate")["instance"]
+            for player in ("west", "south"):
+                self.assertEqual(self.command(player, "party_travel", "annex-gate")["instance"]["id"], instance["id"])
+            neighbor = self.command("east", "travel", "annex-gate")["instance"]
+            self.assertNotEqual(neighbor["id"], instance["id"])
+            self.assertEqual(self.call("east", "POST", path, {"enabled": True}, status=409), inactive)
+            for player in ("north", "west", "south"):
+                self.assertEqual(self.call(player, "POST", path, {"enabled": True}), enabled)
+            self.call("north", "POST", path, sample, status=201)
+            received = enabled | {"samples": [sample | {"sender_id": self.roles["north"]}]}
+            for player in ("west", "south"):
+                self.assertEqual(self.call(player, "GET", path), received)
+            self.assertEqual(self.call("east", "GET", path, status=409), inactive)
+
+            for player in ("north", "east"):
+                self.assertEqual(self.call(player, "POST", group, {"enabled": True}), enabled)
+            self.call("north", "POST", group, sample, status=201)
+            self.assertEqual(self.call("east", "GET", group), received)
+            self.assertEqual(self.call("west", "GET", group), empty)
+
+            self.command("west", "travel", "annex-exit")
+            self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"]["id"], instance["id"])
+            self.assertEqual(self.call("west", "GET", path), empty)
+            self.assertEqual(self.call("west", "POST", path, {"enabled": True}), enabled)
+            self.assertEqual(self.call("south", "GET", path), received)
+
+            self.command("north", "travel", "annex-exit")
+            self.assertEqual(self.command("north", "party_travel", "annex-gate")["instance"]["id"], instance["id"])
+            self.assertEqual(self.call("south", "GET", path), enabled)
+            self.assertEqual(self.call("north", "POST", path, {"enabled": True}), enabled)
+            self.call("north", "POST", path, sample, status=201)
+            self.assertEqual(self.call("south", "GET", path), received)
+            self.leave("north", party_id)
+            self.call("north", "GET", path, status=403)
+            self.assertEqual(self.call("south", "GET", path), enabled)
+
+            self.now = instance["deadline"] - 1
+            self.call("west", "POST", path, sample, status=201)
+            self.assertEqual(len(self.call("south", "GET", path)["samples"]), 1)
+            self.now += 1
+            self.assertEqual(self.call("south", "GET", path, status=409), inactive)
+            for player in ("west", "south"):
+                self.assertIsNone(self.world(player)["instance"])
+                renewed = self.command(player, "party_travel", "annex-gate")["instance"]
+                self.assertNotEqual(renewed["id"], instance["id"])
+                self.assertEqual(self.call(player, "GET", path), empty)
 
     def test_group_signal_evicts_old_samples_and_expires_recent_samples(self):
         """Keep only recent short samples within the local buffer limit."""

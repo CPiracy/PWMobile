@@ -639,6 +639,7 @@ class Campaign:
         self.finish_instance(status)
         self.data.get("ground_items", {}).pop(self.ground_scope(), None)
         self.data["instance"] = None
+        self.data.pop("party_instance_entry_id", None)
 
     def instance_return_point(self):
         instance = self.data["instance"]

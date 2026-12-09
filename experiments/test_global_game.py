@@ -412,6 +412,139 @@ class GlobalGameTest(unittest.TestCase):
                     spawned(first, second_role, "SecondNearby", 4, 8, SPAWN)
                     spawned(second, first_role, "FirstNearby", 1, 2, first_position)
 
+    def test_practice_pet_appears_and_is_recalled_on_reusable_scene_sockets(self):
+        """Publish the owner's pet only to ready peers sharing the same instance."""
+        profile = self.directory / "pet-scene.json"
+        profile.write_text(json.dumps({
+            "class_id": 11, "spawn": SPAWN,
+            "practice_pet": {"role_id": 1, "data_id": 20579, "name": "Scout"},
+        }), encoding="utf-8")
+        scene = load_scene(profile)
+        isolated = Scene(11, SPAWN, instance=2)
+        factory = partial(GlobalGameServer, scene_players=True)
+        summon, recall = integer(1, 1), integer(1, 0)
+        pet_id = (1 << 64) - 2
+
+        with self.serve(scene, game_factory=factory) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer:
+                self.take(owner, 10003)
+                self.take(observer, 10003)
+                owner_id = self.create(owner, "PetOwner")
+                self.assertEqual(owner_id, 1)
+                observer_id = self.create(observer, "PetObserver", profession=4)
+                self.read_scene(owner, owner_id)
+                self.read_scene(observer, observer_id)
+                owner.send(10990, summon)
+                self.flush_commands(owner)
+                owner.send(10276, summon)
+                self.flush_commands(owner)
+                observer.send(10276, summon)
+                self.assertEqual(self.take(observer, 12507)[4], owner_id)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                observer.send(10990, summon)
+                owner.send(10990, integer(1, 2))
+                self.flush_commands(observer)
+                self.flush_commands(owner)
+
+                def take_pet(client):
+                    """Check the owner linkage and pet attributes on the scene socket."""
+                    packet = self.take(client, 11851)
+                    self.assertEqual((packet[2], packet[3]), (owner_id, b"PetOwner"))
+                    attributes = dict(scalar_fields(packet[1]))
+                    self.assertEqual((attributes[1], attributes[2], attributes[7]), (pet_id, 20579, b"Scout"))
+                    self.assertEqual(b"".join(attributes[tag] for tag in (3, 4, 5)), struct.pack("<fff", *SPAWN))
+
+                owner.send(10990, summon)
+                take_pet(owner)
+                self.assertEqual(self.take(owner, 11872), {1: 1, 2: pet_id})
+                take_pet(observer)
+                owner.send(10990, summon)
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+
+                account = web.account_for_session("second")
+                with account.lock:
+                    handler = game.active_handler(account, observer_id)
+                    handler.enter_scene(game.role(account.id, observer_id), destination=isolated)
+                self.assertEqual(self.take(observer, 10528), {1: pet_id})
+                self.assertEqual(self.take(observer, 10528), {1: owner_id})
+                self.assertEqual(self.take(owner, 10528), {1: observer_id})
+                self.read_scene(observer, observer_id, include_config=False)
+                observer.send(10276, summon)
+                self.flush_commands(observer)
+
+                owner.send(10990, recall)
+                self.assertEqual(self.take(owner, 10528), {1: pet_id})
+                self.assertEqual(self.take(owner, 11872), {1: 0, 2: pet_id})
+                owner.send(10990, summon)
+                take_pet(owner)
+                self.assertEqual(self.take(owner, 11872), {1: 1, 2: pet_id})
+                self.flush_commands(observer)
+
+                with account.lock:
+                    handler.enter_scene(game.role(account.id, observer_id), destination=scene)
+                self.read_scene(observer, observer_id, include_config=False)
+                observer.send(10276, summon)
+                self.assertEqual(self.take(observer, 12507)[4], owner_id)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                take_pet(observer)
+
+                owner.send(10990, recall)
+                self.assertEqual(self.take(owner, 10528), {1: pet_id})
+                self.assertEqual(self.take(owner, 11872), {1: 0, 2: pet_id})
+                self.assertEqual(self.take(observer, 10528), {1: pet_id})
+
+                owner.send(10990, summon)
+                take_pet(owner)
+                self.assertEqual(self.take(owner, 11872), {1: 1, 2: pet_id})
+                take_pet(observer)
+
+                alternate_id = game.create_role(
+                    "local", "PetAlternate", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131],
+                )["id"]
+                owner.send(11271, integer(1, alternate_id))
+                self.assertEqual(self.take(owner, 10528), {1: pet_id})
+                self.assertEqual(self.take(owner, 12354), {1: 0, 2: alternate_id})
+                self.assertEqual(self.take(owner, 10528), {1: observer_id})
+                self.assertEqual(self.take(observer, 10528), {1: pet_id})
+                self.assertEqual(self.take(observer, 10528), {1: owner_id})
+                self.read_scene(owner, alternate_id)
+                owner.send(10276, summon)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                self.assertEqual(self.take(observer, 12507)[4], alternate_id)
+                owner.send(10990, summon)
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+
+                owner.send(11271, integer(1, owner_id))
+                self.assertEqual(self.take(owner, 12354), {1: 0, 2: owner_id})
+                self.assertEqual(self.take(owner, 10528), {1: observer_id})
+                self.assertEqual(self.take(observer, 10528), {1: alternate_id})
+                self.read_scene(owner, owner_id)
+                owner.send(10276, summon)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                self.assertEqual(self.take(observer, 12507)[4], owner_id)
+                owner.send(10990, summon)
+                take_pet(owner)
+                self.assertEqual(self.take(owner, 11872), {1: 1, 2: pet_id})
+                take_pet(observer)
+
+                owner.send(11386, integer(1, 2))
+                self.assertEqual(self.take(owner, 10528), {1: pet_id})
+                self.assertEqual(self.take(owner, 12737), {1: 2})
+                self.assertEqual(self.take(observer, 10528), {1: pet_id})
+                self.assertEqual(self.take(observer, 10528), {1: owner_id})
+                owner.send(11271, integer(1, owner_id))
+                self.assertEqual(self.take(owner, 12354), {1: 0, 2: owner_id})
+                self.read_scene(owner, owner_id)
+                owner.send(10276, summon)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                self.assertEqual(self.take(observer, 12507)[4], owner_id)
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+
     def test_local_nearby_chat_requires_explicit_radius_and_scene_players(self):
         """Keep the authored endpoint disabled by default and reject invalid profiles."""
         with self.serve(game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):

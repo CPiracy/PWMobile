@@ -144,6 +144,9 @@ from local_rules import RuleError, require
 ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
 CREATE_NPC = 10870
+CREATE_PET = 11851
+PET_SUMMON_REQUEST = 10990
+PET_SUMMON_RESULT = 11872
 ENTER_SCENE_OK = 10276
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
@@ -424,6 +427,41 @@ class SceneNpc:
 
 
 @dataclass(frozen=True)
+class PracticePet:
+    """Describe one scene-local pet made available to a configured role."""
+
+    role_id: int
+    data_id: int
+    name: str
+
+    def __post_init__(self):
+        """Validate the authored owner, model identifier, and display name."""
+        if (not all(positive_item_integer(value) for value in (self.role_id, self.data_id))
+                or not isinstance(self.name, str) or not self.name.strip()):
+            raise ValueError("Invalid practice pet profile")
+
+    @property
+    def object_id(self):
+        """Return a signed scene ID distinct from positive actors and the -1 sentinel."""
+        return -self.role_id - 1
+
+    def packet(self, owner_name, position):
+        """Encode a pet object at its owner's current position.
+
+        Args:
+            owner_name: The current display name of the authenticated owner.
+            position: The owner's current X, Y, and Z coordinates.
+
+        Returns:
+            The GC_CREATE_PET payload, including the pet and owner IDs.
+        """
+        attributes = (integer(1, self.object_id) + integer(2, self.data_id)
+                      + b"".join(real(field, value) for field, value in enumerate(position, 3))
+                      + blob(7, self.name.encode()) + integer(11, 1))
+        return blob(1, attributes) + integer(2, self.role_id) + blob(3, owner_name.encode())
+
+
+@dataclass(frozen=True)
 class Scene:
     class_id: int
     spawn: tuple[float, float, float]
@@ -439,6 +477,7 @@ class Scene:
     duel: global_duels.DuelTiming | dict[str, int] | None = None
     practice_recovery: bool = False
     practice_flight: PracticeFlight | dict[str, int] | None = None
+    practice_pet: PracticePet | dict[str, int | str] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -448,6 +487,8 @@ class Scene:
             raise ValueError("Invalid scene spawn")
         if len({npc.server_id for npc in self.npcs}) != len(self.npcs):
             raise ValueError("Duplicate NPC ID in scene profile")
+        if self.practice_pet is not None and not isinstance(self.practice_pet, PracticePet):
+            object.__setattr__(self, "practice_pet", PracticePet(**self.practice_pet))
         if not isinstance(self.player_data_ids, dict) or not all(
             type(value) is int and 0 <= value < 2**31 for value in self.player_data_ids.values()
         ):
@@ -809,6 +850,8 @@ class GameHandler(BaseRequestHandler):
         self.entry_friend_list = None
         self.friend_presence_role = None
         self.scene_player = None
+        self.practice_pet_active = False
+        self.visible_practice_pet = None
         self.selected_mount_skin = None
         self.next_mount_skin_deadline = None
         self.scene_move_serial = 0
@@ -919,10 +962,15 @@ class GameHandler(BaseRequestHandler):
     def set_scene_player(self, player):
         if not self.server.scene_players:
             return
-        with self.server.connections_lock:
+        with self.send_lock, self.server.connections_lock:
             previous = self.scene_player
-            if previous is not None and previous is not player:
-                self.server.duels.detach(previous)
+            if previous is not player:
+                if previous is not None:
+                    if self.practice_pet_active and self in self.server.connections:
+                        pet = previous.scene.practice_pet
+                        self.write_reply(DELETE_OBJECT, integer(1, pet.object_id))
+                    self.server.duels.detach(previous)
+                self.practice_pet_active = False
             self.scene_player = player
             if player is None and previous is None:
                 return
@@ -935,7 +983,7 @@ class GameHandler(BaseRequestHandler):
             self.sync_scene_players()
 
     def sync_scene_players(self):
-        """Send the appearance and disappearance of other players in the room."""
+        """Send the appearance and disappearance of players and their pet in the room."""
         with self.send_lock:
             if (not self.scene_acknowledged or self.account.game_socket is not self.request
                     or not self.server.session_valid(self.account, self.token)):
@@ -948,6 +996,10 @@ class GameHandler(BaseRequestHandler):
                          if peer is not self and (player := peer.scene_player) is not None and player.room == room
                          and peer.account.game_socket is peer.request
                          and self.server.session_valid(peer.account, peer.token)}
+                pet_owner = next((player for player, peer in peers.values()
+                                  if peer.scene_acknowledged and peer.practice_pet_active), None)
+                if self.visible_practice_pet is not pet_owner:
+                    self.clear_visible_practice_pet()
             for role_id in sorted(self.visible_scene_players):
                 if role_id not in peers or self.visible_scene_players[role_id] is not peers[role_id][0]:
                     with self.scene_update_condition:
@@ -957,25 +1009,40 @@ class GameHandler(BaseRequestHandler):
             if room[0] in self.server.shared_targets:
                 self.sync_shared_targets_locked(peers.keys() | {self.role_id})
             newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
-            if not newcomers:
-                return
-            with closing(self.server.world.connect()) as database:
-                memberships = {role_id: local_party.party_for(database, role_id) for role_id in newcomers}
-                placeholders = ", ".join("?" for _ in newcomers)
-                levels = dict(database.execute(f"""
-                    SELECT character_id, level FROM global_role_stats WHERE character_id IN ({placeholders})
-                """, newcomers))
-            for role_id in newcomers:
-                player, peer = peers[role_id]
-                with self.server.connections_lock:
-                    if peer.scene_player is not player:
-                        continue
-                    with self.scene_update_condition:
+            if newcomers:
+                with closing(self.server.world.connect()) as database:
+                    memberships = {role_id: local_party.party_for(database, role_id) for role_id in newcomers}
+                    placeholders = ", ".join("?" for _ in newcomers)
+                    levels = dict(database.execute(f"""
+                        SELECT character_id, level FROM global_role_stats WHERE character_id IN ({placeholders})
+                    """, newcomers))
+                for role_id in newcomers:
+                    player, peer = peers[role_id]
+                    with self.server.connections_lock, self.scene_update_condition:
+                        if peer.scene_player is not player:
+                            continue
                         self.visible_scene_players[role_id] = player
                         self.write_reply(CREATE_PLAYER, player.packet(
                             peer.position, levels.get(role_id, 1), self.server.world_id, memberships[role_id],
                             peer.selected_mount_skin,
                         ))
+            if pet_owner is not None and self.visible_practice_pet is not pet_owner:
+                role_id = pet_owner.role["id"]
+                _, peer = peers[role_id]
+                with self.server.connections_lock:
+                    if (peer.scene_player is pet_owner and peer.scene_acknowledged and peer.practice_pet_active
+                            and self.visible_scene_players.get(role_id) is pet_owner):
+                        self.visible_practice_pet = pet_owner
+                        self.write_reply(CREATE_PET, pet_owner.scene.practice_pet.packet(
+                            pet_owner.role["name"], peer.position,
+                        ), expected_player=self.scene_player, visible_player=pet_owner)
+
+    def clear_visible_practice_pet(self):
+        """Remove the observed pet while holding the receiver's send lock."""
+        if self.visible_practice_pet is not None:
+            pet = self.visible_practice_pet.scene.practice_pet
+            self.visible_practice_pet = None
+            self.write_reply(DELETE_OBJECT, integer(1, pet.object_id))
 
     def queue_scene_update(self, *, refresh=False, tick=False, move=None):
         with self.scene_update_condition:
@@ -1049,7 +1116,7 @@ class GameHandler(BaseRequestHandler):
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
-                                        CREATE_NPC, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
+                                        CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
                                     )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
@@ -1151,6 +1218,33 @@ class GameHandler(BaseRequestHandler):
             peer.write_reply(MOUNT_DATA, packet, expected_player=receiver, visible_player=player)
         record("game_mount_changed", role_id=self.role_id, mount_id=mount_id, riding=riding)
 
+    def handle_pet_request(self, payload):
+        """Summon or recall the owner's pet and refresh observers in the scene.
+
+        Args:
+            payload: Encoded request containing a single summon or recall flag.
+        """
+        if payload not in (integer(1, 0), integer(1, 1)):
+            return
+        summoned = payload == integer(1, 1)
+        with self.send_lock, self.server.connections_lock:
+            player = self.scene_player
+            if (not self.scene_acknowledged or player is None or self.role_selection_pending
+                    or (pet := player.scene.practice_pet) is None or pet.role_id != self.role_id
+                    or self.practice_pet_active == summoned):
+                return
+            self.practice_pet_active = summoned
+            listeners = [peer for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == player.room]
+            if summoned:
+                self.write_reply(CREATE_PET, pet.packet(player.role["name"], self.position), expected_player=player)
+            else:
+                self.write_reply(DELETE_OBJECT, integer(1, pet.object_id), expected_player=player)
+            self.write_reply(PET_SUMMON_RESULT, integer(1, summoned) + integer(2, pet.object_id),
+                             expected_player=player)
+        for peer in listeners:
+            peer.queue_scene_update(refresh=True)
+
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
             return False
@@ -1181,6 +1275,9 @@ class GameHandler(BaseRequestHandler):
     def dispatch(self, message, body, *, sequence=None):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if message == PET_SUMMON_REQUEST and self.server.scene_players:
+            self.handle_pet_request(transform(body, self.nonce))
             return
         if (message == PRACTICE_RECOVERY_REQUEST and self.scene_acknowledged and not self.role_selection_pending
                 and self.scene.practice_recovery
@@ -3557,6 +3654,7 @@ class GameHandler(BaseRequestHandler):
             self.next_mount_skin_deadline = None
             self.next_practice_counter_buff_deadline = None
             self.copy_mount = None
+            self.visible_practice_pet = None
             with self.scene_update_condition:
                 self.visible_scene_players.clear()
                 self.scene_moves.clear()
@@ -3653,6 +3751,7 @@ class GameHandler(BaseRequestHandler):
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
             self.visible_shared_targets.clear()
+            self.clear_visible_practice_pet()
             with self.scene_update_condition:
                 previous_peers = sorted(self.visible_scene_players)
                 self.visible_scene_players.clear()
@@ -4112,6 +4211,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.has_duels = any(profile.duel is not None for profile in profiles)
         if self.has_duels and not scene_players:
             raise ValueError("Global duels require scene players")
+        if not scene_players and any(profile.practice_pet is not None for profile in profiles):
+            raise ValueError("Practice pets require scene players")
         self.scenes = {profile.class_id: profile for profile in profiles}
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
         if len(self.scenes) != len(profiles):

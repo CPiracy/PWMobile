@@ -1888,6 +1888,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-homestead-map", action="store_true", help="enable the empty Homestead Tribe map")
     parser.add_argument("--game-guild-alliance-accept", action="store_true",
                         help="enable TCP acceptance of existing authored guild proposals")
+    parser.add_argument("--game-partnership-snapshots", action="store_true",
+                        help="restore accepted local partner identity after scene entry")
     parser.add_argument("--game-guild-training", type=Path, help="authored guild rank costs and limits")
     parser.add_argument("--game-home-scene", type=Path, help="authored scene profile for private TCP homes")
     parser.add_argument("--game-home-min-level", type=int, help="minimum role level for an authored private home")
@@ -1940,7 +1942,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or args.game_home_scene is not None
-            or args.game_guild_training is not None
+            or args.game_guild_training is not None or args.game_partnership_snapshots
             or args.game_guild_alliance_accept
             or args.game_nearby_chat_radius is not None or args.game_guild_horn
             or any(option is not None for option in game_options)) and None in game_options:
@@ -2194,6 +2196,7 @@ def main(argv=None, *, game_factory=None):
                     **({"airbus": airbus} if airbus is not None else {}),
                     **({"homestead_map": True} if args.game_homestead_map else {}),
                     **({"guild_training": guild_training} if guild_training is not None else {}),
+                    **({"partnership_snapshots": True} if args.game_partnership_snapshots else {}),
                     **({"guild_alliance_accept": True} if args.game_guild_alliance_accept else {}),
                     **({"home_scene": load_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}
                        if args.game_home_scene is not None else {}),

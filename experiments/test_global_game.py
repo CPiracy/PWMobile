@@ -21393,6 +21393,68 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?",
                                                           (target_id,)).fetchone()[0], 0)
 
+    def test_partnership_snapshot_restores_only_the_current_roles_accepted_partner(self):
+        """Keep a relationship private and restore accepted or cleared state at login."""
+        third_key = "third-role-key-for-partnership-snapshot"
+        accounts = ACCOUNTS | {"third": third_key}
+        roles = ((TEST_KEY, "FirstPartner"), (OTHER_KEY, "SecondPartner"), (third_key, "IndependentRole"))
+
+        def select_http(web, token, identifier):
+            status, state = request(web.server_port, "POST", "/world/enter", token,
+                                    {"character_id": identifier, "locale": "EN"})
+            self.assertEqual(status, 200, state)
+
+        def action(web, token, operation, target, status=200):
+            actual, result = request(web.server_port, "POST", "/world/partner", token,
+                                     {"action": operation, "target": target})
+            self.assertEqual(actual, status, result)
+            return result
+
+        def snapshot(web, game, key, identifier):
+            token, ticket = self.ticket(web, key)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, identifier))
+                self.take(client, 12354)
+                self.read_scene(client, identifier)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(1)
+                values = self.take(client, 12003)
+                self.take(client, 2)
+            return token, values
+
+        with self.serve(accounts=accounts, starting_stats=LAB_STARTING_STATS) as (web, game):
+            identifiers, tokens = [], []
+            for key, name in roles:
+                token, ticket = self.ticket(web, key)
+                tokens.append(token)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    identifier = self.create(client, name)
+                    identifiers.append(identifier)
+                    self.read_scene(client, identifier)
+            first, second, outsider = identifiers
+            for token, identifier in zip(tokens, identifiers, strict=True):
+                select_http(web, token, identifier)
+            proposal = action(web, tokens[0], "propose", second)["outgoing"][0]["id"]
+            action(web, tokens[2], "accept", proposal, status=404)
+            action(web, tokens[1], "accept", proposal)
+
+        factory = partial(GlobalGameServer, partnership_snapshots=True)
+        with self.serve(accounts=accounts, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            _, first_view = snapshot(web, game, TEST_KEY, first)
+            recipient, second_view = snapshot(web, game, OTHER_KEY, second)
+            _, other_view = snapshot(web, game, third_key, outsider)
+            self.assertEqual(first_view, {1: second, 2: b"SecondPartner"})
+            self.assertEqual(second_view, {1: first, 2: b"FirstPartner"})
+            self.assertEqual(other_view, {1: 2**64 - 1})
+            select_http(web, recipient, second)
+            action(web, recipient, "end", proposal)
+            action(web, recipient, "propose", first)
+            _, cleared = snapshot(web, game, TEST_KEY, first)
+            self.assertEqual(cleared, {1: 2**64 - 1})
+
     def test_native_team_invite_stays_revoked_after_http_leadership_round_trip(self):
         """Discard the old prompt and advance the queue after leadership returns."""
         accounts = ACCOUNTS | {"third": "target-account-test-key-for-round-trip", "fourth": "next-leader-test-key-for-round-trip"}

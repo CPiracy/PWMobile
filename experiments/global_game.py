@@ -37,6 +37,7 @@ import lab_vouchers
 import local_auction_bid
 import local_friends
 import local_guild
+import local_partners
 import local_party
 from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE,
@@ -235,6 +236,8 @@ TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
 GUILD_HORN_CHANNEL = 17
 GUILD_INFO = 11279
+PARTNERSHIP_SYNC = 12003
+NO_PARTNER = 2**64 - 1
 GUILD_ALLIANCE_RESPONSE = 12136
 ACCEPT_GUILD_ALLIANCE = 0
 NO_GUILD = 2**64 - 1
@@ -1861,6 +1864,8 @@ class GameHandler(BaseRequestHandler):
             if first_ack and role is not None:
                 if self.server.starplate is not None:
                     self.sync_starplate(role)
+                if self.server.partnership_snapshots:
+                    self.sync_partnership()
                 self.sync_practice_life_state(role)
                 if self.server.has_practice_counter_buffs:
                     self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
@@ -3355,6 +3360,20 @@ class GameHandler(BaseRequestHandler):
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
+
+    def sync_partnership(self):
+        """Restore only the selected role's accepted partnership on scene entry.
+
+        The local relationship service remains authoritative for agreement and
+        expiry. A pending proposal must not become visible as a partner.
+        """
+        with closing(self.server.world.connect()) as database:
+            partner = local_partners.snapshot(database, self.role_id, self.server.world.clock())["partner"]
+        if partner is None:
+            self.reply(PARTNERSHIP_SYNC, integer(1, NO_PARTNER))
+        else:
+            role = partner["role"]
+            self.reply(PARTNERSHIP_SYNC, integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")))
 
     def sync_attributes(self, role):
         """Send the effective live attributes for a saved role.
@@ -5029,7 +5048,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
-                 guild_horn=False, guild_alliance_accept=False, currency_exchange=None):
+                 guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
+                 partnership_snapshots=False):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5079,6 +5099,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
+            partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
@@ -5109,6 +5130,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.scene = scene
         self.scene_players = scene_players
         self.guild_alliance_accept = guild_alliance_accept
+        self.partnership_snapshots = partnership_snapshots
         self.nearby_chat_radius = nearby_chat_radius
         self.scene_connections_closed = False
         self.automatic_progression = None

@@ -2329,6 +2329,61 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual([(stack["item_id"], stack["quantity"]) for stack in received["items"]], [(item, 1)])
             self.assertEqual(request(web.server_port, "GET", path, seller[0])[0], 404)
 
+    def test_authored_guild_bid_requires_an_accepted_invitation(self):
+        """Grant access to a guild lot only after the invited role joins."""
+        accounts = ACCOUNTS | {"third": "guild-auction-admission-fixture-third"}
+        with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, test_bid_credits=100)) as (web, game):
+            web.clock = lambda: 10_000
+
+            def call(role, path, body):
+                """Post a request in the acting role's session."""
+                return request(web.server_port, "POST", path, role[0], body)
+
+            def role(account, key, name):
+                """Create and select a synthetic role for its account."""
+                actor = (self.ticket(web, key)[0], game.create_role(account, name, {2: 0, 3: 1}, ())["id"])
+                status, state = call(actor, "/world/enter", {"character_id": actor[1], "locale": "EN"})
+                self.assertEqual(status, 200, state)
+                return actor
+
+            def guild(actor, action, **fields):
+                """Apply a successful guild fixture action."""
+                status, data = call(actor, "/world/guild", {"action": action, **fields})
+                self.assertEqual(status, 200, data)
+                return data
+
+            def lot(actor, action, **fields):
+                """Request a bid profile action for the acting role."""
+                return call(actor, f"/characters/{actor[1]}/auction/test-bids", {"action": action, **fields})
+
+            seller = role("local", TEST_KEY, "Elm Seller")
+            member = role("second", OTHER_KEY, "Aspen Member")
+            outsider = role("third", accounts["third"], "Ivy Observer")
+            guild_id = guild(seller, "create", name="Elm Studio")["guild"]["id"]
+            guild(seller, "invite", target=member[1])
+            guild(member, "accept", guild_id=guild_id)
+            status, new_lot = lot(seller, "create", expires_at=10_050, guild_only=True)
+            self.assertEqual(status, 200, new_lot)
+            lot_id = new_lot["lot_id"]
+            guild(seller, "invite", target=outsider[1])
+            self.assertEqual(lot(member, "bid", lot_id=lot_id, amount=20),
+                             (200, {"lot_id": lot_id, "amount": 20, "balance_after": 80}))
+            expected = lot(seller, "read", lot_id=lot_id)
+            self.assertEqual((expected[0], expected[1]["bidder_id"], expected[1]["amount"]),
+                             (200, member[1], 20))
+            unavailable = (404, {"error": "auction_lot_unavailable"})
+            self.assertEqual(lot(outsider, "read", lot_id=lot_id), unavailable)
+            self.assertEqual(lot(outsider, "bid", lot_id=lot_id, amount=40), unavailable)
+            self.assertEqual(lot(outsider, "balance"), (200, {"available": 100}))
+            self.assertEqual(lot(member, "balance"), (200, {"available": 80}))
+            self.assertEqual(lot(seller, "read", lot_id=lot_id), expected)
+
+            guild(outsider, "accept", guild_id=guild_id)
+            self.assertEqual(lot(outsider, "read", lot_id=lot_id), expected)
+            self.assertEqual(lot(outsider, "bid", lot_id=lot_id, amount=40),
+                             (200, {"lot_id": lot_id, "amount": 40, "balance_after": 60}))
+            self.assertEqual(lot(member, "balance"), (200, {"available": 100}))
+
     def test_authored_guild_bid_requires_current_roles_and_settles_after_both_leave(self):
         """Keep guild access separate from settlement of credits and held items."""
         item = 820702

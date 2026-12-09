@@ -658,6 +658,24 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command(action, status=400), {"error": "unknown_action"})
             self.assertEqual(self.enter(role), state)
 
+    def test_trial_progress_validates_unique_costume_quantity_at_startup(self):
+        """Reject an impossible reward while allowing one costume or a stack."""
+        rule = {"requires": "lab-meet-guide"}
+        invalid = rule | {"reward": {"item": "survey-coat", "quantity": 2}}
+        with patch.dict(CONTENT, {"trial_progress": invalid}), self.assertRaisesRegex(
+            ValueError, "Trial progress requires quantity 1 for a unique costume",
+        ):
+            with self.serve():
+                pass
+
+        for item, quantity in (("survey-coat", 1), ("fiber", 3)):
+            profile = {"trial_progress": rule | {"reward": {"item": item, "quantity": quantity}}}
+            with self.subTest(item=item), patch.dict(CONTENT, profile), self.serve():
+                self.enter(self.create(f"Trial Reward {quantity}"))
+                self.command("talk", "lab-guide")
+                claim = self.command("claim_trial_progress")
+                self.assertEqual(claim["items"], {"tonic": 1, item: quantity})
+
     def test_station_credits_exchange_preserves_its_fee_and_receipt_after_restart(self):
         """Exchange credits earned by one role and save both balances with the receipt."""
         self.now = 32_999

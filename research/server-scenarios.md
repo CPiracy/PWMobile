@@ -21,9 +21,9 @@
 
 ## Учебный этап продвижения
 
-Чтобы добавить один этап для каждой роли, задайте в `lab_campaign.json` поле `"trial_progress": {"requires":"lab-meet-guide","reward":{"item":"fiber","quantity":2}}`. Требование ссылается на существующее задание. Награда содержит один предмет из `items` и положительное целое количество. Без этого поля у прежнего профиля нет нового состояния в ответе.
+Чтобы добавить один этап для каждой роли, задайте в `lab_campaign.json` поле `"trial_progress": {"requires":"lab-meet-guide","reward":{"item":"fiber","quantity":2}}`. Требование ссылается на существующее задание. Награда задаёт предмет из `items` и положительное целое количество. Для уникального костюма задайте количество 1. Профиль без `trial_progress` сохраняет прежний формат ответа.
 
-После завершения задания отправьте `POST /world/action` с `action="claim_trial_progress"`, текущим `character_id` и новым `request_id`. Цель можно не передавать. `campaign.trial_progress` показывает `locked`, `available` или `complete`. Ранний запрос возвращает `409 prerequisite_missing`; после получения новый ключ вернёт `409 trial_progress_already_claimed`.
+После завершения задания отправьте `POST /world/action` с `action="claim_trial_progress"`, текущим `character_id` и новым `request_id`. `campaign.trial_progress` показывает `locked`, `available` или `complete`. Ранний запрос возвращает `409 prerequisite_missing`. После получения новый ключ вернёт `409 trial_progress_already_claimed`.
 
 Предмет, отметка выбранной роли и квитанция сохраняются в одной транзакции. Точный повтор возвращает исходную квитанцию после перезапуска, в том числе если этап удалён из профиля. При выключенном этапе новый запрос возвращает `400 unknown_action`. Это отдельное действие учебного HTTP-каталога. [HTTP-тест](../experiments/test_local_campaign.py) · [#86](https://github.com/CPiracy/PWMobile/issues/86)
 

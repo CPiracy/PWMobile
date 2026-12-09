@@ -2055,6 +2055,8 @@ def initialize(database):
                 or not isinstance(reward["item"], str) or reward["item"] not in CONTENT["items"]
                 or type(reward["quantity"]) is not int or reward["quantity"] < 1):
             raise ValueError("Trial progress requires one authored quest and positive catalog reward")
+        if COSTUME_DYE is not None and reward["item"] == COSTUME_DYE["item"] and reward["quantity"] != 1:
+            raise ValueError("Trial progress requires quantity 1 for a unique costume")
     if "guild_training_directions" in CONTENT:
         directions = CONTENT["guild_training_directions"]
         if (not isinstance(directions, dict) or len(directions) != 2

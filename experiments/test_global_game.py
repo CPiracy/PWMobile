@@ -8779,6 +8779,124 @@ class GlobalGameTest(unittest.TestCase):
                                  [empty_part, empty_part, costumes[-1][1]] + [empty_part] * 6)
                 self.assertEqual([value for tag, value in sync if tag == 3], [0, 0, 1] + [0] * 6)
 
+    def test_body_costume_visual_is_shared_in_scene_and_restored_after_restart(self):
+        """Publish the equipped visual to its room and restore the same visual after login."""
+        costumes = ((940001, 950011, 960021), (940002, 950012, 960022))
+        bag = {"slots": 2, "items": {
+            str(item): {"max_stack": 1, "bound": True, "costume": fashion, "costume_visual": visual}
+            for item, fashion, visual in costumes
+        }}
+        scene = Scene(11, SPAWN, instance=1)
+        isolated = Scene(11, SPAWN, instance=2)
+        factory = partial(GlobalGameServer, scene_players=True)
+        config = {587: 0, 801: 1}
+        confirm = integer(1, 1)
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer:
+                self.take(owner, 10003)
+                self.take(observer, 10003)
+                owner_id = self.create(owner, "CostumePainter")
+                observer_id = self.create(observer, "CostumeViewer")
+                for client, role in ((owner, owner_id), (observer, observer_id)):
+                    self.read_scene(client, role, config=config)
+                    client.send(10276, confirm)
+                    self.take(client, 11606)
+                    self.take(client, 10431)
+                self.assertEqual(self.take(observer, 12507)[4], owner_id)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+
+                observer.send(10631, integer(1, costumes[0][1]))
+                self.flush_commands(observer)
+                self.flush_commands(owner)
+
+                for item, fashion, visual in costumes:
+                    self.assertTrue(game.grant_item("local", owner_id, item, 1))
+                    stack = dict(scalar_fields(self.take(owner, 10408)[3]))
+                    owner.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                    self.take(owner, 10408)
+                    self.take(owner, 13062)
+                    owner.send(10631, integer(1, fashion))
+                    self.assertEqual(self.take(owner, 10540), {1: 2, 2: fashion})
+                    for client in (owner, observer):
+                        self.assertEqual(self.take(client, 10716), {1: owner_id, 42: visual})
+
+                owner.send(10631, integer(1, costumes[0][1]) + integer(2, 0))
+                owner.send(10631, integer(1, 950099))
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+                with closing(web.connect()) as database:
+                    selected = database.execute(
+                        "SELECT fashion_id FROM global_costume_selection WHERE character_id = ?", (owner_id,),
+                    ).fetchone()
+                self.assertEqual(selected[0], costumes[1][1])
+
+                account = web.account_for_session("second")
+                for destination in (isolated, scene):
+                    with account.lock:
+                        handler = game.active_handler(account, observer_id)
+                        handler.enter_scene(game.role(account.id, observer_id), destination=destination)
+                    if destination is isolated:
+                        self.assertEqual(self.take(observer, 10528), {1: owner_id})
+                        self.assertEqual(self.take(owner, 10528), {1: observer_id})
+                    self.read_scene(observer, observer_id, include_config=False)
+                    observer.send(10276, confirm)
+                    self.take(observer, 11606)
+                    self.take(observer, 10431)
+                    if destination is scene:
+                        packet = self.take(observer, 12507)
+                        self.assertEqual((packet[4], packet[54]), (owner_id, costumes[0][2]))
+                        self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                    else:
+                        owner.send(10631, integer(1, costumes[0][1]))
+                        self.assertEqual(self.take(owner, 10540), {1: 2, 2: costumes[0][1]})
+                        self.assertEqual(self.take(owner, 10716), {1: owner_id, 42: costumes[0][2]})
+                    self.flush_commands(observer)
+
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.take(owner, 10003)
+                owner.send(11271, integer(1, owner_id))
+                self.take(owner, 12354)
+                self.assertEqual(self.take(owner, 12035), config)
+                self.take(owner, 10954)
+                player = self.take(owner, 12507)
+                self.assertEqual((player[4], player[54]), (owner_id, costumes[0][2]))
+                wardrobe = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+                alternate = game.create_role("local", "CostumeAlternate", wardrobe, [42, 131])["id"]
+                owner.send(11271, integer(1, alternate))
+                self.take(owner, 12354)
+                self.assertEqual(self.take(owner, 12035), config)
+                self.take(owner, 10954)
+                player = self.take(owner, 12507)
+                self.assertEqual(player[4], alternate)
+                self.assertNotIn(54, player)
+
+        remaining = {str(costumes[0][0]): bag["items"][str(costumes[0][0])]}
+        for expected_fashion in (costumes[0][1], costumes[1][1]):
+            with self.serve(scene, bag=bag | {"items": remaining}, game_factory=factory) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as owner:
+                    self.take(owner, 10003)
+                    owner.send(11271, integer(1, owner_id))
+                    self.take(owner, 12354)
+                    self.assertEqual(self.take(owner, 12035), config)
+                    self.take(owner, 10954)
+                    player = self.take(owner, 12507)
+                    self.assertEqual(player[4], owner_id)
+                    self.assertNotIn(54, player)
+                    owner.send(10276, confirm)
+                    self.take(owner, 11606)
+                    sync = self.take(owner, 10431, repeated=True)
+                    choices = [value for tag, value in sync if tag == 2]
+                    self.assertEqual(choices[2], expected_fashion)
+                    for _, fashion, _ in costumes:
+                        owner.send(10631, integer(1, fashion))
+                        self.assertEqual(self.take(owner, 10540), {1: 2, 2: fashion})
+                        self.flush_commands(owner)
+
     def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
         bag = self.mount_skin_items_from_tables()
         unequipped = [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9

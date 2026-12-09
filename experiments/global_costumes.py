@@ -6,6 +6,8 @@ from global_wire import integer, scalar_fields
 EQUIP_COSTUME = 10631
 COSTUME_EQUIPPED = 10540
 BODY_FASHION_PART = 2
+CREATE_BODY_FASHION_VISUAL = 54
+BROADCAST_BODY_FASHION_VISUAL = 42
 COSTUME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_costumes (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,

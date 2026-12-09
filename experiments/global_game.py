@@ -852,7 +852,8 @@ def blocked_friend_roles(database, role_id, target_id=None):
     """, {"role": role_id, "target": target_id})
 
 
-def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None):
+def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None,
+                   costume_visual=None):
     """Encode a role's initial scene object.
 
     An explicit team-follow sentinel lets the client apply movement updates
@@ -865,6 +866,7 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         title_id: Equipped title identifier, if any.
         membership: Current party membership, if any.
         mount_skin: Current visible mount skin, if any.
+        costume_visual: Authored visual ID of the equipped body costume, if any.
 
     Returns:
         The encoded GC_CREATE_PLAYER payload.
@@ -892,6 +894,7 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         + integer(46, NO_TRANSFORMATION) + integer(52, global_party.NO_ARMY)
         + b"".join(integer(44, value) for value in appearance_values(role))
         + mount_appearance(mount_skin)
+        + (integer(global_costumes.CREATE_BODY_FASHION_VISUAL, costume_visual) if costume_visual is not None else b"")
     )
 
 
@@ -905,11 +908,23 @@ class ScenePlayer:
     def room(self):
         return self.scene.class_id, self.scene.instance
 
-    def packet(self, position, level, world_id, membership, mount_skin=None):
-        """Encode a visible player with their current position and committed level."""
+    def packet(self, position, level, world_id, membership, mount_skin=None, *, costume_visual=None):
+        """Encode a visible player's current position, level and appearance.
+
+        Args:
+            position: Coordinates in the current scene.
+            level: Committed character level.
+            world_id: World hosting the character.
+            membership: Current party membership, if any.
+            mount_skin: Current visible mount skin, if any.
+            costume_visual: Current body costume visual ID, if authored.
+
+        Returns:
+            Encoded player creation payload.
+        """
         role = self.role | dict(zip("xyz", position), level=level)
         return (player_message(self.scene, role, weapon_visual=self.weapon_visual,
-                               membership=membership, mount_skin=mount_skin)
+                               membership=membership, mount_skin=mount_skin, costume_visual=costume_visual)
                 + integer(43, world_id))
 
 
@@ -1046,6 +1061,8 @@ class GameHandler(BaseRequestHandler):
         self.practice_pet_active = False
         self.visible_practice_pet = None
         self.selected_mount_skin = None
+        self.costume_visual = None
+        self.show_costume_visuals = False
         self.next_mount_skin_deadline = None
         self.scene_move_serial = 0
         self.visible_scene_players = {}
@@ -1229,7 +1246,7 @@ class GameHandler(BaseRequestHandler):
                         self.visible_scene_players[role_id] = player
                         self.write_reply(CREATE_PLAYER, player.packet(
                             peer.position, levels.get(role_id, 1), self.server.world_id, memberships[role_id],
-                            peer.selected_mount_skin,
+                            peer.selected_mount_skin, costume_visual=peer.costume_visual,
                         ))
                         if (aircraft := peer.practice_aircraft) is not None:
                             self.write_reply(
@@ -1327,6 +1344,7 @@ class GameHandler(BaseRequestHandler):
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
+                                        BROADCAST_ATTRIBUTES,
                                         DROP_ITEM_INFO,
                                         COPY_SCENE_PROGRESS,
                                         PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_START,
@@ -3944,18 +3962,43 @@ class GameHandler(BaseRequestHandler):
         return skins
 
     def change_body_costume(self, payload):
-        """Commit the current role's wardrobe choice before acknowledging it.
+        """Commit the wardrobe choice, then update the appearance for visible players.
+
+        The wardrobe keeps its FashionBase ID. Scene packets use the visual
+        ID configured for the chosen costume and are scoped to this room.
 
         Args:
             payload: Encoded request containing a body costume ID.
         """
         if (fashion_id := global_costumes.costume_equip_argument(payload)) is None:
             return
+        visual = None
+        if self.show_costume_visuals:
+            visual = self.server.costume_visuals.get(fashion_id)
+            if visual is None:
+                return
         with closing(self.server.world.connect()) as database, database:
             if not global_costumes.equip_costume(database, self.role_id, fashion_id):
                 return
         self.reply(global_costumes.COSTUME_EQUIPPED,
                    integer(1, global_costumes.BODY_FASHION_PART) + integer(2, fashion_id))
+        if visual is None:
+            return
+        announcement = integer(1, self.role_id) + integer(global_costumes.BROADCAST_BODY_FASHION_VISUAL, visual)
+        with self.server.connections_lock:
+            if visual == self.costume_visual:
+                return
+            self.costume_visual = visual
+            if (player := self.scene_player) is not None:
+                for peer in self.server.connections:
+                    receiver = peer.scene_player
+                    if peer is self or receiver is None or receiver.room != player.room:
+                        continue
+                    with peer.scene_update_condition:
+                        if peer.visible_scene_players.get(self.role_id) is player:
+                            peer.write_reply(BROADCAST_ATTRIBUTES, announcement,
+                                             expected_player=receiver, visible_player=player)
+        self.reply(BROADCAST_ATTRIBUTES, announcement)
 
     def use_bag_item(self, payload):
         """Publish the backpack and effect updates after a committed use.
@@ -4926,6 +4969,8 @@ class GameHandler(BaseRequestHandler):
             self.role_id = None
             self.world_chat_author = None
             self.selected_mount_skin = None
+            self.costume_visual = None
+            self.show_costume_visuals = False
             self.next_mount_skin_deadline = None
             self.next_practice_counter_buff_deadline = None
             self.copy_mount = None
@@ -5110,7 +5155,14 @@ class GameHandler(BaseRequestHandler):
         practice = self.server.practice if destination is None else None
         practice_state = b""
         breakthrough_state = None
+        self.costume_visual = None
+        self.show_costume_visuals = False
         with closing(self.server.world.connect()) as database:
+            if self.server.costume_visuals:
+                costumes, worn = global_costumes.load_costumes(database, self.role_id)
+                self.show_costume_visuals = self.server.costume_visuals.keys() >= set(costumes)
+                if self.show_costume_visuals:
+                    self.costume_visual = self.server.costume_visuals.get(worn)
             titles = load_titles(database, role["id"])
             title_id = selected_title(database, role["id"], titles)
             membership = local_party.party_for(database, role["id"])
@@ -5190,7 +5242,7 @@ class GameHandler(BaseRequestHandler):
         visual = self.server.weapon_visual(role["id"])
         self.reply(CREATE_PLAYER, player_message(
             scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
-            mount_skin=self.selected_mount_skin,
+            mount_skin=self.selected_mount_skin, costume_visual=self.costume_visual,
         ))
         if self.server.has_practice_tames:
             self.sync_practice_pet_roster()
@@ -5566,6 +5618,14 @@ class GlobalGameServer(ThreadingTCPServer):
         self.costumes_enabled = self.bag is not None and any(
             item.costume is not None for item in self.bag.items.values()
         )
+        self.costume_visuals = {
+            item.costume: item.costume_visual for item in self.bag.items.values()
+            if item.costume_visual is not None
+        } if self.costumes_enabled else {}
+        if self.costume_visuals and self.costume_visuals.keys() != {
+            item.costume for item in self.bag.items.values() if item.costume is not None
+        }:
+            raise ValueError("An authored costume profile requires a visual ID for every costume")
         self.wardrobe_enabled = self.costumes_enabled or (self.bag is not None and self.bag.mount_skins_enabled)
         self.starplate = global_starplate.Starplate.parse(starplate, self.bag)
         self.daily_sign_in = global_daily_sign_in.parse_daily_sign_in(daily_sign_in, self.bag)

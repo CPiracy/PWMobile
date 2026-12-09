@@ -84,6 +84,7 @@ class BagItem:
     discardable: bool = False
     mount_skin_duration_seconds: int = 0
     costume: int | None = None
+    costume_visual: int | None = None
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,7 @@ def parse_bag(config):
     if type(chat_frame) is not bool:
         raise ValueError("Invalid backpack chat frame flag")
     items = {}
+    costume_visuals = {}
     required = {"max_stack", "bound"}
     effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution", "mount_skin", "costume"}
     cooldown_fields = {"cooldown_id", "cooldown_ms"}
@@ -220,7 +222,10 @@ def parse_bag(config):
             allowed = (required | {"can_batch_use"}, required | {"can_batch_use"} | levels)
         elif effect & {"mount_skin", "costume"}:
             allowed = (required, required | levels)
-        item_fields = entry.keys() - {"discardable"}
+        item_fields = entry.keys() - {"discardable", "costume_visual"}
+        if "costume_visual" in entry and (effect != {"costume"}
+                                          or not positive_item_integer(entry["costume_visual"])):
+            raise ValueError("A costume visual requires a costume and a positive visual ID")
         frame_item = chat_frame and item_id == CHAT_FRAME_ITEM and item_fields == required | levels
         if item_fields != required and not frame_item and (len(effect) != 1 or item_fields - effect not in allowed):
             raise ValueError("A backpack item requires max_stack and bound and supports one use effect")
@@ -249,6 +254,10 @@ def parse_bag(config):
             items[item_id] = BagItem(**properties, mount_skin=skin,
                                      mount_skin_duration_seconds=cosmetic["duration_seconds"])
         elif effect == {"costume"}:
+            if "costume_visual" in entry:
+                visual = entry["costume_visual"]
+                if costume_visuals.setdefault(entry["costume"], visual) != visual:
+                    raise ValueError("A costume has conflicting visual IDs")
             items[item_id] = BagItem(**entry)
         elif effect:
             field, = effect

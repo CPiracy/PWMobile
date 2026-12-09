@@ -10378,6 +10378,13 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 mode(client, role, 1, air)
                 self.take(client, 12432)
+                for descending in ((0.75, 3.75, 0.25), floor):
+                    client.send(13032, position(descending))
+                    self.flush_commands(client)
+                    self.assertEqual(saved(web, role), (descending, [aircraft]))
+                client.send(13032, position((0.75, 2.25, 0.25)))
+                self.take(client, 10049)
+                self.assertEqual(saved(web, role), (floor, [aircraft]))
                 client.send(10944, position(floor) + integer(4, aircraft))
                 mode(client, role, 0, floor)
                 self.assertEqual(saved(web, role), (floor, []))

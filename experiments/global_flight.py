@@ -73,8 +73,20 @@ def practice_surface(ground, position):
 
 
 def practice_air_position(ground, position):
+    """Check clearance in a cell with one unambiguous ground surface.
+
+    The client reaches the surface before sending its final landing request.
+    Keep the flight mode valid there until the request commits the transition.
+
+    Args:
+        ground: Surface geometry for the practice scene.
+        position: Candidate coordinates in world units.
+
+    Returns:
+        True when the position lies on or up to six units above the surface.
+    """
     surface = practice_surface(ground, position)
-    return surface is not None and 1 <= position[1] - surface[1] <= 6
+    return surface is not None and 0 <= position[1] - surface[1] <= 6
 
 
 def practice_air_move(ground, start, end):

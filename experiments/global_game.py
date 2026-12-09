@@ -4777,12 +4777,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 for npc in scene.npcs if (entry := entries.get(npc.server_id)) is not None]
 
     def server_close(self):
-        if self.scene_players:
-            with self.connections_lock:
-                self.scene_connections_closed = True
-                connections = tuple(self.connections)
-            for handler in connections:
-                handler.stop_scene_updates()
+        """Close active game sessions before releasing the listening socket."""
+        with self.connections_lock:
+            self.scene_connections_closed = True
+            connections = tuple(self.connections)
+        for handler in connections:
+            handler.stop_scene_updates()
         super().server_close()
 
     @staticmethod

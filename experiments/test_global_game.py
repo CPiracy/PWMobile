@@ -9759,6 +9759,45 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354)[1], 0)
                 self.assertEqual(self.read_scene(client, role), destination)
 
+    def test_game_port_close_before_scene_ack_preserves_the_saved_role(self):
+        """Close the loading role's socket and restore the saved scene and position."""
+        destination = (207.0, 323.5, 202.0)
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "InterruptedEntry")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                client.send(13032, position(destination) + integer(4, 1))
+                self.flush_commands(client)
+                client.send(11386, integer(1, 2))
+                self.assertEqual(self.take(client, 12737), {1: 2})
+
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.assertEqual(self.read_scene(client, role), destination)
+                self.assertEqual(self.take_body(client, 10615), b"")
+                game.shutdown()
+                game.server_close()
+                client.socket.settimeout(1)
+                try:
+                    packet = client.receive_before_disconnect()
+                except TimeoutError:
+                    self.fail("The game port closed but the loading role's socket stayed open")
+                self.assertIsNone(packet)
+
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                roles = self.take(client, 10003)
+                self.assertEqual((roles[6], roles[7]), (role, b"InterruptedEntry"))
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.assertEqual(self.read_scene(client, role), destination)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+
     def test_walk_on_checked_ground_and_recover_an_old_invalid_position(self):
         start = (0.25, 6.0, 0.25)
         valid = (0.25, 6.0, 0.75)

@@ -140,6 +140,7 @@ ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
 CREATE_NPC = 10870
 ENTER_SCENE_OK = 10276
+PRACTICE_RECOVERY_REQUEST = 12399
 AUTO_COMBAT_UPDATE = 11214
 LEAVE_COPY_SCENE = 10449
 ENTER_COPY_ENVIRONMENT = 12908
@@ -400,6 +401,7 @@ class Scene:
     environment_id: int | None = None
     mount_min_level: int | None = None
     duel: global_duels.DuelTiming | dict[str, int] | None = None
+    practice_recovery: bool = False
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -419,6 +421,11 @@ class Scene:
             raise ValueError("Invalid movement speed")
         if type(self.require_ground_contact) is not bool:
             raise ValueError("Invalid ground contact setting")
+        if type(self.practice_recovery) is not bool or (
+            self.practice_recovery and (self.instance != 1 or self.exit_to is not None
+                                        or self.environment_id is not None)
+        ):
+            raise ValueError("Practice recovery requires a standalone scene")
         if self.mount_min_level is not None and not positive_item_integer(self.mount_min_level):
             raise ValueError("Invalid mount level requirement")
         if self.duel is not None and not isinstance(self.duel, global_duels.DuelTiming):
@@ -1098,6 +1105,12 @@ class GameHandler(BaseRequestHandler):
     def dispatch(self, message, body, *, sequence=None):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if (message == PRACTICE_RECOVERY_REQUEST and self.scene_acknowledged and not self.role_selection_pending
+                and self.scene.practice_recovery and transform(body, self.nonce) == integer(1, 2)):
+            recovered = self.server.recover_practice_role(self.account.id, self.role_id, self.scene)
+            if recovered is not None:
+                self.enter_scene(recovered, destination=self.scene)
             return
         if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
             if message == AUTO_COMBAT_UPDATE:
@@ -2652,6 +2665,7 @@ class GameHandler(BaseRequestHandler):
         with closing(self.server.world.connect()) as database:
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
             if (role is None or role["scene_class"] != self.scene.class_id
+                    or (self.scene.practice_recovery and role["hp"] == 0)
                     or (quest.client_accept is not None and not quest.client_accept.admits(role))
                     or not quest.copy_scene.admits(database, role) or not quest.prerequisite_met(database, self.role_id)
                     or mission_stage(database, self.role_id, mission_id) != ACCEPTED):
@@ -3458,6 +3472,11 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.Error: The move could not be saved for a reason other than contention.
         """
+        if self.scene.practice_recovery:
+            role = self.server.role(self.account.id, self.role_id)
+            if role is not None and role["hp"] == 0:
+                self.send_position_correction()
+                return
         fields = dict(scalar_fields(payload))
         encoded = tuple(fields.get(field) for field in (1, 2, 3))
         if not all(isinstance(value, bytes) and len(value) == 4 for value in encoded):
@@ -3743,6 +3762,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         or (quest.npc is not None and not source.accepts_saved_position(
                             quest.npc.area.position, source.ground_profile))):
                     raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
+                if destination.practice_recovery:
+                    raise ValueError("Practice recovery cannot be used in a mission copy")
                 if copy.events:
                     npc_ids = {npc.server_id for npc in destination.npcs}
                     event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}
@@ -4493,7 +4514,7 @@ class GlobalGameServer(ThreadingTCPServer):
             remaining_hp = role["hp"]
             if npc not in defeated:
                 counter = self.combat_targets[scene.class_id, target_id].practice_counter_damage
-                remaining_hp = max(1, remaining_hp - counter)
+                remaining_hp = max(0 if scene.practice_recovery else 1, remaining_hp - counter)
             changed_role = None
             if cost or remaining_hp != role["hp"]:
                 role = changed_role = dict(role, hp=remaining_hp, mp=role["mp"] - cost)
@@ -4544,6 +4565,39 @@ class GlobalGameServer(ThreadingTCPServer):
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
             return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award, changed_role
+
+    def recover_practice_role(self, account_id, role_id, scene):
+        """Restore a defeated practice role to the scene checkpoint.
+
+        Persist resources and the checkpoint together so a failed position
+        write leaves the character defeated with its last saved position.
+
+        Args:
+            account_id: Account expected to own the selected role.
+            role_id: Selected character requesting recovery.
+            scene: Active practice scene whose spawn is the checkpoint.
+
+        Returns:
+            The saved role with restored resources and coordinates, or None
+            if it is ineligible for practice recovery.
+
+        Raises:
+            sqlite3.Error: A required read or write could not be completed.
+        """
+        if not scene.practice_recovery or self.scenes.get(scene.class_id) is not scene:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or role["hp"] != 0 or role["scene_class"] != scene.class_id:
+                return None
+            saved = database.execute("""
+                UPDATE global_role_stats SET hp = max_hp, mp = max_mp WHERE character_id = ?
+            """, (role_id,))
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save practice recovery resources")
+            restored = dict(role, hp=role["max_hp"], mp=role["max_mp"])
+            return self.save_copy_position(database, account_id, restored, scene)
 
     def persist_scene_entry(self, account_id, role, scene, *, position=None):
         """Save the destination and reconcile the mount before sending scene packets.
@@ -5035,7 +5089,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if handler is None or handler.scene.class_id == scene.class_id:
                 return False
             role = self.role(account_id, role_id)
-            if role is None:
+            if role is None or (handler.scene.practice_recovery and role["hp"] == 0):
                 return False
             handler.enter_scene(role, destination=scene)
         return True
@@ -5069,8 +5123,10 @@ class GlobalGameServer(ThreadingTCPServer):
                                                         or not quest.client_accept.admits(role))):
                     return None
                 copy = quest.copy_scene
-                if copy is not None and not copy.admits(database, role):
-                    return None
+                if copy is not None:
+                    scene = self.scenes.get(role["scene_class"], self.scene)
+                    if not copy.admits(database, role) or (copy.events and scene.practice_recovery and role["hp"] == 0):
+                        return None
                 if not quest.accept(database, role_id, now=self.world.clock()):
                     return None
                 if copy is not None and copy.events:

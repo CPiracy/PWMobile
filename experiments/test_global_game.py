@@ -11349,6 +11349,146 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_shared_combat_spawns").fetchone()[0], 0)
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_combat_cooldowns").fetchone()[0], 0)
 
+    def test_practice_recovery_rejects_non_standalone_scene_settings(self):
+        for settings in ({"instance": 2}, {"exit_to": 42}, {"environment_id": 7}, {"practice_recovery": 1}):
+            with self.subTest(settings=settings), self.assertRaisesRegex(Exception, "standalone scene"):
+                Scene(74201, (0, 0, 0), **({"practice_recovery": True} | settings))
+
+    def test_opt_in_practice_defeat_and_recovery_persist_and_roll_back_together(self):
+        skill, target, keepsake = 876502, 806502, 908602
+        checkpoint, defeat_position = (0, 0, 0), (2, 0, 0)
+        scene = Scene(74201, checkpoint, practice_recovery=True,
+                      npcs=(SceneNpc(target, 206502, (3, 0, 0), 1, 2),))
+        destination = Scene(74202, (7, 0, 0))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 876602, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": target, "hp": 20,
+                         "practice_counter_damage": 55}],
+            "skill_bar": [{"profession": 1, "known_skills": [skill], "editable_slots": [1],
+                           "attack_skills": {str(skill): {"damage": 3, "radius": 2.5,
+                                                         "cooldown_ms": 1000, "mana_cost": 5}}}],
+        }
+        bag = {"slots": 2, "items": {str(keepsake): {"max_stack": 10, "bound": False}}}
+        serve = partial(self.serve, scene, extra_scenes=(destination,), combat=combat, bag=bag,
+                        starting_stats=LAB_STARTING_STATS, world_chat_cooldown=0)
+        attack = integer(1, skill) + integer(2, target)
+        recover = integer(1, 2)
+        role = None
+
+        def acknowledge(client, hp, mp, *, has_item):
+            client.send(10276, integer(1, 1))
+            for message in (10870, 11754, 12914, 11606):
+                self.take(client, message)
+            if has_item:
+                self.take(client, 10408)
+            attributes = self.take(client, 12432)
+            self.assertEqual((attributes[2], attributes[3]), (hp, mp))
+
+        @contextmanager
+        def enter(web, game, xyz, hp, mp):
+            nonlocal role
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                returning = role is not None
+                if returning:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                else:
+                    role = self.create(client, "PracticeRecovery")
+                config = {223: 1, 587: 0, 592: 0, 733: 0}
+                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id, config=config), xyz)
+                if hp == 0:
+                    client.send(12399, recover)
+                    self.flush_commands(client)
+                acknowledge(client, hp, mp, has_item=returning)
+                yield client
+
+        def saved(web):
+            with closing(web.connect()) as database:
+                stats = database.execute("""
+                    SELECT r.scene_class, r.x, r.y, r.z, s.hp, s.mp, s.experience
+                    FROM global_roles r JOIN global_role_stats s USING (character_id)
+                    WHERE r.character_id = ?
+                """, (role,)).fetchone()
+                target_hp = database.execute("SELECT hp FROM global_combat_targets").fetchone()[0]
+                ready_at = database.execute("SELECT ready_at FROM global_combat_cooldowns").fetchone()[0]
+                items = [tuple(row) for row in database.execute(
+                    "SELECT guid, item_id, quantity FROM global_bag WHERE character_id = ?", (role,),
+                )]
+            return tuple(stats), target_hp, ready_at, items
+
+        with patch("global_game.time_ns", return_value=1_000_000_000) as clock:
+            with serve() as (web, game), enter(web, game, checkpoint, 49, 61) as client:
+                self.assertTrue(game.grant_item("local", role, keepsake, 2))
+                item_fields = dict(scalar_fields(self.take(client, 10408)[3]))
+                items = [(item_fields[2], keepsake, 2)]
+                client.send(13032, position(defeat_position))
+                self.flush_commands(client)
+                client.send(12890, attack)
+                self.take(client, 10639)
+                self.assertEqual(self.take(client, 10672), {1: target, 2: 17})
+                self.take(client, 10708)
+                self.take(client, 10937)
+                attributes = self.take(client, 12432)
+                self.assertEqual((attributes[2], attributes[3]), (0, 56))
+                defeated = ((scene.class_id, *defeat_position, 0, 56, 0), 17, 2000, items)
+                self.assertEqual(saved(web), defeated)
+
+                clock.return_value += 2_000_000_000
+                client.send(13032, position((3, 0, 0)))
+                self.assertEqual(self.take(client, 10049), {1: role, 2: 200, 3: 0, 4: 0})
+                client.send(12890, attack)
+                self.flush_commands(client)
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual((view[6], view[8]), (0, 56))
+                client.send(10879, text(1, "Still here") + integer(2, 1))
+                self.assertEqual(self.take(client, 12560)[1], b"Still here")
+                self.assertFalse(game.transfer_role("local", role, destination.class_id))
+                self.assertEqual(saved(web), defeated)
+
+            with serve() as (web, game):
+                with enter(web, game, defeat_position, 0, 56) as client:
+                    for invalid in (integer(1, 5), recover + integer(2, 1)):
+                        client.send(12399, invalid)
+                        self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            CREATE TRIGGER reject_recovery_position BEFORE UPDATE OF x ON global_roles
+                            WHEN NEW.x = 0 BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    client.send(12399, recover)
+                    self.assertIsNone(client.receive_before_disconnect())
+                self.assertEqual(saved(web), defeated)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER reject_recovery_position")
+                    database.execute("CREATE TABLE practice_checkpoint_writes (x REAL)")
+                    database.execute("""
+                        CREATE TRIGGER count_checkpoint_writes AFTER UPDATE OF x ON global_roles
+                        WHEN NEW.x = 0 BEGIN INSERT INTO practice_checkpoint_writes VALUES (NEW.x); END
+                    """)
+                with enter(web, game, defeat_position, 0, 56) as client:
+                    client.send(12399, recover)
+                    self.assertEqual(self.read_scene(client, role, class_id=scene.class_id, include_config=False),
+                                     checkpoint)
+                    acknowledge(client, 49, 61, has_item=True)
+                    self.assertEqual(saved(web), ((scene.class_id, *checkpoint, 49, 61, 0), 17, 2000, items))
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute("SELECT COUNT(*) FROM practice_checkpoint_writes")
+                                         .fetchone()[0], 1)
+                    client.send(13032, position((1, 0, 0)))
+                    self.flush_commands(client)
+                    client.send(12399, recover)
+                    self.flush_commands(client)
+                    self.assertEqual(saved(web), ((scene.class_id, 1, 0, 0, 49, 61, 0), 17, 2000, items))
+                with enter(web, game, (1, 0, 0), 49, 61) as client:
+                    self.assertEqual(saved(web), ((scene.class_id, 1, 0, 0, 49, 61, 0), 17, 2000, items))
+                    self.assertTrue(game.transfer_role("local", role, destination.class_id))
+                    self.assertEqual(self.read_scene(client, role, class_id=destination.class_id, include_config=False),
+                                     destination.spawn)
+
     def test_practice_target_counters_surviving_hits_and_allows_healing(self):
         """Check nonlethal practice and restore target HP and cooldown on reconnect."""
         target, skill = 8001, 77001
@@ -11385,6 +11525,9 @@ class GlobalGameTest(unittest.TestCase):
                     self.flush_commands(client)
                     self.assertEqual(game.role("local", role)["hp"], role_hp)
                     if role_hp == 1:
+                        client.send(12399, integer(1, 2))
+                        self.flush_commands(client)
+                        self.assertEqual(game.role("local", role)["hp"], 1)
                         client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
                         self.take(client, 10408)
                         self.assertEqual(self.take(client, 12432)[2], 49)

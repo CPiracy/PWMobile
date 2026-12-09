@@ -14663,6 +14663,82 @@ class GlobalGameTest(unittest.TestCase):
             with enter(web, game, role) as (client, _):
                 self.flush_commands(client)
 
+    def test_mission_copy_admission_with_active_counter_buff(self):
+        """Apply the authored entry rule to a role with a live counter buff."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+        mission, guide, target, skill, buff = 7101, 87001, 87002, 87003, 87004
+        source = Scene(74221, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                       npcs=(SceneNpc(target, 87005, (0.75, 2.5, 0.25), 1, 2),))
+        copy = Scene(74222, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                     exit_to=source.class_id)
+        duration_ms = 8500
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 15_000}],
+            "targets": [{"scene_class": source.class_id, "server_id": target, "hp": 10,
+                         "practice_counter_damage": 5,
+                         "practice_counter_buff": {"id": buff, "duration_ms": duration_ms}}],
+        }
+        request = integer(1, mission)
+        entry = {"scene_class": copy.class_id, "min_level": 1, "profession": 1, "excluded_missions": []}
+        for rule in ({"block_while_counter_buff_active": True}, {}):
+            with self.subTest(rule=rule):
+                self.database = self.directory / f"copy-counter-buff-{bool(rule)}.sqlite3"
+                quest = {"mission_id": mission, "scene_class": source.class_id,
+                         "npc": {"data_id": guide, "position": list(source.spawn), "radius": 1},
+                         "action": {"copy_scene": entry | rule}}
+                now_ms = 1_000_000
+                with (self.serve(source, extra_scenes=(copy,), combat=combat, quest=quest,
+                                 starting_stats=LAB_STARTING_STATS) as (web, game),
+                      self.connect(game, self.ticket(web, TEST_KEY)[1]) as client):
+                    web.clock = lambda: now_ms / 1000
+                    self.take(client, 10003)
+                    role = self.create(client, "TrialCounterGate")
+                    self.assertEqual(self.read_scene(client, role, class_id=source.class_id), source.spawn)
+                    client.send(10276, integer(1, 1))
+                    for message in (10870, 11754, 12914, 12432, 11306):
+                        self.take(client, message)
+                    client.send(11257, request)
+                    self.assert_mission_entry(self.take(client, 10482)[1], mission, 3)
+
+                    client.send(12890, integer(1, skill) + integer(2, target))
+                    self.take(client, 10639)
+                    self.assertEqual(self.take(client, 10672), {1: target, 2: 7})
+                    for message in (10708, 10937):
+                        self.take(client, message)
+                    self.assertEqual(self.take(client, 12432)[2], 44)
+                    applied = self.take(client, 11412)
+                    self.assertEqual((applied[1], applied[2], applied[6]), (role, buff, duration_ms))
+
+                    now_ms += duration_ms - 1
+                    client.send(11385, request)
+                    if rule:
+                        self.flush_commands(client)
+                        saved = game.role("local", role)
+                        self.assertEqual((saved["scene_class"], saved["x"], saved["y"], saved["z"], saved["hp"]),
+                                         (source.class_id, *source.spawn, 44))
+                        with closing(web.connect()) as database:
+                            stage = database.execute("""
+                                SELECT stage FROM global_missions WHERE character_id = ? AND mission_id = ?
+                            """, (role, mission)).fetchone()
+                            self.assertEqual(tuple(stage), (1,))
+                        now_ms += 1
+                        client.send(11385, request)
+                        self.assertEqual(self.take(client, 11858), {1: role, 3: applied[3], 4: 1})
+                    self.assertEqual(self.take(client, 11827), {1: mission, 2: 0, 3: 1})
+                    self.assertEqual(self.read_scene(client, role, class_id=copy.class_id, include_config=False),
+                                     copy.spawn)
+                    client.send(10276, integer(1, 1))
+                    for message in (11754, 12914):
+                        self.take(client, message)
+                    self.assertEqual(self.take(client, 12432)[2], 44)
+                    if not rule:
+                        self.assertEqual(self.take(client, 11412), applied | {6: 1})
+                    self.flush_commands(client)
+
     def test_combat_defeat_rolls_back_if_target_health_write_is_skipped(self):
         target, skill = 10001, 42100
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(target, 1007, (0, 0, 1), 28, 3),))

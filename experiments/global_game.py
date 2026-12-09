@@ -3166,6 +3166,7 @@ class GameHandler(BaseRequestHandler):
 
         Check the NPC radius for NPC routes and the role requirements for
         client-accepted routes that do not have an entrance NPC.
+        Apply the configured counter buff restriction before changing scenes.
 
         Args:
             payload: Protobuf request containing the accepted mission ID.
@@ -3186,6 +3187,13 @@ class GameHandler(BaseRequestHandler):
                     or not quest.copy_scene.admits(database, role) or not quest.prerequisite_met(database, self.role_id)
                     or mission_stage(database, self.role_id, mission_id) != ACCEPTED):
                 return
+        if quest.copy_scene.block_while_counter_buff_active:
+            state = self.account.practice_counter_buffs.get(self.role_id)
+            if state is not None:
+                now_ms = int(self.server.world.clock() * 1000)
+                if now_ms < state[1]:
+                    return
+                self.sync_practice_counter_buff(now_ms)
         self.enter_scene(role, destination=self.server.scenes[quest.copy_scene.scene_class], copy_mission_id=mission_id)
 
     def publish_copy_event(self, copy, phase, previous_npc_ids=(), *, include_start=True):

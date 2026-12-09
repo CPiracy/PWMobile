@@ -167,6 +167,7 @@ class MissionCopyScene:
     return_position: tuple[float, float, float] | None = None
     transient_mount: MissionCopyMount | None = None
     announce_first_event_on_assignment: bool = False
+    block_while_counter_buff_active: bool = False
 
     def admits(self, database, role):
         return (role["level"] >= self.min_level and role["profession"] == self.profession
@@ -491,7 +492,7 @@ def parse_mission(profile, previous_mission_id):
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
         optional_copy_fields = {"defeat_targets", "events", "return_position", "transient_mount",
-                                "announce_first_event_on_assignment"}
+                                "announce_first_event_on_assignment", "block_while_counter_buff_active"}
         if (not isinstance(values, dict)
                 or values.keys() - optional_copy_fields != {"scene_class", "min_level", "profession",
                                                              "excluded_missions"}):
@@ -515,13 +516,17 @@ def parse_mission(profile, previous_mission_id):
         announce_first = values.get("announce_first_event_on_assignment", False)
         if type(announce_first) is not bool or (announce_first and (not events or events[0].start is None)):
             raise ValueError("Early announcement requires a boolean setting and a first event with a start message")
+        block_while_counter_buff_active = values.get("block_while_counter_buff_active", False)
+        if type(block_while_counter_buff_active) is not bool:
+            raise ValueError("Mission copy block_while_counter_buff_active must be a boolean")
         return_position = parse_area(values["return_position"], 1).position if "return_position" in values else None
         transient_mount = parse_copy_mount(values["transient_mount"]) if "transient_mount" in values else None
         if transient_mount is not None and not events:
             raise ValueError("A transient mount requires scripted mission copy events")
         copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets),
                                       events, return_position, transient_mount,
-                                      announce_first_event_on_assignment=announce_first)
+                                      announce_first_event_on_assignment=announce_first,
+                                      block_while_counter_buff_active=block_while_counter_buff_active)
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
     elif action.keys() == {"countdown_seconds"}:

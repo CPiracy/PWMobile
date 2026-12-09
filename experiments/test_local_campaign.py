@@ -619,6 +619,45 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(chosen["items"], {"tonic": 1, "fiber": 1})
             self.assertEqual(self.command("claim_event_reward", "fiber", key="event-retry"), chosen)
 
+    def test_trial_progress_is_once_per_role_and_replays_under_the_default_profile(self):
+        """Award one authored step with its receipt, even across a profile change."""
+        action = "claim_trial_progress"
+        profile = {"trial_progress": {"requires": "lab-meet-guide", "reward": {"item": "fiber", "quantity": 2}}}
+        with self.serve():
+            role = self.create("TrialLearner")
+            self.assertNotIn("trial_progress", self.enter(role))
+            self.assertEqual(self.command(action, status=400), {"error": "unknown_action"})
+
+        with patch.dict(CONTENT, profile), self.serve():
+            before = self.enter(role)
+            self.assertEqual(before["trial_progress"], "locked")
+            self.assertEqual(self.command(action, key="trial", status=409), {"error": "prerequisite_missing"})
+            self.assertEqual(self.enter(role), before)
+            ready = self.command("talk", "lab-guide")
+            self.assertEqual(ready["trial_progress"], "available")
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_trial_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'trial' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command(action, key="trial", status=503), {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(role), ready)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_trial_receipt")
+            receipt = self.command(action, key="trial")
+            self.assertEqual(receipt["trial_progress"], "complete")
+            self.assertEqual(receipt["items"], ready["items"] | {"fiber": 2})
+            self.assertEqual(self.command(action, status=409), {"error": "trial_progress_already_claimed"})
+            other = self.create("OtherTrialLearner")
+            self.assertEqual(self.enter(other)["trial_progress"], "locked")
+
+        with self.serve():
+            state = self.enter(role)
+            self.assertNotIn("trial_progress", state)
+            self.assertEqual(self.command(action, key="trial"), receipt)
+            self.assertEqual(self.command(action, status=400), {"error": "unknown_action"})
+            self.assertEqual(self.enter(role), state)
+
     def test_station_credits_exchange_preserves_its_fee_and_receipt_after_restart(self):
         """Exchange credits earned by one role and save both balances with the receipt."""
         self.now = 32_999

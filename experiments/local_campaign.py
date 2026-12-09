@@ -1687,6 +1687,22 @@ class Campaign:
         """
         require(self.data.pop("plot_visit_owner", None) is not None, "plot_not_entered", 404)
 
+    def trial_progress_status(self):
+        """Report the configured trial's readiness for this role."""
+        if self.data.get("trial_progress_claimed"):
+            return "complete"
+        quest = CONTENT["trial_progress"]["requires"]
+        return "available" if self.quest_status(quest) == "complete" else "locked"
+
+    def claim_trial_progress(self):
+        """Award and mark the single configured trial step in the receipt transaction."""
+        status = self.trial_progress_status()
+        require(status != "complete", "trial_progress_already_claimed")
+        require(status == "available", "prerequisite_missing")
+        reward = CONTENT["trial_progress"]["reward"]
+        self.change_item(reward["item"], reward["quantity"])
+        self.data["trial_progress_claimed"] = True
+
     def apply(self, action, target, skill, *, training_hall_id=None):
         """Apply an action to this character's campaign.
 
@@ -1731,6 +1747,8 @@ class Campaign:
             self.plot_leave()
         elif action == "plot_claim":
             self.plot_claim()
+        elif action == "claim_trial_progress":
+            self.claim_trial_progress()
         elif action == "unequip_costume":
             self.unequip_costume()
         elif action in PLOT_BUILD_ACTIONS:
@@ -1844,6 +1862,7 @@ class Campaign:
             **({"pending_cast": pending} if (pending := self.pending_cast) is not None else {}),
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
             **({"plot_unlocked": self.plot_unlocked} if "requires" in CONTENT.get("plot", {}) else {}),
+            **({"trial_progress": self.trial_progress_status()} if "trial_progress" in CONTENT else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
             "companion_progress": companion_progress,
@@ -1896,7 +1915,7 @@ TARGET_ACTIONS = {
 }
 NO_TARGET_ACTIONS = {
     "wait", "respawn", "brace", "plot_leave", "plot_claim", "skill_interrupt", "dialogue_close", "unequip_costume",
-    "takeoff", "land",
+    "takeoff", "land", "claim_trial_progress",
 }
 FOLLOW_ACTIONS = {"follow_start", "follow_step", "follow_stop"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
@@ -2026,6 +2045,16 @@ def initialize(database):
                 or not all(isinstance(emote, str) and ID_PATTERN.fullmatch(emote) for emote in emotes)
                 or len(set(emotes)) != len(emotes)):
             raise ValueError("Scene chat emotes require distinct authored identifiers")
+    if "trial_progress" in CONTENT:
+        trial = CONTENT["trial_progress"]
+        if not isinstance(trial, dict) or trial.keys() != {"requires", "reward"}:
+            raise ValueError("Trial progress requires one authored quest and reward")
+        quest, reward = trial["requires"], trial["reward"]
+        if (not isinstance(quest, str) or (quest != INTRO_QUEST_ID and quest not in CONTENT["quests"])
+                or not isinstance(reward, dict) or reward.keys() != {"item", "quantity"}
+                or not isinstance(reward["item"], str) or reward["item"] not in CONTENT["items"]
+                or type(reward["quantity"]) is not int or reward["quantity"] < 1):
+            raise ValueError("Trial progress requires one authored quest and positive catalog reward")
     if "guild_training_directions" in CONTENT:
         directions = CONTENT["guild_training_directions"]
         if (not isinstance(directions, dict) or len(directions) != 2
@@ -2390,6 +2419,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         require(receipt["command"] == command, "request_id_reused")
     elif action == "plot_claim":
         require("requires" in CONTENT.get("plot", {}), "unknown_action", 400)
+    elif action == "claim_trial_progress":
+        require("trial_progress" in CONTENT, "unknown_action", 400)
 
     campaign = load(database, character_id, now, story_timing=story_timing)
     changed = campaign.expire_scheduled_quests()

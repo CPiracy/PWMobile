@@ -1,0 +1,6 @@
+{"utc_ns": 1796830683165475300, "event": "sender_ready", "sender": "A", "role_id": 2, "receiver": 1}
+{"utc_ns": 1796830683210436500, "event": "sender_ready", "sender": "B", "role_id": 3, "receiver": 1}
+{"utc_ns": 1796830683972653400, "event": "invite_sent", "sender": "A", "receiver": 1}
+{"utc_ns": 1796830687573625500, "event": "invite_sent", "sender": "B", "receiver": 1}
+{"utc_ns": 1796830687882188700, "event": "queue_db_probe", "pending_for_recipient": 0}
+{"utc_ns": 1796830721350140600, "event": "sender_roster", "sender": "B", "team": 2, "members": [3, 1]}

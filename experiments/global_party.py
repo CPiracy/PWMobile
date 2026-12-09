@@ -1,5 +1,7 @@
 """Ordinary party packets and shared membership operations for Global 1.799.0."""
 
+from sqlite3 import IntegrityError
+
 import local_party
 from global_wire import blob, integer, real, scalar_fields
 
@@ -11,6 +13,7 @@ ACCEPTED = 10936
 SYNC_TEAM = 11665
 LEAVE = 10775
 INVITE_SECONDS = 30
+INVITE_QUEUE_SIZE = 16
 TEAM_SIZE = 6
 NO_TARGET = -1
 NO_ARMY = -1
@@ -92,27 +95,34 @@ def roster_message(team_id, members, rooms, scenes, default_scene):
     return body + TEAM_ORIENTATIONS + integer(26, NO_ARMY)
 
 
-def invite(database, inviter_id, invitee_id, now):
-    """Issue a time-limited invitation using the existing party store."""
+def inviting_team(database, inviter_id, invitee_id):
+    """Find or create the leader's team for a native invitation."""
+    if local_party.party_for(database, invitee_id) is not None:
+        return None
     current = local_party.party_for(database, inviter_id)
-    if current and len(local_party.members(database, current["id"])) >= TEAM_SIZE:
+    if current is None:
+        local_party.create(database, inviter_id)
+        current = local_party.party_for(database, inviter_id)
+    if current["leader_id"] != inviter_id or len(local_party.members(database, current["id"])) >= TEAM_SIZE:
         return None
-    team_id = local_party.invite(database, inviter_id, invitee_id, now, lifetime=INVITE_SECONDS)
-    return database.execute("""
-        SELECT id FROM party_invites WHERE party_id = ? AND invitee_id = ? AND expires_at > ?
-    """, (team_id, invitee_id, now)).fetchone()[0]
+    return current["id"], current["membership_id"]
 
 
-def respond(database, invitee_id, inviter_id, sign, accept, now):
-    """Consume only a matching invitation and return the joined team on acceptance."""
-    invite = database.execute("""
-        SELECT party_id FROM party_invites JOIN parties ON parties.id = party_invites.party_id
-        WHERE party_invites.id = ? AND invitee_id = ? AND leader_id = ? AND expires_at > ?
-    """, (sign, invitee_id, inviter_id, now)).fetchone()
-    if invite is None:
-        return None
-    team_id = invite["party_id"]
-    if accept and len(local_party.members(database, team_id)) >= TEAM_SIZE:
-        return None
-    local_party.respond(database, invitee_id, sign, now, accept=accept)
-    return team_id if accept else None
+def can_honor_invite(database, inviter_id, team_id, membership_id):
+    """Check that the invitation still belongs to the same leader with room."""
+    current = local_party.party_for(database, inviter_id)
+    return (current is not None and current["id"] == team_id and current["leader_id"] == inviter_id
+            and current["membership_id"] == membership_id
+            and len(local_party.members(database, team_id)) < TEAM_SIZE)
+
+
+def accept_invite(database, invitee_id, inviter_id, team_id, membership_id):
+    """Save native membership and close durable HTTP invitations atomically."""
+    if (local_party.party_for(database, invitee_id) is not None
+            or not can_honor_invite(database, inviter_id, team_id, membership_id)):
+        return False
+    local_party.join(database, invitee_id, team_id)
+    database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (invitee_id,))
+    if database.execute("SELECT 1 FROM party_invites WHERE invitee_id = ?", (invitee_id,)).fetchone():
+        raise IntegrityError("Could not remove the recipient's party invitations")
+    return True

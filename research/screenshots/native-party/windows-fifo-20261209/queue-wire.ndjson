@@ -1,0 +1,13 @@
+{"time": "2026-12-09T15:38:03+00:00", "event": "party_wire_roster", "utc_ns": 1796830683162917600, "recipient": 2, "message": 11665, "team": 1, "members": [2]}
+{"time": "2026-12-09T15:38:03+00:00", "event": "party_wire_roster", "utc_ns": 1796830683207011500, "recipient": 3, "message": 11665, "team": 2, "members": [3]}
+{"time": "2026-12-09T15:38:03+00:00", "event": "party_client_invite", "utc_ns": 1796830683972510800, "role_id": 2, "message": 11649, "target": 1}
+{"time": "2026-12-09T15:38:03+00:00", "event": "party_memory_queue", "utc_ns": 1796830683974800500, "recipient": 1, "offers": [[2, 1082550995]]}
+{"time": "2026-12-09T15:38:03+00:00", "event": "party_wire_invite", "utc_ns": 1796830683977762700, "recipient": 1, "message": 11422, "inviter": 2, "sign": 1082550995, "name": "LabQueueA"}
+{"time": "2026-12-09T15:38:07+00:00", "event": "party_client_invite", "utc_ns": 1796830687573401300, "role_id": 3, "message": 11649, "target": 1}
+{"time": "2026-12-09T15:38:07+00:00", "event": "party_memory_queue", "utc_ns": 1796830687576545600, "recipient": 1, "offers": [[2, 1082550995], [3, 1082550996]]}
+{"time": "2026-12-09T15:38:23+00:00", "event": "party_client_decision", "utc_ns": 1796830703623741000, "role_id": 1, "message": 12720, "decision": [2, 1082550995, false]}
+{"time": "2026-12-09T15:38:23+00:00", "event": "party_wire_invite", "utc_ns": 1796830703626914900, "recipient": 1, "message": 11422, "inviter": 3, "sign": 1082550996, "name": "LabQueueB"}
+{"time": "2026-12-09T15:38:41+00:00", "event": "party_client_decision", "utc_ns": 1796830721340657700, "role_id": 1, "message": 12720, "decision": [3, 1082550996, true]}
+{"time": "2026-12-09T15:38:41+00:00", "event": "party_wire_roster", "utc_ns": 1796830721350032900, "recipient": 1, "message": 11665, "team": 2, "members": [3, 1]}
+{"time": "2026-12-09T15:38:41+00:00", "event": "party_wire_roster", "utc_ns": 1796830721349900900, "recipient": 3, "message": 11665, "team": 2, "members": [3, 1]}
+{"time": "2026-12-09T15:38:41+00:00", "event": "party_wire_joined", "utc_ns": 1796830721350984800, "recipient": 1, "message": 10936, "fields": [[1, 1], [2, 2]]}

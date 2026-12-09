@@ -1,0 +1,22 @@
+{
+  "a_character": 2,
+  "b_character": 3,
+  "receiver": 1,
+  "team_of_b_and_receiver": 2,
+  "invite_gap_seconds": 3.6008905,
+  "stored_rosters": [
+    [
+      2,
+      2
+    ],
+    [
+      3,
+      3
+    ],
+    [
+      3,
+      1
+    ]
+  ],
+  "queued_native_invitations_in_sqlite": 0
+}

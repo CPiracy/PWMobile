@@ -4,7 +4,7 @@ from collections import Counter, deque
 from contextlib import closing, nullcontext, suppress
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
-from itertools import chain
+from itertools import chain, count
 import json
 import math
 from pathlib import Path
@@ -775,6 +775,21 @@ def role_property_report(role, attributes, current):
     }
 
 
+
+@dataclass
+class TeamInvitation:
+    """One native offer waiting for, or shown to, the destination scene entry."""
+
+    sign: int
+    inviter_id: int
+    team_id: int
+    membership_id: str
+    wait_until: float
+    body: bytes
+    recipient: ScenePlayer | None = None
+    shown_until: float | None = None
+
+
 class GameHandler(BaseRequestHandler):
     def handle(self):
         """Serve the game session and refresh party presence when it closes.
@@ -1025,7 +1040,7 @@ class GameHandler(BaseRequestHandler):
                         continue
                     check_player = (echo is not None or guild_id is not None
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
-                                                   FRIEND_ADDED, GUILD_INFO)
+                                                   FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
                                     )))
@@ -1035,6 +1050,10 @@ class GameHandler(BaseRequestHandler):
                         ):
                             continue
                         if expected_friend_role is not None and self.friend_presence_role != expected_friend_role:
+                            continue
+                        if message == global_party.RECEIVE_INVITE and not self.server.present_team_invite(
+                            expected_player, dict(scalar_fields(body))[3],
+                        ):
                             continue
                         self.write_wire_frame(*frame)
                     if echo is not None:
@@ -1071,6 +1090,8 @@ class GameHandler(BaseRequestHandler):
                 self.expire_mail(wall_time)
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
+                if self.server.scene_players:
+                    self.server.refresh_team_invite(self)
             self.reply(HEARTBEAT, integer(1, wall_time))
 
     def publish_scene_movement(self):
@@ -1369,6 +1390,7 @@ class GameHandler(BaseRequestHandler):
                     guild = local_guild.membership(database, self.role_id)
                 self.publish_guild_chat_membership(guild["id"] if guild is not None else None)
                 self.server.refresh_team(self.role_id)
+                self.server.refresh_team_invite(self)
             if first_ack:
                 if role is not None:
                     self.set_friend_presence(self.role_id)
@@ -4030,6 +4052,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.connections_lock = Lock()
         self.duels = global_duels.Duels()
         self.team_lock = Lock()
+        self.team_invites = {}
+        self.team_invite_signs = count(secrets.randbelow(global_party.INT32_MAX) + 1)
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
         self.tickets = {}
         self.tickets_lock = Lock()
@@ -4397,6 +4421,114 @@ class GlobalGameServer(ThreadingTCPServer):
             body = blob(1, content) + integer(2, TEAM_CHAT_CHANNEL) + blob(5, chat_actor(author))
             self.send_team_updates(peers, ((member["id"], RECEIVE_WORLD_CHAT, body) for member in members))
 
+    def next_team_invitation(self, role_id, peers):
+        """Reserve the oldest eligible offer for this entry's writer."""
+        queue = self.team_invites.get(role_id)
+        if not queue:
+            return []
+        _, recipient = peers[role_id]
+        now = self.world.clock()
+        with closing(self.world.connect()) as database:
+            if local_party.party_for(database, role_id) is None:
+                while queue:
+                    offer = queue[0]
+                    if ((offer.shown_until is not None and offer.recipient is not recipient)
+                            or (offer.shown_until or offer.wait_until) <= now
+                            or not global_party.can_honor_invite(
+                                database, offer.inviter_id, offer.team_id, offer.membership_id)):
+                        queue.popleft()
+                        continue
+                    if offer.recipient is recipient:
+                        return []
+                    offer.recipient = recipient
+                    return [(role_id, global_party.RECEIVE_INVITE, offer.body)]
+        self.team_invites.pop(role_id, None)
+        return []
+
+    def refresh_team_invite(self, handler):
+        """Advance the invitation queue after a scene entry or heartbeat."""
+        with self.team_lock:
+            if handler.role_id not in self.team_invites:
+                return
+            peers = self.team_peers()
+            if handler.role_id in peers and peers[handler.role_id][0] is handler:
+                self.send_team_updates(peers, self.next_team_invitation(handler.role_id, peers))
+
+    def present_team_invite(self, recipient, sign):
+        """Start the reply window when the writer is ready to send the prompt."""
+        with self.team_lock:
+            if not (queue := self.team_invites.get(recipient.role["id"])):
+                return False
+            offer = queue[0]
+            now = self.world.clock()
+            if (offer.sign != sign or offer.recipient is not recipient
+                    or offer.shown_until is not None or offer.wait_until <= now):
+                return False
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                if local_party.party_for(database, recipient.role["id"]) is not None:
+                    del self.team_invites[recipient.role["id"]]
+                    return False
+                if not global_party.can_honor_invite(database, offer.inviter_id, offer.team_id, offer.membership_id):
+                    queue.popleft()
+                    if not queue:
+                        del self.team_invites[recipient.role["id"]]
+                    return False
+            now = self.world.clock()
+            if offer.wait_until <= now:
+                return False
+            offer.shown_until = now + global_party.INVITE_SECONDS
+            return True
+
+    def invite_to_team(self, inviter_id, invitee_id, peers):
+        now = self.world.clock()
+        if invitee_id in self.team_invites:
+            self.send_team_updates(peers, self.next_team_invitation(invitee_id, peers))
+        queue = self.team_invites.get(invitee_id)
+        if queue:
+            queue = deque(offer for offer in queue if (offer.shown_until or offer.wait_until) > now)
+            self.team_invites[invitee_id] = queue
+        if queue and (len(queue) >= global_party.INVITE_QUEUE_SIZE
+                      or any(offer.inviter_id == inviter_id for offer in queue)):
+            return []
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            team = global_party.inviting_team(database, inviter_id, invitee_id)
+        if team is None:
+            return []
+        team_id, membership_id = team
+        sign = (next(self.team_invite_signs) - 1) % global_party.INT32_MAX + 1
+        sender = peers[inviter_id][1]
+        offer = TeamInvitation(sign, inviter_id, team_id, membership_id, now + local_party.INVITE_SECONDS,
+                               global_party.invite_message(sender.role, sign, sender.room))
+        self.team_invites.setdefault(invitee_id, deque()).append(offer)
+        return self.next_team_invitation(invitee_id, peers)
+
+    def respond_to_team_invite(self, role_id, response, peers):
+        if response is None or not (queue := self.team_invites.get(role_id)):
+            return []
+        inviter_id, sign, accept = response
+        offer = queue[0]
+        if (offer.inviter_id != inviter_id or offer.sign != sign or offer.recipient is not peers[role_id][1]
+                or offer.shown_until is None or offer.shown_until <= self.world.clock()):
+            return []
+        if accept:
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                joined = (offer.shown_until > self.world.clock()
+                          and global_party.accept_invite(
+                              database, role_id, inviter_id, offer.team_id, offer.membership_id,
+                          ))
+                if joined:
+                    updates = self.team_updates(database, offer.team_id, peers)
+            if joined:
+                del self.team_invites[role_id]
+                return updates + [(role_id, global_party.ACCEPTED, integer(1, role_id) + integer(2, offer.team_id))]
+        queue.popleft()
+        if not queue:
+            del self.team_invites[role_id]
+        return self.next_team_invitation(role_id, peers)
+
     def update_team(self, handler, message, payload):
         role_id = handler.role_id
         with self.team_lock:
@@ -4404,9 +4536,19 @@ class GlobalGameServer(ThreadingTCPServer):
             if role_id not in peers or peers[role_id][0] is not handler:
                 return
             try:
-                with closing(self.world.connect()) as database, database:
-                    database.execute("BEGIN IMMEDIATE")
-                    updates = self.apply_team_request(database, role_id, message, payload, peers)
+                target = global_party.invite_target(payload) if message == global_party.INVITE else None
+                if message == global_party.INVITE and target is None:
+                    return
+                if message == global_party.RESPOND:
+                    updates = self.respond_to_team_invite(role_id, global_party.invite_response(payload), peers)
+                elif target is not None and target != global_party.NO_TARGET:
+                    if target not in peers or target == role_id:
+                        return
+                    updates = self.invite_to_team(role_id, target, peers)
+                else:
+                    with closing(self.world.connect()) as database, database:
+                        database.execute("BEGIN IMMEDIATE")
+                        updates = self.apply_team_request(database, role_id, message, payload, peers)
             except RuleError:
                 return
             self.send_team_updates(peers, updates)
@@ -4415,31 +4557,10 @@ class GlobalGameServer(ThreadingTCPServer):
                        recipients=sorted({recipient for recipient, _, _ in updates}))
 
     def apply_team_request(self, database, role_id, message, payload, peers):
-        now = int(self.world.clock())
         if message == global_party.INVITE:
-            invitee = global_party.invite_target(payload)
-            if invitee == global_party.NO_TARGET:
-                membership = local_party.party_for(database, role_id)
-                team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
-                return self.team_updates(database, team_id, peers)
-            if invitee not in peers or invitee == role_id:
-                return []
-            sign = global_party.invite(database, role_id, invitee, now)
-            if sign is None:
-                return []
-            _, player = peers[role_id]
-            body = global_party.invite_message(player.role, sign, player.room)
-            return [(invitee, global_party.RECEIVE_INVITE, body)]
-        if message == global_party.RESPOND:
-            response = global_party.invite_response(payload)
-            if response is None:
-                return []
-            team_id = global_party.respond(database, role_id, *response, now)
-            if team_id is None:
-                return []
-            return self.team_updates(database, team_id, peers) + [
-                (role_id, global_party.ACCEPTED, integer(1, role_id) + integer(2, team_id)),
-            ]
+            membership = local_party.party_for(database, role_id)
+            team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
+            return self.team_updates(database, team_id, peers)
         if not payload and (membership := local_party.party_for(database, role_id)) is not None:
             team_id = membership["id"]
             local_party.leave(database, role_id, team_id, membership["membership_id"])
@@ -4526,6 +4647,11 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         if heartbeat_due:
             self.next_heartbeat = now + HEARTBEAT_SECONDS
+            with self.team_lock:
+                wall_time = self.world.clock()
+                for role_id, queue in tuple(self.team_invites.items()):
+                    if all((offer.shown_until or offer.wait_until) <= wall_time for offer in queue):
+                        del self.team_invites[role_id]
         wall_time = self.world.clock() if self.has_mission_timers else None
         with self.connections_lock:
             connections = tuple(self.connections)

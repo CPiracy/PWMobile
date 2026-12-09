@@ -17652,7 +17652,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(roster(leader), (party_id, members))
                 self.assertEqual(self.take(member, 10936), {1: member_id, 2: party_id})
                 pending = invite(leader, candidate, candidate_id)
-                original = (leader_id, members, [(pending[3], candidate_id, 1030)])
+                original = (leader_id, members, [])
                 self.assertEqual(saved(web, party_id), original)
 
                 with closing(web.connect()) as database:
@@ -17678,6 +17678,18 @@ class GlobalGameTest(unittest.TestCase):
                 select(leader, leader_id)
                 self.assertEqual(roster(leader), (party_id, [leader_id, member_id]))
                 self.assertEqual(saved(web, party_id), original)
+                with self.connect(game, self.ticket(web, accounts["candidate"])[1]) as candidate:
+                    select(candidate, candidate_id)
+                    self.assertEqual(self.take(candidate, 12507)[4], leader_id)
+                    self.assertEqual(self.take(leader, 12507)[4], candidate_id)
+                    self.flush_commands(candidate)
+                    new_offer = invite(leader, candidate, candidate_id)
+                    self.assertNotEqual(new_offer[3], pending[3])
+                    candidate.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, pending[3]))
+                    self.flush_commands(candidate)
+                    candidate.send(12720, integer(1, 0) + integer(3, leader_id) + integer(5, new_offer[3]))
+                    self.flush_commands(candidate)
+                self.assertEqual(self.take(leader, 10528)[1], candidate_id)
                 leader.send(10775)
                 self.assertEqual(roster(leader), (2**64 - 1, []))
                 leader.send(10775)
@@ -17686,6 +17698,157 @@ class GlobalGameTest(unittest.TestCase):
                 select(member, member_id)
                 self.assertEqual(roster(member), (party_id, [member_id]))
             self.assertEqual(saved(web, party_id), (member_id, [member_id], []))
+
+    def test_native_team_invite_queue_advances_only_after_head_is_resolved(self):
+        """Advance only to a current offer and allow a full reply window."""
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-team-queue"}
+        serve = partial(self.serve, accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True))
+        for resolution in ("decline", "timeout", "disband", "reconnect", "delayed_delivery",
+                           "reconnect_before_send", "disband_before_send", "accept_during_expiry",
+                           "reinvite_after_expiry"):
+            with self.subTest(resolution=resolution):
+                self.database = self.directory / f"team-queue-{resolution}.sqlite3"
+                now = 1000
+                with serve() as (web, game), ExitStack() as sockets:
+                    web.clock = lambda: now
+                    roles = []
+                    clients = []
+                    for account, name in zip(accounts, ("QueueTarget", "QueueFirst", "QueueSecond"), strict=True):
+                        _, ticket = self.ticket(web, accounts[account])
+                        client = sockets.enter_context(self.connect(game, ticket))
+                        self.take(client, 10003)
+                        role = self.create(client, name)
+                        self.read_scene(client, role)
+                        client.send(10276, integer(1, 1))
+                        for peer, peer_id in zip(clients, roles, strict=True):
+                            self.assertEqual(self.take(client, 12507)[4], peer_id)
+                            self.assertEqual(self.take(peer, 12507)[4], role)
+                        self.flush_commands(client)
+                        clients.append(client)
+                        roles.append(role)
+                    invitee, first, second = clients
+                    target_id, first_id, second_id = roles
+
+                    first.send(11649, integer(1, target_id))
+                    first_invite = self.take(invitee, 11422)
+                    self.assertEqual(first_invite[1], first_id)
+                    first_decline = integer(1, 0) + integer(3, first_id) + integer(5, first_invite[3])
+                    now += 3
+                    first.send(11649, integer(1, target_id))
+                    self.flush_commands(first)
+                    second.send(11649, integer(1, target_id))
+                    self.flush_commands(second)
+
+                    self.flush_commands(invitee)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites").fetchone()[0], 0)
+                    def reconnect():
+                        invitee.socket.shutdown(socket.SHUT_RDWR)
+                        for client in (first, second):
+                            self.assertEqual(self.take(client, 10528), {1: target_id})
+                        _, ticket = self.ticket(web, accounts["local"])
+                        replacement = sockets.enter_context(self.connect(game, ticket))
+                        self.take(replacement, 10003)
+                        replacement.send(11271, integer(1, target_id))
+                        self.assertEqual(self.take(replacement, 12354), {1: 0, 2: target_id})
+                        self.read_scene(replacement, target_id)
+                        replacement.send(10276, integer(1, 1))
+                        for peer, peer_id in ((first, first_id), (second, second_id)):
+                            self.assertEqual(self.take(replacement, 12507)[4], peer_id)
+                            self.assertEqual(self.take(peer, 12507)[4], target_id)
+                        return replacement
+
+                    if resolution == "reconnect":
+                        invitee = reconnect()
+                    elif resolution in ("delayed_delivery", "reconnect_before_send", "disband_before_send"):
+                        sending = Event()
+                        release = Event()
+                        queued = Event()
+                        write_frame = GameHandler.write_wire_frame
+                        send_updates = game.send_team_updates
+
+                        def block_heartbeat(handler, message, body):
+                            if handler.role_id == target_id and message == 2:
+                                sending.set()
+                                release.wait(5)
+                            return write_frame(handler, message, body)
+
+                        def track_delivery(peers, updates):
+                            updates = list(updates)
+                            send_updates(peers, updates)
+                            if any(role_id == target_id and message == 11422 for role_id, message, _ in updates):
+                                queued.set()
+
+                        with patch.object(GameHandler, "write_wire_frame", block_heartbeat), \
+                                patch.object(game, "send_team_updates", track_delivery):
+                            try:
+                                invitee.send(1)
+                                self.assertTrue(sending.wait(3))
+                                invitee.send(12720, first_decline)
+                                self.assertTrue(queued.wait(3))
+                                now += 40.25
+                                if resolution == "reconnect_before_send":
+                                    invitee = reconnect()
+                                elif resolution == "disband_before_send":
+                                    second.send(10775)
+                                    self.assertEqual(self.take(second, 11665)[1], 2**64 - 1)
+                            finally:
+                                release.set()
+                            if resolution != "reconnect_before_send":
+                                self.take(invitee, 2)
+                        if resolution == "disband_before_send":
+                            self.flush_commands(invitee)
+                            continue
+                    elif resolution == "decline":
+                        invitee.send(12720, first_decline)
+                    elif resolution == "reinvite_after_expiry":
+                        now = 1030
+                        first.send(11649, integer(1, target_id))
+                        self.flush_commands(first)
+                    elif resolution == "accept_during_expiry":
+                        waiting_for_transaction = Event()
+                        connect = web.connect
+
+                        def trace_connect():
+                            database = connect()
+                            database.set_trace_callback(lambda statement: (
+                                waiting_for_transaction.set() if statement == "BEGIN IMMEDIATE" else None
+                            ))
+                            return database
+
+                        with closing(connect()) as blocker, blocker:
+                            blocker.execute("BEGIN IMMEDIATE")
+                            now = 1029
+                            with patch.object(web, "connect", trace_connect):
+                                invitee.send(12720, integer(1, 1) + integer(3, first_id) + integer(5, first_invite[3]))
+                                self.assertTrue(waiting_for_transaction.wait(2))
+                                now = 1030
+                    else:
+                        if resolution == "disband":
+                            first.send(10775)
+                            self.assertEqual(self.take(first, 11665)[1], 2**64 - 1)
+                        else:
+                            now = 1030
+                        game.next_heartbeat = 0
+                        game.service_actions()
+                    second_invite = self.take(invitee, 11422)
+                    self.assertEqual(second_invite[1], second_id)
+                    if resolution == "reinvite_after_expiry":
+                        invitee.send(12720, integer(1, 0) + integer(3, second_id) + integer(5, second_invite[3]))
+                        renewed = self.take(invitee, 11422)
+                        self.assertEqual(renewed[1], first_id)
+                        self.assertNotEqual(renewed[3], first_invite[3])
+                        continue
+                    now += 29
+                    invitee.send(12720, first_decline)
+                    self.flush_commands(invitee)
+                    invitee.send(12720, integer(1, 1) + integer(3, second_id) + integer(5, second_invite[3]))
+                    roster = self.take(invitee, 11665, repeated=True)
+                    self.assertEqual(self.take(second, 11665, repeated=True), roster)
+                    self.assertEqual(self.take(invitee, 10936)[1], target_id)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?",
+                                                          (target_id,)).fetchone()[0], 0)
 
     def test_competing_team_invitations_settle_once_and_preserve_the_surviving_team(self):
         accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
@@ -17728,20 +17891,20 @@ class GlobalGameTest(unittest.TestCase):
                 losing_team = roster(second, [second_id])
                 self.assertNotEqual(winning_team, losing_team)
 
-                barrier = Barrier(2)
-
-                def send_invite(client):
-                    barrier.wait(timeout=3)
-                    invite(client, target_id)
-
-                with ThreadPoolExecutor(max_workers=2) as workers:
-                    sends = [workers.submit(send_invite, client) for client in (first, second)]
-                    for send in sends:
-                        send.result(timeout=3)
-                invitations = [self.take(invitee, 11422) for _ in range(2)]
-                signs = {fields[1]: fields[3] for fields in invitations}
-                self.assertEqual(set(signs), {first_id, second_id})
-                self.assertNotEqual(signs[first_id], signs[second_id])
+                invite(first, target_id)
+                front = self.take(invitee, 11422)
+                self.assertEqual(front[1], first_id)
+                signs = {first_id: front[3], second_id: front[3] % (2**31 - 1) + 1}
+                invite(second, target_id)
+                self.flush_commands(second)
+                invite(first, target_id)
+                self.flush_commands(first)
+                self.flush_commands(invitee)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites").fetchone()[0], 0)
+                    with database:
+                        database.execute("BEGIN IMMEDIATE")
+                        local_party.invite(database, second_id, target_id, 1000)
 
                 def accept(inviter_id, sign):
                     invitee.send(12720, integer(1, 1) + integer(2, 0) + integer(3, inviter_id)
@@ -17749,6 +17912,7 @@ class GlobalGameTest(unittest.TestCase):
                                  + integer(6, no_team) + integer(7, 0))
 
                 accept(first_id, signs[second_id])
+                accept(second_id, signs[second_id])
                 for client in participants:
                     self.flush_commands(client)
 
@@ -17758,6 +17922,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(roster(invitee, [first_id, target_id]), winning_team)
                 self.assertEqual(self.take(invitee, 10936), {1: target_id, 2: winning_team})
                 self.assertEqual(roster(first, [first_id, target_id]), winning_team)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites").fetchone()[0], 0)
                 for client in participants:
                     self.flush_commands(client)
 

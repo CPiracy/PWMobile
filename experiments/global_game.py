@@ -203,6 +203,7 @@ FORCE_POSITION = 12856
 FACE_DIRECTION = 10534
 SCENE_NOTICE = 10111
 EXIT_COPY_ENVIRONMENT = 10167
+COPY_SCENE_LEFT_TIME = 11461
 SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
 QUIT_GAME = 11386
@@ -624,6 +625,7 @@ class Scene:
     practice_flight: PracticeFlight | dict[str, int] | None = None
     practice_pet: PracticePet | dict[str, int | str] | None = None
     practice_admission: PracticeAdmission | dict[str, object] | None = None
+    copy_deadline: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -670,6 +672,8 @@ class Scene:
             type(self.exit_to) is not int or not 0 < self.exit_to < 2**31 or self.exit_to == self.class_id
         ):
             raise ValueError("Invalid scene exit destination")
+        if self.copy_deadline is not None and (not positive_item_integer(self.copy_deadline) or self.exit_to is None):
+            raise ValueError("A copy deadline requires a positive epoch second and an exit destination")
         if self.environment_id is not None and (
             type(self.environment_id) is not int or not (self.environment_id == -1 or 0 < self.environment_id < 2**31)
         ):
@@ -1827,6 +1831,8 @@ class GameHandler(BaseRequestHandler):
                     self.role_selection_pending = False
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    if role is not None and self.scene.copy_deadline is not None:
+                        self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.scene.copy_deadline))
                     copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
                     if copy_quest is not None:
                         with closing(self.server.world.connect()) as database:
@@ -5513,6 +5519,7 @@ class GlobalGameServer(ThreadingTCPServer):
             not isinstance(home_scene, Scene) or home_scene.class_id in self.scenes
             or (home_scene.exit_to is not None and home_scene.exit_to not in self.scenes)
             or any((home_scene.practice_recovery, home_scene.practice_flight, home_scene.practice_pet, home_scene.duel))
+            or home_scene.copy_deadline is not None
         ):
             raise ValueError("Personal homes require a separate scene without practice or duel rules")
         self.home_scene = home_scene
@@ -5617,6 +5624,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
+        if any(profile.copy_deadline is not None and profile.class_id not in self.shared_targets
+               for profile in profiles):
+            raise ValueError("A copy deadline requires shared combat targets")
         for quest in self.missions.values():
             copy = quest.copy_scene
             if copy is None or not copy.defeat_targets:
@@ -6745,6 +6755,10 @@ class GlobalGameServer(ThreadingTCPServer):
             shared_health = {}
             shared_now = None
             if shared:
+                now = self.world.clock()
+                if scene.copy_deadline is not None and now >= scene.copy_deadline:
+                    return None
+                shared_now = int(now * 1000)
                 room = (scene.class_id, scene.instance)
                 with self.connections_lock:
                     occupied = {player.role["id"] for peer in self.connections
@@ -6756,7 +6770,6 @@ class GlobalGameServer(ThreadingTCPServer):
                     state = current.get(actor_id, SharedSpawn(entry.hp, 1, None, entry.hp))
                     if actor_id not in occupied and seen.get(actor_id) == state.generation:
                         shared_health[actor_id] = state
-                shared_now = int(self.world.clock() * 1000)
 
             def available_health(actor):
                 if actor.server_id == blocked_score_target:

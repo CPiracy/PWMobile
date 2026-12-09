@@ -15930,15 +15930,23 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(first, 12507)[4], second_role)
 
     def test_authored_group_copy_exit_and_restart_preserve_shared_progress(self):
-        """Keep a shared combat snapshot through one member's exit and a restart.
+        """Keep shared combat and its deadline through one member's exit and a restart.
 
         Scene assignments are lab setup. The TCP flow exercises team membership,
         combat updates and return to the exit destination.
         """
-        copy_class, target, skill = 1201, 77021, 77022
-        landing = Scene(1202, (6, 0, 3))
-        copy = Scene(copy_class, (0, 0, 0), instance=7, exit_to=landing.class_id,
-                     npcs=(SceneNpc(target, 77023, (1, 0, 0), 1, 2),))
+        copy_class, target, skill = 851201, 8577021, 8577022
+        landing = Scene(851202, (6, 0, 3))
+        deadline = 1_800_700_125
+        now = deadline - 12
+        profile_path = self.directory / "vault.json"
+        profile_path.write_text(json.dumps({
+            "class_id": copy_class, "spawn": [0, 0, 0], "instance": 7, "exit_to": landing.class_id,
+            "copy_deadline": deadline,
+            "npcs": [{"server_id": target, "data_id": 8577023, "position": [1, 0, 0],
+                      "level": 1, "force": 2}],
+        }), encoding="utf-8")
+        copy = load_scene(profile_path)
         separate = Scene(copy_class, copy.spawn, instance=8, npcs=copy.npcs)
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
@@ -15953,20 +15961,25 @@ class GlobalGameTest(unittest.TestCase):
             game_factory=partial(GlobalGameServer, scene_players=True),
         )
 
-        def acknowledge_copy(client, hp):
-            """Confirm the assigned copy and read its target's visible health.
+        def acknowledge_copy(client, hp, *, timed=True):
+            """Confirm the assigned room and read its deadline and visible health.
 
             Args:
                 client: Connected TCP client.
                 hp: Expected current target health.
+                timed: Whether the assigned room advertises a deadline.
             """
+            self.flush_commands(client)
             client.send(10276, integer(1, 1))
+            if timed:
+                self.assertEqual(self.take_body(client, 11461), integer(1, deadline))
             for message in (11754, 12914, 12432):
                 self.take(client, message)
             npc = dict(scalar_fields(self.take(client, 10870)[1]))
             self.assertEqual((npc[1], npc[12], npc[15]), (target, hp, 5))
 
         with serve() as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
             outsider, leader, member = (
                 stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
                 for key in (outsider_key, TEST_KEY, OTHER_KEY)
@@ -15983,10 +15996,11 @@ class GlobalGameTest(unittest.TestCase):
             assignment = self.take(outsider, 10954)
             self.assertEqual((assignment[1], assignment[2]), (copy_class, 8))
             self.assertEqual(self.take(outsider, 12507)[2], 8)
-            acknowledge_copy(outsider, 5)
+            acknowledge_copy(outsider, 5, timed=False)
 
             roles = []
             for client, name in ((leader, "VaultLeader"), (member, "VaultMember")):
+                now += 1
                 self.take(client, 10003)
                 role = self.create(client, name)
                 roles.append(role)
@@ -16005,12 +16019,22 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(member, 11665, repeated=True), roster)
             self.assertEqual(self.take(member, 10936), {1: member_id, 2: dict(roster)[1]})
 
-            leader.send(12890, integer(1, skill) + integer(2, target))
+            member.send(10276, integer(1, 1))
+            self.take(member, 12432)
+            self.flush_commands(member)
+
+            now = deadline - 0.125
+            attack = integer(1, skill) + integer(2, target)
+            leader.send(12890, attack)
             for client, updates in ((leader, (10639, 10708, 10937)), (member, (10639, 10937))):
                 for message in updates:
                     self.take(client, message)
                 self.assertEqual(self.take(client, 10672), {1: target, 2: 2})
             self.flush_commands(outsider)
+            now = deadline
+            member.send(12890, attack)
+            self.flush_commands(member)
+            self.flush_commands(leader)
 
             leader.send(10449)
             self.assertEqual(self.take(leader, 10528), {1: member_id})
@@ -16020,12 +16044,13 @@ class GlobalGameTest(unittest.TestCase):
             self.flush_commands(outsider)
 
         with serve() as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
             for key, role, scene in ((TEST_KEY, leader_id, landing), (OTHER_KEY, member_id, copy)):
                 client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), scene.spawn)
+                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), tuple(scene.spawn))
             acknowledge_copy(client, 2)
             restored = self.take(client, 11665, repeated=True)
             self.assertEqual(dict(restored)[1], dict(roster)[1])

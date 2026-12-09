@@ -14172,6 +14172,78 @@ class GlobalGameTest(unittest.TestCase):
                     finally:
                         resume.set()
 
+    def test_tell_delivered_before_sender_disconnect_is_delivered_again_on_explicit_repeat(self):
+        """Lose the first echo after delivering the text, then retry from the same role."""
+        marker = b"LabTellEchoLoss7"
+        config = {223: 1, 587: 0, 592: 0, 733: 0}
+        events = []
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(game_factory=factory, world_chat_cooldown=0) as (web, game):
+            self.assertEqual((web.server_address[0], game.server_address[0]), ("127.0.0.1", "127.0.0.1"))
+            _, sender_ticket = self.ticket(web, TEST_KEY)
+            _, recipient_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, sender_ticket) as sender, self.connect(game, recipient_ticket) as recipient:
+                self.take(sender, 10003)
+                sender_id = self.create(sender, "Tell Echo Sender")
+                self.read_scene(sender, sender_id, config=config)
+                sender.send(10276, integer(1, 1))
+                self.flush_commands(sender)
+                self.take(recipient, 10003)
+                recipient_id = self.create(recipient, "Tell Echo Receiver")
+                self.read_scene(recipient, recipient_id, config=config)
+                recipient.send(10276, integer(1, 1))
+                self.assertEqual(self.take(sender, 12507)[4], recipient_id)
+                self.assertEqual(self.take(recipient, 12507)[4], sender_id)
+                sender_socket = game.active_handler(web.account_for_session("local"), sender_id).request
+                recipient_socket = game.active_handler(web.account_for_session("second"), recipient_id).request
+                attempt = (text(1, marker.decode()) + integer(2, 9) + integer(5, recipient_id)
+                           + text(6, "Tell Echo Receiver"))
+
+                def receive_tell(client):
+                    reply = self.take(client, 12560)
+                    self.assertEqual((reply[1], reply[2]), (marker, 9))
+                    self.assertEqual(dict(scalar_fields(reply[5]))[1], sender_id)
+                    self.assertEqual(dict(scalar_fields(reply[6]))[1], recipient_id)
+
+                def write(connection, message, body):
+                    send_frame(connection, message, body)
+                    if message != 12560 or dict(scalar_fields(xor_with_mask(body, SERVER_MASK)))[1] != marker:
+                        return
+                    if connection is recipient_socket:
+                        events.append("recipient_delivery")
+                        if len(events) == 1:
+                            sender_socket.shutdown(socket.SHUT_RDWR)
+                            events.append("sender_disconnect")
+                    else:
+                        events.append("sender_echo")
+
+                first_delivery = ["recipient_delivery", "sender_disconnect"]
+                with patch("global_game.send_frame", side_effect=write):
+                    sender.send(10879, attempt)
+                    receive_tell(recipient)
+                    self.assertIsNone(sender.receive_before_disconnect())
+                    self.assertEqual(self.take(recipient, 10528), {1: sender_id})
+                    self.assertEqual(events, first_delivery)
+
+                    _, replacement_ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, replacement_ticket) as replacement:
+                        self.take(replacement, 10003)
+                        replacement.send(11271, integer(1, sender_id))
+                        self.take(replacement, 12354)
+                        self.read_scene(replacement, sender_id, config=config)
+                        replacement.send(10276, integer(1, 1))
+                        self.assertEqual(self.take(replacement, 12507)[4], recipient_id)
+                        self.assertEqual(self.take(recipient, 12507)[4], sender_id)
+                        self.flush_commands(replacement)
+                        self.flush_commands(recipient)
+                        self.assertEqual(events, first_delivery)
+                        replacement.send(10879, attempt)
+                        receive_tell(recipient)
+                        receive_tell(replacement)
+                        self.flush_commands(replacement)
+                        self.flush_commands(recipient)
+                        self.assertEqual(events, first_delivery + ["recipient_delivery", "sender_echo"])
+
     def test_friend_and_tell_keep_routes_separate_and_stop_on_disconnect(self):
         """Reject absent recipients and deliver a new send after the same role returns."""
         third_key = "third-account-key-for-addressed-chat-close"

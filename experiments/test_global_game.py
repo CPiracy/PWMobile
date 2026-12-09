@@ -1594,6 +1594,57 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12343, start)
                     self.flush_commands(client)
 
+    def test_arne_route_boards_after_unlock_and_reentry(self):
+        """Publish the saved route unlock and board only on a fresh request after reentry."""
+        scene = Scene(592, (176.47, 330.13, 32.21))
+        route = {"line_id": 4, "scene_class": scene.class_id, "position": list(scene.spawn), "radius": 2,
+                 "create_mission": 5635, "remove_mission": 720, "unlock_missions": [139, 5637]}
+        missions = [dict(LAB_QUEST, scene_class=scene.class_id, mission_id=mission_id)
+                    for mission_id in (5635, 5637)]
+        serve = partial(self.serve, scene, quest=missions, game_factory=partial(GlobalGameServer, airbus=[route]))
+        board = integer(1, 4) + position((0, 0, 0), 2) + integer(5, 0)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ArnePassenger", profession=9)
+                self.read_scene(client, role, class_id=scene.class_id)
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 5635, 1)",
+                                     (role,))
+                client.send(10276, integer(1, 1))
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assert_mission_entry(dict(snapshot)[1], 5635, 1)
+                self.assertFalse(any(value for tag, value in snapshot if tag == 2))
+                client.send(12343, board)
+                self.flush_commands(client)
+
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 5637, 3)",
+                             (role,))
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                entry = self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                snapshot = self.take(client, 11306, repeated=True)
+                self.assert_mission_entry(dict(snapshot)[1], 5635, 1)
+                done_flags = [value for tag, value in snapshot if tag == 2]
+                self.assertEqual(done_flags[5637 // 32], 1 << (5637 % 32))
+                self.flush_commands(client)
+
+                client.send(12343, board)
+                update = self.take(client, 11348)
+                self.assertEqual({tag: update[tag] for tag in (1, 2, 3, 4)}, {1: role, 2: 1, 3: 4, 4: 0})
+                self.assertEqual(b"".join(update[tag] for tag in (5, 6, 7)), struct.pack("<fff", *entry))
+                client.send(12343, board)
+                self.flush_commands(client)
+
     def test_recipe_byproduct_rolls_back_both_grants_when_the_bag_has_one_free_slot(self):
         scene = Scene(93, (256, 300, 280))
         bag = {"slots": 4, "items": {str(item): {"max_stack": 9999, "bound": item == 6000}

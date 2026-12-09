@@ -2101,6 +2101,33 @@ class PartyTest(unittest.TestCase):
                 rows = database.execute("SELECT id, party_id FROM party_instances").fetchall()
             self.assertEqual(rows, [(opened["id"], party_id)])
 
+    def test_shared_vault_checks_the_entering_roles_level(self):
+        """Reject low-level roles at opening and joining, then allow the same requests."""
+        vault = CONTENT["scenes"]["lab-vault"]
+        scenes = CONTENT["scenes"] | {"lab-vault": vault | {"party_min_level": 2}}
+        gate = "study-gate"
+        with patch.dict(CONTENT, {"scenes": scenes}), self.serve():
+            for player in ("north", "west"):
+                self.reach_vault(player, gate)
+            self.join_party("north", "west")
+
+            with closing(sqlite3.connect(self.database)) as database:
+                with database:
+                    database.execute("UPDATE campaign_state SET state = json_set(state, '$.xp', 9)")
+                entries = []
+                for player, key in (("north", "open-vault"), ("west", "join-vault")):
+                    before = tuple(database.iterdump())
+                    denied = self.command(player, "party_travel", gate, request_id=key, status=409)
+                    self.assertEqual(denied, {"error": "party_level_required"})
+                    self.assertEqual(tuple(database.iterdump()), before)
+                    with database:
+                        database.execute("""
+                            UPDATE campaign_state SET state = json_set(state, '$.xp', 10)
+                            WHERE character_id = ?
+                        """, (self.roles[player],))
+                    entries.append(self.command(player, "party_travel", gate, request_id=key)["instance"])
+                self.assertEqual(entries[0], entries[1])
+
     def test_shared_vault_limits_new_admissions_to_the_party_size(self):
         vault = CONTENT["scenes"]["lab-vault"]
         scenes = CONTENT["scenes"] | {"lab-vault": vault | {"party_max_members": 2}}

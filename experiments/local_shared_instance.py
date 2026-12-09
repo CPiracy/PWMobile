@@ -44,6 +44,7 @@ def enter(database, character_id, game, portal):
     position and record a successful entry. Apply the destination's minimum
     party size when opening and its maximum for every admission. A destination
     can count only members in the leader's source scene toward its minimum.
+    A configured level floor applies to the character requesting entry.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -74,6 +75,8 @@ def enter(database, character_id, game, portal):
     require(instance is not None, "not_instance_portal")
     require(party["match_destination"] in (None, game.data["scene"]), "match_destination_required")
     require(active is None or active["scene"] == game.data["scene"], "party_instance_already_active")
+    min_level = game.scene.get("party_min_level")
+    require(min_level is None or game.level >= min_level, "party_level_required")
     minimum = game.scene.get("party_min_members") if active is None else None
     maximum = game.scene.get("party_max_members")
     if minimum is not None or maximum is not None:

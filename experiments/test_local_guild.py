@@ -651,6 +651,48 @@ class LocalGuildTest(unittest.TestCase):
             result = self.storage_action("leader", role, "guild_deposit", "retry")
             self.assertEqual((result["campaign"]["items"], result["guild_storage"]["quantity"]), ({}, 1))
 
+    def test_guild_signal_requires_current_membership_and_an_independent_opt_in(self):
+        """Use a fresh opt-in for each admission and keep party signals separate."""
+        path, group, party = "/world/guild/signal", "/world/party/signal", "/world/party"
+        enable = {"enabled": True}
+        empty = {"enabled": False, "samples": []}
+        ready = empty | enable
+        sample = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
+        with patch("local_world.monotonic", return_value=2_000), self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            guild_id = self.act("leader", "create", name="Aster Workshop")["guild"]["id"]
+            self.act("outsider", "create", name="Cairn Studio")
+            for account in ("member", "candidate"):
+                self.act("leader", "invite", target=roles[account]["id"])
+                self.call("POST", path, self.tokens[account], enable, status=403)
+                self.act(account, "accept", guild_id=guild_id)
+                self.assertEqual(self.call("POST", path, self.tokens[account], enable), ready)
+            self.assertEqual(self.call("POST", path, self.tokens["leader"], enable), ready)
+            self.call("POST", path, self.tokens["leader"], sample, status=201)
+            received = ready | {"samples": [sample | {"sender_id": roles["leader"]["id"]}]}
+            for account in ("member", "candidate"):
+                self.assertEqual(self.call("GET", path, self.tokens[account]), received)
+            self.assertEqual(self.call("GET", path, self.tokens["outsider"]), empty)
+
+            self.act("member", "leave")
+            self.act("leader", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=guild_id)
+            self.assertEqual(self.call("GET", path, self.tokens["member"]), empty)
+            self.assertEqual(self.call("POST", path, self.tokens["member"], enable), ready)
+            self.assertEqual(self.call("GET", path, self.tokens["candidate"]), received)
+
+            self.call("POST", party, self.tokens["leader"], {"character_id": roles["leader"]["id"],
+                                                             "action": "invite", "target": roles["outsider"]["id"]})
+            invitation, = self.call("GET", party, self.tokens["outsider"])["invitations"]
+            self.call("POST", party, self.tokens["outsider"], {"character_id": roles["outsider"]["id"],
+                                                               "action": "accept", "target": invitation["id"]})
+            for account in ("leader", "outsider"):
+                self.assertEqual(self.call("POST", group, self.tokens[account], enable), ready)
+            self.call("POST", group, self.tokens["leader"], sample, status=201)
+            self.assertEqual(self.call("GET", group, self.tokens["outsider"]), received)
+            self.assertEqual(self.call("GET", path, self.tokens["outsider"]), empty)
+            self.assertEqual(self.call("GET", path, self.tokens["member"]), ready)
+
     def test_guild_chat_checks_current_membership_and_separates_guild_histories(self):
         """Share the chat with accepted members until they leave the guild."""
         path = "/world/guild/chat"

@@ -40,6 +40,8 @@ GROUP_SIGNAL_SECONDS = 3
 GROUP_SIGNAL_LIMIT = 32
 GROUP_SIGNAL_ROUTE = "/world/party/signal"
 INSTANCE_SIGNAL_ROUTE = "/world/party/instance/signal"
+GUILD_SIGNAL_ROUTE = "/world/guild/signal"
+SIGNAL_ROUTES = (GROUP_SIGNAL_ROUTE, INSTANCE_SIGNAL_ROUTE, GUILD_SIGNAL_ROUTE)
 PARTNERSHIP_APPOINTMENT_ROUTE = "/world/partner/appointment"
 DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
@@ -225,7 +227,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.scene_chat()
         elif self.path == "/world/chat/nearby":
             self.nearby_chat()
-        elif self.path in (GROUP_SIGNAL_ROUTE, INSTANCE_SIGNAL_ROUTE):
+        elif self.path in SIGNAL_ROUTES:
             self.group_signal()
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
@@ -555,7 +557,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path == "/world/chat/nearby":
             self.nearby_chat(publish=True)
             return
-        if self.path in (GROUP_SIGNAL_ROUTE, INSTANCE_SIGNAL_ROUTE):
+        if self.path in SIGNAL_ROUTES:
             self.group_signal(update=True)
             return
         if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
@@ -1130,7 +1132,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(201 if publish else 200, result)
 
     def group_signal(self, *, update=False):
-        """Read or exchange short PCM samples for selected party roles.
+        """Read or exchange short PCM samples for selected party or guild roles.
 
         Check membership in the same transaction that chooses an audience so
         a session change or leaving the party cannot revive a previous opt-in.
@@ -1159,8 +1161,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                 with closing(self.server.connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE")
                     self.owned_character(database, account, account.character_id)
-                    membership = party.party_for(database, account.character_id)
-                    campaign.require(membership is not None, "party_membership_required", 403)
+                    if self.path == GUILD_SIGNAL_ROUTE:
+                        membership = guild.membership(database, account.character_id)
+                        campaign.require(membership is not None, "guild_membership_required", 403)
+                    else:
+                        membership = party.party_for(database, account.character_id)
+                        campaign.require(membership is not None, "party_membership_required", 403)
                     result = self.server.exchange_group_signal(database, account, membership, self.path,
                                                                enabled, samples)
             except campaign.RuleError as error:
@@ -1538,8 +1544,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.nearby_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.guild_chat_lock = Lock()
         self.guild_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
-        self.signal_histories = {route: deque(maxlen=GROUP_SIGNAL_LIMIT)
-                                 for route in (GROUP_SIGNAL_ROUTE, INSTANCE_SIGNAL_ROUTE)}
+        self.signal_histories = {route: deque(maxlen=GROUP_SIGNAL_LIMIT) for route in SIGNAL_ROUTES}
         self.tls = tls
         self.clock = time
         self.game = None
@@ -1659,8 +1664,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         Args:
             database: Connection holding the current membership transaction.
             account: Caller whose selected session is locked.
-            membership: Caller's active party membership.
-            route: Group-wide or shared-instance signal route.
+            membership: Caller's active party or guild membership.
+            route: Group-wide, shared-instance, or guild signal route.
             enabled: New opt-in state, or None to leave it unchanged.
             samples: Validated PCM samples to publish, or None to read.
 
@@ -1670,9 +1675,16 @@ class LocalWorldServer(ThreadingHTTPServer):
         Raises:
             campaign.RuleError: The caller tries to send before opting in.
         """
-        members = dict(database.execute(
-            "SELECT character_id, membership_id FROM party_members WHERE party_id = ?", (membership["id"],),
-        ))
+        if route == GUILD_SIGNAL_ROUTE:
+            members = dict(database.execute("""
+                SELECT character_id, membership_id FROM local_guild_relationships
+                WHERE guild_id = ? AND accepted = 1 AND membership_id IS NOT NULL
+            """, (membership["id"],)))
+            campaign.require(account.character_id in members, "guild_membership_required", 403)
+        else:
+            members = dict(database.execute(
+                "SELECT character_id, membership_id FROM party_members WHERE party_id = ?", (membership["id"],),
+            ))
         if route == INSTANCE_SIGNAL_ROUTE:
             members = self.instance_signal_members(database, account.character_id, membership["id"], members)
         with self.accounts_lock:

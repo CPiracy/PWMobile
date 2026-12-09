@@ -1,5 +1,6 @@
 """Persist local guild membership, permissions, relations, and storage."""
 
+import secrets
 from sqlite3 import IntegrityError
 
 from local_rules import RuleError, require
@@ -30,6 +31,7 @@ def initialize(database):
             accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1)),
             can_invite INTEGER NOT NULL DEFAULT 0 CHECK (can_invite IN (0, 1) AND can_invite <= accepted),
             can_withdraw INTEGER NOT NULL DEFAULT 0 CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted),
+            membership_id TEXT,
             PRIMARY KEY (guild_id, character_id)
         );
         CREATE UNIQUE INDEX IF NOT EXISTS local_guild_members_one_guild
@@ -58,6 +60,11 @@ def initialize(database):
             database.execute("""
                 ALTER TABLE local_guild_relationships ADD COLUMN can_withdraw INTEGER NOT NULL DEFAULT 0
                 CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted)
+            """)
+        if "membership_id" not in columns:
+            database.execute("ALTER TABLE local_guild_relationships ADD COLUMN membership_id TEXT")
+            database.execute("""
+                UPDATE local_guild_relationships SET membership_id = lower(hex(randomblob(16))) WHERE accepted = 1
             """)
         columns = {row["name"] for row in database.execute("PRAGMA table_info(local_guild_pacts)")}
         if "kind" not in columns:
@@ -211,9 +218,9 @@ def create(database, character_id, proposed_name):
     guild_id = database.execute("INSERT INTO local_guilds (name, leader_id) VALUES (?, ?)",
                                 (name, character_id)).lastrowid
     database.execute("""
-        INSERT INTO local_guild_relationships (guild_id, character_id, accepted, can_invite)
-        VALUES (?, ?, 1, 1)
-    """, (guild_id, character_id))
+        INSERT INTO local_guild_relationships (guild_id, character_id, accepted, can_invite, membership_id)
+        VALUES (?, ?, 1, 1, ?)
+    """, (guild_id, character_id, secrets.token_hex(16)))
 
 
 def accept(database, character_id, guild_id):
@@ -229,9 +236,9 @@ def accept(database, character_id, guild_id):
     """
     require(type(guild_id) is int and 0 < guild_id < 2**63, "invalid_guild_id", 400)
     changed = database.execute("""
-        UPDATE local_guild_relationships SET accepted = 1
+        UPDATE local_guild_relationships SET accepted = 1, membership_id = ?
         WHERE guild_id = ? AND character_id = ? AND accepted = 0
-    """, (guild_id, character_id))
+    """, (secrets.token_hex(16), guild_id, character_id))
     require(changed.rowcount == 1, "guild_invitation_not_found", 404)
 
 

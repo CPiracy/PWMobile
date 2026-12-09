@@ -1,0 +1,31 @@
+{
+  "version_code": 17990,
+  "asset_revision": 3715,
+  "tested_combination": {
+    "race": "Human",
+    "profession": "Wizard",
+    "sex": "M"
+  },
+  "saved": {
+    "hair": "top right",
+    "hue": 135,
+    "brightness": 80,
+    "saturability": 50
+  },
+  "changed": {
+    "hair": "top left",
+    "hue": 267,
+    "brightness": 68,
+    "saturability": 69
+  },
+  "restored": {
+    "hair": "top right",
+    "hue": 135,
+    "brightness": 80,
+    "saturability": 50
+  },
+  "archive_sha256": "2ee108d7548f3a8ac7f9c800530a1480aea281d75e4268abb09062c5e54c231e",
+  "archive_bytes": 232131,
+  "confirmed_combinations": 29,
+  "visible_combinations": 29
+}

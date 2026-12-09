@@ -139,6 +139,12 @@ python3 -B experiments/local_world.py \
 
 Для Barbarian M из **Beast Form → Body → Skin color** сохранили `36/93/3`, затем выставили `269/67/77` и выбрали единственный снимок в Album. Импорт открыл **Humanoid Form**, а после возврата в **Beast Form** восстановились `36/93/3` и положения маркеров. Все числа в этом разделе обозначают `Hue / Brightness / Saturability`. Критерий всей матрицы остаётся открытым из-за Wizard M. [Изменённая палитра Beast Form](screenshots/role-editor-34/local-followup-20261209/barbarian-beast-changed.png) · [Восстановленная палитра](screenshots/role-editor-34/local-followup-20261209/barbarian-beast-restored.png)
 
+### Свежий ручной пресет Wizard M
+
+9 декабря 2026 года в Global AppGallery 17990 / ASTC 3715 проверили ещё один штатный экспорт Wizard M. В редакторе вручную выбрали длинную причёску и задали цвет `135 / 80 / 50` по полям Hue, Brightness и Saturability. После Save выбрали короткую причёску и задали `267 / 68 / 69`. Через Scan Code → Album → Pictures клиент загрузил единственный сохранённый снимок и вернул длинную причёску, её ячейку и точные `135 / 80 / 50`. [Перед Save](screenshots/role-editor-34/wizard-m-fresh-20261209/export-a.png) · [После изменения](screenshots/role-editor-34/wizard-m-fresh-20261209/altered-b.png) · [Выбор снимка](screenshots/role-editor-34/wizard-m-fresh-20261209/album-one.png) · [Восстановленная модель](screenshots/role-editor-34/wizard-m-fresh-20261209/restored-a.png)
+
+Штатный файл сохранил имя, расширение и содержимое. SHA-256 совпал при чтении из гостя до и после импорта. С новым прогоном подтверждены 29 из 29 видимых сочетаний профессии и пола. Два сохранённых отказа Wizard M относятся к отдельным входным состояниям. Причина этих отказов остаётся открытой. [Сверка файлов и значений](screenshots/role-editor-34/wizard-m-fresh-20261209/result.json) · [Матрица и прежние отказы](#матрица-импорта-пресетов-на-локальном-стенде) · [#34](https://github.com/CPiracy/PWMobile/issues/34)
+
 ## Контроль первого входа в Etherblade
 
 Для Global JD EN ASTC 3715 строка `SceneClass_JD[11]` задаёт открытый Etherblade (`Type=1`, `SceneResource=23`, `SceneRuleID=0`, `CopySceneID=0`). Координаты `Entry_x/y/z` равны `206.42 / 323.463 / 201`. Это значения из клиентской таблицы. Сохранённый журнал штатного входа содержит имя Etherblade, а числовые класс и экземпляр в нём отсутствуют. [Ресурсы сцены](world-data.md#карта-проверенной-ветки), [штатный вход](global-runtime.md#контроль-игрового-соединения).

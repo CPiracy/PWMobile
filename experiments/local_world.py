@@ -345,6 +345,13 @@ class WorldHandler(BaseHTTPRequestHandler):
                         campaign.require(owner_id is not None, "plot_not_entered", 404)
                     game = campaign.load(database, owner_id, now)
                     result = game.plot_view(owner_id, account.character_id)
+                    if self.server.plot_presence:
+                        guests = game.data.get("plot", {}).get("guests", ())
+                        online_guests = self.server.online_role_ids().intersection(guests)
+                        result["presence"] = {"guest_role_ids": [
+                            guest_id for guest_id in sorted(online_guests)
+                            if campaign.load(database, guest_id, now).data.get("plot_visit_owner") == owner_id
+                        ]}
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1510,7 +1517,7 @@ class WorldHandler(BaseHTTPRequestHandler):
 class LocalWorldServer(ThreadingHTTPServer):
     def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False,
                  partnership_proposal_seconds=None, partnership_appointment=None,
-                 round_seasons=None, story_timing=None, party_follow=False):
+                 round_seasons=None, story_timing=None, party_follow=False, plot_presence=False):
         """Configure the local HTTP world and its state.
 
         Args:
@@ -1525,6 +1532,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             round_seasons: Optional authored UTC windows for seasonal tutorial rounds.
             story_timing: Optional author profile for the route-note response.
             party_follow: Whether to enable explicit follow steps for this HTTP world.
+            plot_presence: Whether to include present guest roles in authorized plot snapshots.
 
         Raises:
             ValueError: An account or one of the configured local profiles is invalid.
@@ -1550,6 +1558,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.story_timing = story_timing.copy() if story_timing is not None else None
         self.allow_registration = allow_registration
         self.party_follow = party_follow
+        self.plot_presence = plot_presence
         self.partnership_proposal_seconds = partnership_proposal_seconds
         self.partnership_appointment = partners.configure_appointment(partnership_appointment)
         self.round_seasons = rounds.configure_seasons(round_seasons)
@@ -1791,6 +1800,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--accounts-file", type=Path, help="JSON file with local account ids and keys")
     parser.add_argument("--allow-registration", action="store_true", help="accept new local password-based accounts")
     parser.add_argument("--party-follow", action="store_true", help="enable explicit party follow steps in the HTTP world")
+    parser.add_argument("--plot-presence", action="store_true", help="include present guests in local plot snapshots")
     parser.add_argument("--partnership-proposal-seconds", type=int,
                         help="lifetime in seconds of new local partnership proposals")
     parser.add_argument("--partnership-appointment", type=Path,
@@ -1891,6 +1901,7 @@ def main(argv=None, *, game_factory=None):
         server = LocalWorldServer(
             args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
             allow_registration=args.allow_registration, round_seasons=round_seasons, party_follow=args.party_follow,
+            plot_presence=args.plot_presence,
             partnership_proposal_seconds=args.partnership_proposal_seconds, partnership_appointment=appointment,
             story_timing=json.loads(args.story_timing.read_text(encoding="utf-8")) if args.story_timing else None,
         )

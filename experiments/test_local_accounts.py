@@ -72,10 +72,10 @@ class LocalAccountTest(unittest.TestCase):
         self.database = self.directory / "accounts.sqlite3"
 
     @contextmanager
-    def serve(self, database=None, *, accounts=ACCOUNTS, allow_registration=False):
+    def serve(self, database=None, *, accounts=ACCOUNTS, allow_registration=False, plot_presence=False):
         with LocalWorldServer(
             database or self.database, accounts=accounts, port=self.endpoint_port,
-            allow_registration=allow_registration,
+            allow_registration=allow_registration, plot_presence=plot_presence,
         ) as server:
             server.clock = lambda: 5_000
             self.port = server.server_port
@@ -93,12 +93,13 @@ class LocalAccountTest(unittest.TestCase):
         return response
 
     @contextmanager
-    def cli(self, credentials, *, crash_at=None):
+    def cli(self, credentials, *, crash_at=None, options=()):
         """Run the loopback CLI, optionally exiting at a gather checkpoint.
 
         Args:
             credentials: Path to the test account configuration.
             crash_at: Optional checkpoint before the write or reply.
+            options: Additional local-world CLI switches.
 
         Yields:
             The child process after the CLI reports its listening address.
@@ -107,7 +108,7 @@ class LocalAccountTest(unittest.TestCase):
         entry = (str(executable),) if crash_at is None else ("-c", CRASH_SERVER, crash_at)
         command = (
             sys.executable, "-B", *entry, "--state", str(self.database), "--port", "0",
-            "--accounts-file", str(credentials),
+            "--accounts-file", str(credentials), *options,
         )
         with subprocess.Popen(
             command, cwd=executable.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -930,37 +931,125 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id, status=404), no_access)
             self.assertEqual(self.call("GET", path, first), upgraded)
 
+    def test_plot_presence_follows_the_selected_guest_and_ignores_old_receipts(self):
+        """Show active visitors to an authorized viewer after role and session changes."""
+        current = "/world/plots/current"
+        no_access = {"error": "plot_not_found"}
+        no_visit = {"error": "plot_not_entered"}
+        build = {"kind": "waypost", "cell": [1, 0]}
+        with self.serve(plot_presence=True):
+            first, second = self.sign_in_both()
+            owner = self.create(first, "Presence Owner")
+            guest = self.create(second, "Presence Guest")
+            alternate = self.create(second, "Alternate Guest")
+            path = f"/world/plots/{owner['id']}"
+            self.enter(first, owner)
+            self.enter(second, guest)
+            self.action(first, owner, "place", "plot_place", build)
+            self.assertEqual(self.call("GET", path, first).get("presence"), {"guest_role_ids": []})
+            self.assertEqual(self.call("GET", path, second, status=404), no_access)
+            grant = {"role_id": guest["id"], "allowed": True}
+            self.action(first, owner, "grant", "plot_guest", grant)
+            self.assertEqual(self.call("GET", path, second).get("presence"), {"guest_role_ids": []})
+
+            receipt = self.action(second, guest, "visit", "plot_enter", owner["id"])
+            self.assertNotIn("presence", receipt)
+            active = self.call("GET", path, first)
+            self.assertEqual(active["presence"], {"guest_role_ids": [guest["id"]]})
+            self.assertEqual(self.call("GET", current, second), active)
+            self.assertEqual(self.action(second, owner, "guest-edit", "plot_upgrade", build, status=409),
+                             {"error": "enter_world_first"})
+            self.action(first, owner, "upgrade", "plot_upgrade", build)
+            upgraded = self.call("GET", path, first)
+            self.assertEqual(upgraded["objects"], [build | {"level": 2}])
+            self.assertEqual(self.call("GET", current, second), upgraded)
+
+            self.enter(second, alternate)
+            self.assertEqual(self.call("GET", path, first)["presence"], {"guest_role_ids": []})
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.assertEqual(self.call("GET", path, second, status=404), no_access)
+            self.action(first, owner, "grant-alternate", "plot_guest", grant | {"role_id": alternate["id"]})
+            self.assertEqual(self.call("GET", path, second)["presence"], {"guest_role_ids": []})
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.enter(second, guest)
+            self.assertEqual(self.call("GET", current, second), upgraded)
+            self.call("DELETE", "/session", second)
+            self.assertEqual(self.call("GET", path, first)["presence"], {"guest_role_ids": []})
+
+        with self.serve(plot_presence=True):
+            first, second = self.sign_in_both()
+            self.enter(first, owner)
+            self.assertEqual(self.call("GET", path, first)["presence"], {"guest_role_ids": []})
+            self.enter(second, guest)
+            self.assertEqual(self.call("GET", current, second), upgraded)
+            self.action(second, guest, "leave", "plot_leave", None)
+            self.assertEqual(self.action(second, guest, "visit", "plot_enter", owner["id"]), receipt)
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.assertEqual(self.call("GET", path, first)["presence"], {"guest_role_ids": []})
+
+            self.action(second, guest, "fresh-visit", "plot_enter", owner["id"])
+            self.action(first, owner, "revoke", "plot_guest", grant | {"allowed": False})
+            self.assertEqual(self.action(second, guest, "visit", "plot_enter", owner["id"], status=404),
+                             no_access)
+            self.assertEqual(self.call("GET", path, second, status=404), no_access)
+            self.assertEqual(self.call("GET", current, second, status=404), no_visit)
+            self.assertEqual(self.call("GET", path, first),
+                             upgraded | {"presence": {"guest_role_ids": []}})
+
+    def test_plot_presence_cli_is_opt_in(self):
+        """Keep the original plot response when the launcher flag is absent."""
+        credentials = self.directory / "accounts.json"
+        credentials.write_text(json.dumps(ACCOUNTS), encoding="utf-8")
+        with self.cli(credentials):
+            token = self.login(TEST_KEY, "local")
+            role = self.create(token, "Presence CLI Owner")
+            self.enter(token, role)
+            path = f"/world/plots/{role['id']}"
+            layout = self.call("GET", path, token)
+            self.assertNotIn("presence", layout)
+
+        with self.cli(credentials, options=("--plot-presence",)):
+            token = self.login(TEST_KEY, "local")
+            self.enter(token, role)
+            self.assertEqual(self.call("GET", path, token), layout | {"presence": {"guest_role_ids": []}})
+
     def test_plot_revocation_rolls_back_if_receipt_is_not_saved(self):
         """Keep both the permission and open visit when revocation cannot commit."""
         current = "/world/plots/current"
-        with self.serve():
-            first, second = self.sign_in_both()
-            host = self.create(first, "Rollback Host")
-            guest = self.create(second, "Rollback Guest")
-            plot = f"/world/plots/{host['id']}"
-            self.enter(first, host)
-            self.enter(second, guest)
-            self.action(first, host, "install", "plot_place", {"kind": "waypost", "cell": [1, 0]})
-            grant = {"role_id": guest["id"], "allowed": True}
-            self.action(first, host, "invite-guest", "plot_guest", grant)
-            visit = self.action(second, guest, "open-visit", "plot_enter", host["id"])
-            layout = self.call("GET", plot, first)
-            revocation = grant | {"allowed": False}
-            with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
-                database.execute("""
-                    CREATE TRIGGER skip_plot_revocation_receipt BEFORE INSERT ON campaign_requests
-                    WHEN NEW.request_id = 'revoke-guest' BEGIN SELECT RAISE(IGNORE); END
-                """)
-                self.assertEqual(self.action(first, host, "revoke-guest", "plot_guest", revocation, status=503),
-                                 {"error": "storage_unavailable"})
-                self.assertEqual(self.call("GET", plot, second), layout)
-                self.assertEqual(self.call("GET", current, second), layout)
-                self.assertEqual(self.action(second, guest, "open-visit", "plot_enter", host["id"]), visit)
-                database.execute("DROP TRIGGER skip_plot_revocation_receipt")
+        for enabled in (False, True):
+            database_path = self.directory / f"rollback-{enabled}.sqlite3"
+            with self.subTest(plot_presence=enabled), self.serve(database_path, plot_presence=enabled):
+                first, second = self.sign_in_both()
+                host = self.create(first, "Rollback Host")
+                guest = self.create(second, "Rollback Guest")
+                plot = f"/world/plots/{host['id']}"
+                self.enter(first, host)
+                self.enter(second, guest)
+                self.action(first, host, "install", "plot_place", {"kind": "waypost", "cell": [1, 0]})
+                grant = {"role_id": guest["id"], "allowed": True}
+                self.action(first, host, "invite-guest", "plot_guest", grant)
+                visit = self.action(second, guest, "open-visit", "plot_enter", host["id"])
+                layout = self.call("GET", plot, first)
+                if enabled:
+                    self.assertEqual(layout["presence"], {"guest_role_ids": [guest["id"]]})
+                revocation = grant | {"allowed": False}
+                with closing(sqlite3.connect(database_path, isolation_level=None)) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_plot_revocation_receipt BEFORE INSERT ON campaign_requests
+                        WHEN NEW.request_id = 'revoke-guest' BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    self.assertEqual(self.action(first, host, "revoke-guest", "plot_guest", revocation, status=503),
+                                     {"error": "storage_unavailable"})
+                    self.assertEqual(self.call("GET", plot, second), layout)
+                    self.assertEqual(self.call("GET", current, second), layout)
+                    self.assertEqual(self.action(second, guest, "open-visit", "plot_enter", host["id"]), visit)
+                    database.execute("DROP TRIGGER skip_plot_revocation_receipt")
 
-            self.action(first, host, "revoke-guest", "plot_guest", revocation)
-            self.assertEqual(self.call("GET", plot, second, status=404), {"error": "plot_not_found"})
-            self.assertEqual(self.call("GET", current, second, status=404), {"error": "plot_not_entered"})
+                self.action(first, host, "revoke-guest", "plot_guest", revocation)
+                self.assertEqual(self.call("GET", plot, second, status=404), {"error": "plot_not_found"})
+                self.assertEqual(self.call("GET", current, second, status=404), {"error": "plot_not_entered"})
+                if enabled:
+                    self.assertEqual(self.call("GET", plot, first)["presence"], {"guest_role_ids": []})
 
     def test_field_victory_places_one_private_drop_for_the_winner(self):
         """Recover the opponent's drop once while a nearby role keeps its own encounter."""

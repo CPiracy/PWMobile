@@ -103,6 +103,55 @@ class LocalFriendsTest(unittest.TestCase):
             self.act("recipient", "unblock", sender["id"])
             self.assertEqual(self.call("GET", path, self.tokens["recipient"]), expected)
 
+    def test_friend_inbox_keeps_synthetic_audio_with_its_receipt_and_private_recipient(self):
+        """Migrate old text, deliver one fixed sample offline, and recheck access on read."""
+        path = "/world/friends/inbox"
+        with self.serve():
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            alternate = self.call("POST", "/characters", self.tokens["recipient"], {"name": "Scout"}, status=201)
+            self.act("sender", "invite", recipient["id"])
+            self.act("recipient", "accept", sender["id"])
+            text = {"recipient_id": recipient["id"], "request_id": "old-text", "text": "Ready"}
+            legacy = self.call("POST", path, self.tokens["sender"], text)
+        with closing(connect(self.database)) as database, database:
+            if any(row[1] == "audio" for row in database.execute("PRAGMA table_info(local_friend_messages)")):
+                database.execute("ALTER TABLE local_friend_messages DROP COLUMN audio")
+
+        with self.serve():
+            self.enter("sender", sender)
+            sample = {"recipient_id": recipient["id"], "request_id": "one-tone", "sample_id": "low-tone"}
+            token = self.tokens["sender"]
+            for invalid in (sample | {"sample_id": "unknown"}, sample | {"samples": [128]}, sample | {"text": "mix"}):
+                self.assertEqual(self.call("POST", path, token, invalid, status=400), {"error": "invalid_friend_message"})
+            self.assertEqual(self.call("POST", path, token, sample | {"recipient_id": outsider["id"]}, status=403),
+                             {"error": "friend_message_unavailable"})
+            sent = self.call("POST", path, token, sample)
+            self.assertEqual(self.call("POST", path, token, sample), sent)
+            self.assertEqual(self.call("POST", path, token, sample | {"sample_id": "high-tone"}, status=409),
+                             {"error": "request_id_reused"})
+            high = self.call("POST", path, token, sample | {"sample_id": "high-tone", "request_id": "second-tone"})
+
+        with self.serve():
+            for account, role in (("recipient", alternate), ("outsider", outsider)):
+                self.enter(account, role)
+                self.assertEqual(self.call("GET", path, self.tokens[account]), {"messages": []})
+            self.enter("recipient", recipient)
+            old, audio, second_audio = self.call("GET", path, self.tokens["recipient"])["messages"]
+            self.assertEqual(old, {"id": legacy["id"], "author": sender, "text": "Ready"})
+            waveform = [112] * 8 + [144] * 8
+            self.assertEqual(audio, {"id": sent["id"], "author": sender,
+                                     "audio": {"sample_id": "low-tone", "sample_rate_hz": 8_000,
+                                               "samples": waveform * 40}})
+            self.assertEqual(second_audio, {"id": high["id"], "author": sender,
+                                            "audio": {"sample_id": "high-tone", "sample_rate_hz": 8_000,
+                                                      "samples": ([112] * 4 + [144] * 4) * 80}})
+            self.enter("sender", sender)
+            self.act("recipient", "block", sender["id"])
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), {"messages": []})
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], sample), sent)
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], sample | {"request_id": "blocked"},
+                                       status=403), {"error": "friend_message_unavailable"})
+
     def test_friend_message_retry_recovers_only_the_senders_receipt_after_block(self):
         """Recover a committed receipt without delivering a new blocked message."""
         path = "/world/friends/inbox"

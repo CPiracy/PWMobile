@@ -1,9 +1,16 @@
 """Persist friendships, private chat blocks, and local inbox messages."""
 
+import json
 import re
 from sqlite3 import IntegrityError
 
 from local_rules import require
+
+
+SYNTHETIC_TONES = {
+    "low-tone": ([112] * 8 + [144] * 8) * 40,
+    "high-tone": ([112] * 4 + [144] * 4) * 80,
+}
 
 
 def initialize(database):
@@ -34,10 +41,15 @@ def initialize(database):
             recipient_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
             request_id TEXT NOT NULL,
             text TEXT NOT NULL,
+            audio TEXT,
             UNIQUE (sender_id, request_id)
         );
         CREATE INDEX IF NOT EXISTS friend_inbox_by_role ON local_friend_messages (recipient_id, id);
     """)
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        if not any(row[1] == "audio" for row in database.execute("PRAGMA table_info(local_friend_messages)")):
+            database.execute("ALTER TABLE local_friend_messages ADD COLUMN audio TEXT")
 
 
 def snapshot(database, character_id):
@@ -99,7 +111,7 @@ def inbox(database, character_id):
         Messages from unblocked senders, in delivery order.
     """
     rows = database.execute("""
-        SELECT message.id, sender.id AS sender_id, sender.name, message.text
+        SELECT message.id, sender.id AS sender_id, sender.name, message.text, message.audio
         FROM local_friend_messages AS message JOIN characters AS sender ON sender.id = message.sender_id
         WHERE message.recipient_id = ? AND NOT EXISTS (
             SELECT 1 FROM local_chat_blocks
@@ -107,7 +119,8 @@ def inbox(database, character_id):
         )
         ORDER BY message.id DESC LIMIT 64
     """, (character_id,)).fetchall()
-    return [{"id": row["id"], "author": {"id": row["sender_id"], "name": row["name"]}, "text": row["text"]}
+    return [{"id": row["id"], "author": {"id": row["sender_id"], "name": row["name"]},
+             **({"audio": json.loads(row["audio"])} if row["audio"] is not None else {"text": row["text"]})}
             for row in reversed(rows)]
 
 
@@ -120,7 +133,7 @@ def send_message(database, character_id, body):
     Args:
         database: SQLite connection in the caller's write transaction.
         character_id: Authenticated sender's selected character.
-        body: JSON object with the recipient ID, text, and request ID.
+        body: JSON object with the recipient ID, text or a sample ID, and request ID.
 
     Returns:
         The stored message identifier.
@@ -131,16 +144,21 @@ def send_message(database, character_id, body):
     """
     recipient_id, raw, request_id = body.get("recipient_id"), body.get("text"), body.get("request_id")
     text = raw.strip() if isinstance(raw, str) else ""
-    require(body.keys() == {"recipient_id", "text", "request_id"}
+    sample_id = body.get("sample_id")
+    valid_text = body.keys() == {"recipient_id", "text", "request_id"} and 1 <= len(text) <= 256 and text.isprintable()
+    valid_sample = (body.keys() == {"recipient_id", "sample_id", "request_id"}
+                    and isinstance(sample_id, str) and sample_id in SYNTHETIC_TONES)
+    require((valid_text or valid_sample)
             and type(recipient_id) is int and 0 < recipient_id < 2**63 and recipient_id != character_id
-            and 1 <= len(text) <= 256 and text.isprintable()
             and isinstance(request_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request_id),
             "invalid_friend_message", 400)
     previous = database.execute("""
-        SELECT id, recipient_id, text FROM local_friend_messages WHERE sender_id = ? AND request_id = ?
+        SELECT id, recipient_id, text, audio FROM local_friend_messages WHERE sender_id = ? AND request_id = ?
     """, (character_id, request_id)).fetchone()
     if previous is not None:
-        require((previous["recipient_id"], previous["text"]) == (recipient_id, text), "request_id_reused")
+        previous_sample = json.loads(previous["audio"])["sample_id"] if previous["audio"] is not None else None
+        require((previous["recipient_id"], previous["text"], previous_sample) == (recipient_id, text, sample_id),
+                "request_id_reused")
         return {"id": previous["id"]}
     first, second = sorted((character_id, recipient_id))
     confirmed = database.execute("""
@@ -148,9 +166,11 @@ def send_message(database, character_id, body):
     """, (first, second)).fetchone()
     require(confirmed is not None and not blocks_private_chat(database, recipient_id, character_id),
             "friend_message_unavailable", 403)
+    audio = (json.dumps({"sample_id": sample_id, "sample_rate_hz": 8_000, "samples": SYNTHETIC_TONES[sample_id]})
+             if valid_sample else None)
     saved = database.execute("""
-        INSERT INTO local_friend_messages (sender_id, recipient_id, request_id, text) VALUES (?, ?, ?, ?)
-    """, (character_id, recipient_id, request_id, text))
+        INSERT INTO local_friend_messages (sender_id, recipient_id, request_id, text, audio) VALUES (?, ?, ?, ?, ?)
+    """, (character_id, recipient_id, request_id, text, audio))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save friend message")
     return {"id": saved.lastrowid}

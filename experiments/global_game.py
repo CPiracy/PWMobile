@@ -1176,6 +1176,11 @@ class GameHandler(BaseRequestHandler):
                             peer.position, levels.get(role_id, 1), self.server.world_id, memberships[role_id],
                             peer.selected_mount_skin,
                         ))
+                        if (aircraft := peer.practice_aircraft) is not None:
+                            self.write_reply(
+                                FLIGHT_DATA, flight_data(role_id, True, peer.position, aircraft),
+                                expected_player=self.scene_player, visible_player=player,
+                            )
             if pet_owner is not None and self.visible_practice_pet is not pet_owner:
                 role_id = pet_owner.role["id"]
                 _, peer = peers[role_id]
@@ -1267,7 +1272,7 @@ class GameHandler(BaseRequestHandler):
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
-                                        PET_BASE_INFO, PET_TAME_NOTICE,
+                                        PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA,
                                     )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
@@ -4747,7 +4752,15 @@ class GameHandler(BaseRequestHandler):
         return correction
 
     def change_practice_flight(self, message, payload):
-        """Publish the new flight state after the position and mode commit."""
+        """Publish the committed flight state to the pilot and current observers.
+
+        Use the room lock when updating the socket state so an observer entering
+        the scene receives either the new snapshot or its subsequent change.
+
+        Args:
+            message: Takeoff or landing message identifier.
+            payload: Proposed position and current aircraft from the pilot.
+        """
         request = flight_request(payload)
         if request is None:
             return
@@ -4756,10 +4769,19 @@ class GameHandler(BaseRequestHandler):
         position = self.server.change_practice_flight(
             self.account.id, self.role_id, self.scene, aircraft, requested_position, takeoff=takeoff,
         )
-        if position is not None:
+        if position is None:
+            return
+        update = flight_data(self.role_id, takeoff, position, aircraft)
+        with self.server.connections_lock:
             self.position = position
             self.practice_aircraft = aircraft if takeoff else None
-            self.reply(FLIGHT_DATA, flight_data(self.role_id, takeoff, position, aircraft))
+            if (pilot := self.scene_player) is not None:
+                for peer in self.server.connections:
+                    receiver = peer.scene_player
+                    if (peer is not self and receiver is not None and receiver.room == pilot.room
+                            and peer.visible_scene_players.get(self.role_id) is pilot):
+                        peer.write_reply(FLIGHT_DATA, update, expected_player=receiver, visible_player=pilot)
+        self.reply(FLIGHT_DATA, update)
 
     def move(self, payload):
         """Save valid movement before updating the player and notifying peers.

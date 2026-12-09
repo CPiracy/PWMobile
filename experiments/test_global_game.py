@@ -11376,6 +11376,73 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role), walked)
 
+    def test_scene_observer_receives_committed_flight_state_and_reconnect_snapshot(self):
+        """Publish the same aircraft state before and after the observer reconnects."""
+        from inspect_poles import PoleGrid
+
+        ground_cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + ground_cell * 3)
+        aircraft, scene_id = 867402, 74213
+        floor, air = (0.25, 2.5, 0.25), (0.25, 4.5, 0.25)
+        scene = Scene(scene_id, floor, ground=ground, require_ground_contact=True,
+                      practice_flight={"aircraft_id": aircraft, "profession": 1})
+
+        def flight(client, flying, at):
+            snapshot = self.take(client, 10721)
+            self.assertEqual((snapshot[1], snapshot[2], snapshot[6]), (pilot_id, flying, aircraft))
+            self.assertEqual(b"".join(snapshot[tag] for tag in (3, 4, 5)), struct.pack("<fff", *at))
+
+        closed = Scene(scene_id + 1, floor, ground=ground, require_ground_contact=True)
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(scene, extra_scenes=(closed,), starting_stats=LAB_STARTING_STATS,
+                        game_factory=factory) as (web, game):
+            game.next_heartbeat = float("inf")
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as pilot:
+                self.take(pilot, 10003)
+                pilot_id = self.create(pilot, "FlightPilot")
+                self.read_scene(pilot, pilot_id, class_id=scene_id)
+                pilot.send(10276, integer(1, 1))
+                self.take(pilot, 12432)
+                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as observer:
+                    self.take(observer, 10003)
+                    observer_id = self.create(observer, "FlightObserver")
+                    self.read_scene(observer, observer_id, class_id=scene_id)
+                    observer.send(10276, integer(1, 1))
+                    self.take(observer, 12432)
+                    self.assertEqual(self.take(observer, 12507)[4], pilot_id)
+                    self.assertEqual(self.take(pilot, 12507)[4], observer_id)
+                    pilot.send(10285, position(floor) + integer(4, aircraft))
+                    flight(pilot, 1, air)
+                    observer.send(1)
+                    flight(observer, 1, air)
+                    self.take(observer, 2)
+                self.assertEqual(self.take(pilot, 10528), {1: observer_id})
+                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as observer:
+                    self.take(observer, 10003)
+                    observer.send(11271, integer(1, observer_id))
+                    self.take(observer, 12354)
+                    self.read_scene(observer, observer_id, class_id=scene_id)
+                    observer.send(10276, integer(1, 1))
+                    self.take(observer, 12432)
+                    self.assertEqual(self.take(observer, 12507)[4], pilot_id)
+                    flight(observer, 1, air)
+                    self.assertEqual(self.take(pilot, 12507)[4], observer_id)
+                    pilot.send(13032, position(floor))
+                    self.assertEqual(self.take(observer, 11542)[1], pilot_id)
+                    pilot.send(10944, position(floor) + integer(4, aircraft))
+                    flight(pilot, 0, floor)
+                    flight(observer, 0, floor)
+                    self.flush_commands(observer)
+                    self.assertTrue(game.transfer_role("second", observer_id, closed.class_id))
+                    self.assertEqual(self.take(observer, 10528), {1: pilot_id})
+                    self.assertEqual(self.take(pilot, 10528), {1: observer_id})
+                    self.read_scene(observer, observer_id, class_id=closed.class_id, include_config=False)
+                    observer.send(10276, integer(1, 1))
+                    self.take(observer, 12432)
+                    pilot.send(10285, position(floor) + integer(4, aircraft))
+                    flight(pilot, 1, air)
+                    self.flush_commands(observer)
+
     def test_authored_flight_round_trips_takeoff_position_landing_and_closed_scene(self):
         from inspect_poles import PoleGrid
 

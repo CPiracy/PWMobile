@@ -1267,6 +1267,12 @@ class WorldHandler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
+            if (self.server.game is not None and body is not None
+                    and body["action"] in ("create", "accept", "leave")):
+                membership = result["guild"]
+                self.server.game.sync_guild_chat_membership(
+                    character_id, membership["id"] if membership is not None else None,
+                )
             self.reply(200, result)
 
     def matchmaking(self, *, update=False):

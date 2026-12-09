@@ -17529,7 +17529,7 @@ class GlobalGameTest(unittest.TestCase):
                 )], [(winning_team, target_id)])
 
     def test_native_guild_chat_follows_local_membership_after_leaving_and_rejoining(self):
-        """Use HTTP guild membership and exchange only ordinary Guild text over TCP."""
+        """Synchronize confirmed HTTP membership before exchanging Guild text over TCP."""
         third_key = "third-account-key-for-native-guild-chat"
         accounts = ACCOUNTS | {"third": third_key}
         factory = partial(GlobalGameServer, scene_players=True)
@@ -17566,7 +17566,12 @@ class GlobalGameTest(unittest.TestCase):
                     status, state = request(web.server_port, "POST", "/world/enter", token,
                                             {"character_id": role, "locale": "EN"})
                     self.assertEqual(status, 200, state)
+                    if client is a:
+                        guild_id = guild_action(web, owner, "create", name="Guild Chat")["guild"]["id"]
+                        self.flush_commands(a)
                     client.send(10276, integer(1, 1))
+                    if client is a:
+                        self.assertEqual(self.take(a, 10123), {1: guild_id})
                     for peer, peer_id in zip(peers[:index], roles):
                         self.assertEqual(self.take(client, 12507)[4], peer_id)
                         self.assertEqual(self.take(peer, 12507)[4], role)
@@ -17576,13 +17581,12 @@ class GlobalGameTest(unittest.TestCase):
                 owner_actor = {1: owner_id, 2: b"GuildOwner", 3: 4, 4: 0, 5: 1}
                 member_actor = {1: member_id, 2: b"GuildMember", 3: 4, 4: 0, 5: 1}
 
-                guild = guild_action(web, owner, "create", name="Guild Chat")["guild"]
-                guild_id = guild["id"]
                 guild_action(web, owner, "invite", target=member_id)
                 b.send(10879, text(1, "Pending invitation") + channel)
                 self.flush_commands(b)
                 self.flush_commands(a)
                 guild_action(web, member, "accept", guild_id=guild_id)
+                self.assertEqual(self.take(b, 10123), {1: guild_id})
 
                 exchange(a, "Привет гильдии", owner_actor, (a, b))
                 exchange(b, "Reply to guild", member_actor, (b, a))
@@ -17613,6 +17617,7 @@ class GlobalGameTest(unittest.TestCase):
                         guild_action(web, member, "leave")
                     finally:
                         release_delivery.set()
+                    self.assertEqual(self.take(b, 10123), {1: 2**64 - 1})
                     self.flush_commands(b)
                 exchange(a, "Only the owner remains", owner_actor, (a,))
                 self.flush_commands(b)
@@ -17622,8 +17627,25 @@ class GlobalGameTest(unittest.TestCase):
 
                 guild_action(web, owner, "invite", target=member_id)
                 guild_action(web, member, "accept", guild_id=guild_id)
+                self.assertEqual(self.take(b, 10123), {1: guild_id})
                 exchange(b, "Back in the guild", member_actor, (b, a))
                 self.flush_commands(c)
+
+                sibling = self.create(b, "GuildSibling")
+                for role_id in sorted((owner_id, roles[2])):
+                    self.assertEqual(self.take(b, 10528), {1: role_id})
+                self.read_scene(b, sibling)
+                for peer in (a, c):
+                    self.assertEqual(self.take(peer, 10528), {1: member_id})
+                self.flush_commands(b)
+                b.send(10276, integer(1, 1))
+                for peer, role_id in ((a, owner_id), (c, roles[2])):
+                    self.assertEqual(self.take(b, 12507)[4], role_id)
+                    self.assertEqual(self.take(peer, 12507)[4], sibling)
+                self.assertEqual(self.take(b, 10123), {1: 2**64 - 1})
+                b.send(10879, text(1, "A different role on the same account") + channel)
+                for client in (a, b, c):
+                    self.flush_commands(client)
 
     def test_team_chat_follows_membership_through_leave_and_reentry(self):
         """Keep chat scoped to the roster through party leave and reconnect.

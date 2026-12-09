@@ -187,6 +187,8 @@ FRIEND_LIST_UPDATE = 10889
 WORLD_CHAT_CHANNEL = 1
 TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
+GUILD_INFO = 10123
+NO_GUILD = 2**64 - 1
 NEARBY_CHAT_CHANNEL = 0
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
 TEAM_CHAT_WIRE_TYPES = WORLD_CHAT_WIRE_TYPES | {7: 0}
@@ -800,6 +802,7 @@ class GameHandler(BaseRequestHandler):
         self.scene_moves = {}
         self.scene_update_thread = None
         self.world_chat_author = None
+        self.guild_chat_membership_announced = False
         self.mission_list_sent = False
         self.next_mission_deadline = None
         self.bag_slots = set()
@@ -1022,7 +1025,7 @@ class GameHandler(BaseRequestHandler):
                         continue
                     check_player = (echo is not None or guild_id is not None
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
-                                                   FRIEND_ADDED)
+                                                   FRIEND_ADDED, GUILD_INFO)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
                                     )))
@@ -1362,6 +1365,9 @@ class GameHandler(BaseRequestHandler):
             if first_ack and self.server.scene_players and role is not None:
                 visual = self.server.weapon_visual(self.role_id)
                 self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
+                with closing(self.server.world.connect()) as database:
+                    guild = local_guild.membership(database, self.role_id)
+                self.publish_guild_chat_membership(guild["id"] if guild is not None else None)
                 self.server.refresh_team(self.role_id)
             if first_ack:
                 if role is not None:
@@ -2971,6 +2977,21 @@ class GameHandler(BaseRequestHandler):
         return (player is not None and self.scene_acknowledged and self.scene_player is player
                 and self.account.game_socket is self.request and self.server.session_valid(self.account, self.token))
 
+    def publish_guild_chat_membership(self, guild_id):
+        """Publish the guild GUID used by the confirmed role's Guild chat tab.
+
+        A fresh session without membership uses the client's default state.
+        Once a GUID has been queued, clear it explicitly to cover role changes.
+
+        Args:
+            guild_id: Confirmed local guild ID, or None without membership.
+        """
+        if guild_id is None and not self.guild_chat_membership_announced:
+            return
+        self.guild_chat_membership_announced = True
+        body = integer(1, NO_GUILD if guild_id is None else guild_id)
+        self.write_reply(GUILD_INFO, body, expected_player=self.scene_player)
+
     def send_personal_chat(self, payload):
         if (request := personal_chat_request(payload)) is not None:
             recipient, content, _ = request
@@ -4414,6 +4435,19 @@ class GlobalGameServer(ThreadingTCPServer):
             return [(role_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
                     *self.team_updates(database, team_id, peers)]
         return []
+
+    def sync_guild_chat_membership(self, role_id, guild_id):
+        """Publish a committed local membership change to an active game role.
+
+        The HTTP caller holds the role's account lock until after this update
+        is queued, so it remains ordered with that account's game requests.
+
+        Args:
+            role_id: Character whose membership changed.
+            guild_id: Confirmed local guild ID, or None after departure.
+        """
+        if current := self.team_peers().get(role_id):
+            current[0].publish_guild_chat_membership(guild_id)
 
     def has_guild_membership(self, role_id, guild_id):
         """Check the recipient's current membership before sending queued chat.

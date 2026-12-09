@@ -135,6 +135,7 @@ class GemSocketRule:
     gem_id: int
     strength_bonus: int
     min_level: int = 0
+    physical_attack_bonus: int = 0
 
 
 @dataclass(frozen=True)
@@ -317,10 +318,10 @@ def parse_refinement_rule(config, items):
 
 
 def parse_gem_socket_rule(config, items):
-    """Validate one socket and its optional minimum installation level.
+    """Validate one socket and its authored eligibility and bonuses.
 
     Args:
-        config: Socket target, accepted gem, private strength bonus, and optional minimum level.
+        config: Socket target, gem, strength bonus, and optional minimum level and attack bonus.
         items: Parsed backpack catalog for the authored profile.
     Returns:
         The validated single socket rule.
@@ -328,12 +329,16 @@ def parse_gem_socket_rule(config, items):
         ValueError: The rule is malformed or refers to incompatible items.
     """
     required = {"item_id", "gem_id", "strength_bonus"}
-    if (not isinstance(config, dict) or not required <= config.keys() <= required | {"min_level"}
+    optional = {"min_level", "physical_attack_bonus"}
+    if (not isinstance(config, dict) or not required <= config.keys() <= required | optional
             or not all(positive_item_integer(config[key]) for key in required)):
         raise ValueError("Invalid gem socket rule")
     min_level = config.get("min_level", 0)
     if type(min_level) is not int or not 0 <= min_level <= MAX_ITEM_INTEGER:
         raise ValueError("Invalid gem socket minimum level")
+    attack_bonus = config.get("physical_attack_bonus", 0)
+    if type(attack_bonus) is not int or not 0 <= attack_bonus <= MAX_ITEM_INTEGER:
+        raise ValueError("Invalid gem socket physical attack bonus")
     rule = GemSocketRule(**config)
     item, gem = items.get(rule.item_id), items.get(rule.gem_id)
     if (item is None or not item.bound or item.max_stack != 1

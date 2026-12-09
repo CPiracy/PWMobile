@@ -69,8 +69,8 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot,
     return state | {"gem_item_id": rule.gem_id}, changes
 
 
-def socket_strength_bonus(database, role_id, rule, *, equipment_slot):
-    """Get the configured private strength bonus from the committed equipment.
+def has_worn_gem(database, role_id, rule, *, equipment_slot):
+    """Check whether the role is wearing equipment with the configured gem.
 
     Args:
         database: Connection used to read the role's equipment.
@@ -78,7 +78,7 @@ def socket_strength_bonus(database, role_id, rule, *, equipment_slot):
         rule: Authored socket rule for this profile.
         equipment_slot: Current worn slot from the target item's equipment rule.
     Returns:
-        The extra strength if a matching installed gem is worn, otherwise zero.
+        Whether a matching installed gem is worn.
     """
     worn = database.execute("""
         SELECT 1
@@ -87,4 +87,4 @@ def socket_strength_bonus(database, role_id, rule, *, equipment_slot):
         WHERE equipment.character_id = ? AND equipment.item_id = ? AND equipment.bound = 1
               AND equipment.slot = ? AND socket.gem_item_id = ?
     """, (role_id, rule.item_id, equipment_slot, rule.gem_id)).fetchone()
-    return rule.strength_bonus if worn is not None else 0
+    return worn is not None

@@ -7973,7 +7973,9 @@ class GlobalGameTest(unittest.TestCase):
         """Refuse a socket without a compatible bound item and positive bonus."""
         for overrides in ({"item_id": 830203}, {"gem_id": 830201}, {"gem_id": 830203},
                           {"gem_id": 999999}, {"strength_bonus": True}, {"slot_count": 2},
-                          {"min_level": True}, {"min_level": -1}, {"min_level": 2**31}):
+                          {"min_level": True}, {"min_level": -1}, {"min_level": 2**31},
+                          {"physical_attack_bonus": True}, {"physical_attack_bonus": -1},
+                          {"physical_attack_bonus": 2**31}):
             with self.subTest(overrides=overrides):
                 with self.assertRaisesRegex(ValueError, "Gem socket|gem socket"):
                     self.gem_socket_profile(**overrides)
@@ -8114,6 +8116,65 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10408)
                 self.assertEqual(send("GET", path, token), (200, occupied))
                 self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
+
+    def test_authored_gem_socket_attack_updates_private_stats(self):
+        """Publish saved socket attack only for the equipped weapon."""
+        from dataclasses import replace
+
+        weapon_id, gem_id = 830201, 830202
+        try:
+            bag = self.gem_socket_profile(physical_attack_bonus=13)
+        except ValueError as error:
+            self.fail(f"The authored gem attack profile should load: {error}")
+        weapon = replace(bag.equipment[weapon_id], physical_attack_bonus=(6, 6))
+        bag = replace(bag, physical_attack_base=(23, 23), equipment=bag.equipment | {weapon_id: weapon})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            role = game.create_role("local", "Socket Attack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            for item, amount in ((weapon_id, 1), (gem_id, 3)):
+                self.assertTrue(game.grant_item("local", role, item, amount))
+            with self.gem_socket_client(web, game, role, expected_live={39: 23}) as (token, client, slots):
+                weapon_guid, gem_guid, spare_guid = (slots[0, slot][2] for slot in range(3))
+                client.send(11816, integer(1, weapon_guid))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432)[39], 29)
+
+                send = partial(request, web.server_port)
+                path = f"/characters/{role}/gem-socket/{weapon_guid}"
+                result = {"guid": weapon_guid, "item_id": weapon_id, "gem_item_id": gem_id}
+                self.assertEqual(send("POST", path, token, {"gem_guid": gem_guid}), (200, result))
+                update = self.take(client, 10408)
+                self.assertEqual((update[1], update[2], dict(scalar_fields(update[3]))),
+                                 (0, 1, {1: gem_id, 2: gem_guid, 3: 1, 4: 1}))
+                self.assertEqual(self.take(client, 12432)[39], 42)
+
+                inventory_path = f"/characters/{role}/inventory"
+                remaining = send("GET", inventory_path, token)
+                self.assertEqual(send("POST", path, token, {"gem_guid": spare_guid}),
+                                 (409, {"error": "gem_socket_occupied"}))
+                self.flush_commands(client)
+                self.assertEqual(send("GET", inventory_path, token), remaining)
+                self.assertEqual(send("GET", path, token), (200, result))
+                status, state = send("GET", f"/characters/{role}/client-properties", token)
+                self.assertEqual(status, 200)
+                self.assertEqual(state["physical_attack"], {"base": [23, 23], "effective": [42, 42],
+                                                            "weapon_guid": weapon_guid})
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual((view[67], view[68]), (42, 42))
+
+        with serve() as (web, game):
+            with self.gem_socket_client(web, game, role, expected_live={39: 42}) as (_, client, slots):
+                self.assertEqual(slots[1, 0][2], weapon_guid)
+                client.send(12356)
+                view = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual((view[67], view[68]), (42, 42))
+
+                client.send(10657, integer(1, weapon_guid))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432)[39], 23)
 
     def test_authored_gem_socket_requires_level_before_spending_and_survives_restart(self):
         """Keep worn equipment and materials on refusal and restore a valid installation."""

@@ -3878,8 +3878,18 @@ class GlobalGameServer(ThreadingTCPServer):
                     for rule in self.bag.equipment.values())
         )
         self.gem_socket = self.bag.gem_socket if self.bag is not None else None
-        if self.gem_socket is not None and self.gem_socket.item_id not in self.bag.equipment:
-            raise ValueError("Gem socket requires a supported equipment item")
+        if self.gem_socket is not None:
+            socket_equipment = self.bag.equipment.get(self.gem_socket.item_id)
+            if socket_equipment is None:
+                raise ValueError("Gem socket requires a supported equipment item")
+            if socket_bonus := self.gem_socket.physical_attack_bonus:
+                if attack_base is None or socket_equipment.slot != WEAPON_SLOT:
+                    raise ValueError("Gem socket physical attack requires a base range and a supported weapon")
+                rank_bonus = 0
+                if refinement is not None and refinement.item_id == self.gem_socket.item_id:
+                    rank_bonus = max(refinement.physical_attack_bonus_by_rank, default=0)
+                if attack_base[1] + socket_equipment.physical_attack_bonus[1] + rank_bonus + socket_bonus > MAX_STAT:
+                    raise ValueError("The socketed physical attack range is out of bounds")
         self.chat_frame = self.bag is not None and self.bag.chat_frame
         if self.chat_frame:
             item = self.bag.items.get(global_chat_frames.CHAT_FRAME_ITEM)
@@ -5198,6 +5208,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def physical_attack_report(self, role_id):
         """Compute the authored attack range from the committed weapon slot.
 
+        Include the configured refinement rank and installed gem for this instance.
         Use the same calculation for Stats, HTTP diagnostics, and the live scalar.
 
         Args:
@@ -5218,16 +5229,20 @@ class GlobalGameServer(ThreadingTCPServer):
             weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
             rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
             if rule is not None and rule.slot == WEAPON_SLOT:
-                rank_bonus = 0
+                flat_bonus = 0
                 refinement = self.bag.refinement
                 if (refinement is not None and refinement.item_id == weapon.item_id
                         and (bonuses := refinement.physical_attack_bonus_by_rank)):
                     ranks = lab_refinement.refinement_levels(database, role_id, weapon.item_id)
                     rank = ranks.get(weapon.guid, 0)
                     if 0 < rank <= len(bonuses):
-                        rank_bonus = bonuses[rank - 1]
+                        flat_bonus = bonuses[rank - 1]
+                socket = self.gem_socket
+                if (socket is not None and socket.item_id == weapon.item_id and socket.physical_attack_bonus
+                        and lab_gem_socket.has_worn_gem(database, role_id, socket, equipment_slot=WEAPON_SLOT)):
+                    flat_bonus += socket.physical_attack_bonus
                 bonus = rule.physical_attack_bonus
-                effective = base[0] + bonus[0] + rank_bonus, base[1] + bonus[1] + rank_bonus
+                effective = base[0] + bonus[0] + flat_bonus, base[1] + bonus[1] + flat_bonus
                 weapon_guid = weapon.guid
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
@@ -5311,11 +5326,11 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN")
             equipment = load_equipment(database, role["id"])
             strength_bonus = 0
-            if self.gem_socket is not None:
-                strength_bonus = lab_gem_socket.socket_strength_bonus(
-                    database, role["id"], self.gem_socket,
-                    equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
-                )
+            if self.gem_socket is not None and lab_gem_socket.has_worn_gem(
+                database, role["id"], self.gem_socket,
+                equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
+            ):
+                strength_bonus = self.gem_socket.strength_bonus
         weapon = equipment.get(WEAPON_SLOT)
         if weapon is not None and (rule := self.bag.equipment.get(weapon.item_id)) is not None:
             strength_bonus += rule.strength_bonus
@@ -6091,6 +6106,8 @@ class GlobalGameServer(ThreadingTCPServer):
     def item_gem_socket(self, account, role_id, guid, *, gem_guid=None):
         """Read or fill the socket of an owned instance.
 
+        Publish the spent material and any exact attack update after commit.
+
         Args:
             account: Authenticated owner of the role, with the account lock held.
             role_id: Role holding the equipment and gem.
@@ -6118,6 +6135,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if changes and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
                 handler.publish_bag_slots(changes)
+                if self.has_fixed_weapon_attack and self.gem_socket.physical_attack_bonus:
+                    handler.sync_attributes(role)
         return state
 
     def account_storage_state(self, account, role_id, *, transfer=None):

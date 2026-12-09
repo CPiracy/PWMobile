@@ -16,6 +16,7 @@ from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
 import global_auction
+import global_card_formation
 import global_chat_frames
 import global_common_limit_shop as limited_shop
 import global_constellation
@@ -1551,6 +1552,14 @@ class GameHandler(BaseRequestHandler):
                     and self.server.active_handler(self.account, self.role_id) is self):
                 self.server.accept_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
             return
+        if message == global_card_formation.CARD_OPERATION:
+            formation = self.server.card_formation
+            if (formation is not None and self.scene_acknowledged and not self.role_selection_pending
+                    and self.role_id == formation.role_id):
+                slot = formation.requested_slot(transform(body, self.nonce))
+                if slot is not None:
+                    self.sync_card_formation(slot=slot)
+            return
         if message == global_fate_presets.SELECT_PRESET:
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
                 selected = global_fate_presets.requested_preset(transform(body, self.nonce))
@@ -1896,6 +1905,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_partnership()
                 if self.server.fate_presets:
                     self.sync_fate_preset()
+                if (formation := self.server.card_formation) is not None and self.role_id == formation.role_id:
+                    self.sync_card_formation()
                 self.sync_practice_life_state(role)
                 if self.server.has_practice_counter_buffs:
                     self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
@@ -3417,6 +3428,18 @@ class GameHandler(BaseRequestHandler):
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
+
+    def sync_card_formation(self, *, slot=None):
+        """Send the committed card placement to the role that owns it.
+
+        Args:
+            slot: New valid slot to save, or None when restoring the formation.
+        """
+        with closing(self.server.world.connect()) as database, database:
+            if slot is not None:
+                database.execute("BEGIN IMMEDIATE")
+            snapshot = self.server.card_formation.snapshot(database, slot=slot)
+        self.reply(global_card_formation.SYNC_CARD, snapshot)
 
     def sync_fate_preset(self, *, selected=None):
         """Publish the profile's preset after any selection commits.
@@ -5147,7 +5170,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False,
-                 cultivation=None):
+                 cultivation=None, card_formations=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5199,6 +5222,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             fate_presets: Enable the three selectable presets for each local role.
+            card_formations: Optional authored owner, card and ordinary slot positions.
             guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
             guild_alliance_propose: Allow guild leaders to submit authored alliance proposals over TCP.
             common_limit_shop: Optional dynamic offer and personal quota profile.
@@ -5234,6 +5258,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_alliance_propose = guild_alliance_propose
         self.partnership_snapshots = partnership_snapshots
         self.fate_presets = fate_presets
+        self.card_formation = global_card_formation.CardFormation.parse(card_formations)
         self.nearby_chat_radius = nearby_chat_radius
         self.scene_connections_closed = False
         self.automatic_progression = None
@@ -5732,6 +5757,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_guild_training.SCHEMA)
             if self.fate_presets:
                 database.execute(global_fate_presets.SCHEMA)
+            if self.card_formation is not None:
+                database.execute(global_card_formation.SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def broadcast_gather_removed(self, scene, source):

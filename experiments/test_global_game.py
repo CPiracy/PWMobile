@@ -21468,6 +21468,60 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?",
                                                           (target_id,)).fetchone()[0], 0)
 
+    def test_card_formation_equips_one_owned_card_and_restores_its_slot(self):
+        """Apply an authored card placement without affecting another role."""
+        guid, card_id = 74091001, 74091
+        profile = {"role_id": 1, "guid": guid, "card_id": card_id, "slots": [0, 2]}
+        factory = partial(GlobalGameServer, card_formations=profile)
+        serve = partial(self.serve, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+
+        def equip(card=guid, formation=0, slot=2):
+            return integer(1, 0) + integer(2, card) + integer(4, formation) + integer(4, slot)
+
+        def expect_formation(client, sync, slot=None):
+            payload = self.take(client, 11656)
+            self.assertEqual((payload[3], payload[5]), (0, sync))
+            self.assertEqual(dict(scalar_fields(payload[1])), {1: guid, 2: card_id, 3: 1, 4: 1, 6: 1})
+            self.assertEqual(list(scalar_fields(payload[2])),
+                             [(1, guid if index == slot else 0) for index in range(6)])
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                owner = self.create(client, "CardOwner")
+                self.read_scene(client, owner)
+                client.send(10498, equip())
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(1)
+                expect_formation(client, 0)
+                self.take(client, 2)
+                for invalid in (equip(card=guid + 1), equip(formation=1), equip(slot=5), equip() + integer(4, 0)):
+                    client.send(10498, invalid)
+                    self.flush_commands(client)
+                for slot in (2, 2, 0):
+                    client.send(10498, equip(slot=slot))
+                    expect_formation(client, 4, slot)
+            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
+                self.take(client, 10003)
+                outsider = self.create(client, "NoCard")
+                self.read_scene(client, outsider)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(10498, equip())
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, owner))
+                self.take(client, 12354)
+                self.read_scene(client, owner)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                expect_formation(client, 0, 0)
+
     def test_fate_preset_switches_only_the_selected_roles_saved_preset(self):
         """Use the client preset selector and restore the saved choice after a restart."""
         factory = partial(GlobalGameServer, fate_presets=True)

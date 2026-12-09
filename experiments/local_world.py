@@ -1895,6 +1895,7 @@ def main(argv=None, *, game_factory=None):
                         help="enable TCP acceptance of existing authored guild proposals")
     parser.add_argument("--game-guild-alliance-propose", action="store_true",
                         help="enable TCP submission of authored guild proposals")
+    parser.add_argument("--game-card-formations", type=Path, help="JSON profile for a prepared card and its slots")
     parser.add_argument("--game-fate-presets", action="store_true",
                         help="enable selection of saved local Fate Chart presets")
     parser.add_argument("--game-partnership-snapshots", action="store_true",
@@ -1953,6 +1954,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_home_scene is not None
             or args.game_guild_training is not None or args.game_partnership_snapshots
             or args.game_guild_alliance_accept or args.game_guild_alliance_propose or args.game_fate_presets
+            or args.game_card_formations is not None
             or args.game_nearby_chat_radius is not None or args.game_guild_horn
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -2168,6 +2170,11 @@ def main(argv=None, *, game_factory=None):
                     guild_training = json.loads(args.game_guild_training.read_text(encoding="utf-8-sig"))
                     if not isinstance(guild_training, dict):
                         raise ValueError("--game-guild-training requires a JSON object")
+                cards = None
+                if args.game_card_formations is not None:
+                    cards = json.loads(args.game_card_formations.read_text(encoding="utf-8-sig"))
+                    if not isinstance(cards, dict):
+                        raise ValueError("--game-card-formations requires a JSON object")
                 game = (game_factory or GlobalGameServer)(
                     server, args.game_port, scene, world_id=args.game_world_id,
                     send_mask=load_send_mask(args.game_send_mask_file), extra_scenes=extra_scenes,
@@ -2213,6 +2220,7 @@ def main(argv=None, *, game_factory=None):
                     **({"guild_training": guild_training} if guild_training is not None else {}),
                     **({"partnership_snapshots": True} if args.game_partnership_snapshots else {}),
                     **({"fate_presets": True} if args.game_fate_presets else {}),
+                    **({"card_formations": cards} if cards is not None else {}),
                     **({"guild_alliance_accept": True} if args.game_guild_alliance_accept else {}),
                     **({"guild_alliance_propose": True} if args.game_guild_alliance_propose else {}),
                     **({"home_scene": load_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}

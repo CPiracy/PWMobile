@@ -174,6 +174,15 @@ from local_rules import RuleError, require
 ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
 CREATE_NPC = 10870
+CONRAD_NPC = 3417
+REQUEST_TOURNAMENT_LOTTERY = 12993
+TOURNAMENT_LOTTERY_RESULT = 11229
+TOURNAMENT_LOTTERY_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_tournament_lottery (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        stone_id INTEGER NOT NULL
+    )
+"""
 CREATE_PET = 11851
 PET_SUMMON_REQUEST = 10990
 PET_SUMMON_RESULT = 11872
@@ -1859,6 +1868,11 @@ class GameHandler(BaseRequestHandler):
             return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
             self.board_airbus(transform(body, self.nonce))
+            return
+        if message == REQUEST_TOURNAMENT_LOTTERY and self.server.tournament_lottery is not None:
+            if (not body and self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.claim_tournament_pearl()
             return
         if message in COPY_SCENE_EVENT_REQUESTS and self.scene_acknowledged:
             self.advance_copy_event(message, transform(body, self.nonce))
@@ -5095,6 +5109,41 @@ class GameHandler(BaseRequestHandler):
         record("game_airbus_boarded", role_id=self.role_id, scene=self.scene.class_id, line_id=line_id,
                position=self.position)
 
+    def claim_tournament_pearl(self):
+        """Grant the authored pearl once to a role within Conrad's scene and radius.
+
+        Save the backpack grant and receipt together before sending the backpack
+        update and native lottery result.
+
+        Raises:
+            sqlite3.IntegrityError: The reward or its receipt could not be saved.
+        """
+        profile = self.server.tournament_lottery
+        if self.scene.class_id != profile["scene_class"] or not any(
+            npc.data_id == CONRAD_NPC and math.dist(self.position, npc.position) <= profile["radius"]
+            for npc in self.scene.npcs
+        ):
+            return
+        stone_id = profile["stone_id"]
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None or database.execute(
+                "SELECT 1 FROM global_tournament_lottery WHERE character_id = ?", (self.role_id,)
+            ).fetchone():
+                return
+            slots = add_items(database, self.role_id, self.server.bag, stone_id, 1)
+            if slots is None:
+                return
+            claim = database.execute(
+                "INSERT INTO global_tournament_lottery (character_id, stone_id) VALUES (?, ?)",
+                (self.role_id, stone_id),
+            )
+            if claim.rowcount != 1:
+                raise sqlite3.IntegrityError("Tournament pearl receipt was not saved")
+        self.publish_bag_slots(slots)
+        self.reply(TOURNAMENT_LOTTERY_RESULT, integer(1, stone_id))
+
     def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
                     entry_position=None, starting_missions=()):
         """Persist the scene entry and publish it to the client.
@@ -5535,7 +5584,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False,
-                 cultivation=None, card_formations=None):
+                 cultivation=None, card_formations=None, tournament_lottery=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5570,6 +5619,7 @@ class GlobalGameServer(ThreadingTCPServer):
             recharge_catalog: Enable the local Recharge catalog.
             depot: Personal storage rules.
             airbus: Configured transit lines.
+            tournament_lottery: Authored Conrad scene, interaction radius and backpack pearl ID.
             artifacts: Authored catalog and capacity for the dedicated artifact pack.
             scene_players: Enable visibility of other actors and native parties.
             kitbag_items: Item IDs eligible for Knapsack.
@@ -5886,6 +5936,20 @@ class GlobalGameServer(ThreadingTCPServer):
         )):
             raise ValueError("The personal Depot requires a backpack and a scene NPC with a Depot dialogue")
         self.airbus = parse_airbus(airbus, self.scenes, self.missions)
+        self.tournament_lottery = None
+        if tournament_lottery is not None:
+            if (not isinstance(tournament_lottery, dict)
+                    or tournament_lottery.keys() != {"scene_class", "radius", "stone_id"}
+                    or not positive_item_integer(tournament_lottery["scene_class"])
+                    or type(tournament_lottery["radius"]) not in (int, float)
+                    or not 0 < tournament_lottery["radius"] < math.inf
+                    or not positive_item_integer(tournament_lottery["stone_id"])
+                    or self.bag is None or tournament_lottery["stone_id"] not in self.bag.items):
+                raise ValueError("Tournament lottery requires a scene, positive radius and configured backpack item")
+            lottery_scene = self.scenes.get(tournament_lottery["scene_class"])
+            if lottery_scene is None or not any(npc.data_id == CONRAD_NPC for npc in lottery_scene.npcs):
+                raise ValueError("Tournament lottery requires Conrad in the configured scene")
+            self.tournament_lottery = dict(tournament_lottery)
         if self.market is not None:
             market_scene = self.scenes.get(self.market.scene_class)
             if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
@@ -6118,6 +6182,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 lab_test_recharges.create_test_recharge_schema(database)
             if self.depot is not None:
                 database.execute(DEPOT_SCHEMA)
+            if self.tournament_lottery is not None:
+                database.execute(TOURNAMENT_LOTTERY_SCHEMA)
             if self.account_storage_slots is not None:
                 database.execute(ACCOUNT_STORAGE_SCHEMA)
             if self.shop is not None:

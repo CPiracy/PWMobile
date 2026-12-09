@@ -2292,6 +2292,69 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12343, start)
                     self.flush_commands(client)
 
+    def test_conrad_pearl_is_granted_once_and_persists_after_reentry(self):
+        """Reject distant, malformed and repeated pearl requests without changing the saved bag."""
+        conrad = SceneNpc(2003417, 3417, (10, 0, 0), 1, 0)
+        near, far = (9, 0, 0), (6.5, 0, 0)
+        scene = Scene(41, near, npcs=(conrad,))
+        pearl = 870319
+        bag = {"slots": 1, "items": {str(pearl): {"max_stack": 5, "bound": True}}}
+        profile = {"scene_class": 41, "radius": 2, "stone_id": pearl}
+        serve = partial(self.serve, scene, bag=bag,
+                        game_factory=partial(GlobalGameServer, tournament_lottery=profile))
+
+        def acknowledge(client):
+            """Read the dialogue NPC and backpack size for the entered scene."""
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], conrad.server_id)
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 0})
+
+        def saved_bag(web, role):
+            """Read the role's persisted item identity and quantity."""
+            with closing(web.connect()) as database:
+                return [tuple(row) for row in database.execute(
+                    "SELECT guid, slot, item_id, bound, quantity FROM global_bag WHERE character_id = ?", (role,)
+                )]
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PearlSeeker")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(12993)
+                acknowledge(client)
+                self.assertEqual(saved_bag(web, role), [])
+                client.send(13032, position(far))
+                client.send(12993)
+                self.flush_commands(client)
+                client.send(13032, position(near))
+                client.send(12993, integer(1, pearl))
+                self.flush_commands(client)
+                self.assertEqual(saved_bag(web, role), [])
+
+                client.send(12993)
+                granted = self.take_body(client, 10408)
+                self.assertEqual(self.take(client, 11229), {1: pearl})
+                saved = saved_bag(web, role)
+                self.assertEqual([row[1:] for row in saved], [(0, pearl, 1, 1)])
+                client.send(12993)
+                self.flush_commands(client)
+                self.assertEqual(saved_bag(web, role), saved)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, class_id=scene.class_id)
+                acknowledge(client)
+                self.assertEqual(self.take_body(client, 10408), granted)
+                client.send(12993)
+                self.flush_commands(client)
+                self.assertEqual(saved_bag(web, role), saved)
+
     def test_arne_route_boards_after_unlock_and_reentry(self):
         """Publish the saved route unlock and board only on a fresh request after reentry."""
         scene = Scene(592, (176.47, 330.13, 32.21))

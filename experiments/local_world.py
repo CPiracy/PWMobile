@@ -1890,6 +1890,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-vouchers", type=Path, help="JSON file with one-time test wallet credits")
     parser.add_argument("--game-test-recharges", type=Path, help="JSON file with local test checkout products")
     parser.add_argument("--game-airbus", type=Path, help="JSON list of AirBus boarding points and their unlock missions")
+    parser.add_argument("--game-tournament-lottery", type=Path, help="JSON object with Conrad's scene, radius and pearl ID")
     parser.add_argument("--game-homestead-map", action="store_true", help="enable the empty Homestead Tribe map")
     parser.add_argument("--game-guild-alliance-accept", action="store_true",
                         help="enable TCP acceptance of existing authored guild proposals")
@@ -1953,6 +1954,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_token_shop or args.game_common_limit_shop or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_starplate or args.game_recharge_catalog or args.game_airbus
             or args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
+            or args.game_tournament_lottery is not None
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or args.game_home_scene is not None
             or args.game_guild_training is not None or args.game_partnership_snapshots
@@ -2140,6 +2142,11 @@ def main(argv=None, *, game_factory=None):
                     airbus = json.loads(args.game_airbus.read_text(encoding="utf-8"))
                     if not isinstance(airbus, list):
                         raise ValueError("--game-airbus requires a JSON list")
+                tournament_lottery = None
+                if args.game_tournament_lottery is not None:
+                    tournament_lottery = json.loads(args.game_tournament_lottery.read_text(encoding="utf-8"))
+                    if not isinstance(tournament_lottery, dict):
+                        raise ValueError("--game-tournament-lottery requires a JSON object")
                 mail = None
                 if args.game_mail is not None:
                     mail = json.loads(args.game_mail.read_text(encoding="utf-8"))
@@ -2220,6 +2227,7 @@ def main(argv=None, *, game_factory=None):
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
                     **({"artifacts": artifacts} if artifacts is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
+                    **({"tournament_lottery": tournament_lottery} if tournament_lottery is not None else {}),
                     **({"homestead_map": True} if args.game_homestead_map else {}),
                     **({"guild_training": guild_training} if guild_training is not None else {}),
                     **({"partnership_snapshots": True} if args.game_partnership_snapshots else {}),

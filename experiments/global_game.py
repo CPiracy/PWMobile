@@ -5200,8 +5200,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 handler.publish_bag_slots(changes)
         return state
 
-    def item_refinement(self, account, role_id, guid, *, improve=False, request=None):
-        """Read or improve one eligible item held by the account's role.
+    def item_refinement(self, account, role_id, guid, *, improve=False, request=None, auto_order=None):
+        """Read, improve, or automatically refine one item held by the account's role.
 
         Persist the material cost before publishing any backpack changes.
 
@@ -5211,9 +5211,10 @@ class GlobalGameServer(ThreadingTCPServer):
             guid: Identifier of the owned item.
             improve: Whether to apply the next authored upgrade.
             request: Optional native request identifying the pack and material stack.
+            auto_order: Optional authored target rank and order key.
 
         Returns:
-            The item GUID, item ID and current refinement level.
+            The item GUID, item ID and refinement level, with a receipt for an auto order.
 
         Raises:
             RuleError: The profile, role, item or upgrade requirements are unavailable.
@@ -5222,13 +5223,18 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.bag is None or self.bag.refinement is None:
             raise RuleError("refinement_unavailable", 404)
         with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE" if improve else "BEGIN")
+            database.execute("BEGIN IMMEDIATE" if improve or auto_order is not None else "BEGIN")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
             if role is None:
                 raise RuleError("character_not_found", 404)
-            state, changes, upgraded = lab_refinement.refinement_state(
-                database, role, guid, self.bag.refinement, improve=improve, request=request,
-            )
+            if auto_order is not None:
+                state, changes, upgraded = lab_refinement.refine_automatically(
+                    database, role, guid, self.bag.refinement, *auto_order,
+                )
+            else:
+                state, changes, upgraded = lab_refinement.refinement_state(
+                    database, role, guid, self.bag.refinement, improve=improve, request=request,
+                )
         if upgraded is not None and (handler := self.active_handler(account, role_id)) is not None:
             pack, slot, stack = upgraded
             level = state["level"]

@@ -7915,6 +7915,73 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(slot(client), (0, 0, ranked_item | {14: 2}))
                 self.flush_commands(client)
 
+    def test_authored_auto_refinement_stops_on_materials_and_replays_its_receipt(self):
+        """Persist only reached ranks and their material cost in one order."""
+        item, material = 76171, 76172
+        rule = {"item_id": item, "material_id": material, "material_quantity": 1, "min_level": 1,
+                "ladder": [{"material_quantity": 2, "min_level": 1}, {"material_quantity": 1, "min_level": 1}]}
+        bag = {"slots": 4, "items": {str(item): {"max_stack": 1, "bound": True},
+                                   str(material): {"max_stack": 10, "bound": True}},
+               "refinement": rule}
+        order = {"target_level": 3, "request_id": "auto-order"}
+        with self.serve(bag=bag) as (web, game):
+            role = game.create_role("local", "Rank Workshop", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, item, 1))
+            self.assertTrue(game.grant_item("local", role, material, 2))
+            token, _ = self.ticket(web, TEST_KEY)
+            inventory = f"/characters/{role}/inventory"
+            original = request(web.server_port, "GET", inventory, token)[1]
+            guid = original["items"][0]["guid"]
+            path = f"/characters/{role}/refinement/{guid}"
+            self.assertEqual(request(web.server_port, "POST", path, token, order),
+                             (404, {"error": "refinement_auto_unavailable"}))
+
+        enabled = bag | {"refinement": rule | {"allow_auto": True}}
+        base = {"guid": guid, "item_id": item}
+        with self.serve(bag=enabled) as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            send = partial(request, web.server_port, token=token)
+            for value in (True, 0, "2", 4):
+                with self.subTest(target=value):
+                    self.assertEqual(send("POST", path, body=order | {"target_level": value}),
+                                     (400, {"error": "invalid_refinement_target_level"}))
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_auto_receipt BEFORE INSERT ON global_bag_split_receipts
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(send("POST", path, body=order), (503, {"error": "storage_unavailable"}))
+            self.assertEqual(send("GET", path), (200, base | {"level": 0}))
+            self.assertEqual(send("GET", inventory), (200, original))
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_auto_receipt")
+
+            partial_receipt = base | {"target_level": 3, "level": 1, "stop_reason": "refinement_material_required"}
+            self.assertEqual(send("POST", path, body=order), (200, partial_receipt))
+            after = original | {"items": [original["items"][0], original["items"][1] | {"quantity": 1}]}
+            self.assertEqual(send("GET", inventory), (200, after))
+
+        with self.serve(bag=enabled) as (web, game):
+            token, _ = self.ticket(web, TEST_KEY)
+            send = partial(request, web.server_port, token=token)
+            self.assertTrue(game.grant_item("local", role, material, 3))
+            ready = send("GET", inventory)
+            self.assertEqual(send("POST", path, body=order), (200, partial_receipt))
+            self.assertEqual(send("GET", inventory), ready)
+            self.assertEqual(send("POST", path, body=order | {"target_level": 2}),
+                             (409, {"error": "request_id_reused"}))
+            finish = order | {"request_id": "auto-finish"}
+            complete = base | {"target_level": 3, "level": 3, "stop_reason": "target_reached"}
+            self.assertEqual(send("POST", path, body=finish), (200, complete))
+            self.assertEqual(send("GET", inventory), (200, after))
+
+        with self.serve(bag=bag) as (web, _):
+            token, _ = self.ticket(web, TEST_KEY)
+            send = partial(request, web.server_port, token=token)
+            self.assertEqual(send("POST", path, body=finish), (200, complete))
+            self.assertEqual(send("GET", path), (200, base | {"level": 3}))
+            self.assertEqual(send("GET", inventory), (200, after))
+
     def test_refinement_ladder_migrates_an_existing_rank_one_marker(self):
         """Treat a GUID from the old database schema as rank one on the new ladder."""
         from global_inventory import parse_bag

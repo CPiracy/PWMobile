@@ -7,7 +7,7 @@ from sqlite3 import IntegrityError
 from global_equipment import EQUIPMENT_PACK
 from global_inventory import BACKPACK, MAX_BAG_GUID, Stack, consume_item_stack, load_bag, positive_item_integer
 from global_wire import scalar_fields
-from local_rules import require
+from local_rules import RuleError, require
 
 
 REFINE_EQUIPMENT = 10180
@@ -199,3 +199,58 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
         raise IntegrityError("Could not save refinement")
     pack, slot, item_id, bound, quantity = item
     return state | {"level": level + 1}, changes, (pack, slot, Stack(item_id, guid, bool(bound), quantity))
+
+
+def refine_automatically(database, role, guid, rule, target_level, request_id):
+    """Apply consecutive eligible ranks and save one receipt in the write transaction.
+
+    Eligibility checks precede each rank's writes. A role level or material
+    refusal ends the order, while a storage failure rolls back the entire order.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role: Current owned role record, including its level.
+        guid: Identifier of the item to refine.
+        rule: Authored refinement rule with its auto opt-in and ladder.
+        target_level: Maximum item rank requested by the caller.
+        request_id: Role-scoped key for replaying this order.
+
+    Returns:
+        The receipt, changed material slots, and the final upgraded item if any.
+
+    Raises:
+        RuleError: The order, item, or replay request is invalid.
+        IntegrityError: A rank, material, or receipt write was skipped.
+    """
+    role_id = role["id"]
+    key = f"refinement-auto:{request_id}"
+    command = json.dumps([guid, target_level])
+    receipt = database.execute("""
+        SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
+    """, (role_id, key)).fetchone()
+    if receipt is not None:
+        require(receipt[0] == command, "request_id_reused")
+        return json.loads(receipt[1]), {}, None
+
+    require(rule.allow_auto, "refinement_auto_unavailable", 404)
+    require(1 <= target_level <= 1 + len(rule.ladder), "invalid_refinement_target_level", 400)
+    state, changes, upgraded = refinement_state(database, role, guid, rule)
+    reason = "target_reached"
+    while state["level"] < target_level:
+        try:
+            state, consumed, upgraded = refinement_state(database, role, guid, rule, improve=True)
+        except RuleError as error:
+            reason = str(error)
+            if reason not in ("refinement_level_required", "refinement_material_required"):
+                raise
+            break
+        changes.update(consumed)
+
+    result = state | {"target_level": target_level, "stop_reason": reason}
+    recorded = database.execute("""
+        INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
+        VALUES (?, ?, ?, ?)
+    """, (role_id, key, command, json.dumps(result)))
+    if recorded.rowcount != 1:
+        raise IntegrityError("Could not save auto refinement receipt")
+    return result, changes, upgraded

@@ -119,6 +119,7 @@ class RefinementRule:
     npc_radius: int | None = None
     ladder: tuple[RefinementStep, ...] = ()
     allow_transfer: bool = False
+    allow_auto: bool = False
 
 
 @dataclass(frozen=True)
@@ -279,12 +280,14 @@ def parse_refinement_rule(config, items):
     step_fields = {"material_quantity", "min_level"}
     fields = {"item_id", "material_id"} | step_fields
     npc_fields = {"npc_data_id", "npc_radius"}
-    optional = {"ladder", "allow_transfer"}
+    optional = {"ladder", "allow_transfer", "allow_auto"}
     if not isinstance(config, dict) or config.keys() - optional not in (fields, fields | npc_fields):
         raise ValueError("Invalid backpack refinement rule")
     allow_transfer = config.get("allow_transfer", False)
+    allow_auto = config.get("allow_auto", False)
     base = {key: value for key, value in config.items() if key not in optional}
-    if type(allow_transfer) is not bool or not all(map(positive_item_integer, base.values())):
+    if (type(allow_transfer) is not bool or type(allow_auto) is not bool
+            or not all(map(positive_item_integer, base.values()))):
         raise ValueError("Invalid backpack refinement rule")
     ladder = []
     if "ladder" in config:
@@ -296,7 +299,7 @@ def parse_refinement_rule(config, items):
                     or not all(map(positive_item_integer, step.values()))):
                 raise ValueError("Invalid backpack refinement step")
             ladder.append(RefinementStep(**step))
-    rule = RefinementRule(**base, ladder=tuple(ladder), allow_transfer=allow_transfer)
+    rule = RefinementRule(**base, ladder=tuple(ladder), allow_transfer=allow_transfer, allow_auto=allow_auto)
     item = items.get(rule.item_id)
     if (item is None or not item.bound or item.max_stack != 1
             or rule.material_id == rule.item_id or rule.material_id not in items):

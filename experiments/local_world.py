@@ -643,12 +643,12 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(200, state)
 
     def refinement(self, role_id, guid, *, improve=False):
-        """Read, upgrade, or transfer an authored refinement on the local server.
+        """Read or change an authored refinement through the local HTTP API.
 
         Args:
             role_id: Role identified in the authenticated request.
             guid: Existing item instance identified in the route.
-            improve: Whether this POST can upgrade or transfer the refinement.
+            improve: Whether this POST can upgrade, run an auto order, or transfer the refinement.
         """
         with self.account_session() as account:
             if account is None:
@@ -660,17 +660,25 @@ class WorldHandler(BaseHTTPRequestHandler):
             body = self.read_body() if improve else {}
             if body is None:
                 return
+            auto = "target_level" in body
             if body:
-                destination, key = body.get("destination_guid"), body.get("request_id")
-                if (body.keys() != {"destination_guid", "request_id"}
-                        or type(destination) is not int or not 1 <= destination <= MAX_BAG_GUID
-                        or guid > MAX_BAG_GUID or guid == destination
+                operation = "target_level" if auto else "destination_guid"
+                value, key = body.get(operation), body.get("request_id")
+                if (body.keys() != {operation, "request_id"} or guid > MAX_BAG_GUID
                         or not isinstance(key, str) or not campaign.ID_PATTERN.fullmatch(key)):
                     self.reply(400, {"error": "invalid_refinement_request"})
                     return
+                if auto and not positive_item_integer(value):
+                    self.reply(400, {"error": "invalid_refinement_target_level"})
+                    return
+                if not auto and (type(value) is not int or not 1 <= value <= MAX_BAG_GUID or guid == value):
+                    self.reply(400, {"error": "invalid_refinement_request"})
+                    return
             try:
-                if body:
-                    state = game.transfer_item_refinement(account, role_id, guid, destination, key)
+                if auto:
+                    state = game.item_refinement(account, role_id, guid, auto_order=(value, key))
+                elif body:
+                    state = game.transfer_item_refinement(account, role_id, guid, value, key)
                 else:
                     state = game.item_refinement(account, role_id, guid, improve=improve)
             except campaign.RuleError as error:

@@ -19,6 +19,7 @@ import local_friends
 import local_party
 from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
 from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
+from global_inventory import add_items
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer, WorldHandler
@@ -486,15 +487,21 @@ class GlobalGameTest(unittest.TestCase):
         """Check that the result packet does not turn a tie into a defeat."""
         self.check_authored_match_result(tie=True)
 
-    def check_authored_match_result(self, *, tie):
+    def test_authored_match_grants_one_reward_to_its_deadline_winner(self):
+        """Grant the authored winner's small reward once, including after restart."""
+        self.check_authored_match_result(tie=False, reward=True)
+
+    def check_authored_match_result(self, *, tie, reward=False):
         """Exercise an authored battle over TCP and repeat entry after restart.
 
         Args:
             tie: Whether the second participant also earns a point.
+            reward: Whether to configure and verify a winner-only item grant.
         """
         initial = 1_800_200_000
         now = initial - 1
         army_a, army_b, target, skill = 229411, 229412, 229501, 229601
+        reward_item = 229701
         match = Scene(229402, (18, 0, 27), instance=46,
                       npcs=(SceneNpc(target, 229502, (19, 0, 27), 1, 2),))
         lobby = Scene(229401, (14, 0, 23), practice_admission={
@@ -502,7 +509,8 @@ class GlobalGameTest(unittest.TestCase):
             "battle": {"start_at": initial, "armies": [
                 {"id": army_a, "name": "Cedar River", "home": (18, 0, 27)},
                 {"id": army_b, "name": "Blue Orchard", "home": (20, 0, 31)},
-            ], "score_target": target},
+            ], "score_target": target,
+            **({"reward": {"item_id": reward_item, "quantity": 1}} if reward else {})},
         })
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1, "damage": 9,
@@ -515,6 +523,40 @@ class GlobalGameTest(unittest.TestCase):
         accounts = ACCOUNTS | {"visitor": "visitor-test-key-without-match-invitation"}
         keys = (TEST_KEY, OTHER_KEY, accounts["visitor"])
         roles = []
+        winner_ready = Event()
+        reward_attempted = Event()
+        check_result_due = GameHandler.practice_result_due
+
+        def result_due(handler, second):
+            """Let the losing connection request its result before the winner.
+
+            Args:
+                handler: Participant receiving the result snapshot.
+                second: Current time on the match clock.
+
+            Returns:
+                Whether the selected participant can receive their result.
+            """
+            if reward and roles and handler.role_id == roles[0] and not winner_ready.is_set():
+                return False
+            return check_result_due(handler, second)
+
+        def grant_items(database, role_id, bag, item_id, quantity):
+            """Signal when a transaction reaches the item grant.
+
+            Args:
+                database: Connection holding the reward transaction.
+                role_id: Awarded participant.
+                bag: Backpack profile for the match.
+                item_id: Configured reward item.
+                quantity: Number of items to award.
+
+            Returns:
+                The changed backpack slots.
+            """
+            slots = add_items(database, role_id, bag, item_id, quantity)
+            reward_attempted.set()
+            return slots
 
         def commands(client):
             """Read queued packets up to the client's next heartbeat response.
@@ -545,6 +587,21 @@ class GlobalGameTest(unittest.TestCase):
                 Decoded score messages in that order.
             """
             return [dict(scalar_fields(body)) for opcode, body in packets if opcode == 13057]
+
+        def assert_reward(web, *, granted=True):
+            """Check that a reward and its receipt appear together, only for the winner.
+
+            Args:
+                web: World service sharing the affected SQLite state.
+                granted: Whether the transaction should have saved an item and receipt.
+            """
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT character_id, item_id, quantity FROM global_bag WHERE item_id = ?", (reward_item,)
+                )], [(roles[0], reward_item, 1)] if granted else [])
+                self.assertEqual(database.execute(
+                    "SELECT COUNT(*) FROM global_practice_battle_reward_receipts"
+                ).fetchone()[0], int(granted))
 
         def enter_match(client, role, *, invited):
             """Check scene confirmation and the initial score for this role.
@@ -586,9 +643,12 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(packets[2][1], integer(1, army_a))
 
         factory = partial(GlobalGameServer, scene_players=True)
-        serve = partial(self.serve, lobby, extra_scenes=(match,), accounts=accounts, combat=combat,
+        reward_bag = {"slots": 2, "items": {str(reward_item): {"max_stack": 10, "bound": False}}} if reward else None
+        serve = partial(self.serve, lobby, extra_scenes=(match,), accounts=accounts, combat=combat, bag=reward_bag,
                         starting_stats=LAB_STARTING_STATS, game_factory=factory)
-        with patch("global_game.time_ns", return_value=200_000_000_000) as combat_clock:
+        with (patch("global_game.time_ns", return_value=200_000_000_000) as combat_clock,
+              patch.object(GameHandler, "practice_result_due", result_due),
+              patch("global_game.add_items", side_effect=grant_items)):
             with serve() as (web, game), ExitStack() as stack:
                 web.clock = lambda: now
                 clients = []
@@ -654,14 +714,33 @@ class GlobalGameTest(unittest.TestCase):
                 now = initial + 900
                 if tie:
                     game.next_heartbeat = 0
-                for client in (first, second):
+                if reward:
+                    self.assertEqual(self.take(second, 10943), {1: army_a})
+                    assert_reward(web, granted=False)
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            CREATE TRIGGER skip_match_reward BEFORE INSERT ON global_practice_battle_reward_receipts
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    winner_ready.set()
+                    self.assertTrue(reward_attempted.wait(5))
+                    with game.practice_score_lock:
+                        assert_reward(web, granted=False)
+                        with closing(web.connect()) as database, database:
+                            database.execute("DROP TRIGGER skip_match_reward")
+                for client in ((first,) if reward else (first, second)):
                     if tie:
                         self.take(client, 1)
                         client.send(2)
                     else:
                         self.assertEqual(self.take(client, 10943), {1: army_a})
+                        if reward:
+                            item = dict(scalar_fields(self.take(client, 10408)[3]))
+                            self.assertEqual((item[1], item[4]), (reward_item, 1))
                     client.send(10276, integer(1, 1))
                     self.assertFalse(any(message in (11155, 13057, 10943) for message, _ in commands(client)))
+                if reward:
+                    assert_reward(web)
                 self.assertFalse(any(message in (11155, 13057, 10943) for message, _ in commands(visitor)))
                 second.send(12890, attack)
                 self.assertFalse(any(message in (10672, 13057, 10943) for message, _ in commands(second)))
@@ -689,6 +768,8 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                     self.read_scene(client, role, class_id=match.class_id)
                     verify_finished_entry(client, invited=role in roles[:2])
+                if reward:
+                    assert_reward(web)
 
     def test_match_admission_request_has_no_effect_without_a_scene_profile(self):
         """Keep the request inactive in scenes with no authored admission."""

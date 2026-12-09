@@ -183,6 +183,17 @@ TOURNAMENT_LOTTERY_SCHEMA = """
         stone_id INTEGER NOT NULL
     )
 """
+PRACTICE_BATTLE_REWARD_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_battle_reward_receipts (
+        scene_class INTEGER NOT NULL,
+        scene_instance INTEGER NOT NULL,
+        start_at INTEGER NOT NULL,
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        item_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        PRIMARY KEY (scene_class, scene_instance, start_at)
+    )
+"""
 CREATE_PET = 11851
 PET_SUMMON_REQUEST = 10990
 PET_SUMMON_RESULT = 11872
@@ -573,9 +584,14 @@ class PracticeBattle:
     start_at: int
     armies: tuple[PracticeArmy | dict[str, object], PracticeArmy | dict[str, object]]
     score_target: int | None = None
+    reward: dict[str, int] | None = None
 
     def __post_init__(self):
-        """Validate the wire time range and the two distinct sides."""
+        """Validate the battle schedule, sides, and optional winner reward.
+
+        Raises:
+            ValueError: The schedule, army setup, score target or reward is invalid.
+        """
         if (not positive_item_integer(self.start_at) or self.deadline >= 2**31
                 or not isinstance(self.armies, (list, tuple)) or len(self.armies) != 2):
             raise ValueError("A practice battle requires a valid start time and two armies")
@@ -585,6 +601,13 @@ class PracticeBattle:
         object.__setattr__(self, "armies", armies)
         if self.score_target is not None and not positive_item_integer(self.score_target):
             raise ValueError("A practice score target must be a positive actor ID")
+        if self.reward is not None and (
+            not isinstance(self.reward, dict) or self.reward.keys() != {"item_id", "quantity"}
+            or not all(positive_item_integer(self.reward[field]) for field in ("item_id", "quantity"))
+        ):
+            raise ValueError("A practice battle reward requires a positive item_id and quantity")
+        if self.reward is not None:
+            object.__setattr__(self, "reward", dict(self.reward))
 
     @property
     def deadline(self):
@@ -5998,6 +6021,11 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Skill reset requires the configured backpack item")
         self.practice_scoring = {scene_class: admission for scene_class, admission in self.practice_battles.items()
                                  if admission.battle.score_target is not None}
+        for admission in self.practice_battles.values():
+            reward = admission.battle.reward
+            if reward is not None and (admission.battle.score_target is None or self.bag is None
+                                        or reward["item_id"] not in self.bag.items):
+                raise ValueError("A practice battle reward requires a scoring target and a configured bag item")
         for scene_class, admission in self.practice_scoring.items():
             target = self.combat_targets.get((scene_class, admission.battle.score_target))
             if not scene_players or target is None or target.shared_respawn_ms is not None:
@@ -6212,6 +6240,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(DEPOT_SCHEMA)
             if self.tournament_lottery is not None:
                 database.execute(TOURNAMENT_LOTTERY_SCHEMA)
+            if any(admission.battle.reward is not None for admission in self.practice_battles.values()):
+                database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)
             if self.account_storage_slots is not None:
                 database.execute(ACCOUNT_STORAGE_SCHEMA)
             if self.shop is not None:
@@ -6378,12 +6408,50 @@ class GlobalGameServer(ThreadingTCPServer):
             return {player.role["id"]: (peer, player) for peer in self.connections
                     if (player := peer.scene_player) is not None and peer.owns_scene_player(player)}
 
+    def grant_practice_winner_reward(self, database, scene, battle, winner_role):
+        """Store the winner's items and receipt together.
+
+        A full backpack leaves the reward available on the winner's next entry.
+        The unique receipt keeps a reconnect or restart from granting it twice.
+
+        Args:
+            database: Connection holding the match result's write transaction.
+            scene: Scored scene and instance.
+            battle: Authored match schedule and reward.
+            winner_role: Winning participant's role ID.
+
+        Returns:
+            The changed backpack slots, or None if no items were granted.
+
+        Raises:
+            sqlite3.Error: The backpack changes or their receipt could not be saved.
+        """
+        match = (scene.class_id, scene.instance, battle.start_at)
+        if database.execute("""
+            SELECT 1 FROM global_practice_battle_reward_receipts
+            WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
+        """, match).fetchone() is not None:
+            return None
+        reward = battle.reward
+        slots = add_items(database, winner_role, self.bag, reward["item_id"], reward["quantity"])
+        if slots is None:
+            return None
+        receipt = database.execute("""
+            INSERT INTO global_practice_battle_reward_receipts
+                (scene_class, scene_instance, start_at, character_id, item_id, quantity)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (*match, winner_role, reward["item_id"], reward["quantity"]))
+        if receipt.rowcount != 1:
+            raise sqlite3.IntegrityError("Could not save the practice battle reward receipt")
+        return slots
+
     def publish_practice_score(self, scene, *, listener=None):
         """Publish committed points and a decisive result to ready participants.
 
         Derive points from saved target HP. Serialize reads and enqueueing so
         simultaneous defeats cannot deliver an older score after a newer one.
-        At the deadline wait for combat transactions already in progress.
+        At the deadline wait for combat transactions and persist one winner
+        reward with its receipt before publishing the result.
         A late entry with a decisive score needs side IDs before the result.
 
         Args:
@@ -6399,8 +6467,9 @@ class GlobalGameServer(ThreadingTCPServer):
             finished = now >= admission.battle.deadline
             if now < 0 or (finished and (listener is None or not listener.practice_result_due(now))):
                 return
+            reward_slots = None
             try:
-                with closing(self.world.connect()) as database:
+                with closing(self.world.connect()) as database, database:
                     if finished:
                         database.execute("BEGIN IMMEDIATE")
                     scorers = {role_id for role_id, in database.execute("""
@@ -6408,15 +6477,17 @@ class GlobalGameServer(ThreadingTCPServer):
                         WHERE scene_class = ? AND scene_instance = ? AND server_id = ? AND hp = 0
                             AND character_id IN (?, ?)
                     """, (scene.class_id, scene.instance, admission.battle.score_target, *admission.role_ids))}
+                    army_a, army_b = admission.battle.armies
+                    role_a, role_b = admission.role_ids
+                    points_a, points_b = int(role_a in scorers), int(role_b in scorers)
+                    winner = army_a if points_a > points_b else army_b if points_b > points_a else None
+                    if finished and winner is not None and admission.battle.reward is not None:
+                        winner_role = role_a if winner is army_a else role_b
+                        if listener.role_id == winner_role:
+                            reward_slots = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)
             except sqlite3.Error:
                 return
-            army_a, army_b = admission.battle.armies
-            role_a, role_b = admission.role_ids
-            points_a, points_b = int(role_a in scorers), int(role_b in scorers)
             body = integer(1, army_a.id) + integer(2, points_a) + integer(3, army_b.id) + integer(4, points_b)
-            winner = None
-            if points_a != points_b:
-                winner = army_a if points_a > points_b else army_b
             peers = self.team_peers()
             for role_id in peers.keys() & set(admission.role_ids):
                 peer, player = peers[role_id]
@@ -6435,6 +6506,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)
                 if finished and winner is not None:
                     peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, winner.id), expected_player=player)
+                    if reward_slots is not None:
+                        peer.publish_bag_slots(reward_slots)
 
     def nearby_chat_audience(self, account):
         """Find the role and peers within reach in the confirmed TCP scene.

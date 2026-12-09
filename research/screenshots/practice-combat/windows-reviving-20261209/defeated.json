@@ -1,0 +1,33 @@
+{
+  "role": {
+    "hp": 0,
+    "max_hp": 49,
+    "mp": 61,
+    "max_mp": 61,
+    "experience": 16,
+    "level": 55,
+    "scene_class": 6,
+    "x": 187.67999267578125,
+    "y": 300.01,
+    "z": 182.0399932861328
+  },
+  "bag": [
+    {
+      "guid": 563,
+      "item_id": 6000,
+      "bound": 1,
+      "quantity": 1
+    }
+  ],
+  "target": [
+    {
+      "hp": 26
+    }
+  ],
+  "attack_ready": [
+    {
+      "ready_at": 1796834097946
+    }
+  ],
+  "silver": 950
+}

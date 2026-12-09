@@ -13497,7 +13497,7 @@ class GlobalGameTest(unittest.TestCase):
                 with enter(web, game, defeat_position, 0, 56) as client:
                     client.send(10483, pickup)
                     self.assertEqual(self.take(client, 12749), {1: drop_id, 2: 1})
-                    for invalid in (integer(1, 5), recover + integer(2, 1)):
+                    for invalid in (integer(1, 4), recover + integer(2, 1)):
                         client.send(12399, invalid)
                         self.flush_commands(client)
                     with closing(web.connect()) as database, database:
@@ -13516,7 +13516,7 @@ class GlobalGameTest(unittest.TestCase):
                         WHEN NEW.x = 0 BEGIN INSERT INTO practice_checkpoint_writes VALUES (NEW.x); END
                     """)
                 with enter(web, game, defeat_position, 0, 56) as client:
-                    client.send(12399, recover)
+                    client.send(12399, integer(1, 5))
                     self.assertEqual(self.read_scene(client, role, class_id=scene.class_id, include_config=False),
                                      checkpoint)
                     acknowledge(client, 49, 61, has_item=True)

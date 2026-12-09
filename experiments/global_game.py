@@ -146,6 +146,7 @@ CREATE_PLAYER = 12507
 CREATE_NPC = 10870
 ENTER_SCENE_OK = 10276
 PRACTICE_RECOVERY_REQUEST = 12399
+PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
 AUTO_COMBAT_UPDATE = 11214
 LEAVE_COPY_SCENE = 10449
 ENTER_COPY_ENVIRONMENT = 12908
@@ -1172,7 +1173,8 @@ class GameHandler(BaseRequestHandler):
             self.reply(HEARTBEAT_RESULT, b"")
             return
         if (message == PRACTICE_RECOVERY_REQUEST and self.scene_acknowledged and not self.role_selection_pending
-                and self.scene.practice_recovery and transform(body, self.nonce) == integer(1, 2)):
+                and self.scene.practice_recovery
+                and transform(body, self.nonce) in PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS):
             recovered = self.server.recover_practice_role(self.account.id, self.role_id, self.scene)
             if recovered is not None:
                 self.enter_scene(recovered, destination=self.scene)

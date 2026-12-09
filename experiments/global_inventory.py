@@ -83,6 +83,7 @@ class BagItem:
     mount_skin: MountSkin | None = None
     discardable: bool = False
     mount_skin_duration_seconds: int = 0
+    costume: int | None = None
 
 
 @dataclass(frozen=True)
@@ -197,7 +198,7 @@ def parse_bag(config):
         raise ValueError("Invalid backpack chat frame flag")
     items = {}
     required = {"max_stack", "bound"}
-    effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution", "mount_skin"}
+    effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution", "mount_skin", "costume"}
     cooldown_fields = {"cooldown_id", "cooldown_ms"}
     levels = {"min_level", "max_level"}
     restorative = (required | cooldown_fields, required | cooldown_fields | levels)
@@ -215,7 +216,7 @@ def parse_bag(config):
             allowed = (required, required | levels)
         elif "grant_contribution" in effect:
             allowed = (required | {"can_batch_use"}, required | {"can_batch_use"} | levels)
-        elif "mount_skin" in effect:
+        elif effect & {"mount_skin", "costume"}:
             allowed = (required, required | levels)
         item_fields = entry.keys() - {"discardable"}
         frame_item = chat_frame and item_id == CHAT_FRAME_ITEM and item_fields == required | levels
@@ -245,6 +246,8 @@ def parse_bag(config):
             skin = MountSkin(cosmetic["fashion_id"], 0, cosmetic["color_id"], 1)
             items[item_id] = BagItem(**properties, mount_skin=skin,
                                      mount_skin_duration_seconds=cosmetic["duration_seconds"])
+        elif effect == {"costume"}:
+            items[item_id] = BagItem(**entry)
         elif effect:
             field, = effect
             properties = {key: value for key, value in entry.items() if key != field}
@@ -588,7 +591,8 @@ def item_for_use(database, role, profile, guid, count):
         return None
     if profile.chat_frame and stack.item_id == CHAT_FRAME_ITEM:
         return (slot, stack, item) if count == 1 else None
-    if item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None:
+    if (item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None
+            and item.costume is None):
         return None
     if count != 1 and item.restore_resource != "vigor" and not item.can_batch_use:
         return None

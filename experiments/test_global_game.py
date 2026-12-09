@@ -7538,6 +7538,77 @@ class GlobalGameTest(unittest.TestCase):
                     role = self.create(client, name, profession=4)
                     self.read_scene(client, role, config=flags)
 
+    def test_body_costume_selection_requires_ownership_and_survives_reentry(self):
+        """Equip two authored costumes using the ordinary one-field wardrobe request."""
+        costumes = ((940001, 950011), (940002, 950012))
+        bag = {"slots": 2, "items": {
+            str(item): {"max_stack": 1, "bound": True, "costume": fashion} for item, fashion in costumes
+        }}
+        empty_part = 2**64 - 1
+        config = {587: 0, 801: 1}
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CostumeSurveyor")
+                self.read_scene(client, role, config=config)
+                client.send(10631, integer(1, costumes[0][1]))
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10431, repeated=True), [(2, empty_part)] * 9 + [(3, 0)] * 9)
+                client.send(10631, integer(1, costumes[0][1]))
+                self.flush_commands(client)
+
+                for item, fashion in costumes:
+                    with self.subTest(fashion=fashion):
+                        self.assertTrue(game.grant_item("local", role, item, 1))
+                        stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                        client.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 0)
+                        self.assertEqual(dict(scalar_fields(self.take(client, 13062)[1])), {1: fashion, 2: empty_part})
+                        client.send(10631, integer(1, fashion))
+                        client.send(1)
+                        self.assertEqual(self.take(client, 10540), {1: 2, 2: fashion})
+                        self.take(client, 2)
+
+                first = integer(1, costumes[0][1])
+                for malformed in (b"", b"\x08", first * 2, first + integer(2, 0), integer(1, 2**31)):
+                    client.send(10631, malformed)
+                    self.flush_commands(client)
+                self.assertTrue(game.grant_item("local", role, costumes[0][0], 1))
+                duplicate = dict(scalar_fields(self.take(client, 10408)[3]))
+                client.send(10894, integer(1, 0) + integer(2, duplicate[2]) + integer(3, 1))
+                self.flush_commands(client)
+
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                other = self.create(client, "CostumeVisitor")
+                self.read_scene(client, other, config=config)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10431, repeated=True), [(2, empty_part)] * 9 + [(3, 0)] * 9)
+                client.send(10631, integer(1, costumes[-1][1]))
+                self.flush_commands(client)
+
+        with self.serve(bag=bag) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), duplicate)
+                sync = self.take(client, 10431, repeated=True)
+                self.assertEqual([dict(scalar_fields(value)) for tag, value in sync if tag == 1],
+                                 [{1: fashion, 2: empty_part} for _, fashion in costumes])
+                self.assertEqual([value for tag, value in sync if tag == 2],
+                                 [empty_part, empty_part, costumes[-1][1]] + [empty_part] * 6)
+                self.assertEqual([value for tag, value in sync if tag == 3], [0, 0, 1] + [0] * 6)
+
     def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
         bag = self.mount_skin_items_from_tables()
         unequipped = [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9

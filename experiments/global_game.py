@@ -17,6 +17,7 @@ from time import monotonic, time, time_ns
 
 import global_auction
 import global_chat_frames
+import global_costumes
 import global_daily_sign_in
 import global_duels
 import global_party
@@ -1432,6 +1433,10 @@ class GameHandler(BaseRequestHandler):
                 with suppress(RuleError):
                     self.server.role_title_state(self.account, self.role_id, choice)
             return
+        if message == global_costumes.EQUIP_COSTUME:
+            if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
+                self.change_body_costume(transform(body, self.nonce))
+            return
         if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
             self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)
             return
@@ -1555,7 +1560,7 @@ class GameHandler(BaseRequestHandler):
                         self.sync_combat_skills(role)
                     if self.server.bag is not None:
                         self.sync_bag()
-                        if self.server.bag.mount_skins_enabled:
+                        if self.server.wardrobe_enabled:
                             skins = self.sync_mount_wardrobe(int(self.server.world.clock()))
                             auto_mount = next((skin.auto_mount_id for skin in skins if skin.auto_mount_id), 0)
                             if self.copy_mount is None and (
@@ -2964,23 +2969,42 @@ class GameHandler(BaseRequestHandler):
         self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, pickup is None))
 
     def sync_mount_wardrobe(self, now):
-        """Publish the active wardrobe and track its next expiration.
+        """Publish the active wardrobe and track the next mount expiration.
 
         Args:
             now: Current time in seconds from the world clock.
 
         Returns:
-            Active wardrobe entries used to publish the selected mount.
+            Active mount entries used to publish the selected mount.
         """
+        skins, costumes, worn = [], (), -1
         with closing(self.server.world.connect()) as database:
-            skins = load_mount_skins(database, self.role_id, now=now)
+            if self.server.bag.mount_skins_enabled:
+                skins = load_mount_skins(database, self.role_id, now=now)
+            if self.server.costumes_enabled:
+                costumes, worn = global_costumes.load_costumes(database, self.role_id)
         self.next_mount_skin_deadline = min((skin.expires_at for skin in skins if skin.expires_at), default=None)
         transient_fashion = self.copy_mount[1] if self.copy_mount is not None else None
         visible = skins
         if transient_fashion is not None:
             visible = [skin for skin in skins if skin.fashion_id != self.copy_mount[0].fashion_id]
-        self.reply(FASHION_SYNC, fashion_sync(visible, transient_fashion=transient_fashion))
+        self.reply(FASHION_SYNC, fashion_sync(visible, transient_fashion=transient_fashion,
+                                             costumes=costumes, equipped_costume=worn))
         return skins
+
+    def change_body_costume(self, payload):
+        """Commit the current role's wardrobe choice before acknowledging it.
+
+        Args:
+            payload: Encoded request containing a body costume ID.
+        """
+        if (fashion_id := global_costumes.costume_equip_argument(payload)) is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            if not global_costumes.equip_costume(database, self.role_id, fashion_id):
+                return
+        self.reply(global_costumes.COSTUME_EQUIPPED,
+                   integer(1, global_costumes.BODY_FASHION_PART) + integer(2, fashion_id))
 
     def use_bag_item(self, payload):
         """Publish the backpack and effect updates after a committed use.
@@ -3007,6 +3031,10 @@ class GameHandler(BaseRequestHandler):
             record("game_wallet_item_used", role_id=self.role_id, guid=guid, count=count, balances=balances)
             self.publish_bag_slots(slots)
             self.publish_wallet(balances)
+            return
+        if item.costume is not None:
+            self.publish_bag_slots(slots)
+            self.reply(FASHION_ADD, blob(1, global_costumes.costume_entry(item.costume)))
             return
         if (skin := item.mount_skin) is not None:
             record("game_mount_skin_collected", role_id=self.role_id, fashion_id=skin.fashion_id,
@@ -4054,7 +4082,7 @@ class GameHandler(BaseRequestHandler):
                 config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
             if self.server.show_achievement_level:
                 config += integer(OPEN_ACHIEVEMENT, 1)
-            if self.server.bag is not None and self.server.bag.mount_skins_enabled:
+            if self.server.wardrobe_enabled:
                 config += integer(OPEN_FASHION, 1)
             if self.server.kitbag_items is not None:
                 config += integer(OPEN_KITBAG, 1)
@@ -4369,6 +4397,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        self.costumes_enabled = self.bag is not None and any(
+            item.costume is not None for item in self.bag.items.values()
+        )
+        self.wardrobe_enabled = self.costumes_enabled or (self.bag is not None and self.bag.mount_skins_enabled)
         self.starplate = global_starplate.Starplate.parse(starplate, self.bag)
         self.daily_sign_in = global_daily_sign_in.parse_daily_sign_in(daily_sign_in, self.bag)
         attack_base = self.bag.physical_attack_base if self.bag is not None else None
@@ -4678,6 +4710,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(lab_gem_socket.ROLE_SCHEMA if self.native_role_socket else lab_gem_socket.SCHEMA)
                 if self.bag.mount_skins_enabled:
                     create_mount_skin_schema(database)
+                if self.costumes_enabled:
+                    database.execute(global_costumes.COSTUME_SCHEMA)
+                    database.execute(global_costumes.COSTUME_SELECTION_SCHEMA)
             if self.starplate is not None:
                 database.execute(global_starplate.STARPLATE_SCHEMA)
             if self.kitbag_items is not None:
@@ -6848,6 +6883,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 return dict(role, chat_frame_expires=expires), slots, item, {}
+            if item.costume is not None:
+                if not global_costumes.unlock_costume(database, role_id, item.costume):
+                    return None
+                return role, consume_item_stack(database, role_id, slot, stack, count), item, {}
             if (skin := item.mount_skin) is not None:
                 now = int(self.world.clock())
                 if item.mount_skin_duration_seconds:

@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from sqlite3 import IntegrityError
 from time import time
 
+from global_costumes import BODY_FASHION_PART, costume_entry
 from global_wire import blob, integer, scalar_fields
 
 
@@ -78,12 +79,27 @@ class MountSkinDefinition:
     color_charm_values: tuple[int, ...] = ()
 
 
-def fashion_sync(owned_skins, *, transient_fashion=None):
-    """Encode the owned wardrobe and the client's defaults for unequipped parts."""
+def fashion_sync(owned_skins, *, transient_fashion=None, costumes=(), equipped_costume=-1):
+    """Encode the owned wardrobe and the current selection by part.
+
+    Args:
+        owned_skins: Permanent and timed mount appearances.
+        transient_fashion: Encoded session-only mount appearance, if any.
+        costumes: Owned body costume IDs.
+        equipped_costume: Selected body costume ID, or -1 when unequipped.
+
+    Returns:
+        Encoded wardrobe collection and aligned lists of selections and visibility.
+    """
     collection = b"".join(blob(1, skin.packet()) for skin in owned_skins)
     if transient_fashion is not None:
         collection += blob(1, transient_fashion)
-    return collection + integer(2, -1) * FASHION_PART_COUNT + integer(3, False) * FASHION_PART_COUNT
+    collection += b"".join(blob(1, costume_entry(fashion_id)) for fashion_id in costumes)
+    selected = [(-1, False)] * FASHION_PART_COUNT
+    selected[BODY_FASHION_PART] = (equipped_costume, equipped_costume != -1)
+    return collection + b"".join(integer(2, entry) for entry, _ in selected) + b"".join(
+        integer(3, shown) for _, shown in selected
+    )
 
 
 def transient_mount_fashion(fashion_id, deadline):

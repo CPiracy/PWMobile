@@ -2368,8 +2368,8 @@ class GameHandler(BaseRequestHandler):
     def refine_equipment(self, payload):
         """Handle an authored refinement step at its configured NPC.
 
-        Restrict the request to the selected role's current scene, then reuse
-        the transactional refinement operation for its equipment and material.
+        Require the selected refiner or one unambiguous nearby refiner for
+        the Bag route. Reuse the transactional equipment and material update.
 
         Args:
             payload: Encoded request containing the NPC and item identifiers.
@@ -2377,8 +2377,13 @@ class GameHandler(BaseRequestHandler):
         rule = self.server.bag.refinement
         if rule is None or rule.npc_data_id is None or (request := lab_refinement.refine_request(payload)) is None:
             return
-        if not any(npc.server_id == request.npc_id and npc.data_id == rule.npc_data_id
-                   and math.dist(self.position, npc.position) <= rule.npc_radius for npc in self.scene.npcs):
+        refiners = [
+            npc for npc in self.scene.npcs
+            if npc.data_id == rule.npc_data_id and npc.server_id != self.role_id
+            and request.npc_id in (None, npc.server_id)
+            and math.dist(self.position, npc.position) <= rule.npc_radius
+        ]
+        if len(refiners) != 1:
             return
         with suppress(RuleError):
             self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)

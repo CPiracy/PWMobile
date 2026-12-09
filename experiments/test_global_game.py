@@ -8104,7 +8104,10 @@ class GlobalGameTest(unittest.TestCase):
                            "npc_data_id": 5825, "npc_radius": 2},
         })
         bag = replace(bag, equipment={weapon: EquipmentRule(0, 1, 999, 4)})
-        scene = Scene(11, (10, 0, 0), npcs=(SceneNpc(yasen, 5825, (0, 0, 0), 7, 0),))
+        scene = Scene(11, (10, 0, 0), npcs=(
+            SceneNpc(yasen, 5825, (0, 0, 0), 7, 0),
+            SceneNpc(yasen + 2, 5825, (3, 0, 0), 7, 0),
+        ))
         serve = partial(self.serve, scene, bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS)
 
         def slot(client):
@@ -8117,7 +8120,8 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 12354)
             self.read_scene(client, role, level=7)
             client.send(10276, integer(1, 1))
-            self.take(client, 10870)
+            for _ in scene.npcs:
+                self.take(client, 10870)
             self.take(client, 11606)
             stacks = [slot(client) for _ in range(count)]
             self.take(client, 12432)
@@ -8139,11 +8143,16 @@ class GlobalGameTest(unittest.TestCase):
 
                 params = {1: 1, 2: weapon_guid, 3: selected_guid, 6: 0, 7: yasen}
                 body = b"".join(integer(tag, value) for tag, value in params.items())
+                direct = b"".join(integer(tag, value) for tag, value in (params | {7: 2**64 - 1}).items())
                 client.send(10180, body)
                 self.flush_commands(client)
-                client.send(13032, position((1, 0, 0)))
+                client.send(10180, direct)
                 self.flush_commands(client)
-                for invalid in ({1: 0}, {3: weapon_guid}, {7: yasen + 1}, {6: 1}):
+                client.send(13032, position((1.5, 0, 0)))
+                self.flush_commands(client)
+                client.send(10180, direct)
+                self.flush_commands(client)
+                for invalid in ({1: 0}, {3: weapon_guid}, {7: 0}, {7: yasen + 1}, {6: 1}):
                     wire = b"".join(integer(tag, value) for tag, value in (params | invalid).items())
                     client.send(10180, wire)
                     self.flush_commands(client)
@@ -8165,12 +8174,17 @@ class GlobalGameTest(unittest.TestCase):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.assertEqual(enter(client, 3), [first_stone, second_stone, (1, 0, bag_weapon[2])])
-                client.send(10180, body)
+                client.send(13032, position((0.5, 0, 0)))
+                self.flush_commands(client)
+                client.send(10180, direct)
                 self.assertEqual(self.take_body(client, 10171), bytes.fromhex("08 01 10 01"))
                 self.assertEqual(slot(client), (*second_stone[:2], {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}))
                 upgraded = (1, 0, bag_weapon[2] | {14: 1})
                 self.assertEqual(slot(client), upgraded)
-                client.send(10180, body)
+                retained_guid = first_stone[2][2]
+                another = b"".join(integer(tag, value) for tag, value in
+                                   (params | {3: retained_guid, 7: 2**64 - 1}).items())
+                client.send(10180, another)
                 self.flush_commands(client)
 
         with serve() as (web, game):

@@ -4586,23 +4586,25 @@ class GameHandler(BaseRequestHandler):
         scene = self.scene
         allowed = (practice_air_move(scene.ground, self.position, position) if self.practice_aircraft is not None
                    else scene.accepts_move(self.position, position))
-        if not allowed:
-            correction = self.send_position_correction()
-            record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
-                   position=position, corrected_to=correction)
-            return
         moved = position != self.position
+        completed = None
         try:
-            completed = self.server.save_position(
-                self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
-                mission_progress=self.scene_acknowledged and moved,
-            )
+            if allowed:
+                completed = self.server.save_position(
+                    self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
+                    mission_progress=self.scene_acknowledged and moved, move_from=self.position,
+                )
         except sqlite3.OperationalError as error:
             if (getattr(error, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_BUSY:
                 raise
             correction = self.send_position_correction()
             record("game_position_storage_busy", role_id=self.role_id, scene=scene.class_id,
                    position=position, corrected_to=correction, sqlite_error=error.sqlite_errorname)
+            return
+        if completed is None:
+            correction = self.send_position_correction()
+            record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
+                   position=position, corrected_to=correction)
             return
         self.position = position
         if moved and fields.get(5, 0) == 0:
@@ -7440,7 +7442,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 quest.accept(database, role_id, now=self.world.clock())
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
-    def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):
+    def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None,
+                      mission_progress=False, move_from=None):
         """Store a position before publishing it and advance any reached objectives.
 
         Args:
@@ -7450,9 +7453,11 @@ class GlobalGameServer(ThreadingTCPServer):
             scene: Character's current scene, or None to use the default.
             ground_profile: Identifier for the ground used to validate the position.
             mission_progress: Whether to advance objectives reached by this move.
+            move_from: Starting position of a walking request, if this save is a move.
 
         Returns:
-            Mission identifiers completed in the position transaction.
+            Mission identifiers completed in the position transaction, or None
+            if the move crossed a closed passage.
 
         Raises:
             sqlite3.IntegrityError: The position update did not affect exactly one row.
@@ -7465,9 +7470,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.action is not None and not quest.requires_interaction and quest.scene_class == scene.class_id
                 and quest.action.contains(position)
             )
+        copy_quest = self.copy_event_quests.get(scene.class_id) if move_from is not None else None
+        events = copy_quest.copy_scene.events if copy_quest else ()
+        check_passage = any(event.closed_passage is not None for event in events)
         with closing(self.world.connect()) as database, database:
-            if quests:
+            if quests or check_passage:
                 database.execute("BEGIN IMMEDIATE")
+            if check_passage:
+                phase = current_copy_event(database, role_id, copy_quest.mission_id)
+                if phase is not None and phase < len(events):
+                    passage = events[phase].closed_passage
+                    if passage is not None and passage.blocks_move(move_from, position):
+                        return None
             updated = update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
                 raise sqlite3.IntegrityError("Could not save role position")

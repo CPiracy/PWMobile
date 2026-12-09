@@ -17401,6 +17401,77 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 enter_trial(client, "RiverVisitor")
 
+    def test_authored_passage_opens_after_trigger_and_reconnect(self):
+        """Keep a closed passage authoritative until its saved event advances."""
+        from inspect_poles import PoleGrid
+
+        start = (0.25, 2.5, 0.25)
+        end = (1.25, 2.5, 0.25)
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        source = Scene(6088, start, ground=ground, require_ground_contact=True)
+        copy = Scene(6089, start, ground=ground, require_ground_contact=True,
+                     exit_to=source.class_id, environment_id=-1)
+        mission_id = 6165
+        quest = {
+            "mission_id": mission_id, "scene_class": source.class_id,
+            "npc": {"data_id": 70005, "position": list(start), "radius": 0.25},
+            "action": {"copy_scene": {
+                "scene_class": copy.class_id, "min_level": 1, "profession": 1, "excluded_missions": [],
+                "return_position": list(start),
+                "events": [
+                    {"trigger": [1, 40924], "closed_passage": {"position": [0.75, 2.5, 0.25], "radius": 0.125}},
+                    {"trigger": [1, 40925]},
+                ],
+            }},
+        }
+        run = partial(self.serve, source, extra_scenes=(copy,), quest=quest)
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PassageRunner")
+                self.read_scene(client, role, class_id=source.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11306)
+                client.send(11257, integer(1, mission_id))
+                self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+                self.take(client, 11827)
+                self.take(client, 11827)
+                self.assertEqual(self.read_scene(client, role, class_id=copy.class_id, include_config=False), start)
+                self.take(client, 11827)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12908)
+                client.send(11637, integer(1, 2) + integer(2, 40924))
+                client.send(13032, position(end))
+                client.send(1)
+                self.assertEqual(self.take(client, 10049), {1: role, 2: 25, 3: 250, 4: 25})
+                self.take(client, 2)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
+
+                nearby = (0.25, 2.5, 0.4375)
+                for point in (nearby, (1.25, 2.5, 0.4375), nearby, start):
+                    client.send(13032, position(point))
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), point)
+                client.send(11637, integer(1, 1) + integer(2, 40924))
+                self.flush_commands(client)
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=copy.class_id), start)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12908)
+                self.assert_mission_entry(self.take(client, 11306)[1], mission_id, 1)
+                client.send(13032, position(end))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), end)
+
     def test_copy_scene_trigger_checks_its_type_and_id_before_unlocking_the_reward(self):
         from inspect_poles import PoleGrid
 

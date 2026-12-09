@@ -57,6 +57,31 @@ class MissionArea:
         distance = dist(self.position, point)
         return distance <= self.radius if inclusive else distance < self.radius
 
+    def blocks_move(self, start, end):
+        """Check whether a step enters or crosses the closed passage.
+
+        A role already inside the blocked area can walk out when the passage closes.
+
+        Args:
+            start: Current world position.
+            end: Proposed world position.
+
+        Returns:
+            Whether the step should be rejected.
+        """
+        if self.contains(end):
+            return True
+        if self.contains(start):
+            return False
+        step = tuple(destination - origin for origin, destination in zip(start, end))
+        length_squared = sum(delta ** 2 for delta in step)
+        if not length_squared:
+            return False
+        projection = sum((center - origin) * delta for center, origin, delta in zip(self.position, start, step))
+        fraction = max(0, min(1, projection / length_squared))
+        closest = tuple(origin + fraction * delta for origin, delta in zip(start, step))
+        return self.contains(closest)
+
 
 def parse_area(position, radius):
     if not isinstance(position, list) or len(position) != 3 or not all(
@@ -142,6 +167,7 @@ class MissionCopyEvent:
     request: tuple[int, bytes]
     start: tuple[int, bytes] | None
     npc_ids: tuple[int, ...]
+    closed_passage: MissionArea | None = None
 
 
 @dataclass(frozen=True)
@@ -387,11 +413,22 @@ def parse_missions(profile):
 
 
 def parse_copy_events(config):
+    """Parse ordered copy events and their optional passage blockers.
+
+    Args:
+        config: Authored event list in progression order.
+
+    Returns:
+        Parsed events with exact client message bodies and optional blockers.
+
+    Raises:
+        ValueError: An event or passage blocker has an invalid profile.
+    """
     if not isinstance(config, list) or not config:
         raise ValueError("A scripted mission copy requires ordered events")
     events = []
     for event in config:
-        if not isinstance(event, dict) or len(keys := event.keys() - {"npcs"}) != 1:
+        if not isinstance(event, dict) or len(keys := event.keys() - {"npcs", "closed_passage"}) != 1:
             raise ValueError("A mission copy event requires one story, cutscene or trigger")
         kind, = keys
         if kind not in COPY_SCENE_EVENTS:
@@ -405,7 +442,15 @@ def parse_copy_events(config):
             raise ValueError("Invalid mission copy event values or NPC IDs")
         body = b"".join(integer(field, value) for field, value in enumerate(values, 1))
         request, start = COPY_SCENE_EVENTS[kind]
-        events.append(MissionCopyEvent((request, body), (start, body) if start is not None else None, tuple(npc_ids)))
+        passage = None
+        if "closed_passage" in event:
+            blocker = event["closed_passage"]
+            if not isinstance(blocker, dict) or blocker.keys() != {"position", "radius"}:
+                raise ValueError("A closed copy passage requires a position and radius")
+            passage = parse_area(blocker["position"], blocker["radius"])
+        events.append(MissionCopyEvent(
+            (request, body), (start, body) if start is not None else None, tuple(npc_ids), passage,
+        ))
     if len({event.request for event in events}) != len(events):
         raise ValueError("Duplicate mission copy event request")
     return tuple(events)

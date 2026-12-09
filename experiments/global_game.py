@@ -88,8 +88,8 @@ from global_ground_items import (
 )
 from global_homestead import (
     ENTER_HOME, FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD,
-    PERSONAL_HOME_SCHEMA, SYNC_HOME_DATA, empty_map_reply, personal_home, personal_home_message,
-    prepare_personal_home, requested_home,
+    PERSONAL_HOME_SCHEMA, SYNC_HOME_DATA, can_visit_home, empty_map_reply, personal_home, personal_home_message,
+    personal_home_owner, prepare_personal_home, requested_home,
 )
 from global_inventory import (
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
@@ -1771,7 +1771,7 @@ class GameHandler(BaseRequestHandler):
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.scene.class_id == self.server.scene.class_id and self.practice_aircraft is None
                     and self.server.active_handler(self.account, self.role_id) is self):
-                self.enter_owned_home(transform(body, self.nonce))
+                self.enter_home(transform(body, self.nonce))
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
@@ -4676,8 +4676,8 @@ class GameHandler(BaseRequestHandler):
             self.server.refresh_team(role_id)
         record("game_role_returned_to_list", role_id=role_id)
 
-    def enter_owned_home(self, payload):
-        """Transfer the active role only when the request names its own home.
+    def enter_home(self, payload):
+        """Transfer the active role to its own or an authorized authored home.
 
         Args:
             payload: Protobuf body of an authorized session's entry request.
@@ -4686,11 +4686,12 @@ class GameHandler(BaseRequestHandler):
         if guid is None:
             return
         with closing(self.server.world.connect()) as database:
-            if personal_home(database, self.role_id) != guid:
+            owner = personal_home_owner(database, guid)
+            if owner is None or not can_visit_home(database, owner, self.role_id, int(self.server.world.clock())):
                 return
         role = self.server.role(self.account.id, self.role_id)
         if role is not None:
-            self.enter_scene(role, destination=replace(self.server.home_scene, instance=role["id"]))
+            self.enter_scene(role, destination=replace(self.server.home_scene, instance=owner))
 
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.
@@ -4743,7 +4744,8 @@ class GameHandler(BaseRequestHandler):
 
         Discard any cast from the previous scene. A copy that announces its
         first event during assignment sends the pending start after the scene
-        and role. Actor updates wait for the scene acknowledgement.
+        and role. Restore a saved home instance only while its admission rule
+        still allows entry. Actor updates wait for the scene acknowledgement.
 
         Args:
             role: Character entering the scene.
@@ -4761,8 +4763,11 @@ class GameHandler(BaseRequestHandler):
                 home_guid = prepare_personal_home(
                     database, role["id"], eligible=role["level"] >= self.server.home_min_level,
                 )
-            if home_guid is not None and saved_class == home_scene.class_id:
-                scene = replace(home_scene, instance=role["id"])
+                if saved_class == home_scene.class_id:
+                    owner = role["scene_instance"] or role["id"]
+                    if (personal_home(database, owner) is not None
+                            and can_visit_home(database, owner, role["id"], int(self.server.world.clock()))):
+                        scene = replace(home_scene, instance=owner)
         arrival = entry_position or scene.spawn
         position = tuple(role[axis] for axis in "xyz")
         aircraft, clear_flight = self.server.scene_entry_flight(role, scene, transfer=destination is not None)
@@ -5029,7 +5034,7 @@ class GameHandler(BaseRequestHandler):
 
 ROLE_COLUMNS = """
 SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
-       g.ground_profile, g.scene_class, g.skill_soul,
+       g.ground_profile, g.scene_class, g.scene_instance, g.skill_soul,
        COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
        s.strength, s.dexterity, s.vitality, s.magic, s.luck
 FROM characters c JOIN global_roles g ON c.id = g.character_id
@@ -5048,11 +5053,24 @@ PRACTICE_TAME_SCHEMA = """
 
 
 def update_role_position(database, account_id, role_id, position, scene, ground_profile):
+    """Save the position and instance of a character owned by the account.
+
+    Args:
+        database: Connection in the transaction storing the destination.
+        account_id: Account expected to own the character.
+        role_id: Character whose position is being saved.
+        position: Validated world coordinates.
+        scene: Scene supplying its class and instance identifiers.
+        ground_profile: Identifier for the ground used to validate the position.
+
+    Returns:
+        Number of role rows updated.
+    """
     return database.execute("""
-        UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?
+        UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?, scene_instance = ?
         WHERE character_id = ?
             AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
-    """, (*position, ground_profile, scene.class_id, role_id, role_id, account_id)).rowcount
+    """, (*position, ground_profile, scene.class_id, scene.instance, role_id, role_id, account_id)).rowcount
 
 
 def grow_role(role, rule, *, restore=False):
@@ -5513,6 +5531,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     appearance BLOB NOT NULL DEFAULT X'',
                     ground_profile TEXT,
                     scene_class INTEGER,
+                    scene_instance INTEGER,
                     skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
                 )
             """)
@@ -5525,6 +5544,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute("ALTER TABLE global_roles ADD COLUMN ground_profile TEXT")
             if "scene_class" not in columns:
                 database.execute("ALTER TABLE global_roles ADD COLUMN scene_class INTEGER")
+            if "scene_instance" not in columns:
+                database.execute("ALTER TABLE global_roles ADD COLUMN scene_instance INTEGER")
             if "skill_soul" not in columns:
                 database.execute("""
                     ALTER TABLE global_roles ADD COLUMN

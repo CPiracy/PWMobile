@@ -1,6 +1,8 @@
 """Empty Homestead Tribe map and private homes for the authored TCP profile."""
 
 from global_wire import blob, integer, scalar_fields
+from local_campaign import load
+from local_rules import RuleError
 
 
 REGION_HOME_COUNTS_REQUEST = 11795
@@ -41,6 +43,43 @@ def personal_home(database, role_id):
     return row[0] if row is not None else None
 
 
+def personal_home_owner(database, home_guid):
+    """Find the owner of the requested authored home.
+
+    Args:
+        database: Open local world connection.
+        home_guid: Unsigned client identifier for the home.
+
+    Returns:
+        Character ID of the owner or None for an unassigned home GUID.
+    """
+    if home_guid > 2**63 - 1:
+        return None
+    row = database.execute("SELECT character_id FROM global_personal_homes WHERE home_guid = ?", (home_guid,)).fetchone()
+    return row[0] if row is not None else None
+
+
+def can_visit_home(database, owner_id, role_id, now):
+    """Check admission using the owner's authored plot permission.
+
+    Args:
+        database: Open local world connection.
+        owner_id: Character ID of the assigned home owner.
+        role_id: Character requesting entry.
+        now: Current time in Unix seconds for restoring the owner's campaign.
+
+    Returns:
+        Whether the role owns the home or has an active plot grant.
+    """
+    if role_id == owner_id:
+        return True
+    try:
+        load(database, owner_id, now).plot_view(owner_id, role_id)
+    except RuleError:
+        return False
+    return True
+
+
 def prepare_personal_home(database, role_id, *, eligible):
     """Give an eligible role one persistent home assignment.
 
@@ -78,7 +117,7 @@ def personal_home_message(home_guid, role_id):
 
 
 def requested_home(payload):
-    """Read the home GUID from a single-field owner entry request.
+    """Read the home GUID from a single-field entry request.
 
     Args:
         payload: Protobuf body of the entry request.

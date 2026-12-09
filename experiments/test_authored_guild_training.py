@@ -76,17 +76,19 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         client.send(10276, integer(1, 1))
         return self.replies(client)
 
-    def assert_snapshot(self, messages, rank):
+    def assert_snapshot(self, messages, rank, *, guild=GUILD, cap=2):
         """Verify the current hall and all indexed training lists.
 
         Args:
             messages: Packets received during scene confirmation or refresh.
             rank: Expected personal rank in the configured attribute.
+            guild: Expected guild GUID.
+            cap: Expected authored hall limit.
         """
         payload, = [payload for message, payload in messages if message == 11279]
         fields = list(scalar_fields(payload))
-        self.assertEqual(dict(fields)[1], GUILD)
-        self.assertEqual(dict(fields)[26], 2)
+        self.assertEqual(dict(fields)[1], guild)
+        self.assertEqual(dict(fields)[26], cap)
         for field, selected in ((28, 1), (29, rank), (30, 0)):
             self.assertEqual([value for tag, value in fields if tag == field],
                              [selected if index == INDEX else 0 for index in range(45)])
@@ -200,3 +202,57 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in database.execute("""
                     SELECT character_id, balance FROM global_wallet WHERE currency_type = 0 ORDER BY character_id
                 """)], [(member, 12), (outsider, 30)])
+
+    def test_move_to_lower_hall_preserves_rank_and_uses_current_cap(self):
+        """Publish the new hall to the live role and retain its rank after restart."""
+        high, low = 1, 2
+        profile = PROFILE | {"guild_limits": {str(high): 3, str(low): 1}}
+        factory = partial(GlobalGameServer, guild_training=profile)
+        serve = partial(self.serve, SCENE, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+        high_request = integer(1, INDEX) + integer(2, high) + integer(3, 0)
+        low_request = integer(1, INDEX) + integer(2, low) + integer(3, 0)
+        with serve() as (web, game):
+            high_chief = game.create_role("local", "PineKeeper", {2: 0, 3: 1}, ())["id"]
+            low_chief = game.create_role("local", "LinenCompass", {2: 0, 3: 1}, ())["id"]
+            member = self.seed_role(game, "second", "ReedMarker", contribution=15, silver=30)
+            with closing(game.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                local_guild.create(database, high_chief, "Daystone Crew")
+                local_guild.create(database, low_chief, "Wind Lanterns")
+                self.assertEqual(local_guild.membership(database, high_chief)["id"], high)
+                self.assertEqual(local_guild.membership(database, low_chief)["id"], low)
+                local_guild.apply(database, high_chief, "local", {"action": "invite", "target": member})
+                local_guild.accept(database, member, high)
+
+            chief_token, _ = self.ticket(web, game_tests.TEST_KEY)
+            member_token, ticket = self.ticket(web, game_tests.OTHER_KEY)
+            for token, role in ((chief_token, low_chief), (member_token, member)):
+                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/enter", token,
+                                                   {"character_id": role, "locale": "EN"})[0], 200)
+            with self.connect(game, ticket) as client:
+                self.assert_snapshot(self.enter(client, member), 0, guild=high, cap=3)
+                for rank, contribution, silver in ((1, 12, 23), (2, 3, 12)):
+                    client.send(12639, high_request)
+                    self.assertEqual(self.take(client, 10152), {1: INDEX, 2: rank, 3: 0, 4: contribution, 5: silver})
+
+                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", member_token,
+                                                   {"action": "leave"})[0], 200)
+                self.assertEqual(self.replies(client), [(11279, integer(1, 2**64 - 1))])
+                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", chief_token,
+                                                   {"action": "invite", "target": member})[0], 200)
+                self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", member_token,
+                                                   {"action": "accept", "guild_id": low})[0], 200)
+                self.assert_snapshot(self.replies(client), 2, guild=low, cap=1)
+                for payload in (high_request, low_request):
+                    client.send(12639, payload)
+                    self.assertEqual(self.replies(client), [])
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                messages = self.enter(client, member)
+                self.assert_snapshot(messages, 2, guild=low, cap=1)
+                self.assertIn({1: member, 10: 12, 32: 3},
+                              [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432])
+                client.send(12639, low_request)
+                self.assertEqual(self.replies(client), [])

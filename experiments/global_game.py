@@ -3985,14 +3985,15 @@ class GameHandler(BaseRequestHandler):
             return
         self.guild_chat_membership_announced = True
         body = integer(1, NO_GUILD if guild_id is None else guild_id)
+        expected_guild = None
         profile = self.server.guild_training
         if profile is not None and (cap := profile.guild_limits.get(guild_id)) is not None:
             with closing(self.server.world.connect()) as database:
                 rank = global_guild_training.personal_rank(database, self.role_id, profile.attribute_index)
             body += global_guild_training.guild_info_fields(profile.attribute_index, cap, rank)
-            self.write_reply(GUILD_INFO, body, expected_player=self.scene_player, guild_id=guild_id)
-            return
-        self.write_reply(GUILD_INFO, body, expected_player=self.scene_player)
+            expected_guild = guild_id
+        with self.send_lock:
+            self.write_reply(GUILD_INFO, body, expected_player=self.scene_player, guild_id=expected_guild)
 
     def send_personal_chat(self, payload):
         if (request := personal_chat_request(payload)) is not None:
@@ -5796,18 +5797,22 @@ class GlobalGameServer(ThreadingTCPServer):
                     *self.team_updates(database, team_id, peers)]
         return []
 
-    def sync_guild_chat_membership(self, role_id, guild_id):
+    def sync_guild_chat_membership(self, account, role_id, guild_id):
         """Publish a committed local membership change to an active game role.
 
         The HTTP caller holds the role's account lock until after this update
         is queued, so it remains ordered with that account's game requests.
 
         Args:
+            account: Authenticated account whose session the HTTP caller holds.
             role_id: Character whose membership changed.
             guild_id: Confirmed local guild ID, or None after departure.
         """
-        if current := self.team_peers().get(role_id):
-            current[0].publish_guild_chat_membership(guild_id)
+        if self.scene_players or self.guild_training is not None:
+            handler = self.active_handler(account, role_id)
+            if handler is not None and not handler.role_selection_pending:
+                with suppress(OSError):
+                    handler.publish_guild_chat_membership(guild_id)
 
     def has_guild_membership(self, role_id, guild_id):
         """Check the recipient's current membership before sending queued chat.

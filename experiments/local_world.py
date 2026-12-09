@@ -1278,7 +1278,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                     and body["action"] in ("create", "accept", "leave")):
                 membership = result["guild"]
                 self.server.game.sync_guild_chat_membership(
-                    character_id, membership["id"] if membership is not None else None,
+                    account, character_id, membership["id"] if membership is not None else None,
                 )
             self.reply(200, result)
 

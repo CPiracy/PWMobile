@@ -1,0 +1,65 @@
+{
+  "initial_session": [
+    {
+      "time": "2026-12-09T11:42:49+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-09T11:42:49+00:00",
+      "event": "shop_lab_wallet",
+      "message_id": 12432,
+      "role_id": 1,
+      "currency": 0,
+      "field": 10,
+      "balance": 100
+    },
+    {
+      "time": "2026-12-09T11:45:21+00:00",
+      "event": "shop_lab_request",
+      "message_id": 12131,
+      "arguments": [
+        8,
+        0,
+        1
+      ]
+    },
+    {
+      "time": "2026-12-09T11:45:21+00:00",
+      "event": "game_shop_trade",
+      "role_id": 1,
+      "shop_id": 8,
+      "operation": "buy",
+      "slots": [
+        0
+      ]
+    },
+    {
+      "time": "2026-12-09T11:45:21+00:00",
+      "event": "shop_lab_wallet",
+      "message_id": 12432,
+      "role_id": 1,
+      "currency": 0,
+      "field": 10,
+      "balance": 50
+    }
+  ],
+  "after_server_restart": [
+    {
+      "time": "2026-12-09T11:49:31+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-09T11:49:31+00:00",
+      "event": "shop_lab_wallet",
+      "message_id": 12432,
+      "role_id": 1,
+      "currency": 0,
+      "field": 10,
+      "balance": 50
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "role": {
+    "id": 1,
+    "name": "LabShopEs",
+    "profession": 9,
+    "scene_class": 592
+  },
+  "silver": 50,
+  "balance_persisted": true,
+  "bag": [
+    {
+      "slot": 0,
+      "item_id": 96568,
+      "guid": 1,
+      "bound": 1,
+      "quantity": 1
+    }
+  ]
+}

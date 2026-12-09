@@ -1,0 +1,11 @@
+{
+  "role": {
+    "id": 1,
+    "name": "LabShopEs",
+    "profession": 9,
+    "scene_class": 592
+  },
+  "silver": 100,
+  "balance_persisted": false,
+  "bag": []
+}

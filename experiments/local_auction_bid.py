@@ -104,6 +104,9 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
 def read_bid_lot(database, lot_id):
     """Read the state of a synthetic bid lot in one statement.
 
+    Derive the closure outcome of an item lot from its saved deadline,
+    closure time, and delivery price so existing receipts need no migration.
+
     Args:
         database: Connection to the synthetic profile.
         lot_id: Identifier of the bid lot.
@@ -123,6 +126,11 @@ def read_bid_lot(database, lot_id):
     item, recipient, price, guild_id = lot[6:]
     if item is not None:
         state["delivery"] = {"item_id": item, "recipient_id": recipient, "price": price}
+        if state["closed_at"] is not None and price is not None:
+            if state["closed_at"] < state["expires_at"]:
+                state["closure"] = "cancelled"
+            else:
+                state["closure"] = "sold" if price > 0 else "expired"
     if guild_id is not None:
         state["guild_id"] = guild_id
     return state

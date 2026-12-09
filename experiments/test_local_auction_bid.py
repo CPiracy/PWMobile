@@ -139,27 +139,42 @@ class LocalAuctionBidTest(unittest.TestCase):
                     place_bid(self.database, lot_id, 3, 60, lambda: closed_at, initial=0)
 
     def test_delivery_returns_on_seller_cancellation_or_expiry_without_bid(self):
-        """Return the held item and refund an early cancellation once."""
+        """Distinguish a cancelled sale from an expired unsold delivery."""
         item = 820702
         bag = parse_bag({"slots": 1, "items": {str(item): {"bound": False, "max_stack": 1}}})
         self.database.execute(BAG_SCHEMA)
-        for bidder, closed_at in ((2, 110), (None, 200)):
-            with self.subTest(bidder=bidder):
+        for outcome, closed_at in (("cancelled", 110), ("expired", 200)):
+            with self.subTest(outcome=outcome):
                 with self.database:
                     stack = add_items(self.database, 1, bag, item, 1)[0]
                 lot = create_bid_lot(self.database, 1, 200, lambda: 90, bag=bag, item_guid=stack.guid)
                 self.assertEqual(load_bag(self.database, 1), {})
-                if bidder is not None:
-                    place_bid(self.database, lot, bidder, 30, lambda: 100, initial=0, bag=bag)
+                if outcome == "cancelled":
+                    place_bid(self.database, lot, 2, 30, lambda: 100, initial=0, bag=bag)
+                    place_bid(self.database, lot, 3, 45, lambda: 105, initial=0, bag=bag)
+                    self.assertEqual(self.balances(), (70, 55))
+                    self.database.execute("""
+                        CREATE TRIGGER skip_bid_closure BEFORE UPDATE OF closed_at ON lab_auction_bid_lots
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    before_close = tuple(self.database.iterdump())
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=bag)
+                    self.assertEqual(tuple(self.database.iterdump()), before_close)
+                    self.database.execute("DROP TRIGGER skip_bid_closure")
+                self.assertNotIn("closure", read_bid_lot(self.database, lot))
                 self.assertTrue(close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=bag))
-                self.assertFalse(close_bid_lot(self.database, lot, lambda: closed_at, owner_id=1, initial=0, bag=bag))
-                self.assertEqual(read_bid_lot(self.database, lot)["delivery"], {
+                receipt = read_bid_lot(self.database, lot)
+                self.assertEqual(receipt["delivery"], {
                     "item_id": item, "recipient_id": 1, "price": 0,
                 })
+                self.assertFalse(close_bid_lot(self.database, lot, lambda: 250, owner_id=1, initial=0, bag=bag))
+                self.assertEqual(read_bid_lot(self.database, lot), receipt)
                 self.assertEqual(load_bag(self.database, 1)[0].quantity, 1)
                 self.assertEqual(self.balances(), (70, 100))
                 with self.database:
                     self.database.execute("DELETE FROM global_bag WHERE character_id = 1")
+                self.assertEqual(receipt.get("closure"), outcome)
 
     def test_removed_catalog_item_refuses_new_bids_and_preserves_existing_deliveries(self):
         """Settle a held item after the backpack catalogue stops listing it."""

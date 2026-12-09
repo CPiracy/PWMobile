@@ -628,6 +628,118 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(reward(), {"choices": choices, "chosen": None})
             self.assertEqual(self.command(action, "tonic", key="event-next")["items"], {"tonic": 2, "fiber": 1})
 
+    def test_named_event_rewards_keep_separate_choices_and_receipts(self):
+        """Keep old requests replayable while claiming two events on one role."""
+        self.now = 378_600
+        station, weekly = "station-log", "weekly-survey"
+        action = "claim_event_reward"
+        weekly_quest = {
+            "npc": "lab-guide",
+            "requires": ["lab-meet-guide"],
+            "window": {"start_utc_second": 33_000, "duration_seconds": 420, "weekday": 0},
+            "goals": [["talk", "lab-guide", 1]],
+            "reward": {"xp": 1, "coins": 0, "items": {}},
+        }
+        station_choices, weekly_choices = {"tonic": 1, "fiber": 1}, {"reed": 2, "tonic": 3}
+        selection = {"event": weekly, "choice": "reed"}
+
+        def events():
+            """Return the selected role's HTTP event list keyed by event ID."""
+            status, state = request(self.port, "GET", "/world/events", self.token)
+            self.assertEqual(status, 200, state)
+            return {event["id"]: event for event in state["events"]}
+
+        def saved_state():
+            """Read the selected role's committed state and receipts."""
+            with closing(sqlite3.connect(self.database)) as database:
+                state = database.execute("SELECT state FROM campaign_state").fetchall()
+                receipts = database.execute(
+                    "SELECT request_id, command, response FROM campaign_requests ORDER BY request_id"
+                ).fetchall()
+                return state, receipts
+
+        with patch.dict(CONTENT):
+            CONTENT.pop("event_rewards", None)
+            with self.serve():
+                role = self.create("EventSurveyor")
+                self.enter(role)
+                self.command("talk", "lab-guide")
+                self.command("accept", station)
+                self.command("talk", "lab-guide")
+                self.command("turn_in", station)
+                legacy = self.command(action, "fiber", key="station-choice")
+
+        with patch.dict(CONTENT, {"event_rewards": {weekly: weekly_choices}}):
+            with patch.dict(CONTENT["quests"], {weekly: weekly_quest}):
+                with self.serve():
+                    self.enter(role)
+                    self.assertEqual(self.command(action, "fiber", key="station-choice"), legacy)
+                    self.assertEqual(events()[station]["reward"], {"choices": station_choices, "chosen": "fiber"})
+                    self.assertEqual(events()[weekly], {
+                        "id": weekly, "open": True, "starts_at": 378_600, "ends_at": 379_020,
+                    })
+                    self.assertEqual(self.command(action, selection, status=409),
+                                     {"error": "event_reward_unavailable"})
+                    self.command("accept", weekly)
+                    self.command("talk", "lab-guide")
+                    self.command("turn_in", weekly)
+                    self.assertEqual(events()[weekly]["reward"], {"choices": weekly_choices, "chosen": None})
+                    before = saved_state()
+                    self.assertEqual(self.command(action, {"event": weekly, "choice": "fiber"}, status=404),
+                                     {"error": "event_reward_option_not_found"})
+                    self.assertEqual(self.command(action, selection, key="station-choice", status=409),
+                                     {"error": "request_id_reused"})
+                    self.assertEqual(saved_state(), before)
+                    chosen = self.command(action, selection, key="weekly-choice")
+                    self.assertEqual(chosen["items"], {"tonic": 1, "fiber": 1, "reed": 2})
+
+                with self.serve():
+                    self.assertEqual(self.enter(role), chosen)
+                    self.assertEqual(events()[weekly]["reward"], {"choices": weekly_choices, "chosen": "reed"})
+                    before = saved_state()
+                    self.assertEqual(self.command(action, "fiber", key="station-choice"), legacy)
+                    self.assertEqual(self.command(action, {"choice": "reed", "event": weekly}, key="weekly-choice"),
+                                     chosen)
+                    for target in ("tonic", {"event": weekly, "choice": "tonic"}):
+                        with self.subTest(target=target):
+                            self.assertEqual(self.command(action, target, status=409),
+                                             {"error": "event_reward_already_claimed"})
+                    with patch.dict(CONTENT):
+                        del CONTENT["event_reward"]
+                        CONTENT["event_rewards"] = {station: station_choices, weekly: weekly_choices}
+                        self.assertEqual(self.command(action, "tonic", status=400),
+                                         {"error": "event_reward_event_required"})
+                    self.assertEqual(saved_state(), before)
+
+    def test_owner_profile_weekly_survey_uses_its_own_window_and_rewards(self):
+        """Unlock the authored weekly event and grant its configured item quantity."""
+        self.now = 378_600
+        weekly = "weekly-survey"
+
+        def events():
+            """Read the authored event schedule for the current role."""
+            status, state = request(self.port, "GET", "/world/events", self.token)
+            self.assertEqual(status, 200, state)
+            return {event["id"]: event for event in state["events"]}
+
+        with self.serve():
+            self.enter(self.create("WeeklySurveyor"))
+            self.assertNotIn(weekly, events())
+            self.finish_field()
+            self.assertEqual(events().get(weekly), {
+                "id": weekly, "open": True, "starts_at": 378_600, "ends_at": 379_020,
+            })
+            self.command("accept", weekly)
+            self.command("talk", "lab-guide")
+            completed = self.command("turn_in", weekly)
+            self.assertEqual(events()[weekly]["reward"], {"choices": {"reed": 2, "tonic": 3}, "chosen": None})
+            awarded = self.command("claim_event_reward", {"event": weekly, "choice": "reed"})
+            self.assertEqual(awarded["items"]["reed"], completed["items"].get("reed", 0) + 2)
+            self.now = 379_020
+            self.assertEqual(events()[weekly], {
+                "id": weekly, "open": False, "starts_at": 983_400, "ends_at": 983_820,
+            })
+
     def test_tutorial_event_reward_rolls_back_if_its_receipt_is_not_saved(self):
         """Preserve the unclaimed event reward until its receipt can be saved."""
         self.now = 33_000

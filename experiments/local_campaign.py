@@ -23,7 +23,6 @@ ENTRY_SCENE = "lab-entry"
 INSTANCES = CONTENT["instances"]
 DAILY_REWARD = CONTENT["daily_reward"]
 ACTIVENESS = CONTENT["activeness"]
-EVENT_REWARD = CONTENT["event_reward"]
 STATION_EXCHANGE = CONTENT["station_exchange"]
 MERCHANT_OFFER = CONTENT["merchant_offer"]
 ACHIEVEMENT = CONTENT["achievement"]
@@ -60,6 +59,18 @@ def public_catalog():
         if "choices" in reward:
             quests[quest_id] = quest | {"reward": {name: value for name, value in reward.items() if name != "choices"}}
     return CONTENT | {"quests": quests}
+
+
+def event_rewards():
+    """Return configured item choices by scheduled quest ID.
+
+    Returns:
+        The additional rewards and the singular reward used by legacy requests.
+    """
+    rewards = CONTENT.get("event_rewards", {})
+    if legacy := CONTENT.get("event_reward"):
+        return {**rewards, legacy["quest"]: legacy["choices"]}
+    return rewards
 
 
 def distance(left, right):
@@ -1429,33 +1440,45 @@ class Campaign:
         self.change_item(reward["item"], reward["quantity"])
         self.data.setdefault("activeness_claims", {})[target] = status["day"]
 
-    def event_reward_attempt(self):
-        """Return the completed attempt eligible for the current event reward.
+    def event_reward_attempt(self, event_id):
+        """Return the completed attempt within its saved reward window.
+
+        Args:
+            event_id: Scheduled quest identifier from the tutorial catalog.
 
         Returns:
-            The saved quest attempt while its reward window is open, otherwise None.
+            The eligible saved quest attempt, or None.
         """
-        attempt = self.data["quests"].get(EVENT_REWARD["quest"])
-        if attempt and attempt["status"] == "complete" and self.now < attempt["deadline"]:
+        attempt = self.data["quests"].get(event_id)
+        if attempt and attempt["status"] == "complete" and self.now < attempt.get("deadline", self.now):
             return attempt
         return None
 
     def claim_event_reward(self, target):
-        """Grant one selected item for the completed tutorial event attempt.
+        """Grant one selected item for a completed scheduled quest attempt.
 
         Args:
-            target: Item identifier offered by the tutorial event.
+            target: Legacy item identifier or tuple of event and item identifiers.
 
         Raises:
-            RuleError: The choice is unknown or the attempt cannot claim it.
+            RuleError: The event or choice is unknown, or the attempt cannot claim it.
         """
-        choices = EVENT_REWARD["choices"]
-        require(target in choices, "event_reward_option_not_found", 404)
-        attempt = self.event_reward_attempt()
+        rewards = event_rewards()
+        if isinstance(target, str):
+            legacy = CONTENT.get("event_reward")
+            require(legacy is not None or len(rewards) <= 1, "event_reward_event_required", 400)
+            event_id = legacy["quest"] if legacy is not None else next(iter(rewards), None)
+            choice = target
+        else:
+            event_id, choice = target
+        choices = rewards.get(event_id)
+        require(choices is not None, "event_reward_not_found", 404)
+        require(choice in choices, "event_reward_option_not_found", 404)
+        attempt = self.event_reward_attempt(event_id)
         require(attempt is not None, "event_reward_unavailable")
         require("reward_choice" not in attempt, "event_reward_already_claimed")
-        self.change_item(target, choices[target])
-        attempt["reward_choice"] = target
+        self.change_item(choice, choices[choice])
+        attempt["reward_choice"] = choice
 
     def achievement_view(self):
         """Report progress toward the configured tutorial achievement.
@@ -1876,6 +1899,7 @@ class Campaign:
             Visible events with their windows and any reward offer.
         """
         events = []
+        rewards = event_rewards()
         for event_id, quest in CONTENT["quests"].items():
             window = quest.get("window")
             if window is None or not self.quest_prerequisites_met(quest):
@@ -1883,8 +1907,8 @@ class Campaign:
             start, end = self.event_window(window)
             is_open = self.now >= start
             event = {"id": event_id, "open": is_open, "starts_at": start, "ends_at": end}
-            if event_id == EVENT_REWARD["quest"] and (attempt := self.event_reward_attempt()) is not None:
-                event["reward"] = {"choices": EVENT_REWARD["choices"], "chosen": attempt.get("reward_choice")}
+            if event_id in rewards and (attempt := self.event_reward_attempt(event_id)) is not None:
+                event["reward"] = {"choices": rewards[event_id], "chosen": attempt.get("reward_choice")}
             events.append(event)
         return events
 
@@ -2115,6 +2139,11 @@ def parse_command(body, *, party_follow=False):
                 and all(isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()),
                 "invalid_target", 400)
         target = target["attempt_id"], target["command"]
+    elif action == "claim_event_reward" and isinstance(target, dict):
+        require(target.keys() == {"event", "choice"} and all(
+            isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()
+        ), "invalid_target", 400)
+        target = (target["event"], target["choice"])
     elif action == "turn_in" and isinstance(target, dict):
         require(target.keys() == {"quest", "reward"} and all(
             isinstance(value, str) and ID_PATTERN.fullmatch(value) for value in target.values()
@@ -2220,6 +2249,20 @@ def initialize(database):
                 window = rank["release_window_seconds"]
                 if type(window) is not int or window <= 0:
                     raise ValueError(f"Skill {skill}: release_window_seconds must be a positive integer")
+    additional_rewards = CONTENT.get("event_rewards", {})
+    if not isinstance(additional_rewards, dict):
+        raise ValueError("Additional event rewards require a mapping by scheduled quest ID")
+    legacy_reward = CONTENT.get("event_reward")
+    if legacy_reward is not None and (
+        not isinstance(legacy_reward, dict) or legacy_reward.keys() != {"quest", "choices"}
+        or not isinstance(legacy_reward["quest"], str) or legacy_reward["quest"] in additional_rewards
+    ):
+        raise ValueError("The singular event reward requires a distinct scheduled quest ID and choices")
+    for event_id, choices in event_rewards().items():
+        if ("window" not in CONTENT["quests"].get(event_id, {}) or not isinstance(choices, dict) or not choices
+                or any(item not in CONTENT["items"] or type(count) is not int or count < 1
+                       for item, count in choices.items())):
+            raise ValueError(f"Event {event_id}: rewards require a scheduled quest and positive catalog quantities")
     for quest_id, quest in CONTENT["quests"].items():
         if "choices" in quest["reward"]:
             choices = quest["reward"]["choices"]

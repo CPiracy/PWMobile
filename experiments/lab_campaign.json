@@ -10,6 +10,7 @@
     }
   },
   "event_reward": {"quest": "station-log", "choices": {"tonic": 1, "fiber": 1}},
+  "event_rewards": {"weekly-survey": {"reed": 2, "tonic": 3}},
   "station_exchange": {"npc": "lab-guide", "coins_per_credit": 4, "fee": 1, "max_credits": 2},
   "merchant_offer": {
     "id": "morning-tonic", "npc": "field-merchant", "item": "tonic", "price": 2,
@@ -157,6 +158,13 @@
       "window": {"start_utc_second": 33000, "duration_seconds": 420},
       "goals": [["talk", "lab-guide", 1]],
       "reward": {"xp": 4, "coins": 1, "items": {}, "station_credits": 2}
+    },
+    "weekly-survey": {
+      "npc": "lab-guide",
+      "requires": ["field-study"],
+      "window": {"start_utc_second": 33000, "duration_seconds": 420, "weekday": 0},
+      "goals": [["talk", "lab-guide", 1]],
+      "reward": {"xp": 1, "coins": 0, "items": {}}
     }
   },
   "craft_training": {"rank_thresholds": [1], "practice_recipes": {"reed-cord": 1}},

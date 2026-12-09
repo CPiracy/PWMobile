@@ -178,6 +178,7 @@ PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
 PRACTICE_ADMISSION_REQUEST = 11449
 PRACTICE_BATTLE_START = 11155
+PRACTICE_BATTLE_SCORE = 13057
 PRACTICE_BATTLE_SECONDS = 900
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
@@ -526,6 +527,7 @@ class PracticeBattle:
 
     start_at: int
     armies: tuple[PracticeArmy | dict[str, object], PracticeArmy | dict[str, object]]
+    score_target: int | None = None
 
     def __post_init__(self):
         """Validate the wire time range and the two distinct sides."""
@@ -536,6 +538,8 @@ class PracticeBattle:
         if armies[0].id == armies[1].id:
             raise ValueError("Practice battle army IDs must differ")
         object.__setattr__(self, "armies", armies)
+        if self.score_target is not None and not positive_item_integer(self.score_target):
+            raise ValueError("A practice score target must be a positive actor ID")
 
     @property
     def deadline(self):
@@ -1025,6 +1029,7 @@ class GameHandler(BaseRequestHandler):
         self.mail_expirations = {}
         self.attack_sequence = None
         self.pending_cast = None
+        self.practice_score_snapshot = None
         self.airbus_boarded = False
         self.store_trade_sequence = None
         self.craft_sequence = None
@@ -1273,7 +1278,7 @@ class GameHandler(BaseRequestHandler):
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
-                                        PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA,
+                                        PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_SCORE,
                                     )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
@@ -1830,6 +1835,7 @@ class GameHandler(BaseRequestHandler):
                 if self.server.scene_players:
                     visual = self.server.weapon_visual(self.role_id)
                     self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
+                    self.server.publish_practice_score(self.scene, listener=self)
                 if self.server.scene_players or self.server.guild_training is not None:
                     self.publish_current_guild()
                 if self.server.scene_players:
@@ -2335,6 +2341,9 @@ class GameHandler(BaseRequestHandler):
                 self.sync_practice_life_state(changed_role)
         if buff_start_ms is not None:
             self.sync_practice_counter_buff(buff_start_ms)
+        if ((admission := self.server.practice_scoring.get(self.scene.class_id)) is not None
+                and any(hp == 0 and npc.server_id == admission.battle.score_target for npc, hp, _ in impacts)):
+            self.server.publish_practice_score(self.scene)
         for drop in drops:
             self.reply(DROP_ITEM_INFO, drop.packet())
         if return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
@@ -5265,6 +5274,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.empty_probe_skills_role_id = self.auto_probe_role_id
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        self.practice_scoring = {scene_class: admission for scene_class, admission in self.practice_battles.items()
+                                 if admission.battle.score_target is not None}
+        for scene_class, admission in self.practice_scoring.items():
+            target = self.combat_targets.get((scene_class, admission.battle.score_target))
+            if not scene_players or target is None or target.shared_respawn_ms is not None:
+                raise ValueError("Practice scoring requires scene players and a personal combat target")
         if any(scene_class in self.copy_event_quests or (scene_class, target_id) in self.combat_targets
                for scene_class, target_id in tame_targets):
             raise ValueError("Practice pet tame targets must be static scene NPCs")
@@ -5304,6 +5319,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.send_mask = send_mask
         self.connections = set()
         self.connections_lock = Lock()
+        self.practice_score_lock = Lock()
         self.duels = global_duels.Duels()
         self.team_lock = self.world.team_lock
         self.team_invites = {}
@@ -5607,6 +5623,45 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             return {player.role["id"]: (peer, player) for peer in self.connections
                     if (player := peer.scene_player) is not None and peer.owns_scene_player(player)}
+
+    def publish_practice_score(self, scene, *, listener=None):
+        """Publish the latest committed points to ready match participants.
+
+        Derive points from saved target HP. Serialize reads and enqueueing so
+        simultaneous defeats cannot deliver an older score after a newer one.
+
+        Args:
+            scene: The scene and instance whose target defeats count.
+            listener: A newly confirmed session to synchronize, or None to
+                publish the update to both participants.
+        """
+        admission = self.practice_scoring.get(scene.class_id)
+        if admission is None or (listener is not None and (
+            listener.role_id not in admission.role_ids or self.world.clock() >= admission.battle.deadline
+        )):
+            return
+        with self.practice_score_lock:
+            try:
+                with closing(self.world.connect()) as database:
+                    winners = {role_id for role_id, in database.execute("""
+                        SELECT character_id FROM global_combat_targets
+                        WHERE scene_class = ? AND scene_instance = ? AND server_id = ? AND hp = 0
+                            AND character_id IN (?, ?)
+                    """, (scene.class_id, scene.instance, admission.battle.score_target, *admission.role_ids))}
+            except sqlite3.Error:
+                return
+            army_a, army_b = admission.battle.armies
+            role_a, role_b = admission.role_ids
+            body = (integer(1, army_a.id) + integer(2, role_a in winners)
+                    + integer(3, army_b.id) + integer(4, role_b in winners))
+            peers = self.team_peers()
+            for role_id in peers.keys() & set(admission.role_ids):
+                peer, player = peers[role_id]
+                if (player.scene is not scene or (listener is not None and peer is not listener)
+                        or peer.practice_score_snapshot == (player, body)):
+                    continue
+                peer.practice_score_snapshot = player, body
+                peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)
 
     def nearby_chat_audience(self, account):
         """Find the role and peers within reach in the confirmed TCP scene.
@@ -6277,6 +6332,11 @@ class GlobalGameServer(ThreadingTCPServer):
             if distance > effect.radius:
                 return None
             health = load_target_health(database, role_id, scene)
+            blocked_score_target = None
+            if (admission := self.practice_scoring.get(scene.class_id)) is not None:
+                battle = admission.battle
+                if role_id not in admission.role_ids or not battle.start_at <= self.world.clock() < battle.deadline:
+                    blocked_score_target = battle.score_target
             shared_health = {}
             shared_now = None
             if shared:
@@ -6294,6 +6354,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 shared_now = int(self.world.clock() * 1000)
 
             def available_health(actor):
+                if actor.server_id == blocked_score_target:
+                    return 0
                 if actor.server_id in shared:
                     state = shared_health.get(actor.server_id)
                     return state.hp if state is not None else 0

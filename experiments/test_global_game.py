@@ -478,6 +478,157 @@ class GlobalGameTest(unittest.TestCase):
             self.read_scene(clients[0], roles[0], class_id=match.class_id)
             acknowledge(clients[0])
 
+    def test_authored_match_scores_one_committed_defeat_for_its_participants(self):
+        """Check scoped score snapshots, combat eligibility and persistence through TCP."""
+        initial = 1_800_200_000
+        now = initial - 1
+        army_a, army_b, target, skill = 229411, 229412, 229501, 229601
+        match = Scene(229402, (18, 0, 27), instance=46,
+                      npcs=(SceneNpc(target, 229502, (19, 0, 27), 1, 2),))
+        lobby = Scene(229401, (14, 0, 23), practice_admission={
+            "scene_class": match.class_id, "role_ids": [1, 2],
+            "battle": {"start_at": initial, "armies": [
+                {"id": army_a, "name": "Cedar River", "home": (18, 0, 27)},
+                {"id": army_b, "name": "Blue Orchard", "home": (20, 0, 31)},
+            ], "score_target": target},
+        })
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1, "damage": 9,
+                         "radius": 4, "cooldown_ms": 500}],
+            "targets": [{"scene_class": match.class_id, "server_id": target, "hp": 18}],
+        }
+        attack = integer(1, skill) + integer(2, target)
+        zero = {1: army_a, 2: 0, 3: army_b, 4: 0}
+        one = zero | {2: 1}
+        accounts = ACCOUNTS | {"visitor": "visitor-test-key-without-match-invitation"}
+        keys = (TEST_KEY, OTHER_KEY, accounts["visitor"])
+        roles = []
+
+        def commands(client):
+            """Read queued packets up to the client's next heartbeat response.
+
+            Args:
+                client: The connected game client to synchronize.
+
+            Returns:
+                Application packets sent before that response in wire order.
+            """
+            client.send(1)
+            packets = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    packets.append(packet)
+            return packets
+
+        def scores(packets):
+            """Return all score updates in the packet batch.
+
+            Args:
+                packets: Collected application packets in order.
+
+            Returns:
+                Decoded score messages in that order.
+            """
+            return [dict(scalar_fields(body)) for opcode, body in packets if opcode == 13057]
+
+        def enter_match(client, role, *, invited):
+            """Check scene confirmation and the initial score for this role.
+
+            Args:
+                client: Connected TCP client.
+                role: Role arriving in the match.
+                invited: Whether the profile entitles the role to score updates.
+            """
+            arriving = commands(client)
+            (assigned,) = (dict(scalar_fields(body)) for opcode, body in arriving if opcode == 10954)
+            self.assertEqual((assigned[1], assigned[2], assigned[5]), (match.class_id, match.instance, role))
+            self.assertEqual(scores(arriving), [])
+            client.send(10276, integer(1, 1))
+            packets = commands(client)
+            self.assertEqual(scores(packets), [zero] if invited else [])
+            if invited:
+                messages = [message for message, _ in packets]
+                self.assertLess(messages.index(11155), messages.index(13057))
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        serve = partial(self.serve, lobby, extra_scenes=(match,), accounts=accounts, combat=combat,
+                        starting_stats=LAB_STARTING_STATS, game_factory=factory)
+        with patch("global_game.time_ns", return_value=200_000_000_000) as combat_clock:
+            with serve() as (web, game), ExitStack() as stack:
+                web.clock = lambda: now
+                clients = []
+                for key, name in zip(keys, ("CedarFencer", "OrchardFencer", "ScoreVisitor")):
+                    _, ticket = self.ticket(web, key)
+                    client = stack.enter_context(self.connect(game, ticket))
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    roles.append(role)
+                    clients.append(client)
+                    self.read_scene(client, role, class_id=lobby.class_id)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(scores(commands(client)), [])
+                for role, client in zip(roles[:2], clients):
+                    client.send(11449)
+                    enter_match(client, role, invited=True)
+                first, second, visitor = clients
+                commands(first)
+                commands(second)
+                commands(visitor)
+                self.assertTrue(game.transfer_role("visitor", roles[2], match.class_id))
+                enter_match(visitor, roles[2], invited=False)
+
+                first.send(12890, attack)
+                self.assertFalse(any(message == 10672 for message, _ in commands(first)))
+                now = initial
+                visitor.send(12890, attack)
+                self.assertFalse(any(message == 10672 for message, _ in commands(visitor)))
+                self.assertEqual(scores(commands(first)), [])
+                self.assertEqual(scores(commands(second)), [])
+
+                first.send(12890, attack)
+                partial_hit = commands(first)
+                self.assertEqual([dict(scalar_fields(body)) for message, body in partial_hit if message == 10672],
+                                 [{1: target, 2: 9}])
+                self.assertEqual(scores(partial_hit), [])
+                self.assertEqual(scores(commands(second)), [])
+
+                combat_clock.return_value += 500_000_000
+                first.send(12890, attack)
+                finishing_hit = commands(first)
+                self.assertEqual([dict(scalar_fields(body)) for message, body in finishing_hit if message == 10672],
+                                 [{1: target, 2: 0}])
+                self.assertEqual(scores(finishing_hit), [one])
+                self.assertEqual(scores(commands(second)), [one])
+                self.assertEqual(scores(commands(visitor)), [])
+
+                combat_clock.return_value += 500_000_000
+                first.send(12890, attack)
+                self.assertFalse(any(message in (10672, 13057) for message, _ in commands(first)))
+                self.assertEqual(scores(commands(second)), [])
+                with closing(web.connect()) as database:
+                    rows = database.execute("""
+                        SELECT character_id, hp FROM global_combat_targets WHERE server_id = ?
+                    """, (target,)).fetchall()
+                    self.assertEqual([tuple(row) for row in rows], [(roles[0], 0)])
+
+            with serve() as (web, game), ExitStack() as stack:
+                web.clock = lambda: now
+                for key, role in zip(keys[:2], roles):
+                    _, ticket = self.ticket(web, key)
+                    client = stack.enter_context(self.connect(game, ticket))
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.read_scene(client, role, class_id=match.class_id)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(scores(commands(client)), [one])
+                now = initial + 900
+                client.send(12890, attack)
+                self.assertFalse(any(message in (10672, 13057) for message, _ in commands(client)))
+
     def test_match_admission_request_has_no_effect_without_a_scene_profile(self):
         """Keep the request inactive in scenes with no authored admission."""
         lobby = Scene(82101, (16, 0, 24))

@@ -931,6 +931,50 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.action(second, guest, "first-visit", "plot_enter", owner_id, status=404), no_access)
             self.assertEqual(self.call("GET", path, first), upgraded)
 
+    def test_plot_regrant_rejects_an_entry_receipt_from_before_revocation(self):
+        """Require a fresh visit after access returns to a relocated layout."""
+        current = "/world/plots/current"
+        before = {"kind": "waypost", "cell": [1, 0]}
+        after = before | {"cell": [1, 1], "level": 1}
+        with self.serve(plot_presence=True):
+            first, second = self.sign_in_both()
+            host = self.create(first, "Relocating Owner")
+            guest = self.create(second, "Returning Guest")
+            owner_id = host["id"]
+            path = f"/world/plots/{owner_id}"
+            self.enter(first, host)
+            self.enter(second, guest)
+            grant = {"role_id": guest["id"], "allowed": True}
+            self.action(first, host, "place", "plot_place", before)
+            self.action(first, host, "grant", "plot_guest", grant)
+            entered = self.action(second, guest, "old-visit", "plot_enter", owner_id)
+            self.action(first, host, "repeat-grant", "plot_guest", grant)
+            self.assertEqual(self.action(second, guest, "old-visit", "plot_enter", owner_id), entered)
+            self.assertEqual(self.call("GET", current, second)["objects"], [before | {"level": 1}])
+            self.action(first, host, "revoke", "plot_guest", grant | {"allowed": False})
+            self.action(first, host, "move", "plot_move", {"from": before["cell"], "to": after["cell"]})
+            self.assertEqual(self.call("GET", path, second, status=404), {"error": "plot_not_found"})
+            self.action(first, host, "regrant", "plot_guest", grant)
+
+        with self.serve(plot_presence=True):
+            first, second = self.sign_in_both()
+            self.enter(first, host)
+            guest_state = self.enter(second, guest)["campaign"]
+            layout = self.call("GET", path, first)
+            self.assertEqual(layout["objects"], [after])
+            self.assertEqual(self.call("GET", path, second), layout)
+            self.assertEqual(self.action(second, guest, "old-visit", "plot_enter", owner_id, status=409),
+                             {"error": "stale_plot_access"})
+            self.assertEqual(self.call("GET", "/world/state", second)["campaign"], guest_state)
+            self.assertEqual(self.call("GET", current, second, status=404), {"error": "plot_not_entered"})
+            self.assertEqual(layout["presence"], {"guest_role_ids": []})
+            entered = self.action(second, guest, "fresh-visit", "plot_enter", owner_id)
+            self.assertEqual(entered["campaign"]["plot_visit"], {"owner_id": owner_id})
+            self.assertEqual(self.action(second, guest, "fresh-visit", "plot_enter", owner_id), entered)
+            self.assertEqual(self.call("GET", current, second), layout | {
+                "presence": {"guest_role_ids": [guest["id"]]},
+            })
+
     def test_plot_presence_follows_the_selected_guest_and_ignores_old_receipts(self):
         """Show active visitors to an authorized viewer after role and session changes."""
         current = "/world/plots/current"

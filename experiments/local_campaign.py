@@ -1779,6 +1779,9 @@ class Campaign:
     def plot_guest(self, target):
         """Set a selected character's permission to read this plot.
 
+        Retire the version recorded for a revoked grant. A subsequent grant
+        starts from the guest's then-current campaign version.
+
         Args:
             target: Existing guest character ID and whether to allow access.
         """
@@ -1789,6 +1792,7 @@ class Campaign:
             guests.add(role_id)
         else:
             guests.discard(role_id)
+            plot.get("guest_state_at_grant", {}).pop(str(role_id), None)
         plot["guests"] = sorted(guests)
 
     def plot_enter(self, owner_id):
@@ -2592,7 +2596,10 @@ def heal_party_member(database, character_id, game, target):
 def process(database, character_id, now, body, *, story_timing=None, locale="EN", online_roles=None):
     """Apply a campaign action or return its recorded response.
 
-    Recheck current permission before returning a past plot entry receipt.
+    Recheck current permission before returning a plot entry receipt, and
+    accept the receipt only if it was recorded during that permission grant.
+    The guest's saved version at the grant orders both events under the same
+    write lock, even when they occur in the same clock tick.
     A replay keeps the dialogue text recorded on the original action.
     A completed plot claim can be replayed after its optional rule is disabled.
 
@@ -2624,12 +2631,18 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         command.append(expected_version)
     command = json.dumps(command)
     if action == "plot_enter":
-        load(database, target, now).plot_view(target, character_id)
+        owner = load(database, target, now)
+        owner.plot_view(target, character_id)
     receipt = database.execute("""
         SELECT command, response FROM campaign_requests WHERE character_id = ? AND request_id = ?
     """, (character_id, key)).fetchone()
     if receipt is not None:
         require(receipt["command"] == command, "request_id_reused")
+        response = json.loads(receipt["response"])
+        if action == "plot_enter":
+            granted_at = owner.data.get("plot", {}).get("guest_state_at_grant", {}).get(str(character_id))
+            require(granted_at is None or response["campaign"].get("state_version", 0) > granted_at,
+                    "stale_plot_access")
     elif action == "plot_claim":
         require("requires" in CONTENT.get("plot", {}), "unknown_action", 400)
     elif action == "plot_remove":
@@ -2649,7 +2662,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     if receipt is not None:
         if changed or expired:
             save(database, character_id, campaign)
-        return json.loads(receipt["response"])
+        return response
     trade_result = None
     if expired and action not in {"trade_cancel", "follow_stop"}:
         event = "instance_timeout"
@@ -2660,10 +2673,14 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         if action in PLOT_EDIT_ACTIONS:
             require(campaign.plot_unlocked, "plot_locked")
         if action == "plot_guest":
-            guest_id, _ = target
+            guest_id, allowed = target
             require(guest_id != character_id, "plot_guest_is_owner")
             require(database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone() is not None,
                     "character_not_found", 404)
+            plot = campaign.data.setdefault("plot", {})
+            if allowed and guest_id not in plot.get("guests", ()):
+                guest = load(database, guest_id, now)
+                plot.setdefault("guest_state_at_grant", {})[str(guest_id)] = guest.state_version
         elif action == "guild_train":
             current_guild = guild.membership(database, character_id)
             require(current_guild is not None, "guild_membership_required", 403)

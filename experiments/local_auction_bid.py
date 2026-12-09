@@ -161,6 +161,30 @@ def read_bid_lot_for(database, lot_id, role_id, *, role_selected):
     return lot
 
 
+def sale_history(database, role_id):
+    """Read completed bid sales for the seller or the winning buyer.
+
+    The saved delivery identifies the buyer after the leading bid is cleared
+    and preserves access to the receipt after either role leaves the guild.
+
+    Args:
+        database: Connection to the synthetic profile.
+        role_id: Role whose ownership has been checked.
+
+    Returns:
+        Saved sales and the role's side, newest first.
+    """
+    rows = database.execute("""
+        SELECT l.id AS lot_id, d.item_id, d.price, l.closed_at, l.guild_id,
+               CASE WHEN l.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side
+        FROM lab_auction_bid_deliveries AS d JOIN lab_auction_bid_lots AS l ON l.id = d.lot_id
+        WHERE l.closed_at IS NOT NULL AND d.price > 0
+          AND (l.owner_id = :role_id OR d.recipient_id = :role_id)
+        ORDER BY l.closed_at DESC, l.id DESC
+    """, {"role_id": role_id})
+    return [{field: row[field] for field in row.keys() if row[field] is not None} for row in rows]
+
+
 def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, role_selected=True):
     """Reserve a strictly higher bid and release a replaced bidder's hold.
 

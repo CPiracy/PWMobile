@@ -2268,6 +2268,8 @@ class GlobalGameTest(unittest.TestCase):
             bidder = (self.ticket(web, OTHER_KEY)[0], bidder[1])
             self.assertEqual(action(web, bidder, "close", lot_id=lot), (503, {"error": "storage_unavailable"}))
             self.assertEqual(action(web, bidder, "read", lot_id=lot), (503, {"error": "storage_unavailable"}))
+            self.assertEqual(action(web, seller, "history"), (200, {"sales": []}))
+            self.assertEqual(action(web, bidder, "history"), (200, {"sales": []}))
             self.assertEqual(action(web, seller, "balance"), (200, {"available": 100}))
             self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
             self.assertEqual(inventory(web, bidder[1]), [])
@@ -2299,6 +2301,9 @@ class GlobalGameTest(unittest.TestCase):
             bidder = (self.ticket(web, OTHER_KEY)[0], bidder[1])
             self.assertEqual(action(web, seller, "close", lot_id=lot), (200, {"lot_id": lot, "closed": False}))
             self.assertEqual(action(web, seller, "read", lot_id=lot), settled)
+            sale = {"lot_id": lot, "item_id": item, "price": 40, "closed_at": 10_050}
+            self.assertEqual(action(web, seller, "history"), (200, {"sales": [sale | {"side": "seller"}]}))
+            self.assertEqual(action(web, bidder, "history"), (200, {"sales": [sale | {"side": "buyer"}]}))
             self.assertEqual(action(web, seller, "balance"), (200, {"available": 140}))
             self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
             self.assertEqual(inventory(web, bidder[1]), delivered)
@@ -2348,6 +2353,9 @@ class GlobalGameTest(unittest.TestCase):
             guild_id = created["guild"]["id"]
             self.assertEqual(guild(web, seller, "invite", target=bidder_id)[0], 200)
             self.assertEqual(guild(web, bidder, "accept", guild_id=guild_id)[0], 200)
+            sibling = select(web, bidder[0], sibling_id)
+            self.assertEqual(guild(web, seller, "invite", target=sibling_id)[0], 200)
+            self.assertEqual(guild(web, sibling, "accept", guild_id=guild_id)[0], 200)
             self.assertEqual(guild(web, outsider, "create", name="Cairn Studio")[0], 200)
             self.assertTrue(game.grant_item("local", seller_id, item, 2))
             _, inventory = request(web.server_port, "GET", f"/characters/{seller_id}/inventory", seller[0])
@@ -2358,6 +2366,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(code, 200, created)
                 lot_id = created["lot_id"]
                 lots.append(lot_id)
+                if value == 40:
+                    self.assertEqual(action(web, sibling, "bid", lot_id=lot_id, amount=30)[0], 200)
+                    self.assertEqual(guild(web, sibling, "leave")[0], 200)
+                    select(web, bidder[0], bidder_id)
                 self.assertEqual(action(web, bidder, "read", lot_id=lot_id)[1]["guild_id"], guild_id)
                 self.assertEqual(action(web, bidder, "bid", lot_id=lot_id, amount=value)[0], 200)
             sold, cancelled = lots
@@ -2381,6 +2393,7 @@ class GlobalGameTest(unittest.TestCase):
             seller = select(web, self.ticket(web, TEST_KEY)[0], seller_id)
             bidder = select(web, self.ticket(web, OTHER_KEY)[0], bidder_id)
             outsider = select(web, self.ticket(web, accounts["third"])[0], outsider_id)
+            self.assertEqual(action(web, seller, "history"), (200, {"sales": []}))
             status, returned = action(web, seller, "read", lot_id=cancelled)
             self.assertEqual((status, returned.get("closure"), returned["closed_at"]), (200, "cancelled", 10_000))
             self.assertEqual(returned["delivery"], {"item_id": item, "recipient_id": seller_id, "price": 0})
@@ -2392,11 +2405,42 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual((status, settled["closed_at"], settled["guild_id"]), (200, 10_050, guild_id))
             self.assertEqual(settled["delivery"], {"item_id": item, "recipient_id": bidder_id, "price": 40})
             self.assertEqual(action(web, seller, "read", lot_id=sold), (200, settled))
+            sale = {"lot_id": sold, "item_id": item, "price": 40, "closed_at": 10_050, "guild_id": guild_id}
+            for participant, side in ((seller, "seller"), (bidder, "buyer")):
+                self.assertEqual(action(web, participant, "history"), (200, {"sales": [sale | {"side": side}]}))
+            self.assertEqual(action(web, bidder, "read", lot_id=sold), unavailable)
+            self.assertEqual(action(web, (bidder[0], sibling_id), "history"), (200, {"sales": []}))
+            self.assertEqual(action(web, outsider, "history"), (200, {"sales": []}))
+            self.assertEqual(action(web, (outsider[0], bidder_id), "history"),
+                             (404, {"error": "character_not_found"}))
             self.assertEqual(action(web, seller, "balance"), (200, {"available": 140}))
             self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
             status, delivered = request(web.server_port, "GET", f"/characters/{bidder_id}/inventory", bidder[0])
             self.assertEqual(status, 200)
             self.assertEqual([(stack["item_id"], stack["quantity"]) for stack in delivered["items"]], [(item, 1)])
+            status, returned_items = request(web.server_port, "GET", f"/characters/{seller_id}/inventory", seller[0])
+            self.assertEqual(status, 200)
+            returned_stack, = returned_items["items"]
+            status, public = action(web, seller, "create", expires_at=10_100, item_guid=returned_stack["guid"])
+            self.assertEqual(status, 200)
+            public_id = public["lot_id"]
+            self.assertEqual(action(web, outsider, "bid", lot_id=public_id, amount=20)[0], 200)
+            web.clock = lambda: 10_100
+            self.assertEqual(action(web, seller, "close", lot_id=public_id), (200, {"lot_id": public_id, "closed": True}))
+
+        with serve() as (web, _):
+            web.clock = lambda: 10_101
+            seller = select(web, self.ticket(web, TEST_KEY)[0], seller_id)
+            bidder = select(web, self.ticket(web, OTHER_KEY)[0], bidder_id)
+            outsider = select(web, self.ticket(web, accounts["third"])[0], outsider_id)
+            public_sale = {"lot_id": public_id, "item_id": item, "price": 20, "closed_at": 10_100}
+            self.assertEqual(action(web, seller, "history"),
+                             (200, {"sales": [public_sale | {"side": "seller"}, sale | {"side": "seller"}]}))
+            self.assertEqual(action(web, bidder, "history"), (200, {"sales": [sale | {"side": "buyer"}]}))
+            self.assertEqual(action(web, outsider, "history"), (200, {"sales": [public_sale | {"side": "buyer"}]}))
+            self.assertEqual(action(web, seller, "balance"), (200, {"available": 160}))
+            self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
+            self.assertEqual(action(web, outsider, "balance"), (200, {"available": 80}))
 
     def test_authored_auction_bids_use_private_test_credits_and_release_holds_after_restart(self):
         """Use the local bid endpoint without mixing its balance with the game wallet."""

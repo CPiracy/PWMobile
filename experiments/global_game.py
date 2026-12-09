@@ -5238,7 +5238,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """Apply an isolated test bid action for an owned role.
 
         Use the profile clock for deadlines and keep synthetic credits in
-        their own wallet currency. Expose a private balance to its owner.
+        their own wallet currency. Expose each role's balance and sales to
+        its account only.
 
         Args:
             account: Authenticated acting account.
@@ -5253,7 +5254,7 @@ class GlobalGameServer(ThreadingTCPServer):
             sqlite3.Error: A lot or wallet update could not be saved.
         """
         action, lot_id = body.get("action"), body.get("lot_id")
-        fields = {"balance": (), "create": ("expires_at",), "read": ("lot_id",),
+        fields = {"balance": (), "history": (), "create": ("expires_at",), "read": ("lot_id",),
                   "bid": ("lot_id", "amount"), "close": ("lot_id",)}
         expected = {"action", *fields[action]} if isinstance(action, str) and action in fields else set()
         if action == "create" and "item_guid" in body:
@@ -5275,6 +5276,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if action == "balance":
                 available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
                 return {"available": available}
+            if action == "history":
+                return {"sales": local_auction_bid.sale_history(database, role_id)}
             if action == "create":
                 guild_only = body.get("guild_only", False)
                 require(not guild_only or role_selected, "enter_world_first")

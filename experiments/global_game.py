@@ -43,7 +43,7 @@ from global_combat import (
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
     known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health, parse_combat,
     practice_skill_upgrade_argument, restore_due_shared_spawns, save_practice_skill_rank, shared_spawn_rooms_due,
-    skill_bar_arguments, skill_bar_slots, skill_result_message,
+    skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message,
 )
 from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
@@ -1436,6 +1436,11 @@ class GameHandler(BaseRequestHandler):
             self.visible_shared_targets[npc.server_id] = current
 
     def sync_combat_skills(self, role):
+        """Publish learned skills and panel bindings with their active IDs.
+
+        Args:
+            role: Selected role whose profession and saved ranks define the panel.
+        """
         if role["id"] == self.server.empty_probe_skills_role_id:
             self.reply(SYNC_SKILLS, b"")
             self.reply(SYNC_SKILL_BAR, integer(1, -1) * SKILL_BAR_SIZE)
@@ -1447,7 +1452,9 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database:
                 if profile.unlocked(database, self.role_id):
                     bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
-                    levels = profile.known_skills | load_practice_skill_ranks(database, self.role_id, profile)
+                    ranks = load_practice_skill_ranks(database, self.role_id, profile)
+                    active_ids = profile.active_skill_ids(ranks)
+                    levels = profile.known_skills | ranks
                 else:
                     profile = None
         if profile is None:
@@ -1456,10 +1463,10 @@ class GameHandler(BaseRequestHandler):
                 self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
             return
         known_skills = ((basic_skill, 1),) if basic_skill > 0 else ()
-        known_skills += tuple(levels.items())
+        known_skills += tuple((active, levels[skill]) for active, skill in active_ids.items())
         self.reply(SYNC_SKILLS, b"".join(known_skill_message(skill, index, level)
                                         for index, (skill, level) in enumerate(known_skills)))
-        self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
+        self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
 
     def upgrade_practice_skill(self, payload):
         """Buy the second rank of an explicitly configured local skill.
@@ -1528,7 +1535,8 @@ class GameHandler(BaseRequestHandler):
 
         Replace hidden saved assignments in the same transaction so the
         previous configuration can be restored if the new assignment fails.
-        A profile can also allow moves from a visible editable slot.
+        A profile can also allow moves from a visible editable slot. Resolve
+        the requested ID under the same lock used to save its canonical binding.
 
         Args:
             payload: Protobuf body containing the requested slot and skill.
@@ -1546,13 +1554,17 @@ class GameHandler(BaseRequestHandler):
             return
         slot, skill_id = arguments
         profile = self.server.skill_bars.get(role["profession"])
-        if profile is None or not profile.allows(slot, skill_id):
+        if profile is None:
             return
         attack = self.server.basic_attack_for(role)
         basic_skill = attack.skill_id if attack is not None else -1
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             if not profile.unlocked(database, self.role_id):
+                return
+            active_ids = profile.active_skill_ids(load_practice_skill_ranks(database, self.role_id, profile))
+            skill_id = active_ids.get(skill_id)
+            if not profile.allows(slot, skill_id):
                 return
             bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
             if bar[slot] != -1:
@@ -1573,7 +1585,7 @@ class GameHandler(BaseRequestHandler):
             if saved.rowcount != 1:
                 raise sqlite3.IntegrityError("Could not save the skill bar assignment")
             bar[slot] = skill_id
-        self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
+        self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
 
     def use_skill(self, payload, sequence):
         """Resolve one selected role's attack and publish its committed effects.
@@ -4507,6 +4519,7 @@ class GlobalGameServer(ThreadingTCPServer):
         An authored practice target can counter once if it survives the full
         attack. The counter keeps the role alive so it can practice healing.
         Scripted copies limit combat to actors in the role's saved event.
+        Resolve outward skill IDs using the saved rank in the same transaction.
 
         Args:
             account_id: Account expected to own the attacker.
@@ -4549,11 +4562,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 effect = attack.effect
             else:
                 bar = self.skill_bars.get(role["profession"])
-                if (bar is None or (effect := bar.attack_skills.get(skill_id)) is None
-                        or not bar.unlocked(database, role_id)):
+                if bar is None or not bar.unlocked(database, role_id):
                     return None
-                if skill_id in bar.practice_upgrades and skill_id in load_practice_skill_ranks(database, role_id, bar):
-                    effect = bar.practice_upgrades[skill_id].effect
+                ranks = load_practice_skill_ranks(database, role_id, bar)
+                canonical_id = bar.active_skill_ids(ranks).get(skill_id)
+                if (effect := bar.attack_skills.get(canonical_id)) is None:
+                    return None
+                if canonical_id in ranks:
+                    effect = bar.practice_upgrades[canonical_id].effect
             cost = effect.mana_cost
             if cost and (role["mp"] is None or role["mp"] < cost):
                 return None

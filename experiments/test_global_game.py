@@ -16,6 +16,7 @@ import zlib
 
 import local_friends
 import local_party
+from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
 from global_game import GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
@@ -11494,6 +11495,163 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game):
             with entered(web, game, rank=2, silver=6, spirit=5):
                 pass
+
+    def test_authored_practice_rank_aliases_reject_conflicting_skill_ids(self):
+        """Reject an ID shared with a basic, known, or other ranked skill."""
+        effect = {"damage": 3, "radius": 2.5, "cooldown_ms": 1000}
+        attacks = {1: BasicAttack(876602, (876702,), 1, parse_attack_effect(effect))}
+        first, second, known, ranked = 876501, 877501, 877602, 877702
+        profile = {
+            "profession": 1, "known_skills": [first, second, known], "editable_slots": [1],
+            "attack_skills": {str(skill): effect for skill in (first, second)},
+            "practice_upgrades": {
+                str(first): {"silver_cost": 7, "effect": effect, "rank_two_skill_id": ranked},
+                str(second): {"silver_cost": 7, "effect": effect, "rank_two_skill_id": 878702},
+            },
+        }
+        self.assertIn(1, parse_skill_bars([profile], attacks, {}))
+        for conflict in (876602, 876702, known, ranked, second, True, None, 1_000_000_002):
+            with self.subTest(conflict=conflict):
+                profile["practice_upgrades"][str(second)]["rank_two_skill_id"] = conflict
+                with self.assertRaises(ValueError):
+                    parse_skill_bars([profile], attacks, {})
+
+    def test_authored_practice_rank_aliases_share_saved_ownership_and_cooldown(self):
+        """Use only the active authored ID while retaining rank and panel ownership."""
+        skill, ranked_skill, target = 876501, 877702, 806501
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
+        effect = {"damage": 3, "radius": 2.5, "cooldown_ms": 1000, "mana_cost": 2}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 876601, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": target, "hp": 30}],
+            "skill_bar": [{
+                "profession": 1, "known_skills": [skill], "editable_slots": [1, 2],
+                "allow_slot_moves": True, "attack_skills": {str(skill): effect},
+                "practice_upgrades": {str(skill): {
+                    "silver_cost": 7, "spirit_cost": 5, "rank_two_skill_id": ranked_skill,
+                    "effect": dict(effect, damage=7, cooldown_ms=4000, mana_cost=4),
+                }},
+            }],
+        }
+        serve = partial(self.serve, scene, combat=combat, starting_stats=LAB_STARTING_STATS)
+        role = None
+
+        def state(client, expected_skill, level):
+            """Check learned skill IDs and ranks and return the visible panel.
+
+            Args:
+                client: Connected synthetic test client.
+                expected_skill: Outward ID expected for the practice skill.
+                level: Expected practice rank in both level fields.
+
+            Returns:
+                Visible skill IDs keyed by panel position.
+            """
+            skills = self.take(client, 11754, repeated=True)
+            self.assertEqual([value for field, value in skills if field == 1], [876601, expected_skill])
+            self.assertEqual([value for field, value in skills if field == 7], [1, level])
+            self.assertEqual([value for field, value in skills if field == 11], [1, level])
+            return dict(enumerate(value for field, value in self.take(client, 12914, repeated=True)))
+
+        @contextmanager
+        def enter(web, game, expected_skill, level):
+            """Enter the scene with the same test role across hosts.
+
+            Args:
+                web: Local test session service.
+                game: Local test game host.
+                expected_skill: Expected outward practice skill ID.
+                level: Expected practice rank at entry.
+
+            Yields:
+                The connected client and initial skill panel.
+            """
+            nonlocal role
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, "PracticeAlias")
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                panel = state(client, expected_skill, level)
+                self.take(client, 12432)
+                self.take(client, 12432)
+                yield client, panel
+
+        def hit(client, skill_id, hp, damage, mana):
+            """Cast once and assert the committed combat results.
+
+            Args:
+                client: Connected synthetic test client.
+                skill_id: Outward practice skill ID sent and acknowledged.
+                hp: Expected remaining target health.
+                damage: Expected damage dealt.
+                mana: Expected remaining player mana.
+            """
+            client.send(12890, integer(1, skill_id) + integer(2, target))
+            self.assertEqual(self.take(client, 10639)[1], skill_id)
+            self.assertEqual(self.take(client, 10672), {1: target, 2: hp})
+            self.assertEqual(self.take(client, 10708), {1: target, 2: 7, 3: damage})
+            self.take(client, 10937)
+            self.assertEqual(self.take(client, 12432)[3], mana)
+
+        def reject(client, opcode, first, second):
+            """Assert that the host emits no application reply to a command.
+
+            Args:
+                client: Connected synthetic test client.
+                opcode: Command selector.
+                first: Value of the first command field.
+                second: Value of the second command field.
+            """
+            client.send(opcode, integer(1, first) + integer(2, second))
+            self.flush_commands(client)
+
+        with patch("global_game.time_ns", return_value=1_000_000_000) as clock:
+            with serve() as (web, game), enter(web, game, skill, 1) as (client, panel):
+                self.assertEqual(panel[1], 2**64 - 1)
+                reject(client, 10579, 1, ranked_skill)
+                reject(client, 12890, ranked_skill, target)
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_wallet VALUES (?, 0, 13)", (role,))
+                    database.execute("UPDATE global_roles SET skill_soul = 10 WHERE character_id = ?", (role,))
+                reject(client, 11967, ranked_skill, 0)
+                hit(client, skill, 27, 3, 59)
+                client.send(10579, integer(1, 1) + integer(2, skill))
+                self.assertEqual(self.take(client, 12914, repeated=True)[1], (1, skill))
+                client.send(11967, integer(1, skill) + integer(2, 0))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 6, 15: 5})
+                self.assertEqual(state(client, ranked_skill, 2)[1], ranked_skill)
+                reject(client, 11967, skill, 0)
+                reject(client, 11967, ranked_skill, 0)
+                reject(client, 12890, ranked_skill, target)
+
+            with serve() as (web, game), enter(web, game, ranked_skill, 2) as (client, panel):
+                self.assertEqual(panel[1], ranked_skill)
+                reject(client, 12890, panel[1], target)
+                clock.return_value += 1_000_000_000
+                reject(client, 12890, skill, target)
+                reject(client, 10579, 2, skill)
+                client.send(10579, integer(1, 2) + integer(2, panel[1]))
+                updated_panel = self.take(client, 12914, repeated=True)
+                self.assertEqual(updated_panel[1:3], [(1, 2**64 - 1), (1, ranked_skill)])
+                hit(client, panel[1], 20, 7, 55)
+                reject(client, 12890, ranked_skill, target)
+                with closing(web.connect()) as database:
+                    ranks = database.execute("SELECT skill_id, rank FROM global_practice_skill_ranks")
+                    bindings = database.execute("SELECT slot, skill_id FROM global_skill_bar")
+                    cooldowns = database.execute("SELECT ready_at FROM global_combat_cooldowns")
+                    self.assertEqual([tuple(row) for row in ranks], [(skill, 2)])
+                    self.assertEqual([tuple(row) for row in bindings], [(2, skill)])
+                    self.assertEqual([tuple(row) for row in cooldowns], [(6000,)])
+                    self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 6)
+                    self.assertEqual(database.execute("SELECT skill_soul FROM global_roles").fetchone()[0], 5)
 
     def test_normal_skill_profile_does_not_enable_practice_rank(self):
         skill, target = 876501, 806501

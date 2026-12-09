@@ -101,6 +101,7 @@ class PracticeSkillUpgrade:
     silver_cost: int
     effect: AttackEffect
     spirit_cost: int = 0
+    rank_two_skill_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,21 @@ class SkillBar:
     attack_skills: dict[int, AttackEffect]
     practice_upgrades: dict[int, PracticeSkillUpgrade]
     allow_slot_moves: bool = False
+
+    def active_skill_ids(self, ranks):
+        """Map the role's currently usable skill IDs to canonical IDs.
+
+        Args:
+            ranks: Saved practice ranks keyed by canonical skill ID.
+
+        Returns:
+            The outward-to-canonical mapping in the configured skill order.
+        """
+        active_ids = {}
+        for skill in self.known_skills:
+            ranked_id = self.practice_upgrades[skill].rank_two_skill_id if ranks.get(skill) == 2 else None
+            active_ids[ranked_id or skill] = skill
+        return active_ids
 
     def allows(self, slot, skill_id):
         return slot in self.editable_slots and skill_id in self.known_skills
@@ -252,7 +268,8 @@ def parse_skill_bars(entries, attacks, missions):
     """Validate visible and editable skill bar positions per profession.
 
     Moving a visible binding is an explicit choice for a local profile. Keep
-    the basic attack and fixed positions outside that operation.
+    the basic attack and fixed positions outside that operation. A rank-two
+    outward ID must be unique within its profession.
 
     Args:
         entries: JSON skill bar definitions.
@@ -304,17 +321,25 @@ def parse_skill_bars(entries, attacks, missions):
         if not isinstance(upgrades, dict) or not upgrades.keys() <= skills.keys():
             raise ValueError("Practice upgrades require a configured attack effect")
         practice_upgrades = {}
+        reserved_skill_ids = {attack.skill_id, *attack.followup_skill_ids, *levels}
         for skill, upgrade in upgrades.items():
             skill_id = int(skill)
             if (levels[skill_id] != 1 or not isinstance(upgrade, dict)
-                    or upgrade.keys() - {"spirit_cost"} != {"silver_cost", "effect"}
+                    or upgrade.keys() - {"spirit_cost", "rank_two_skill_id"} != {"silver_cost", "effect"}
                     or not positive_item_integer(upgrade["silver_cost"])):
                 raise ValueError("A practice upgrade requires a rank-one skill and a positive silver cost")
             spirit_cost = upgrade.get("spirit_cost", 0)
             if type(spirit_cost) is not int or not 0 <= spirit_cost <= MAX_ITEM_INTEGER:
                 raise ValueError("Practice upgrade Spirit cost must be a non-negative integer")
+            rank_two_id = upgrade.get("rank_two_skill_id")
+            if "rank_two_skill_id" in upgrade:
+                if (not positive_item_integer(rank_two_id)
+                        or not NORMAL_SKILL_ID_RADIX <= rank_two_id < EXTENDED_SKILL_ID_START
+                        or rank_two_id % NORMAL_SKILL_ID_RADIX != 2 or rank_two_id in reserved_skill_ids):
+                    raise ValueError("A practice rank-two skill ID must be distinct and use the normal rank-two encoding")
+                reserved_skill_ids.add(rank_two_id)
             practice_upgrades[skill_id] = PracticeSkillUpgrade(
-                upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]), spirit_cost,
+                upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]), spirit_cost, rank_two_id,
             )
         bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
                                     unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
@@ -371,6 +396,20 @@ def skill_bar_slots(database, role_id, profile, basic_skill):
                 slots[slots.index(skill_id)] = -1
             slots[slot] = skill_id
     return slots
+
+
+def skill_bar_message(slots, active_ids):
+    """Encode panel positions using the role's active skill IDs.
+
+    Args:
+        slots: Panel positions containing canonical skill IDs or empty markers.
+        active_ids: The role's outward-to-canonical skill ID mapping.
+
+    Returns:
+        The encoded panel payload, including unchanged basic and empty positions.
+    """
+    outward_ids = {canonical: active for active, canonical in active_ids.items()}
+    return b"".join(integer(1, outward_ids.get(skill, skill)) for skill in slots)
 
 
 def attack_arguments(payload):

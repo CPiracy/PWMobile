@@ -1708,7 +1708,8 @@ class GameHandler(BaseRequestHandler):
                 if levels[PRODUCT_DRUG] or profile.recipe.skill_type == PRODUCT_DRUG:
                     fields[3] = levels[PRODUCT_DRUG]
                 self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields))
-            if self.scene.class_id == source.scene_class and source_available(database, source, self.scene.instance):
+            if self.scene.class_id == source.scene_class and source_available(
+                    database, source, self.scene.instance, self.server.world.clock()):
                 self.reply(CREATE_GATHER, source.spawn_packet())
 
     def use_life_skill(self, message, payload, sequence):
@@ -1754,7 +1755,8 @@ class GameHandler(BaseRequestHandler):
                 if vigor < cost or levels[skill] < requirement:
                     return
                 if gather:
-                    slots = gather_once(database, self.role_id, self.server.bag, source, self.scene.instance)
+                    slots = gather_once(database, self.role_id, self.server.bag, source, self.scene.instance,
+                                        self.server.world.clock())
                     gathered += 1
                 else:
                     slots = make_recipe(database, self.role_id, self.server.bag, recipe)

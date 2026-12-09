@@ -1223,6 +1223,113 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_gather_respawn_persists_deadline_and_rolls_back_recollection(self):
+        scene = Scene(93, (118, 273, 303))
+        bag = {"slots": 2, "items": {"7100": {"max_stack": 9999, "bound": False},
+                                    "6200": {"max_stack": 9999, "bound": True}}}
+        source = {"scene_class": 93, "pos_id": 7, "index": 0, "position": list(scene.spawn),
+                  "radius": 3, "item_id": 7100, "quantity": 10, "vigor": 10, "skill_level": 1,
+                  "respawn_seconds": 10}
+        profile = {
+            "starting_vigor": 40, "min_role_level": 17, "gather_level": 1, "cooking_level": 1,
+            "source": source,
+            "recipe": {"item_id": 6200, "quantity": 50, "material_id": 7100,
+                       "material_quantity": 5, "vigor": 5, "skill_level": 1},
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS)
+        gather = integer(1, 7) + integer(2, 0)
+        start = 1_800_000_000.25
+        deadline = start + 10
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute("""
+                CREATE TABLE global_gather_depleted (
+                    scene_class INTEGER NOT NULL, instance INTEGER NOT NULL, pos_id INTEGER NOT NULL,
+                    point_index INTEGER NOT NULL, PRIMARY KEY (scene_class, instance, pos_id, point_index)
+                )
+            """)
+            database.execute("INSERT INTO global_gather_depleted VALUES (93,1,8,0)")
+
+        @contextmanager
+        def enter(web, game, *, vigor, gathered, visible):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=17, class_id=93)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                if gathered:
+                    item = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual((item[1], item[3], item[4]), (7100, 0, gathered * 10))
+                self.assertEqual(self.take(client, 12432), {1: role, 50: vigor})
+                self.assertEqual(self.take(client, 12331), {2: 1, 4: 1, 8: gathered, 9: 0})
+                if visible:
+                    self.assertEqual(self.take(client, 12143), {1: 7, 2: 0, 3: 1})
+                self.take(client, 12432)
+                yield client
+
+        def collect(client, *, vigor, gathered):
+            client.send(12377, gather)
+            item = dict(scalar_fields(self.take(client, 10408)[3]))
+            self.assertEqual((item[1], item[3], item[4]), (7100, 0, gathered * 10))
+            self.assertEqual(self.take(client, 12432), {1: role, 50: vigor})
+            self.assertEqual(self.take(client, 12062), {1: 3, 2: gathered})
+            self.assertEqual(self.take(client, 10161), {1: 7, 2: 0})
+
+        def saved(web):
+            with closing(web.connect()) as database:
+                state = database.execute("SELECT vigor,gathered,made FROM global_craft_roles WHERE role_id=?",
+                                         (role,)).fetchone()
+                items = database.execute("SELECT item_id,quantity FROM global_bag WHERE character_id=?",
+                                         (role,)).fetchall()
+                points = database.execute("SELECT pos_id,ready_at FROM global_gather_depleted ORDER BY pos_id")
+                return tuple(state), list(map(tuple, items)), list(map(tuple, points))
+
+        with serve(craft=profile) as (web, game):
+            web.clock = lambda: start
+            role = game.create_role("local", "RespawnGatherer", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                    [42, 131])["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level=17 WHERE character_id=?", (role,))
+            with enter(web, game, vigor=40, gathered=0, visible=True) as client:
+                collect(client, vigor=30, gathered=1)
+            before_respawn = ((30, 1, 0), [(7100, 10)], [(7, deadline), (8, None)])
+            self.assertEqual(saved(web), before_respawn)
+
+        with serve(craft=profile) as (web, game):
+            web.clock = lambda: deadline - 0.125
+            with enter(web, game, vigor=30, gathered=1, visible=False) as client:
+                client.send(12377, gather)
+                self.flush_commands(client)
+            self.assertEqual(saved(web), before_respawn)
+            web.clock = lambda: deadline
+            for column, table in (("ready_at", "global_gather_depleted"), ("vigor", "global_craft_roles")):
+                with self.subTest(skipped_column=column):
+                    with closing(web.connect()) as database, database:
+                        database.execute(f"""
+                            CREATE TRIGGER skip_recollection BEFORE UPDATE OF {column} ON {table}
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    with enter(web, game, vigor=30, gathered=1, visible=True) as client:
+                        client.send(12377, gather)
+                        self.assertIsNone(client.receive_before_disconnect())
+                    self.assertEqual(saved(web), before_respawn)
+                    with closing(web.connect()) as database, database:
+                        database.execute("DROP TRIGGER skip_recollection")
+            with enter(web, game, vigor=30, gathered=1, visible=True) as client:
+                collect(client, vigor=20, gathered=2)
+                client.send(12377, gather)
+                self.flush_commands(client)
+            after_respawn = ((20, 2, 0), [(7100, 20)], [(7, deadline + 10), (8, None)])
+            self.assertEqual(saved(web), after_respawn)
+
+        with serve(craft=profile | {"source": source | {"pos_id": 8}}) as (web, game):
+            web.clock = lambda: deadline + 9999
+            with enter(web, game, vigor=20, gathered=2, visible=False) as client:
+                client.send(12377, integer(1, 8) + integer(2, 0))
+                self.flush_commands(client)
+            self.assertEqual(saved(web), after_respawn)
+
     def test_craft_limits_are_published_and_refuse_further_actions(self):
         scene = Scene(93, (118, 273, 303))
         bag = {"slots": 3, "items": {"7100": {"max_stack": 9999, "bound": False},

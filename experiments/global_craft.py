@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 import random
+import sqlite3
 
 from global_inventory import add_items, consume_item_stack, load_bag, positive_item_integer
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
@@ -39,6 +40,7 @@ class GatherSource:
     vigor: int
     skill_level: int
     rich: bool = False
+    respawn_seconds: int | None = None
 
     def spawn_packet(self):
         return (integer(1, self.pos_id) + integer(2, 0) * self.index + integer(2, self.rich)
@@ -165,6 +167,8 @@ def parse_craft(config, bag):
     if any(limit is not None and not positive_item_integer(limit)
            for limit in (profile.gather_limit, profile.make_limit)):
         raise ValueError("Craft limits must be positive integers")
+    if source.respawn_seconds is not None and not positive_item_integer(source.respawn_seconds):
+        raise ValueError("Gather respawn seconds must be a positive integer")
     if (type(source.index) is not int or not 0 <= source.index < 4 or type(source.rich) is not bool
             or not isinstance(source.position, (list, tuple)) or len(source.position) != 3
             or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
@@ -207,9 +211,13 @@ def initialize_craft(database):
     database.execute("""
         CREATE TABLE IF NOT EXISTS global_gather_depleted (
             scene_class INTEGER NOT NULL, instance INTEGER NOT NULL, pos_id INTEGER NOT NULL, point_index INTEGER NOT NULL,
+            ready_at REAL,
             PRIMARY KEY (scene_class, instance, pos_id, point_index)
         )
     """)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_gather_depleted)")}
+    if "ready_at" not in columns:
+        database.execute("ALTER TABLE global_gather_depleted ADD COLUMN ready_at REAL")
     database.execute("""
         CREATE TABLE IF NOT EXISTS global_craft_ranks (
             role_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -293,25 +301,34 @@ def craft_state(database, role_id, starting_vigor):
 
 
 def save_craft_state(database, role_id, state):
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO global_craft_roles (role_id,vigor,gathered,made) VALUES (?,?,?,?)
         ON CONFLICT(role_id) DO UPDATE SET vigor=excluded.vigor,gathered=excluded.gathered,made=excluded.made
     """, (role_id, *state))
+    if saved.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save craft state")
 
 
-def source_available(database, source, instance):
+def source_available(database, source, instance, now):
     return database.execute("""
         SELECT 1 FROM global_gather_depleted WHERE scene_class=? AND instance=? AND pos_id=? AND point_index=?
-    """, (source.scene_class, instance, source.pos_id, source.index)).fetchone() is None
+        AND (ready_at IS NULL OR ready_at > ?)
+    """, (source.scene_class, instance, source.pos_id, source.index, now)).fetchone() is None
 
 
-def gather_once(database, role_id, bag, source, instance):
-    if not source_available(database, source, instance):
+def gather_once(database, role_id, bag, source, instance, now):
+    if not source_available(database, source, instance, now):
         return None
     slots = add_items(database, role_id, bag, source.item_id, source.quantity)
-    if slots is not None:
-        database.execute("INSERT INTO global_gather_depleted VALUES (?,?,?,?)",
-                         (source.scene_class, instance, source.pos_id, source.index))
+    if slots is None:
+        return None
+    ready_at = None if source.respawn_seconds is None else now + source.respawn_seconds
+    saved = database.execute("""
+        INSERT INTO global_gather_depleted (scene_class,instance,pos_id,point_index,ready_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(scene_class,instance,pos_id,point_index) DO UPDATE SET ready_at=excluded.ready_at
+    """, (source.scene_class, instance, source.pos_id, source.index, ready_at))
+    if saved.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save gather depletion")
     return slots
 
 

@@ -432,8 +432,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(second, 10003)
                 first_role = self.create(first, "NearbyWriter")
                 second_role = self.create(second, "NearbyReader", profession=4)
-                self.read_scene(first, first_role)
-                self.read_scene(second, second_role)
+                self.read_scene(first, first_role, config={225: 1, 587: 0})
+                self.read_scene(second, second_role, config={225: 1, 587: 0})
                 self.assertEqual(chat(sender, {"text": "Too early"}), (409, {"error": "scene_not_confirmed"}))
                 first.send(10276, integer(1, 1))
                 self.flush_commands(first)
@@ -454,6 +454,17 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(chat(sender, {"text": message}), (201, {"message": delivery}))
                     return delivery
 
+                def send_nearby(content, *, reaches_reader):
+                    """Send one native request and check the exact delivery audience."""
+                    first.send(10879, text(1, content) + integer(2, 0))
+                    delivered = self.take(first, 12560)
+                    self.assertEqual((delivered[1], delivered[2]), (content.encode(), 0))
+                    self.assertEqual(dict(scalar_fields(delivered[5]))[1], first_role)
+                    self.flush_commands(first)
+                    if reaches_reader:
+                        self.assertEqual(self.take(second, 12560), delivered)
+                    self.flush_commands(second)
+
                 empty = (200, {"messages": []})
                 self.assertEqual(chat(sender, {"text": "Spoof", "role_id": second_role}),
                                  (400, {"error": "invalid_chat_request"}))
@@ -461,11 +472,21 @@ class GlobalGameTest(unittest.TestCase):
                                  (400, {"error": "invalid_chat_text"}))
                 move_reader((200, 325, 200))
                 far = publish("On a different floor")
+                send_nearby("Different floor TCP", reaches_reader=False)
                 self.assertEqual(chat(reader), empty)
                 move_reader((204, 320, 200))
                 within = publish("At the boundary")
+                send_nearby("At the boundary TCP", reaches_reader=True)
                 self.assertEqual(chat(reader), (200, {"messages": [within]}))
                 self.assertEqual(chat(sender), (200, {"messages": [far, within]}))
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO local_chat_blocks VALUES (?, ?)", (second_role, first_role))
+                self.assertEqual(chat(reader), empty)
+                send_nearby("Ignored author TCP", reaches_reader=False)
+                with closing(web.connect()) as database, database:
+                    database.execute("DELETE FROM local_chat_blocks WHERE recipient_id = ? AND sender_id = ?",
+                                     (second_role, first_role))
+                send_nearby("Allowed author TCP", reaches_reader=True)
                 move_reader((205, 320, 200))
                 self.assertEqual(chat(reader), empty)
                 move_reader((203, 320, 200))
@@ -488,9 +509,11 @@ class GlobalGameTest(unittest.TestCase):
                     if destination is not scene:
                         with self.subTest(scene=destination.class_id, instance=destination.instance):
                             publish(f"Excluded from {destination.class_id}:{destination.instance}")
+                            send_nearby("Different room TCP", reaches_reader=False)
                             self.assertEqual(chat(reader), empty)
 
                 after_return = publish("After returning")
+                send_nearby("After return TCP", reaches_reader=True)
                 self.assertEqual(chat(reader), (200, {"messages": [after_return]}))
                 first.send(11386, integer(1, 2))
                 self.assertEqual(self.take(first, 12737), {1: 2})

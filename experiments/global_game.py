@@ -168,6 +168,7 @@ OPEN_ZHIBO = 587
 OPEN_FASHION = 801
 OPEN_KITBAG = 1946
 OPEN_WORLD_CHAT = 223
+OPEN_NEARBY_CHAT = 225
 WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
 SEND_WORLD_CHAT = 10879
@@ -185,6 +186,7 @@ FRIEND_LIST_UPDATE = 10889
 WORLD_CHAT_CHANNEL = 1
 TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
+NEARBY_CHAT_CHANNEL = 0
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
 TEAM_CHAT_WIRE_TYPES = WORLD_CHAT_WIRE_TYPES | {7: 0}
 MAX_WORLD_CHAT_BYTES = 512
@@ -999,8 +1001,9 @@ class GameHandler(BaseRequestHandler):
                     check_player = (echo is not None or guild_id is not None
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
                                                    FRIEND_ADDED)
-                                    or (expected_player is not None and message in (CREATE_NPC, TARGET_HP,
-                                                                                    DELETE_OBJECT)))
+                                    or (expected_player is not None and message in (
+                                        CREATE_NPC, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
+                                    )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
@@ -1146,6 +1149,9 @@ class GameHandler(BaseRequestHandler):
                 self.server.send_team_chat(self, team_chat[0])
             elif self.server.scene_players and (guild_chat := plain_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None:
                 self.server.send_guild_chat(self, guild_chat[0])
+            elif (self.server.nearby_chat_radius is not None
+                  and (nearby_chat := plain_chat_request(payload, NEARBY_CHAT_CHANNEL)) is not None):
+                self.server.send_nearby_chat(self, nearby_chat[0])
             elif self.server.world_chat_cooldown is not None:
                 return self.prepare_world_chat(payload)
             return
@@ -3472,6 +3478,8 @@ class GameHandler(BaseRequestHandler):
             if self.server.world_chat_cooldown is not None:
                 config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
                 config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
+            if self.server.nearby_chat_radius is not None:
+                config += integer(OPEN_NEARBY_CHAT, 1)
             if self.server.chat_frame:
                 config += integer(global_chat_frames.OPEN_CHAT_FRAME, 1)
             if (gate := self.server.level_gate) is not None:
@@ -4215,7 +4223,8 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             handler = next((peer for peer in self.connections
                             if peer.account is account and peer.request is account.game_socket), None)
-            if handler is None or not handler.owns_scene_player(player := handler.scene_player):
+            if (handler is None or handler.role_selection_pending
+                    or not handler.owns_scene_player(player := handler.scene_player)):
                 return None
             origin = handler.position
             audience = {player}
@@ -4226,6 +4235,35 @@ class GlobalGameServer(ThreadingTCPServer):
                         and peer.owns_scene_player(target)):
                     audience.add(target)
             return player, audience
+
+    def send_nearby_chat(self, handler, content):
+        """Send plain Nearby text to the current audience of the local author.
+
+        Use the HTTP Nearby audience definition for the same room and radius.
+        Bind each delivery to the recipient's confirmed scene entry.
+
+        Args:
+            handler: Game connection carrying the author's request.
+            content: Validated UTF-8 bytes from the chat request.
+        """
+        reachable = self.nearby_chat_audience(handler.account)
+        if reachable is None:
+            return
+        player, audience = reachable
+        if player is not handler.scene_player:
+            return
+        sender_id = player.role["id"]
+        with closing(self.world.connect()) as database:
+            author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (handler.account.id, sender_id)).fetchone()
+            blocked = {row[0] for row in database.execute(
+                "SELECT recipient_id FROM local_chat_blocks WHERE sender_id = ?", (sender_id,),
+            )}
+        if author is None:
+            return
+        body = blob(1, content) + integer(2, NEARBY_CHAT_CHANNEL) + blob(5, chat_actor(author))
+        for role_id, (peer, recipient) in self.team_peers().items():
+            if recipient in audience and role_id not in blocked:
+                peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=recipient)
 
     def team_updates(self, database, team_id, peers):
         members = global_party.team_members(database, team_id)

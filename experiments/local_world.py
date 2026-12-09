@@ -1191,6 +1191,7 @@ class WorldHandler(BaseHTTPRequestHandler):
 
         A reader must have been eligible at publication and still be in reach
         during the same confirmed scene entry when reading the message.
+        The reader sees only authors absent from their saved block list.
 
         Args:
             publish: Whether to read text from the request and enqueue a message.
@@ -1224,8 +1225,11 @@ class WorldHandler(BaseHTTPRequestHandler):
                         history.append((player, audience, message))
                         result = {"message": message}
                     else:
+                        with closing(self.server.connect()) as database:
+                            blocked = friends.blocked_chat_sender_ids(database, player.role["id"])
                         result = {"messages": [message for author, recipients, message in history
-                                               if player in recipients and author in audience]}
+                                               if player in recipients and author in audience
+                                               and author.role["id"] not in blocked]}
         if reachable is None:
             self.reply(409, {"error": "scene_not_confirmed"})
         else:
@@ -1852,7 +1856,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     parser.add_argument("--game-nearby-chat-radius", type=float,
-                        help="enable the local HTTP Nearby chat within this distance (requires --game-scene-players)")
+                        help="enable local Nearby chat within this distance (requires --game-scene-players)")
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")

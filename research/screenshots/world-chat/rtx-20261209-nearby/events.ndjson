@@ -1,0 +1,7 @@
+{"time": "2026-12-09T11:27:39+00:00", "event": "game_scene_assigned", "role_id": 2, "scene": 592, "instance": 1, "position": [92.389999, 299.579987, 107.190002]}
+{"time": "2026-12-09T11:29:15+00:00", "event": "lab_nearby_text_written", "recipient": 2, "sender": 2, "channel": 0, "text": "LabNearbyWarm8"}
+{"time": "2026-12-09T11:30:50+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 592, "instance": 1, "position": [92.389999, 299.579987, 107.190002]}
+{"time": "2026-12-09T11:32:17+00:00", "event": "lab_nearby_text_written", "recipient": 1, "sender": 1, "channel": 0, "text": "LabNearbyPairA8"}
+{"time": "2026-12-09T11:32:17+00:00", "event": "lab_nearby_text_written", "recipient": 2, "sender": 1, "channel": 0, "text": "LabNearbyPairA8"}
+{"time": "2026-12-09T11:33:16+00:00", "event": "lab_nearby_text_written", "recipient": 1, "sender": 2, "channel": 0, "text": "LabNearbyReplyB8"}
+{"time": "2026-12-09T11:33:16+00:00", "event": "lab_nearby_text_written", "recipient": 2, "sender": 2, "channel": 0, "text": "LabNearbyReplyB8"}

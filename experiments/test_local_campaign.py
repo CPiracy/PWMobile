@@ -847,6 +847,46 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(avatar), second)
             self.assertEqual(self.command("claim_daily_reward", "daily-supplies", key="daily-second"), second)
 
+    def test_daily_and_event_rewards_persist_independently_for_the_same_role(self):
+        """Keep both claim scopes and receipts independent in either claim order."""
+        self.now = 33_000
+        daily = ("claim_daily_reward", "daily-supplies")
+        event = ("claim_event_reward", "fiber")
+        claims = {
+            daily: ("daily-claim", "daily_reward_already_claimed"),
+            event: ("event-claim", "event_reward_already_claimed"),
+        }
+
+        for order, name in (((daily, event), "Daily First"), ((event, daily), "Event First")):
+            with self.subTest(order=order):
+                with self.serve():
+                    role = self.create(name)
+                    self.enter(role)
+                    self.command("talk", "lab-guide")
+                    self.command("accept", "station-log")
+                    self.command("talk", "lab-guide")
+                    before = self.command("turn_in", "station-log")
+                    self.assertEqual(before["items"], {"tonic": 1})
+                    receipts = {}
+                    for action, target in order:
+                        key, _ = claims[action, target]
+                        receipts[action, target] = self.command(action, target, key=key)
+                    self.assertEqual(self.enter(role)["items"], {"tonic": 2, "fiber": 1})
+
+                with self.serve():
+                    saved = self.enter(role)
+                    self.assertEqual(saved, receipts[order[-1]])
+                    self.assertEqual(saved["quests"]["station-log"]["reward_choice"], "fiber")
+                    for action, target in order:
+                        key, error = claims[action, target]
+                        self.assertEqual(self.command(action, target, key=key), receipts[action, target])
+                        self.assertEqual(self.command(action, target, status=409), {"error": error})
+                    self.assertEqual(
+                        self.command(event[0], "tonic", status=409),
+                        {"error": "event_reward_already_claimed"},
+                    )
+                    self.assertEqual(self.enter(role), saved)
+
     def test_daily_activeness_claims_both_tiers_once_per_role_and_utc_day(self):
         """Earn independent daily activity rewards and restore them after a restart."""
         def activeness():

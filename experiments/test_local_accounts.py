@@ -615,6 +615,14 @@ class LocalAccountTest(unittest.TestCase):
                              {"error": "plot_already_claimed"})
             self.assertEqual(self.call("GET", "/world/plots/current", first), built)
 
+        with self.serve():
+            first, _ = self.sign_in_both()
+            self.assertNotIn("plot_unlocked", self.enter(first, owner)["campaign"])
+            self.assertEqual(self.action(first, owner, "claim", "plot_claim", None), receipt)
+            self.assertEqual(self.action(first, owner, "claim-after-disable", "plot_claim", None, status=400),
+                             {"error": "unknown_action"})
+            self.assertEqual(self.call("GET", "/world/plots/current", first), built)
+
     def test_plot_placement_and_upgrade_spend_coins_once_and_restore(self):
         """Build and upgrade on a saved role's plot using its existing coins."""
         with self.serve():

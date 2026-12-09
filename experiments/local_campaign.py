@@ -1895,7 +1895,8 @@ TARGET_ACTIONS = {
     "pick_party_loot", "drop_item", "pick_item",
 }
 NO_TARGET_ACTIONS = {
-    "wait", "respawn", "brace", "plot_leave", "skill_interrupt", "dialogue_close", "unequip_costume", "takeoff", "land",
+    "wait", "respawn", "brace", "plot_leave", "plot_claim", "skill_interrupt", "dialogue_close", "unequip_costume",
+    "takeoff", "land",
 }
 FOLLOW_ACTIONS = {"follow_start", "follow_step", "follow_stop"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
@@ -1969,8 +1970,6 @@ def parse_command(body, *, story_timing=None, party_follow=False):
         supported_actions.add("story_respond")
     if party_follow:
         supported_actions.update(FOLLOW_ACTIONS)
-    if "requires" in CONTENT.get("plot", {}):
-        supported_actions.add("plot_claim")
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
         target = parse_plot_target(action, target)
@@ -2351,6 +2350,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
 
     Recheck current permission before returning a past plot entry receipt.
     A replay keeps the dialogue text recorded on the original action.
+    A completed plot claim can be replayed after its optional rule is disabled.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -2388,6 +2388,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     """, (character_id, key)).fetchone()
     if receipt is not None:
         require(receipt["command"] == command, "request_id_reused")
+    elif action == "plot_claim":
+        require("requires" in CONTENT.get("plot", {}), "unknown_action", 400)
 
     campaign = load(database, character_id, now, story_timing=story_timing)
     changed = campaign.expire_scheduled_quests()

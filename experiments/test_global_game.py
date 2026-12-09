@@ -12727,6 +12727,99 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 6)
                     self.assertEqual(database.execute("SELECT skill_soul FROM global_roles").fetchone()[0], 5)
 
+    def test_practice_skill_learns_before_upgrade_and_restores_the_panel(self):
+        """Learn a zero-rank skill for free before it can be used or upgraded."""
+        basic, unlearned, skill, ranked, target = 876601, 876500, 876501, 876502, 806501
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
+        effect = {"damage": 3, "radius": 2.5, "cooldown_ms": 1000}
+        combat = {
+            "attacks": [dict(effect, profession=1, skill_id=basic, min_level=1)],
+            "targets": [{"scene_class": 41, "server_id": target, "hp": 30}],
+            "skill_bar": [{
+                "profession": 1, "known_skills": [skill], "editable_slots": [1],
+                "attack_skills": {str(skill): effect},
+                "practice_upgrades": {str(skill): {"silver_cost": 7, "spirit_cost": 5,
+                                                  "effect": dict(effect, damage=7), "rank_two_skill_id": ranked,
+                                                  "requires_learning": True}},
+            }],
+        }
+        serve = partial(self.serve, scene, combat=combat, starting_stats=LAB_STARTING_STATS)
+        learn = integer(1, unlearned) + integer(2, 0)
+        upgrade = integer(1, skill) + integer(2, 0)
+        empty = 2**64 - 1
+        role = None
+
+        def skill_state(client, skill_id, rank, panel):
+            """Check the advertised rank, flags, and panel after a transition.
+
+            Args:
+                client: Connected TCP client.
+                skill_id: Expected wire ID of the practice skill.
+                rank: Expected numeric and actual levels.
+                panel: Expected signed-varint value in the editable position.
+            """
+            skills = self.take(client, 11754, repeated=True)
+            self.assertEqual(dict(skills[7:]), {1: skill_id, 2: 1, 7: rank, 8: 0, 11: rank, 12: 1, 13: 1})
+            self.assertEqual(self.take(client, 12914, repeated=True)[:2], [(1, basic), (1, panel)])
+
+        @contextmanager
+        def enter(web, game):
+            """Enter the test scene with a new role or the same saved role.
+
+            Args:
+                web: Local session service.
+                game: Local game host.
+
+            Yields:
+                Connected and acknowledged TCP client.
+            """
+            nonlocal role
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, "PracticeLearner")
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                yield client
+
+        with serve() as (web, game), enter(web, game) as client:
+            skill_state(client, unlearned, 0, empty)
+            self.take(client, 12432)
+            self.take(client, 12432)
+            for unavailable in (unlearned, skill):
+                client.send(10579, integer(1, 1) + integer(2, unavailable))
+                client.send(12890, integer(1, unavailable) + integer(2, target))
+            client.send(11967, upgrade)
+            client.send(11967, integer(1, unlearned) + integer(2, 1))
+            self.flush_commands(client)
+            client.send(11967, learn)
+            skill_state(client, skill, 1, empty)
+            client.send(11967, learn)
+            self.flush_commands(client)
+
+        with serve() as (web, game), enter(web, game) as client:
+            skill_state(client, skill, 1, empty)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+            self.assertEqual(self.take(client, 12432).get(15), None)
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO global_wallet VALUES (?, 0, 13)", (role,))
+                database.execute("UPDATE global_roles SET skill_soul = 10 WHERE character_id = ?", (role,))
+            client.send(11967, upgrade)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 6, 15: 5})
+            skill_state(client, ranked, 2, empty)
+            client.send(10579, integer(1, 1) + integer(2, ranked))
+            self.assertEqual(self.take(client, 12914, repeated=True)[:2], [(1, basic), (1, ranked)])
+
+        with serve() as (web, game), enter(web, game) as client:
+            skill_state(client, ranked, 2, ranked)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: 6})
+            self.assertEqual(self.take(client, 12432).get(15), 5)
+
     def test_normal_skill_profile_does_not_enable_practice_rank(self):
         skill, target = 876501, 806501
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))

@@ -77,6 +77,14 @@ PRACTICE_SKILL_RANK_SCHEMA = """
     )
 """
 
+PRACTICE_SKILL_LEARN_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_skill_learns (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        skill_id INTEGER NOT NULL CHECK (skill_id BETWEEN 1 AND 2147483647),
+        PRIMARY KEY (character_id, skill_id)
+    )
+"""
+
 
 @dataclass(frozen=True)
 class AttackEffect:
@@ -102,6 +110,7 @@ class PracticeSkillUpgrade:
     effect: AttackEffect
     spirit_cost: int = 0
     rank_two_skill_id: int | None = None
+    requires_learning: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,6 +136,27 @@ class SkillBar:
     practice_upgrades: dict[int, PracticeSkillUpgrade]
     allow_slot_moves: bool = False
 
+    @property
+    def learning_skills(self):
+        """Return canonical IDs that must be learned before use."""
+        return {skill for skill, upgrade in self.practice_upgrades.items() if upgrade.requires_learning}
+
+    def skill_id_at_rank(self, skill, rank):
+        """Resolve the outward ID that represents a canonical skill and rank.
+
+        Args:
+            skill: Canonical configured skill ID.
+            rank: Current level, including zero for an unlearned skill.
+
+        Returns:
+            The ID to send in the skill snapshot or use on the panel.
+        """
+        if rank == 0:
+            return skill - 1
+        if rank == 2 and skill in self.practice_upgrades:
+            return self.practice_upgrades[skill].rank_two_skill_id or skill
+        return skill
+
     def active_skill_ids(self, ranks):
         """Map the role's currently usable skill IDs to canonical IDs.
 
@@ -136,11 +166,8 @@ class SkillBar:
         Returns:
             The outward-to-canonical mapping in the configured skill order.
         """
-        active_ids = {}
-        for skill in self.known_skills:
-            ranked_id = self.practice_upgrades[skill].rank_two_skill_id if ranks.get(skill) == 2 else None
-            active_ids[ranked_id or skill] = skill
-        return active_ids
+        return {self.skill_id_at_rank(skill, rank): skill for skill in self.known_skills
+                if (rank := ranks.get(skill, 1)) != 0}
 
     def allows(self, slot, skill_id):
         return slot in self.editable_slots and skill_id in self.known_skills
@@ -325,12 +352,18 @@ def parse_skill_bars(entries, attacks, missions):
         for skill, upgrade in upgrades.items():
             skill_id = int(skill)
             if (levels[skill_id] != 1 or not isinstance(upgrade, dict)
-                    or upgrade.keys() - {"spirit_cost", "rank_two_skill_id"} != {"silver_cost", "effect"}
+                    or upgrade.keys() - {"spirit_cost", "rank_two_skill_id", "requires_learning"}
+                    != {"silver_cost", "effect"}
                     or not positive_item_integer(upgrade["silver_cost"])):
                 raise ValueError("A practice upgrade requires a rank-one skill and a positive silver cost")
             spirit_cost = upgrade.get("spirit_cost", 0)
             if type(spirit_cost) is not int or not 0 <= spirit_cost <= MAX_ITEM_INTEGER:
                 raise ValueError("Practice upgrade Spirit cost must be a non-negative integer")
+            requires_learning = upgrade.get("requires_learning", False)
+            if type(requires_learning) is not bool:
+                raise ValueError("A practice skill learning rule must be boolean")
+            if requires_learning and skill_id - 1 in reserved_skill_ids:
+                raise ValueError("An unlearned practice skill ID must be distinct")
             rank_two_id = upgrade.get("rank_two_skill_id")
             if "rank_two_skill_id" in upgrade:
                 if (not positive_item_integer(rank_two_id)
@@ -340,6 +373,7 @@ def parse_skill_bars(entries, attacks, missions):
                 reserved_skill_ids.add(rank_two_id)
             practice_upgrades[skill_id] = PracticeSkillUpgrade(
                 upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]), spirit_cost, rank_two_id,
+                requires_learning,
             )
         bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
                                     unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
@@ -368,11 +402,47 @@ def practice_skill_upgrade_argument(payload):
 
 
 def load_practice_skill_ranks(database, role_id, profile):
+    """Read tracked ranks and include zero for skills awaiting their first rank.
+
+    The separate first-rank table keeps the existing rank-two table compatible
+    with databases created by prior servers.
+
+    Args:
+        database: Open game database connection.
+        role_id: Character whose training progress is loaded.
+        profile: Profession's combat skill configuration.
+
+    Returns:
+        Configured training ranks keyed by canonical skill ID.
+    """
     if not profile.practice_upgrades:
         return {}
-    return {skill: rank for skill, rank in database.execute("""
+    learning = profile.learning_skills
+    ranks = dict.fromkeys(learning, 0)
+    if learning:
+        ranks.update((skill, 1) for (skill,) in database.execute("""
+            SELECT skill_id FROM global_practice_skill_learns WHERE character_id = ?
+        """, (role_id,)) if skill in learning)
+    ranks.update((skill, rank) for skill, rank in database.execute("""
         SELECT skill_id, rank FROM global_practice_skill_ranks WHERE character_id = ?
-    """, (role_id,)) if skill in profile.practice_upgrades}
+    """, (role_id,)) if skill in profile.practice_upgrades)
+    return ranks
+
+
+def save_practice_skill_learn(database, role_id, skill_id):
+    """Save the first rank of a skill inside the training transaction.
+
+    Args:
+        database: Open game database transaction.
+        role_id: Character receiving the first rank.
+        skill_id: Canonical skill ID.
+
+    Raises:
+        IntegrityError: The first rank could not be saved.
+    """
+    saved = database.execute("INSERT INTO global_practice_skill_learns VALUES (?, ?)", (role_id, skill_id))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save practice skill first rank")
 
 
 def save_practice_skill_rank(database, role_id, skill_id):
@@ -383,15 +453,29 @@ def save_practice_skill_rank(database, role_id, skill_id):
         raise IntegrityError("Could not save practice skill rank")
 
 
-def skill_bar_slots(database, role_id, profile, basic_skill):
+def skill_bar_slots(database, role_id, profile, basic_skill, available_skills):
+    """Load panel bindings for skills the character can currently use.
+
+    Args:
+        database: Open game database connection.
+        role_id: Character whose panel is loaded.
+        profile: Profession's combat skill configuration.
+        basic_skill: Basic attack ID, or -1 if unavailable.
+        available_skills: Canonical IDs of the character's usable skills.
+
+    Returns:
+        Panel position IDs in canonical form.
+    """
     slots = [-1] * SKILL_BAR_SIZE
     slots[0] = basic_skill
+    available = set(available_skills)
     for slot, skill_id in profile.default_slots.items():
-        slots[slot] = skill_id
+        if skill_id in available:
+            slots[slot] = skill_id
     for slot, skill_id in database.execute(
         "SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ?", (role_id,),
     ):
-        if profile.allows(slot, skill_id):
+        if skill_id in available and profile.allows(slot, skill_id):
             if skill_id in slots:
                 slots[slots.index(skill_id)] = -1
             slots[slot] = skill_id

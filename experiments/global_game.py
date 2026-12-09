@@ -38,11 +38,12 @@ from global_flight import (
 )
 from global_combat import (
     ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH,
-    PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHARED_SPAWN_SCHEMA, SHOW_DAMAGE,
+    PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHARED_SPAWN_SCHEMA, SHOW_DAMAGE,
     SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
     known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health, parse_combat,
-    practice_skill_upgrade_argument, restore_due_shared_spawns, save_practice_skill_rank, shared_spawn_rooms_due,
+    practice_skill_upgrade_argument, restore_due_shared_spawns, save_practice_skill_learn, save_practice_skill_rank,
+    shared_spawn_rooms_due,
     skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message,
 )
 from global_craft import (
@@ -1511,9 +1512,9 @@ class GameHandler(BaseRequestHandler):
         if profile is not None:
             with closing(self.server.world.connect()) as database:
                 if profile.unlocked(database, self.role_id):
-                    bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
                     ranks = load_practice_skill_ranks(database, self.role_id, profile)
                     active_ids = profile.active_skill_ids(ranks)
+                    bar = skill_bar_slots(database, self.role_id, profile, basic_skill, active_ids.values())
                     levels = profile.known_skills | ranks
                 else:
                     profile = None
@@ -1523,13 +1524,13 @@ class GameHandler(BaseRequestHandler):
                 self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
             return
         known_skills = ((basic_skill, 1),) if basic_skill > 0 else ()
-        known_skills += tuple((active, levels[skill]) for active, skill in active_ids.items())
+        known_skills += tuple((profile.skill_id_at_rank(skill, level), level) for skill, level in levels.items())
         self.reply(SYNC_SKILLS, b"".join(known_skill_message(skill, index, level)
                                         for index, (skill, level) in enumerate(known_skills)))
         self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
 
     def upgrade_practice_skill(self, payload):
-        """Buy the second rank of an explicitly configured local skill.
+        """Learn or upgrade an explicitly configured local skill.
 
         The rank and its configured costs are saved before publishing either
         the new skill state or the resulting balances.
@@ -1549,36 +1550,62 @@ class GameHandler(BaseRequestHandler):
             if role is None or not role["hp"] or self.server.basic_attack_for(role) is None:
                 return
             profile = self.server.skill_bars.get(role["profession"])
-            if profile is None or (upgrade := profile.practice_upgrades.get(skill)) is None:
+            if profile is None or not profile.unlocked(database, self.role_id):
                 return
-            if not profile.unlocked(database, self.role_id):
+            ranks = load_practice_skill_ranks(database, self.role_id, profile)
+            if ranks.get(skill + 1) == 0:
+                save_practice_skill_learn(database, self.role_id, skill + 1)
+                attributes = None
+            elif (upgrade := profile.practice_upgrades.get(skill)) is not None and ranks.get(skill, 1) == 1:
+                attributes = self.buy_practice_skill_rank(database, role, skill, upgrade)
+                if attributes is None:
+                    return
+            else:
                 return
-            if skill in load_practice_skill_ranks(database, self.role_id, profile):
-                return
-            balance = wallet_balance(database, self.role_id, SILVER_COIN, self.server.wallet_defaults[SILVER_COIN])
-            if balance < upgrade.silver_cost:
-                record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
-                       reason="insufficient_silver")
-                return
-            spirit = (role["skill_soul"] or 0) - upgrade.spirit_cost
-            if spirit < 0:
-                record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
-                       reason="insufficient_spirit")
-                return
-            remaining = balance - upgrade.silver_cost
-            save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
-            if upgrade.spirit_cost:
-                saved = database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
-                                         (spirit, self.role_id))
-                if saved.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not save practice skill Spirit cost")
-            save_practice_skill_rank(database, self.role_id, skill)
-        record("game_practice_skill_upgraded", role_id=self.role_id, skill_id=skill, rank=2)
+        if attributes is None:
+            record("game_practice_skill_learned", role_id=self.role_id, skill_id=skill + 1, rank=1)
+        else:
+            record("game_practice_skill_upgraded", role_id=self.role_id, skill_id=skill, rank=2)
+            self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+        self.sync_combat_skills(role)
+
+    def buy_practice_skill_rank(self, database, role, skill, upgrade):
+        """Save the second rank and its costs in the active transaction.
+
+        Args:
+            database: Open game database transaction.
+            role: Selected role whose Spirit balance can be spent.
+            skill: Canonical rank-one skill ID.
+            upgrade: Configured effect and cost for the second rank.
+
+        Returns:
+            Attributes to publish after saving, or None if either cost cannot be paid.
+
+        Raises:
+            sqlite3.IntegrityError: A cost or the new rank could not be saved.
+        """
+        balance = wallet_balance(database, self.role_id, SILVER_COIN, self.server.wallet_defaults[SILVER_COIN])
+        if balance < upgrade.silver_cost:
+            record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
+                   reason="insufficient_silver")
+            return None
+        spirit = (role["skill_soul"] or 0) - upgrade.spirit_cost
+        if spirit < 0:
+            record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
+                   reason="insufficient_spirit")
+            return None
+        remaining = balance - upgrade.silver_cost
+        save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
+        if upgrade.spirit_cost:
+            saved = database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
+                                     (spirit, self.role_id))
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save practice skill Spirit cost")
+        save_practice_skill_rank(database, self.role_id, skill)
         attributes = {1: self.role_id, WALLET_FIELDS[SILVER_COIN]: remaining}
         if upgrade.spirit_cost:
             attributes[SKILL_SOUL_FIELD] = spirit
-        self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
-        self.sync_combat_skills(role)
+        return attributes
 
     def journal_auto_state(self, payload):
         """Record the selected probe role's reported Auto state."""
@@ -1626,7 +1653,7 @@ class GameHandler(BaseRequestHandler):
             skill_id = active_ids.get(skill_id)
             if not profile.allows(slot, skill_id):
                 return
-            bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
+            bar = skill_bar_slots(database, self.role_id, profile, basic_skill, active_ids.values())
             if bar[slot] != -1:
                 return
             if skill_id in bar:
@@ -4153,6 +4180,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:
                 database.execute(PRACTICE_SKILL_RANK_SCHEMA)
+            if any(bar.learning_skills for bar in self.skill_bars.values()):
+                database.execute(PRACTICE_SKILL_LEARN_SCHEMA)
             if self.has_practice_flight:
                 database.execute(FLIGHT_SCHEMA)
             self.has_flight_table = database.execute(
@@ -4896,7 +4925,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 canonical_id = bar.active_skill_ids(ranks).get(skill_id)
                 if (effect := bar.attack_skills.get(canonical_id)) is None:
                     return None
-                if canonical_id in ranks:
+                if ranks.get(canonical_id) == 2:
                     effect = bar.practice_upgrades[canonical_id].effect
             cost = effect.mana_cost
             if cost and (role["mp"] is None or role["mp"] < cost):

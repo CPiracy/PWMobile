@@ -1,0 +1,1 @@
+Rank 0→1→2, slot 1, balances and reentry verified in the Windows APK wire and SQLite.

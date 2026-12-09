@@ -1,0 +1,5 @@
+Fresh local ticket issued for LabGuildC, current roles 1
+{"time": "2026-12-09T16:22:02.150471+00:00", "event": "outsider_tcp_ready", "role": 3, "scene": 592}
+{"time": "2026-12-09T16:22:26.148004+00:00", "event": "outsider_nearby_positive_control", "role": 3, "message": 12560, "channel": 0, "text": "LabGuildControlBefore8"}
+{"time": "2026-12-09T16:23:47.445783+00:00", "event": "outsider_nearby_positive_control", "role": 3, "message": 12560, "channel": 0, "text": "LabGuildControlAfter8"}
+{"time": "2026-12-09T16:23:47.445830+00:00", "event": "outsider_tcp_scope_confirmed", "role": 3, "guild_frames": 0, "nearby_markers": ["LabGuildControlAfter8", "LabGuildControlBefore8"]}

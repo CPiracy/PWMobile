@@ -1,0 +1,3 @@
+Fresh local ticket issued for LabGuildB, current roles 1
+{"time": "2026-12-09T16:30:25.786491+00:00", "event": "member_tcp_ready", "role": 2, "scene": 592}
+{"time": "2026-12-09T16:32:15.712339+00:00", "event": "member_tcp_positive_control", "role": 2, "message": 12560, "channel": 3, "text": "LabGuildDirectScope8", "sender": 1}

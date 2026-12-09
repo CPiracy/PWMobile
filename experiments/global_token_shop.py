@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from sqlite3 import IntegrityError
 
 from global_inventory import add_items, positive_item_integer
 from global_mall import DATE_FORMAT, shop_date
@@ -68,10 +69,23 @@ class TokenShop:
         return tuple(row) if row is not None else (0, 0)
 
     def save_wallet(self, database, role_id, coins, purchased):
-        database.execute("""
+        """Store the event balance and its coin purchase count together.
+
+        Args:
+            database: Connection in the caller's write transaction.
+            role_id: Role whose event wallet is changing.
+            coins: Available event coins after the operation.
+            purchased: Number of coins bought during this event version.
+
+        Raises:
+            IntegrityError: The event wallet row was not written.
+        """
+        saved = database.execute("""
             INSERT INTO global_token_shop_wallet (character_id, version, coins, purchased) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, version) DO UPDATE SET coins = excluded.coins, purchased = excluded.purchased
         """, (role_id, self.version, coins, purchased))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save the token shop wallet")
 
     def status(self, database, role_id):
         coins, purchased_coins = self.wallet(database, role_id)
@@ -97,7 +111,22 @@ class TokenShop:
         return balance
 
     def buy_offer(self, database, role, bag, goods_id, count, quoted_cost):
-        """Debit event coins, grant the item and increment its SaveIndex in one write transaction."""
+        """Debit event coins, grant the item and update its purchase count.
+
+        Args:
+            database: Connection in the caller's write transaction.
+            role: Character record for the buyer.
+            bag: Backpack profile for the purchased item.
+            goods_id: Identifier of the requested offer.
+            count: Number of offer units requested.
+            quoted_cost: Total cost confirmed by the client.
+
+        Returns:
+            Changed backpack slots or None when the purchase is ineligible.
+
+        Raises:
+            IntegrityError: A required write was skipped.
+        """
         offer = self.offer
         if (goods_id != offer.goods_id or role["level"] < offer.min_level
                 or not positive_item_integer(count) or count > offer.count_limit or count * offer.price != quoted_cost):
@@ -114,10 +143,12 @@ class TokenShop:
         if slots is None:
             return None
         self.save_wallet(database, role_id, coins - quoted_cost, bought_coins)
-        database.execute("""
+        saved = database.execute("""
             INSERT INTO global_token_shop_counts (character_id, version, save_index, purchased) VALUES (?, ?, ?, ?)
             ON CONFLICT (character_id, version, save_index) DO UPDATE SET purchased = excluded.purchased
         """, (role_id, self.version, offer.save_index, bought))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save the token shop purchase count")
         return slots
 
 

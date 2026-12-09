@@ -3949,6 +3949,107 @@ class GlobalGameTest(unittest.TestCase):
                     reject(client, 10400, item_request)
 
 
+    def test_token_shop_rolls_back_purchase_if_an_event_write_is_skipped(self):
+        """Recover coin and item purchases when an event wallet or count write fails."""
+        shop = {
+            "version": 147, "start": 20261125000000, "end": 20261201235959, "min_level": 30,
+            "starting_yuanbao": 2500, "coin_price": 25, "coin_limit": 1000, "token_limit": 10000,
+            "max_save_index": 57,
+            "offer": {"goods_id": 1, "save_index": 1, "item_id": 12276, "stack": 1,
+                      "count_limit": 1, "min_level": 100, "price": 100},
+        }
+        bag = {"slots": 1, "items": {"12276": {"max_stack": 999, "bound": False}}}
+        coin_order = integer(1, 100)
+        item_order = integer(1, 1) + integer(2, 1) + integer(3, 100)
+        cases = (
+            (12824, coin_order, "INSERT", "global_token_shop_wallet"),
+            (10400, item_order, "UPDATE", "global_token_shop_wallet"),
+            (10400, item_order, "INSERT", "global_token_shop_counts"),
+        )
+
+        @contextmanager
+        def reenter(web, game, role, balance):
+            """Enter the level-100 role and check its saved YuanBao.
+
+            Args:
+                web: Local HTTP server issuing game tickets.
+                game: Game server accepting the ticket.
+                role: Identifier of the existing buyer.
+                balance: Expected YuanBao at login.
+
+            Yields:
+                The role's game connection.
+            """
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, 100, config={587: 0, 1345: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 12: balance})
+                self.take(client, 12432)
+                yield client
+
+        def event_state(client):
+            """Read the three values that change during this purchase.
+
+            Args:
+                client: Connected buyer.
+
+            Returns:
+                Coin balance, purchased coins and purchased items.
+            """
+            counts = self.take(client, 10443, repeated=True)
+            return counts[-1][1], counts[-2][1], counts[1][1]
+
+        for opcode, order, operation, table in cases:
+            with (self.subTest(opcode=opcode, operation=operation, table=table),
+                  patch("global_game.time", return_value=1795536000)):
+                self.database = self.directory / f"{opcode}-{table}.sqlite3"
+                acquiring_coins = opcode == 12824
+                with self.serve(bag=bag, token_shop=shop) as (web, game):
+                    role = game.create_role("local", "EventBuyer", {2: 0, 3: 1, 4: 17}, (42, 131))["id"]
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            INSERT INTO global_role_stats (
+                                character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
+                            ) VALUES (?, 100, 50, 50, 50, 50, 0, 7, 9, 8, 6)
+                        """, (role,))
+                    with reenter(web, game, role, 2500) as client:
+                        if not acquiring_coins:
+                            client.send(12824, coin_order)
+                            self.assertEqual(self.take(client, 12432), {1: role, 12: 0})
+                            self.assertEqual(event_state(client), (100, 100, 0))
+                        with closing(web.connect()) as database, database:
+                            database.execute(f"""
+                                CREATE TRIGGER skip_event_write BEFORE {operation} ON {table}
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        client.send(opcode, order)
+                        self.assertIsNone(client.receive_before_disconnect())
+                    with closing(web.connect()) as database, database:
+                        database.execute("DROP TRIGGER skip_event_write")
+
+                with self.serve(bag=bag, token_shop=shop) as (web, game):
+                    with reenter(web, game, role, 2500 if acquiring_coins else 0) as client:
+                        client.send(11431)
+                        self.assertEqual(event_state(client), (0, 0, 0) if acquiring_coins else (100, 100, 0))
+                        client.send(opcode, order)
+                        if acquiring_coins:
+                            self.assertEqual(self.take(client, 12432), {1: role, 12: 0})
+                            expected = (100, 100, 0)
+                        else:
+                            item = dict(scalar_fields(self.take(client, 10408)[3]))
+                            self.assertEqual((item[1], item[4]), (12276, 1))
+                            expected = (0, 100, 1)
+                        self.assertEqual(event_state(client), expected)
+                        client.send(opcode, order)
+                        self.flush_commands(client)
+                        client.send(11431)
+                        self.assertEqual(event_state(client), expected)
+
     def test_local_shop_settles_goods_and_balance_only_for_authorized_trades(self):
         shop = {
             "shop_id": 91, "scene_class": 11, "npc_data_id": 612, "radius": 2,

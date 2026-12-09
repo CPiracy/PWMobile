@@ -1896,6 +1896,7 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("move", [1, 0, 1], status=409), {"error": "blocked_position"})
             landed = self.command("land")
             self.assertEqual((landed["movement_mode"], landed["position"]), ("ground", [1, 0, 0]))
+            self.assertNotIn("landing_deadline", landed)
             self.assertEqual(self.command("land", status=409), {"error": "not_flying"})
             self.assertEqual(self.command("takeoff", key="first-takeoff"), started)
             self.assertEqual(self.enter(avatar), landed)
@@ -1921,6 +1922,58 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual((returned["scene"], returned["position"], returned["movement_mode"]),
                              ("lab-field", [1, 0, 2], "ground"))
             self.assertEqual(self.command("takeoff")["movement_mode"], "flight")
+
+    def test_delayed_landing_can_be_cancelled_and_finishes_once_after_restart(self):
+        """Keep the flight and both action receipts through reconnects."""
+        with patch.dict(CONTENT["scenes"]["lab-entry"], landing_delay_seconds=4):
+            with self.serve():
+                avatar = self.create("Landing Traveller")
+                self.enter(avatar)
+                flying = self.command("takeoff")
+                first = self.command("land", key="first-landing")
+                self.assertEqual(first["movement_mode"], "flight")
+                self.assertEqual(first["landing_deadline"], self.now + 4)
+                self.assertEqual(first["position"], flying["position"])
+                self.assertEqual(self.command("land", status=409), {"error": "landing_pending"})
+
+            self.now += 3
+            with self.serve():
+                self.assertEqual(self.enter(avatar), first)
+                cancelled = self.command("cancel_landing", key="cancel-first")
+                self.assertEqual(cancelled["movement_mode"], "flight")
+                self.assertNotIn("landing_deadline", cancelled)
+                self.now = first["landing_deadline"]
+                self.assertEqual(self.enter(avatar), cancelled)
+                second = self.command("land", key="second-landing")
+                self.assertEqual(self.command("cancel_landing", key="cancel-first"), cancelled)
+                self.assertEqual(self.command("land", key="first-landing"), first)
+                self.assertEqual(self.enter(avatar), second)
+
+            self.now = second["landing_deadline"]
+            with self.serve():
+                self.assertEqual(self.enter(avatar)["movement_mode"], "ground")
+                grounded = self.enter(avatar)
+                self.assertEqual(grounded["state_version"], second["state_version"] + 1)
+                self.assertEqual(grounded["position"], second["position"])
+                self.assertNotIn("landing_deadline", grounded)
+                self.assertEqual(self.command("cancel_landing", status=409), {"error": "landing_not_pending"})
+                self.assertEqual(self.command("land", key="second-landing"), second)
+                self.assertEqual(self.enter(avatar), grounded)
+
+    def test_delayed_landing_is_cleared_on_scene_change(self):
+        """Keep the flight through a portal without carrying its old deadline."""
+        with patch.dict(CONTENT["scenes"]["lab-entry"], landing_delay_seconds=4), self.serve():
+            avatar = self.create("Portal Traveller")
+            self.enter(avatar)
+            self.command("talk", "lab-guide")
+            self.walk(1, 2, 3)
+            self.command("takeoff")
+            pending = self.command("land")
+            field = self.command("travel", "field-path")
+            self.assertEqual((field["scene"], field["movement_mode"]), ("lab-field", "flight"))
+            self.assertNotIn("landing_deadline", field)
+            self.now = pending["landing_deadline"]
+            self.assertEqual(self.enter(avatar), field)
 
     def test_saved_flight_is_discarded_when_an_authored_scene_no_longer_allows_it(self):
         """Persist the grounded state when a profile disables an active flight."""

@@ -111,18 +111,24 @@ class Campaign:
     @property
     def flying(self):
         """Return whether the role is flying in its current authored scene."""
-        return self.data.get("flying") is True and self.scene.get("allow_flight") is True and bool(self.data["health"])
+        if self.data.get("flying") is not True or not self.data["health"]:
+            return False
+        deadline = self.data.get("landing_deadline") if self.scene.get("landing_delay_seconds") else None
+        return self.scene.get("allow_flight") is True and (deadline is None or self.now < deadline)
 
-    def clear_disallowed_flight(self):
-        """Drop a saved flight when the scene or role cannot sustain it.
+    def reconcile_flight(self):
+        """Finish a due landing and clear flight that the scene or role cannot sustain.
 
         Returns:
             Whether the saved state changed.
         """
-        if not self.flying and "flying" in self.data:
-            self.data.pop("flying")
-            return True
-        return False
+        flying = self.flying
+        if flying and self.scene.get("landing_delay_seconds"):
+            return False
+        landing = self.data.pop("landing_deadline", None)
+        if flying:
+            return landing is not None
+        return self.data.pop("flying", None) is not None or landing is not None
 
     @property
     def level(self):
@@ -188,9 +194,12 @@ class Campaign:
             scene: Tutorial scene identifier.
             position: Two-dimensional arrival coordinates.
         """
+        if scene != self.data.get("scene"):
+            self.reconcile_flight()
+            self.data.pop("landing_deadline", None)
         self.data["scene"] = scene
         self.data["position"] = position
-        self.clear_disallowed_flight()
+        self.reconcile_flight()
         self.data.pop("dialogue", None)
         self.data.pop("pending_cast", None)
         self.data["gathered"] = []
@@ -555,21 +564,28 @@ class Campaign:
             return min(limit, INSTANCES[self.data["scene"]].get("entry_limit", limit))
         return limit
 
-    def change_flight(self, *, takeoff):
+    def change_flight(self, action):
         """Use the authored flight mode on the campaign's existing grid.
 
         Args:
-            takeoff: Whether to enter flight; otherwise land.
+            action: Takeoff, landing, or cancellation of a pending landing.
 
         Raises:
             RuleError: The current scene or movement mode forbids the action.
         """
-        if takeoff:
+        if action == "takeoff":
             require(self.scene.get("allow_flight") is True, "flight_unavailable")
             require(not self.flying, "already_flying")
             self.data["flying"] = True
+        elif action == "cancel_landing":
+            require("landing_deadline" in self.data, "landing_not_pending")
+            self.data.pop("landing_deadline")
         else:
             require(self.flying, "not_flying")
+            require("landing_deadline" not in self.data, "landing_pending")
+            if delay := self.scene.get("landing_delay_seconds"):
+                self.data["landing_deadline"] = self.now + delay
+                return
             self.data.pop("flying")
 
     def move(self, target):
@@ -1055,7 +1071,7 @@ class Campaign:
             self.data.pop("pending_cast", None)
         self.data["health"] = max(0, self.data["health"] - damage)
         if self.data["health"] == 0:
-            self.clear_disallowed_flight()
+            self.reconcile_flight()
             if self.data["instance"]:
                 self.finish_instance("defeated")
 
@@ -1776,8 +1792,8 @@ class Campaign:
             self.wait()
         elif action == "brace":
             self.brace()
-        elif action in ("takeoff", "land"):
-            self.change_flight(takeoff=action == "takeoff")
+        elif action in ("takeoff", "land", "cancel_landing"):
+            self.change_flight(action)
         elif action == "dialogue_close":
             self.dialogue_close()
         elif action == "plot_leave":
@@ -1906,6 +1922,7 @@ class Campaign:
             "position": world_position(self.data["position"]),
             **({"region": region} if (region := self.region) is not None else {}),
             "movement_mode": "flight" if self.flying else "ground",
+            **({"landing_deadline": self.data["landing_deadline"]} if "landing_deadline" in self.data else {}),
             "level": self.level,
             "max_health": self.max_health,
             "max_energy": self.max_energy,
@@ -1955,7 +1972,7 @@ TARGET_ACTIONS = {
 }
 NO_TARGET_ACTIONS = {
     "wait", "respawn", "brace", "plot_leave", "plot_claim", "skill_interrupt", "dialogue_close", "unequip_costume",
-    "takeoff", "land", "claim_trial_progress",
+    "takeoff", "land", "cancel_landing", "claim_trial_progress",
 }
 FOLLOW_ACTIONS = {"follow_start", "follow_step", "follow_stop"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
@@ -2132,6 +2149,10 @@ def initialize(database):
                 for name, region in landmarks.items()
             ):
                 raise ValueError(f"Scene {scene}: landmarks require known NPCs and regions")
+        if "landing_delay_seconds" in profile:
+            delay = profile["landing_delay_seconds"]
+            if profile.get("allow_flight") is not True or type(delay) is not int or not 1 <= delay <= 30:
+                raise ValueError(f"Scene {scene}: landing_delay_seconds must be 1–30 in a flight scene")
         phases = ("entry", "warden") if "sentinel" in INSTANCES.get(scene, {}) else ("warden",)
         for portal in profile.get("portals", {}).values():
             if "instance_phase" in portal and (scene not in INSTANCES or portal["instance_phase"] not in phases):
@@ -2234,7 +2255,7 @@ def refresh(database, character_id, now, *, story_timing=None):
     """
     game = load(database, character_id, now, story_timing=story_timing)
     changed = game.expire_scheduled_quests()
-    changed = game.clear_disallowed_flight() or changed
+    changed = game.reconcile_flight() or changed
     changed = game.clamp_resources() or changed
     changed = shared_instance.synchronize(database, character_id, game) or changed
     changed = game.respawn_due_monsters() or changed
@@ -2523,7 +2544,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
 
     campaign = load(database, character_id, now, story_timing=story_timing)
     changed = campaign.expire_scheduled_quests()
-    changed = campaign.clear_disallowed_flight() or changed
+    changed = campaign.reconcile_flight() or changed
     changed = shared_instance.synchronize(database, character_id, campaign) or changed
     changed = campaign.respawn_due_monsters() or changed
     expired = campaign.expire()

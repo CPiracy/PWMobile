@@ -20,6 +20,7 @@ import global_chat_frames
 import global_common_limit_shop as limited_shop
 import global_constellation
 import global_costumes
+import global_currency_exchange
 import global_daily_sign_in
 import global_duels
 import global_guild_training
@@ -137,7 +138,7 @@ from global_personal_chat import (
 )
 from global_shop import (
     ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN,
-    MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
+    GOLD_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_star_shift import (
@@ -1666,7 +1667,7 @@ class GameHandler(BaseRequestHandler):
             self.use_world_auction(message, transform(body, self.nonce))
             return
         if (message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK, MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS,
-                        limited_shop.BUY_COMMON_LIMIT_SHOP)
+                        limited_shop.BUY_COMMON_LIMIT_SHOP, global_currency_exchange.REQUEST)
                 and self.scene_acknowledged):
             self.trade_at_store(message, transform(body, self.nonce), sequence)
             return
@@ -2454,6 +2455,9 @@ class GameHandler(BaseRequestHandler):
         elif message == EXCHANGE_BUY and self.server.exchange is not None:
             self.store_trade_sequence = sequence
             self.buy_at_exchange(payload)
+        elif message == global_currency_exchange.REQUEST and not self.role_selection_pending:
+            self.store_trade_sequence = sequence
+            self.exchange_coins(payload)
         elif message in (TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.server.token_shop is not None:
             self.store_trade_sequence = sequence
             self.buy_at_token_shop(message, payload)
@@ -2641,6 +2645,31 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet({trade.currency: trade.balance})
             self.reply(EXCHANGE_COUNT, exchange_count_message(purchased))
             self.exchange_day = day
+
+    def exchange_coins(self, payload):
+        """Answer an exchange request and publish the committed wallet balances.
+
+        Args:
+            payload: Decoded packet carrying source, target, amount and reply index.
+        """
+        if (arguments := global_currency_exchange.request_fields(payload)) is None:
+            return
+        source, target, amount, index = arguments
+        profile = self.server.currency_exchange
+        balances = None
+        if profile is not None and (source, target) == (GOLD_COIN, SILVER_COIN):
+            try:
+                with closing(self.server.world.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                    if role is not None:
+                        balances = profile.settle(database, self.role_id, self.server.wallet_defaults, amount)
+            except sqlite3.Error as error:
+                balances = None
+                record("game_currency_exchange_failed", role_id=self.role_id, reason=type(error).__name__)
+        if balances is not None:
+            self.publish_wallet(balances)
+        self.reply(global_currency_exchange.RESULT, integer(1, int(balances is not None)) + integer(2, index))
 
     def sync_exchange_count(self, now):
         if (exchange := self.server.exchange) is None or self.exchange_day == (day := exchange.day(now)):
@@ -5000,7 +5029,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
-                 guild_horn=False, guild_alliance_accept=False):
+                 guild_horn=False, guild_alliance_accept=False, currency_exchange=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5026,7 +5055,8 @@ class GlobalGameServer(ThreadingTCPServer):
             mail: Initial mailbox deliveries and availability.
             market: Riverside market rules.
             mall: Mall offers and supported currencies.
-            exchange: Currency exchange profile.
+            exchange: Hero's Order exchange profile.
+            currency_exchange: Authored Gold Coin to Silver Coin rate and fee.
             token_shop: Token shop offers.
             craft: Crafting recipes.
             activeness: Daily objectives and rewards.
@@ -5165,6 +5195,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.common_limit_shop = limited_shop.parse_common_limit_shop(common_limit_shop, self.bag)
         self.mall = parse_mall(mall, self.bag)
         self.exchange = parse_exchange(exchange, self.bag)
+        self.currency_exchange = global_currency_exchange.parse_profile(currency_exchange)
         self.token_shop = parse_token_shop(token_shop, self.bag)
         self.activeness = parse_activeness(activeness, self.bag)
         self.recharge_catalog = recharge_catalog
@@ -5205,6 +5236,9 @@ class GlobalGameServer(ThreadingTCPServer):
             initial = self.exchange.starting_glory_coins
             if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:
                 raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
+        if self.currency_exchange is not None:
+            self.wallet_defaults.setdefault(GOLD_COIN, 0)
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None or any(quest.silver for quest in self.missions.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.practice = global_practice.Practice.parse(practice)

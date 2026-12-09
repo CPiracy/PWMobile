@@ -5149,6 +5149,111 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 36, 11: 1})
                 self.flush_commands(client)
 
+    def test_currency_exchange_disabled_refuses_without_wallet_changes(self):
+        """Return a correlated refusal for a valid request without an exchange profile."""
+        with self.serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ExchangeClosed")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                client.send(12878, bytes.fromhex("08 01 10 00 18 03 20 17"))
+                client.send(1)
+                self.assertEqual(self.take(client, 11952), {1: 0, 2: 23})
+                self.assertEqual(self.take(client, 2), {})
+
+    def test_currency_exchange_charges_fee_and_restores_wallet_after_restart(self):
+        """Settle a configured coin exchange and show the balances before its success reply."""
+        factory = partial(GlobalGameServer, currency_exchange={"rate": 7, "fee": 2})
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ExchangeSaved")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database:
+                    database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
+                                         ((role, 0, 100), (role, 1, 9)))
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 100, 11: 9})
+                self.flush_commands(client)
+
+                client.send(12878, bytes.fromhex("08 01 10 00 18 03 20 17"))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 119, 11: 6})
+                self.assertEqual(self.take(client, 11952), {1: 1, 2: 23})
+                client.sequence -= 1
+                client.send(12878, bytes.fromhex("08 01 10 00 18 03 20 17"))
+                self.flush_commands(client)
+
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 119, 11: 6})
+                self.flush_commands(client)
+
+    def test_currency_exchange_refuses_without_partial_wallet_changes(self):
+        """Keep both balances on an invalid exchange or a failed second write."""
+        factory = partial(GlobalGameServer, currency_exchange={"rate": 7, "fee": 2})
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ExchangeRefused")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database:
+                    database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
+                                         ((role, 0, 100), (role, 1, 9)))
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 100, 11: 9})
+                self.flush_commands(client)
+
+                for index, (source, target, amount) in enumerate(((1, 0, 10), (0, 1, 1), (1, 0, 0),
+                                                                  (1, 0, 2**64 - 1)), 4):
+                    with self.subTest(source=source, target=target, amount=amount):
+                        client.send(12878, integer(1, source) + integer(2, target)
+                                    + integer(3, amount) + integer(4, index))
+                        self.assertEqual(self.take(client, 11952), {1: 0, 2: index})
+                self.flush_commands(client)
+
+                request = bytes.fromhex("08 01 10 00 18 03 20 17")
+                with closing(web.connect()) as database:
+                    update_silver = "UPDATE global_wallet SET balance = ? WHERE character_id = ? AND currency_type = 0"
+                    limit = 2**63 - 1
+                    database.execute(update_silver, (limit - 1, role))
+                    client.send(12878, request)
+                    self.assertEqual(self.take(client, 11952), {1: 0, 2: 23})
+                    self.flush_commands(client)
+                    self.assertEqual([row[0] for row in database.execute("""
+                        SELECT balance FROM global_wallet WHERE character_id = ? ORDER BY currency_type
+                    """, (role,))], [limit - 1, 9])
+                    database.execute(update_silver, (100, role))
+
+                for action in ("IGNORE", "ABORT, 'wallet write refused'"):
+                    with self.subTest(action=action), closing(web.connect()) as database:
+                        database.execute(f"""
+                            CREATE TRIGGER reject_exchange_credit BEFORE UPDATE ON global_wallet
+                            WHEN NEW.currency_type = 0 BEGIN SELECT RAISE({action}); END
+                        """)
+                        client.send(12878, request)
+                        self.assertEqual(self.take(client, 11952), {1: 0, 2: 23})
+                        self.flush_commands(client)
+                        self.assertEqual([tuple(row) for row in database.execute("""
+                            SELECT currency_type, balance FROM global_wallet
+                            WHERE character_id = ? ORDER BY currency_type
+                        """, (role,))], [(0, 100), (1, 9)])
+                        database.execute("DROP TRIGGER reject_exchange_credit")
+
+                client.send(12878, request)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 119, 11: 6})
+                self.assertEqual(self.take(client, 11952), {1: 1, 2: 23})
+
     def test_local_shop_rejects_invalid_daily_limits(self):
         """Reject a daily limit that cannot be represented as a positive count."""
         scene = Scene(11, SPAWN, npcs=(SceneNpc(37, 71011, SPAWN, 1, 0),))

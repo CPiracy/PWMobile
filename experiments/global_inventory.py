@@ -136,6 +136,7 @@ class GemSocketRule:
     strength_bonus: int
     min_level: int = 0
     physical_attack_bonus: int = 0
+    native_role_slot: bool = False
 
 
 @dataclass(frozen=True)
@@ -329,16 +330,23 @@ def parse_gem_socket_rule(config, items):
         ValueError: The rule is malformed or refers to incompatible items.
     """
     required = {"item_id", "gem_id", "strength_bonus"}
-    optional = {"min_level", "physical_attack_bonus"}
+    optional = {"min_level", "physical_attack_bonus", "native_role_slot"}
     if (not isinstance(config, dict) or not required <= config.keys() <= required | optional
-            or not all(positive_item_integer(config[key]) for key in required)):
+            or not all(positive_item_integer(config[key]) for key in ("item_id", "gem_id"))):
         raise ValueError("Invalid gem socket rule")
+    native = config.get("native_role_slot", False)
+    strength = config["strength_bonus"]
+    if type(native) is not bool or not (type(strength) is int and strength == 0 if native
+                                       else positive_item_integer(strength)):
+        raise ValueError("Invalid gem socket strength bonus or native mode")
     min_level = config.get("min_level", 0)
     if type(min_level) is not int or not 0 <= min_level <= MAX_ITEM_INTEGER:
         raise ValueError("Invalid gem socket minimum level")
     attack_bonus = config.get("physical_attack_bonus", 0)
     if type(attack_bonus) is not int or not 0 <= attack_bonus <= MAX_ITEM_INTEGER:
         raise ValueError("Invalid gem socket physical attack bonus")
+    if native and (min_level != 15 or attack_bonus != 18):
+        raise ValueError("Native gem socket requires the known level 15 and attack bonus 18")
     rule = GemSocketRule(**config)
     item, gem = items.get(rule.item_id), items.get(rule.gem_id)
     if (item is None or not item.bound or item.max_stack != 1

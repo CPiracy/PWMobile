@@ -504,6 +504,14 @@ Global относит `GemSlotAttr[0]` к оружию Blademaster, начина
 
 В 13 сохранённых трассах найден один успешный Refine. Статически установлена пара сообщений переноса `12392` и `11574`. Наблюдений, где виден неудачный исход, результат переноса или остановка Auto Refine, среди этих трасс нет. [Проверка первого Refine](ui-acceptance.md#первое-refining-у-yasen-в-исходном-etherblade) · [#80](https://github.com/CPiracy/PWMobile/issues/80)
 
+#### Установка Crimson Stone через штатный Socket
+
+9 декабря две авторские роли Blademaster 15 и 14 уровней вошли в Global AppGallery 17990 / ASTC 3715 на Windows. У каждой было надетое Guardian P-Axe и по два привязанных Crimson Stone `5000`. В окне Soulstone роль 15 выбрала первую оружейную ячейку и камень, штатный `10163 {1:1, 2:0, 3:1}` указал установку, ячейку 0 и GUID стака 1. В контрольном прогоне без обработчика камни сохранились. [Окно](screenshots/inventory/role-socket-20261209/probe-panel.png) · [До установки](screenshots/inventory/role-socket-20261209/native-panel-before.png)
+
+После подключения обработчика клиент получил изменение Bag `10408`, заполненную ячейку роли в `10356`, PATK 138 в `12432` и результат `11732`. На экране прибавка +18, в Stats — 138–138 вместо 120–120. Одна единица камня списана, GUID оружия прежний. После входа та же ячейка и PATK восстановились. На 14-м уровне штатная кнопка не отправила запрос, ячейка и оба камня сохранились. TCP-тест проверил и отказ серверной стороны для запроса уровня 14. [Установка и остаток](screenshots/inventory/role-socket-20261209/native-installed.png) · [Stats](screenshots/inventory/role-socket-20261209/native-stats138.png) · [Возврат в Soulstone](screenshots/inventory/role-socket-20261209/native-reentry-installed.png) · [Контроль уровня 14](screenshots/inventory/role-socket-20261209/native-low-refused.png) · [События](screenshots/inventory/role-socket-20261209/socket-events.ndjson) · [Сверка SQLite](screenshots/inventory/role-socket-20261209/verified-state.json)
+
+Авторская опция `gem_socket.native_role_slot` сохраняет камень в ячейке роли. Она открывает штатный интерфейс установки для подтверждённого профиля Blademaster, начиная с 15 уровня, и применяет +18 PATK при надетом подходящем оружии. Списание и запись сокета входят в одну транзакцию. [Проверка TCP](../experiments/test_global_game.py) · [#16](https://github.com/CPiracy/PWMobile/issues/16)
+
 ## Combine в обычной Bag
 
 В Global 17990 `ItemTipsOperateItem.OnClickCompound` (`0x36C1198`) открывает `ItemCompoundWindow.OpenUI` с `CommonItem.CompoundFormulaId`. Подтверждение (`0x3069624`) отправляет `CG_ITEM_COMPOUND` 12104. Сериализатор `0x4405834` записывает 1 `formulaid`, 2 `compoundcount`, 3 `useunbind`. Одна операция по формуле 12 с выключенным `Non-bound only` передаёт `08 0c 10 01 18 00`.

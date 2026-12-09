@@ -1306,7 +1306,7 @@ class GameHandler(BaseRequestHandler):
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
-            EQUIP_ITEM, UNEQUIP_ITEM, lab_refinement.REFINE_EQUIPMENT,
+            EQUIP_ITEM, UNEQUIP_ITEM, lab_refinement.REFINE_EQUIPMENT, lab_gem_socket.OPERATE_GEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -1440,6 +1440,8 @@ class GameHandler(BaseRequestHandler):
             self.change_equipment(payload, equip=message == EQUIP_ITEM)
         elif message == lab_refinement.REFINE_EQUIPMENT and self.scene_acknowledged and self.server.bag is not None:
             self.refine_equipment(payload)
+        elif message == lab_gem_socket.OPERATE_GEM and self.scene_acknowledged and self.server.native_role_socket:
+            self.inlay_role_gem(payload)
 
     def publish_scene_npcs(self, *, npc_ids=None):
         """Publish the current scene's NPCs with their saved combat state.
@@ -2474,6 +2476,34 @@ class GameHandler(BaseRequestHandler):
             return
         with suppress(RuleError):
             self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)
+
+    def inlay_role_gem(self, payload):
+        """Publish the new weapon gem only after its material and slot commit together.
+
+        Args:
+            payload: Encoded client order selecting the role slot and stone GUID.
+        """
+        gem_guid = lab_gem_socket.role_socket_gem_guid(payload)
+        if gem_guid is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                changes = lab_gem_socket.inlay_role_gem(database, role, self.server.gem_socket, gem_guid)
+                if not changes:
+                    return
+                slots = lab_gem_socket.role_gem_slots(database, self.role_id)
+        except sqlite3.Error:
+            record("game_role_gem_write_rejected", role_id=self.role_id)
+            return
+        self.publish_bag_slots(changes)
+        self.reply(lab_gem_socket.SYNC_GEM_SLOTS, slots)
+        self.sync_attributes(role)
+        self.reply(lab_gem_socket.OPERATE_GEM_RESULT, integer(1, lab_gem_socket.INLAY_GEM))
+        record("game_role_gem_inlaid", role_id=self.role_id, gem_guid=gem_guid, gem_slot=lab_gem_socket.WEAPON_GEM_SLOT)
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
@@ -3644,7 +3674,13 @@ class GameHandler(BaseRequestHandler):
                 ) if limit is not None)
             if self.server.homestead_map:
                 config += integer(OPEN_HOME_FIELD, 1) + integer(OPEN_HOME_LEVEL_FIELD, OPEN_HOME_LEVEL)
+            if self.server.native_role_socket:
+                config += (integer(lab_gem_socket.OPEN_GEM, 1)
+                           + integer(lab_gem_socket.GEM_MIN_LEVEL, self.server.gem_socket.min_level))
             self.reply(GAME_CONFIG, config)
+            if self.server.native_role_socket:
+                with closing(self.server.world.connect()) as database:
+                    self.reply(lab_gem_socket.SYNC_GEM_SLOTS, lab_gem_socket.role_gem_slots(database, role["id"]))
             if self.server.homestead_map:
                 self.reply(FREE_SETTLEMENT, integer(1, 0))
             if titles or self.server.has_title_rewards:
@@ -3922,6 +3958,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     for rule in self.bag.equipment.values())
         )
         self.gem_socket = self.bag.gem_socket if self.bag is not None else None
+        self.native_role_socket = self.gem_socket is not None and self.gem_socket.native_role_slot
         if self.gem_socket is not None:
             socket_equipment = self.bag.equipment.get(self.gem_socket.item_id)
             if socket_equipment is None:
@@ -4199,7 +4236,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if self.bag.refinement is not None:
                     lab_refinement.create_refinement_schema(database)
                 if self.gem_socket is not None:
-                    database.execute(lab_gem_socket.SCHEMA)
+                    database.execute(lab_gem_socket.ROLE_SCHEMA if self.native_role_socket else lab_gem_socket.SCHEMA)
                 if self.bag.mount_skins_enabled:
                     create_mount_skin_schema(database)
             if self.kitbag_items is not None:
@@ -6165,7 +6202,7 @@ class GlobalGameServer(ThreadingTCPServer):
             RuleError: The profile, role, item or installation order is unavailable.
             sqlite3.Error: A required database operation failed.
         """
-        if self.gem_socket is None:
+        if self.gem_socket is None or self.native_role_socket:
             raise RuleError("gem_socket_unavailable", 404)
         if not 0 < guid <= MAX_BAG_GUID:
             raise RuleError("invalid_gem_socket_request", 400)

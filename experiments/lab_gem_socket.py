@@ -2,7 +2,8 @@
 
 from sqlite3 import IntegrityError
 
-from global_inventory import consume_item_stack, owned_bag_stack
+from global_inventory import MAX_BAG_GUID, consume_item_stack, owned_bag_stack
+from global_wire import blob, integer, scalar_fields
 from local_rules import require
 
 
@@ -14,6 +15,96 @@ SCHEMA = """
         gem_guid INTEGER NOT NULL CHECK (gem_guid > 0)
     )
 """
+
+ROLE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS lab_role_gem_slots (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        gem_item_id INTEGER NOT NULL CHECK (gem_item_id > 0),
+        gem_guid INTEGER NOT NULL CHECK (gem_guid > 0)
+    )
+"""
+
+OPERATE_GEM = 10163
+SYNC_GEM_SLOTS = 10356
+OPERATE_GEM_RESULT = 11732
+OPEN_GEM = 242
+GEM_MIN_LEVEL = 243
+INLAY_GEM = 1
+WEAPON_GEM_SLOT = 0
+GEM_SLOT_COUNT = 96
+BLADEMASTER = 4
+
+
+def role_socket_gem_guid(payload):
+    """Return a valid source GUID from a native weapon-slot inlay order.
+
+    Args:
+        payload: Encoded operation, role slot, and stone stack identifier.
+
+    Returns:
+        The requested stack GUID or None for an unsupported order.
+    """
+    try:
+        fields = list(scalar_fields(payload))
+    except (ValueError, IndexError):
+        return None
+    if sorted(tag for tag, _ in fields) != [1, 2, 3]:
+        return None
+    fields = dict(fields)
+    guid = fields[3]
+    if (fields[1], fields[2]) == (INLAY_GEM, WEAPON_GEM_SLOT) and type(guid) is int and 0 < guid <= MAX_BAG_GUID:
+        return guid
+    return None
+
+
+def role_gem_slots(database, role_id):
+    """Encode the current native socket rows for one eligible role.
+
+    Args:
+        database: Connection used to read the role's socket state.
+        role_id: Identifier of the owning character.
+
+    Returns:
+        The slot list containing the saved stone ID or -1 in each empty slot.
+    """
+    row = database.execute("SELECT gem_item_id FROM lab_role_gem_slots WHERE character_id = ?", (role_id,)).fetchone()
+    return b"".join(blob(1, integer(1, slot) + integer(2, row[0] if row and slot == WEAPON_GEM_SLOT else -1))
+                    for slot in range(GEM_SLOT_COUNT))
+
+
+def inlay_role_gem(database, role, rule, gem_guid):
+    """Consume one bound stone and fill the character's empty weapon slot.
+
+    Args:
+        database: Connection in the caller's write transaction.
+        role: Saved character attributes read in that transaction.
+        rule: Opt-in weapon socket profile.
+        gem_guid: Inventory stack identifier supplied by the owning role.
+
+    Returns:
+        Changed backpack slots or an empty mapping when the order is refused.
+
+    Raises:
+        IntegrityError: A required inventory or role slot write was suppressed.
+    """
+    if role["profession"] != BLADEMASTER or role["level"] < rule.min_level:
+        return {}
+    role_id = role["id"]
+    if (database.execute("SELECT 1 FROM lab_role_gem_slots WHERE character_id = ?", (role_id,)).fetchone()
+            or not database.execute("""
+                SELECT 1 FROM global_equipment
+                WHERE character_id = ? AND slot = 0 AND item_id = ? AND bound = 1
+            """, (role_id, rule.item_id)).fetchone()):
+        return {}
+    source = owned_bag_stack(database, role_id, gem_guid)
+    if source is None or not source[1].bound or source[1].item_id != rule.gem_id:
+        return {}
+    changes = consume_item_stack(database, role_id, *source, 1)
+    if database.execute("""
+        INSERT INTO lab_role_gem_slots (character_id, gem_item_id, gem_guid) VALUES (?, ?, ?)
+    """, (role_id, rule.gem_id, gem_guid)).rowcount != 1:
+        raise IntegrityError("Could not save the role gem slot")
+    return changes
 
 
 def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot, role_level):
@@ -80,6 +171,13 @@ def has_worn_gem(database, role_id, rule, *, equipment_slot):
     Returns:
         Whether a matching installed gem is worn.
     """
+    if rule.native_role_slot:
+        return database.execute("""
+            SELECT 1 FROM global_equipment AS equipment
+            JOIN lab_role_gem_slots AS socket USING (character_id)
+            WHERE equipment.character_id = ? AND equipment.item_id = ? AND equipment.bound = 1
+                  AND equipment.slot = ? AND socket.gem_item_id = ?
+        """, (role_id, rule.item_id, equipment_slot, rule.gem_id)).fetchone() is not None
     worn = database.execute("""
         SELECT 1
         FROM global_equipment AS equipment

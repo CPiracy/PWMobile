@@ -133,6 +133,10 @@ TCP-регрессия пропускает запись нового лота �
 
 После остановки локального процесса, перезапуска на той же SQLite и входа двух ролей вкладка World Auction была пуста. APK показали 75 у первой роли и 45 у второй. Победитель забрал одно письмо с двумя предметами, и SQLite зафиксировала один стак в его Bag. Review при этом остался пустым. История и ставки обычного и гильдейского аукционов остаются в [#18](https://github.com/CPiracy/PWMobile/issues/18). [Остаток A после входа](screenshots/world-auction/rtx-20261209-buyout/a-restored-auction.png) · [Остаток B после входа](screenshots/world-auction/rtx-20261209-buyout/b-restored-auction.png) · [Письмо](screenshots/world-auction/rtx-20261209-buyout/b-friends.png) · [Подтверждение получения](screenshots/world-auction/rtx-20261209-buyout/b-claimed-mail.png) · [Снимки SQLite](screenshots/world-auction/rtx-20261209-buyout/state.ndjson)
 
+### Запрос ставки Guild War
+
+Общий вызов `AuctionInfo.Buy_Bid` отправляет для Guild War `12500` с типом 0, GUID лота, ценой, активностью 0 и ID предмета в полях 1–5. Быстрая покупка использует тот же запрос с ценой выкупа. В клиенте `10550` обновляет World Auction, а `10771` типа 0 обновляет строку Guild War. В девяти сохранённых трассах этих обменов нет. Для подключения учебных ставок остаётся определить, какой ответ приходит на принятую и отклонённую ставку, и сверить сохранённое состояние лота и резерва. [#18](https://github.com/CPiracy/PWMobile/issues/18)
+
 ### История локальных сделок
 
 При включённом `buyout_starting_balance` запрос `GET /characters/{id}/auction/history` с Bearer-токеном показывает совершённые выкупы принадлежащей аккаунту роли. В `sales` сначала идут новые сделки. Каждая запись содержит идентификатор лота `lot_id`, предмет `item_id`, количество `quantity`, цену `price`, валюту `currency` и время расчёта `purchased_at` в секундах Unix. `side` обозначает участие роли как `buyer` или `seller`.

@@ -1,0 +1,3 @@
+Cooldown repeats at [516, 3467] ms: no additional HP, MP or timer change.
+Range tap: app approached from 5.93 to 1.97 m and cast successfully.
+Resource rejection: APK sent a request with 6 MP, no change to HP, MP or cooldown.

@@ -639,6 +639,12 @@ TCP-тест пропускает запись смертельного урон
 
 При повторном входе в 17:51:35 МСК владелец снова получил `41102`, ячейку 2, `54/61 MP` и цель с `99/120 HP`. Состояние ролей, цели и записанный срок таймера совпали со снимком после удара. К повторному входу срок перезарядки прошёл. [После входа](screenshots/skill-bar/windows-tiger-maw-20261209/a-reentry-restored.png) · [Снимки SQLite](screenshots/skill-bar/windows-tiger-maw-20261209/state.ndjson)
 
+#### Наблюдение Tiger Maw на двух APK RTX
+
+9 декабря две авторские роли вошли в Tellus City `592/1` в Global AppGallery 17990 / ASTC 3715. У наблюдателя в Settings → Basic значение Players within the screen было 0. Смена на 3 вернула модель владельца рядом с целью. Новое касание ячейки `41102` отправило один `12890` и запустило на обоих экранах последовательность замаха, удара и возврата в стойку. Полоска HP цели уменьшилась у обоих. У владельца видны дополнительные световые эффекты. [Кадры владельца](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/a-timing-review.png) · [Кадры наблюдателя](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/b-timing-review.png) · [Полный кадр удара у владельца](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/a-cast-15.png) · [Полный кадр удара у наблюдателя](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/b-cast-14.png)
+
+Обе роли получили `10639`, `10937` и `10672`. Единая запись цели изменилась с 93 до 72 HP. MP владельца уменьшилось с 61 до 54 и появился таймер 4500 мс, у наблюдателя осталось 61 MP. На отдельном касте два штатных запроса во время перезарядки не повторили урон и расход. Числовой индикатор в ячейке на проверенных кадрах не различим. При 6 MP и цене 7 штатный запрос сохранил HP цели, MP и таймер. С расстояния около 5,93 м клиент подошёл к цели и отправил запрос уже в радиусе. Остаются видимые отказы цели и дистанции, а также прерывание. [Журнал каста](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/cast-events.ndjson) · [SQLite до](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/precast.json) · [После](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/after.json) · [Проверка отказов](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/negative-verification.txt) · [Кадры ячейки](screenshots/skill-bar/tiger-maw-cast-rtx-20261209/a-cooldown-slot-review.png)
+
 ### Вход от Forger в Global 17990
 
 В таблицах Global JD `SceneNpc[6627]` размещает Forger (`NpcAttr[22505]`)

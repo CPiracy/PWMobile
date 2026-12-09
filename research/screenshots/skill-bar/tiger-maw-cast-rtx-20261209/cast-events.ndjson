@@ -1,0 +1,8 @@
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_request", "role": 1, "time_ns": 1796835728045561313, "fields": [41102, 2006667]}
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_reply", "recipient": 1, "message": 10639, "time_ns": 1796835728054932329, "data": {"skill": 41102, "actor": 1, "target": 2006667}}
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_reply", "recipient": 1, "message": 10937, "time_ns": 1796835728055967587, "data": {"actor": 1, "result": 2, "skill": 41102}}
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_reply", "recipient": 2, "message": 10639, "time_ns": 1796835728055999507, "data": {"skill": 41102, "actor": 1, "target": 2006667}}
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_reply", "recipient": 1, "message": 12432, "time_ns": 1796835728056048620, "data": {"mp": 54, "max_mp": 61}}
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_reply", "recipient": 2, "message": 10937, "time_ns": 1796835728056059911, "data": {"actor": 1, "result": 2, "skill": 41102}}
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_reply", "recipient": 2, "message": 10672, "time_ns": 1796835728056087554, "data": {"target": 2006667, "hp": 72}}
+{"time": "2026-12-09T17:02:08+00:00", "event": "cast_reply", "recipient": 1, "message": 10672, "time_ns": 1796835728056097092, "data": {"target": 2006667, "hp": 72}}

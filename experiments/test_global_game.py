@@ -2230,6 +2230,61 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(purchase(web, token, role, "confirm", "cancel")[0], 409)
                 self.flush_commands(client)
 
+    def test_late_test_recharge_during_reentry_appears_once_in_wallet_snapshot(self):
+        """Show a confirmation received during reentry in the initial wallet snapshot.
+
+        A late confirmation of a cancelled order is rejected. Replaying a
+        successful confirmation returns the receipt without a second update.
+        """
+        factory = partial(GlobalGameServer, test_recharges={"paper-pack": 17})
+        product = {"product": "paper-pack", "amount": 17}
+        with self.serve(game_factory=factory) as (web, game):
+            bearer, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PaperCredit")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 0})
+                path = f"/characters/{role}/wallet/test-recharges"
+                for order in ("abandoned", "replacement"):
+                    start = {"action": "start", "order_id": order, "product": "paper-pack"}
+                    pending = product | {"order_id": order, "state": "pending"}
+                    self.assertEqual(request(web.server_port, "POST", path, bearer, start), (200, pending))
+                self.flush_commands(client)
+
+            bearer, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                cancel = {"action": "cancel", "order_id": "abandoned"}
+                cancelled = product | {"order_id": "abandoned", "state": "cancelled"}
+                self.assertEqual(request(web.server_port, "POST", path, bearer, cancel), (200, cancelled))
+                late = {"action": "confirm", "order_id": "abandoned"}
+                self.assertEqual(request(web.server_port, "POST", path, bearer, late),
+                                 (409, {"error": "test_recharge_already_finalized"}))
+                confirm = {"action": "confirm", "order_id": "replacement"}
+                confirmed = product | {"order_id": "replacement", "state": "confirmed", "balance_after": 17}
+                self.assertEqual(request(web.server_port, "POST", path, bearer, confirm), (200, confirmed))
+                self.flush_commands(client)
+
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 17})
+                self.assertEqual(request(web.server_port, "POST", path, bearer, confirm), (200, confirmed))
+                self.flush_commands(client)
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 17})
+                self.flush_commands(client)
+
     def test_authored_bid_settlement_escrows_one_item_and_retries_failed_delivery(self):
         """Settle one authored sale and recover the same delivery after restart."""
         item = 820701

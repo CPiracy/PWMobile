@@ -1,0 +1,5 @@
+Runner started: 2026-12-09T04:18:59.8511324+03:00
+Runner ended: 2026-12-09T04:19:18.0130108+03:00
+exit=1
+Expected verification error present: True
+ValueError: The purchase must add one bag slot and preserve the existing bag

@@ -102,7 +102,7 @@ python3 -B experiments/verify_auto_battle_archive.py --live autorun
 python3 -B experiments/verify_auto_battle_archive.py --live research/screenshots/auto-combat/live-20261209
 ```
 
-После прогона временный AVD и сервер остановлены. Порты прогона освобождены, а SHA-256 исходных образа AVD, SQLite и APK совпали до и после. В общей приёмке ещё нужна проверка восстановления после отказа в Forge Store. [#121](https://github.com/CPiracy/PWMobile/issues/121)
+После прогона временный AVD и сервер остановлены. Порты прогона освобождены, а SHA-256 исходных образа AVD, SQLite и APK совпали до и после. Отдельный проход Forge Store подтвердил отрицательный код, повторный вход с прежним балансом и завершение временного устройства. В #121 остаётся расхождение запросов Auto после Stop. [Восстановление Forge Store](ui-acceptance.md#отказ-записи-в-forge-store) · [#121](https://github.com/CPiracy/PWMobile/issues/121)
 
 ## Прибытие и бой по трекеру 321
 

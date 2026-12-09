@@ -611,6 +611,14 @@ Store проверяет номер торгового кадра в преде�
 
 Первый запуск на Windows SwiftShader остановился на системном сообщении Android «Process system isn't responding» до игрового входа. На Mesa отдельный отказ при выборе роли вызвал устаревший тестовый перехватчик, который не принимал параметр sequence текущего обработчика. После исправления перехватчика та же копия профиля прошла локальный вход и покупку. [Системное окно Windows](screenshots/inventory/npc-shop-forger-windows-anr.png)
 
+##### Отказ записи в Forge Store
+
+9 декабря на отдельном Windows AVD повторили вход в Global 17990 / ASTC 3715 с локальной копией LabForger. До действия Bag был пуст, а в кошельке было 100 серебра. Тестовый триггер только в копии базы отменял транзакцию при списании 50 серебра. Раннер дождался входа в `592`, открыл Forger → Speak → Buy Weapon и один раз нажал Buy. [Bag до покупки](screenshots/inventory/forge-failure-20261209/bag-before.png) · [Диалог](screenshots/inventory/forge-failure-20261209/dialog.png) · [Предложение](screenshots/inventory/forge-failure-20261209/offer.png) · [Триггер отказа](screenshots/inventory/forge-failure-20261209/wallet-failure-trigger.sql)
+
+В 04:19:06 МСК сервер записал один `12131 [8, 0, 1]`, затем `IntegrityError`. Записи о совершённой покупке нет. Клиент показал сообщение о потере соединения. `verify_forge_store.py` сохранил кадры и вернул код 1 при сверке ожидаемого успешного результата. SQLite сохранила исходную сумку и 100 серебра. [Кадр после Buy](screenshots/inventory/forge-failure-20261209/after-buy.png) · [Очищенные события](screenshots/inventory/forge-failure-20261209/post-events.ndjson) · [Вывод раннера](screenshots/inventory/forge-failure-20261209/runner-result.txt) · [Снимок состояния](screenshots/inventory/forge-failure-20261209/post.json)
+
+В 04:21:31 МСК новый вход той же роли подтвердил `592`. Повторных запросов Buy и записей покупки нет. Сервер, Bag и SQLite независимо показали пустую сумку и 100 серебра. После проверки закрыли временный AVD и сервер, освободили порты и удалили одноразовые файлы. SHA-256 исходных SQLite, APK и базового диска AVD совпали до и после. [HUD](screenshots/inventory/forge-failure-20261209/hud-reentry.png) · [Bag](screenshots/inventory/forge-failure-20261209/bag-reentry.png) · [Повторный вход](screenshots/inventory/forge-failure-20261209/reentry-events.ndjson) · [Состояние](screenshots/inventory/forge-failure-20261209/reentry.json) · [Завершение стенда](screenshots/inventory/forge-failure-20261209/cleanup-result.txt)
+
 ##### Обрыв после сохранения покупки в Windows
 
 На SwiftShader (`emulator-5582`) роль LabForger открыла витрину с 150 серебра

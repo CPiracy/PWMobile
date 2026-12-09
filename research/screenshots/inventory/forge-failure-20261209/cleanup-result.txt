@@ -1,0 +1,21 @@
+Before cleanup: 2026-12-09T04:22:49.4234627+03:00
+AVD: PWMForge121-5580
+APK SHA-256: 7125a4187f1121c89169ad8f193b37870883e5fa0e1ccd753d8becd7b1f04d93
+Reverses: 443, 8061, 3345
+Physical size: 540x960
+Physical density: 240
+accelerometer_rotation=1
+user_rotation=0
+Synthetic app stopped; reverses removed and list empty.
+OK: killing emulator, bye bye
+
+OK
+
+Stopped the disposable AVD and the loopback server, released reserved ports and dropped overlays/credentials.
+After cleanup: 2026-12-09T04:22:58.4807554+03:00
+No listener on 443, 5047, 5580-5583, 8061, 3345.
+Unrelated ADB 5037 left in place: TCP    127.0.0.1:5037         0.0.0.0:0              LISTENING       11548
+Workspace disk available: 24,91 GiB
+Removed task runtime files: 7.
+Runtime SQLite, logs, TLS files and synthetic credentials: absent.
+Final workspace disk available: 28,96 GiB

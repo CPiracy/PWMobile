@@ -1,0 +1,28 @@
+{
+  "stage": "post",
+  "role_id": 1,
+  "silver": 100,
+  "bag": {},
+  "ack_592_count": 1,
+  "buy_requests": [
+    {
+      "time": "2026-12-09T01:19:06+00:00",
+      "event": "shop_lab_request",
+      "message_id": 12131,
+      "arguments": [
+        8,
+        0,
+        1
+      ]
+    }
+  ],
+  "committed_shop_trades": [],
+  "integrity_errors": [
+    {
+      "time": "2026-12-09T01:19:06+00:00",
+      "event": "game_session_closed",
+      "reason": "IntegrityError"
+    }
+  ],
+  "copy_only_trigger_exists": true
+}

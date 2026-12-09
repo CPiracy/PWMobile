@@ -1,0 +1,11 @@
+{
+  "stage": "reentry",
+  "role_id": 1,
+  "silver": 100,
+  "bag": {},
+  "ack_592_count": 1,
+  "buy_requests": [],
+  "committed_shop_trades": [],
+  "integrity_errors": [],
+  "copy_only_trigger_exists": true
+}

@@ -526,6 +526,16 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 
 ## Knapsack и Depot
 
+### Оружие +1 и рецепт после повторного входа
+
+9 декабря 2026 года в Windows `emulator-5580` роль CraftReentry уровня 17 вошла в Celestial Vale `93/1` на Global 17990 / ASTC 3715. Начальный авторский профиль экипировал Guardian P-Axe `96514` с GUID 1 и рангом усиления +1. Подсказка оружия показала +1 и Refining Stats PATK +37. В окне Stats видны HP 328/342, MP 132/132 и STR 10. [Характеристики до входа](screenshots/craft/reentry-20261209/before-stats.png) · [Оружие до входа](screenshots/craft/reentry-20261209/before-refine.png)
+
+В сумке штатное **Healing Pill → Source → Alchemy** открыло рецепт `6000` на первом ранге. Один `12125` израсходовал пять Hoelen и пять AP. Остались пять Hoelen, шесть Healing Pill, 15 AP и 1200 серебра. [Рецепт до входа](screenshots/craft/reentry-20261209/before-recipe.png) · [SQLite перед выходом](screenshots/craft/reentry-20261209/before.json)
+
+После **Settings → Characters** та же роль снова подтвердила сцену. В APK и SQLite сохранились GUID и усиление оружия, состав сумки, допуск к рецепту и первый ранг Alchemy. Рецепт повторно открыли из Healing Pill в сумке. HP, MP и STR совпали с первым входом. [Оружие](screenshots/craft/reentry-20261209/after-refine.png) · [Характеристики](screenshots/craft/reentry-20261209/after-stats.png) · [Сумка](screenshots/craft/reentry-20261209/after-bag.png) · [Тот же рецепт](screenshots/craft/reentry-20261209/after-recipe.png) · [SQLite](screenshots/craft/reentry-20261209/after.json) · [События](screenshots/craft/reentry-20261209/events.ndjson)
+
+Stats показывает PATK `0~0` на обоих входах, а сервер присылает 120 в поле 39 `12432`. Авторский расчёт атаки в текущем профиле добавляется в живые атрибуты через `role_live_attributes`. Ответ окна Stats `10333` собирается в `role_view_attributes` отдельно. Сопоставление физической атаки в этом окне остаётся открытой частью третьего критерия. [#16](https://github.com/CPiracy/PWMobile/issues/16)
+
 ### Один цикл Combine со смешанными материалами
 
 При включённом рецепте один локальный цикл Combine с выключенным `Non-bound only` расходует сначала привязанные материалы, затем обычные свободные. Внутри каждого вида действует порядок слотов. Результат привязывается, если израсходован хотя бы один привязанный материал. При включённом `Non-bound only` расходуются только свободные материалы, а результат остаётся свободным. Если свободных материалов недостаточно, сумка сохраняет прежний состав. TCP проверяет оба режима, повтор кадра и новый вход. Нативный прогон смешанных материалов и включённого режима ещё нужен. [TCP-проверка](../experiments/test_global_game.py) · [#16](https://github.com/CPiracy/PWMobile/issues/16)

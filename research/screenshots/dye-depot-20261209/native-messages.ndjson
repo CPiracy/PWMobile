@@ -1,0 +1,2 @@
+{"time": "2026-12-09T18:58:12+00:00", "event": "fresh_reply", "role_id": 2, "message_id": 12035, "fields": {"587": 0, "682": 513, "687": 511}, "case": "missing"}
+{"time": "2026-12-09T19:03:54+00:00", "event": "fresh_reply", "role_id": 2, "message_id": 12035, "fields": {"587": 0, "682": 513, "687": 511, "803": 1}, "case": "enabled"}

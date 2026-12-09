@@ -42,7 +42,8 @@ from global_activeness import (
 )
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_artifacts import (
-    ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, EQUIP_ARTIFACT, ArtifactPack, equip_request,
+    ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, EQUIP_ARTIFACT, UPGRADE_ARTIFACT,
+    ArtifactPack, pack_position_request,
 )
 from global_flight import (
     FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, PracticeFlight, flight_data, flight_request, flight_state,
@@ -1601,9 +1602,13 @@ class GameHandler(BaseRequestHandler):
                 with suppress(RuleError):
                     self.server.role_title_state(self.account, self.role_id, choice)
             return
-        if message == EQUIP_ARTIFACT:
+        if message in (EQUIP_ARTIFACT, UPGRADE_ARTIFACT):
             if self.server.artifacts is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.equip_artifact(transform(body, self.nonce))
+                payload = transform(body, self.nonce)
+                if message == EQUIP_ARTIFACT:
+                    self.equip_artifact(payload)
+                else:
+                    self.upgrade_artifact(payload)
             return
         if message == global_costumes.EQUIP_COSTUME:
             if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
@@ -3235,7 +3240,7 @@ class GameHandler(BaseRequestHandler):
             payload: Encoded request containing a position in the artifact pack.
         """
         pack = self.server.artifacts
-        position = equip_request(payload)
+        position = pack_position_request(payload)
         if position is None or position >= pack.capacity:
             return
         try:
@@ -3249,6 +3254,30 @@ class GameHandler(BaseRequestHandler):
             return
         record("game_artifact_equipped", role_id=self.role_id, pack_pos=position)
         self.reply(ARTIFACT_EQUIPPED, integer(1, position))
+
+    def upgrade_artifact(self, payload):
+        """Commit a base-level increase and publish its Bag and artifact updates.
+
+        Args:
+            payload: Encoded request containing a position in the artifact pack.
+        """
+        pack = self.server.artifacts
+        position = pack_position_request(payload)
+        if position is None or position >= pack.capacity:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or (upgrade := pack.upgrade(database, role, position)) is None:
+                    return
+        except sqlite3.IntegrityError:
+            record("game_artifact_upgrade_rejected", role_id=self.role_id, pack_pos=position)
+            return
+        changes, update = upgrade
+        record("game_artifact_upgraded", role_id=self.role_id, pack_pos=position)
+        self.publish_bag_slots(changes)
+        self.reply(ARTIFACT_PACK, update)
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
@@ -5073,7 +5102,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )):
             raise ValueError(f"Knapsack requires a regular backpack capacity between {DEFAULT_BACKPACK_SLOTS} "
                              f"and {MAX_BACKPACK_SLOTS_WITH_KITBAG}")
-        self.artifacts = ArtifactPack.parse(artifacts)
+        self.artifacts = ArtifactPack.parse(artifacts, self.bag)
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
         self.craft_lock = Lock()

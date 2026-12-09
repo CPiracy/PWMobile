@@ -1,0 +1,18 @@
+{
+  "ack_utc": "2026-12-09T01:00:13+00:00",
+  "ack_timestamp_precision_seconds": 1,
+  "ack_observed_utc": "2026-12-09T01:00:13.077093+00:00",
+  "screencap_started_utc": "2026-12-09T01:00:28.177818+00:00",
+  "screencap_completed_utc": "2026-12-09T01:00:28.765564+00:00",
+  "camera": "2.5D (confirmed in HUD before and on captured PNG)",
+  "screen_size": [
+    960,
+    540
+  ],
+  "seconds_observed_ack_to_screencap_start": 15.100725,
+  "seconds_logged_ack_to_screencap_start": 15.177818,
+  "seconds_logged_ack_to_screencap_completion": 15.765564,
+  "saved_positions_by_screencap_completion": [],
+  "rejected_positions_by_screencap_completion": 0,
+  "native_touches_after_transfer_requested": 0
+}

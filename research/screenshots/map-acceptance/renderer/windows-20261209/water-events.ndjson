@@ -1,0 +1,4 @@
+{"time": "2026-12-09T01:00:02+00:00", "event": "game_scene_assigned", "role_id": 2, "scene": 3553, "instance": 1, "position": [52.97999954223633, 291.46, 349.5799865722656]}
+{"time": "2026-12-09T01:00:02+00:00", "event": "map_test_result", "destination": 3553, "role_id": 2, "transferred": true}
+{"time": "2026-12-09T01:00:13+00:00", "event": "game_scene_acknowledged", "role_id": 2, "scene": 3553}
+{"time": "2026-12-09T01:00:13+00:00", "event": "game_environment_sent", "role_id": 2, "scene": 3553, "environment_id": 232}

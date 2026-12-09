@@ -1,0 +1,56 @@
+{
+  "rocks": {
+    "bounds_xyxy": [
+      483,
+      156,
+      615,
+      248
+    ],
+    "comparisons": {
+      "wsl-swiftshader.png": {
+        "absolute_mean_per_channel_0_255": 2.9098,
+        "exact_matching_rgb_pixels": 5843
+      },
+      "wsl-mesa.png": {
+        "absolute_mean_per_channel_0_255": 3.2308,
+        "exact_matching_rgb_pixels": 3994
+      }
+    }
+  },
+  "role": {
+    "bounds_xyxy": [
+      443,
+      245,
+      518,
+      374
+    ],
+    "comparisons": {
+      "wsl-swiftshader.png": {
+        "absolute_mean_per_channel_0_255": 6.149,
+        "exact_matching_rgb_pixels": 3485
+      },
+      "wsl-mesa.png": {
+        "absolute_mean_per_channel_0_255": 7.096,
+        "exact_matching_rgb_pixels": 546
+      }
+    }
+  },
+  "surface_bottom_left": {
+    "bounds_xyxy": [
+      190,
+      434,
+      282,
+      511
+    ],
+    "comparisons": {
+      "wsl-swiftshader.png": {
+        "absolute_mean_per_channel_0_255": 2.0922,
+        "exact_matching_rgb_pixels": 1006
+      },
+      "wsl-mesa.png": {
+        "absolute_mean_per_channel_0_255": 2.2766,
+        "exact_matching_rgb_pixels": 264
+      }
+    }
+  }
+}

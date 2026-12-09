@@ -1,0 +1,33 @@
+{
+  "ack_utc": "2026-12-09T01:03:41+00:00",
+  "ack_timestamp_precision_seconds": 1,
+  "ack_observed_utc": "2026-12-09T01:03:41.260029+00:00",
+  "screencap_started_utc": "2026-12-09T01:06:32.660653+00:00",
+  "screencap_completed_utc": "2026-12-09T01:06:33.081436+00:00",
+  "seconds_observed_ack_to_screencap_start": 171.400624,
+  "seconds_logged_ack_to_screencap_start": 171.660653,
+  "seconds_logged_ack_to_screencap_completion": 172.081436,
+  "saved_positions_by_screencap_completion": [],
+  "rejected_positions_by_screencap_completion": 0,
+  "ground_exact_black": {
+    "windows-guide-matched.png": 8219,
+    "historical-windows-guide.png": 7889,
+    "historical-mesa-guide-check.png": 0
+  },
+  "ground_bounds_xyxy": [
+    690,
+    407,
+    811,
+    477
+  ],
+  "wall_bounds_xyxy": [
+    95,
+    155,
+    210,
+    265
+  ],
+  "wall_absolute_mean_per_channel_0_255": {
+    "historical-windows-guide.png": 24.942687747035574,
+    "historical-mesa-guide-check.png": 25.49080368906456
+  }
+}

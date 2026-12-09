@@ -1,0 +1,9 @@
+{
+  "approx_seconds_log_ack_to_png_file_mtime": 185.616697,
+  "ground_exact_black": 7889,
+  "wall_absolute_mean_per_channel_0_255": {
+    "historical-windows-guide.png": 0.0,
+    "historical-mesa-guide-check.png": 0.5808432147562582
+  },
+  "role_scene_position_events_through_exiting_power_saving": 0
+}

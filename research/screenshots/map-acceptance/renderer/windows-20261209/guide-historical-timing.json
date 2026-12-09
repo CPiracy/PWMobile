@@ -1,0 +1,14 @@
+{
+  "windows": {
+    "utc_ack": "2026-12-05T11:05:13+00:00",
+    "original_file_mtime_utc": "2026-12-05T11:23:46.007619+00:00",
+    "approx_seconds_from_ack_by_original_mtime": 1113.007619,
+    "sha256": "2ffc0abcb0e1ab73e1df8528e7e551673ad5d14f1f29b29a78d6f3713fd2b5b0"
+  },
+  "mesa": {
+    "utc_ack": "2026-12-05T11:23:25+00:00",
+    "original_file_mtime_utc": "2026-12-05T11:26:16.853448+00:00",
+    "approx_seconds_from_ack_by_original_mtime": 171.853448,
+    "sha256": "f154a23e221a321bbed4292344ab55e8049245ab3bc1e75ca4f9db1d04a8683e"
+  }
+}

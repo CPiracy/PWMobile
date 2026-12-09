@@ -712,9 +712,14 @@ class CampaignTest(unittest.TestCase):
                     self.assertEqual(saved_state(), before)
 
     def test_owner_profile_weekly_survey_uses_its_own_window_and_rewards(self):
-        """Unlock the authored weekly event and grant its configured item quantity."""
+        """Keep authored weekly choices and receipts independent across windows."""
         self.now = 378_600
         weekly = "weekly-survey"
+        action = "claim_event_reward"
+        first_choice = {"event": weekly, "choice": "reed"}
+        next_choice = {"event": weekly, "choice": "tonic"}
+        choices = {"reed": 2, "tonic": 3}
+        unavailable = {"error": "event_reward_unavailable"}
 
         def events():
             """Read the authored event schedule for the current role."""
@@ -723,7 +728,8 @@ class CampaignTest(unittest.TestCase):
             return {event["id"]: event for event in state["events"]}
 
         with self.serve():
-            self.enter(self.create("WeeklySurveyor"))
+            role = self.create("WeeklySurveyor")
+            self.enter(role)
             self.assertNotIn(weekly, events())
             self.finish_field()
             self.assertEqual(events().get(weekly), {
@@ -732,13 +738,33 @@ class CampaignTest(unittest.TestCase):
             self.command("accept", weekly)
             self.command("talk", "lab-guide")
             completed = self.command("turn_in", weekly)
-            self.assertEqual(events()[weekly]["reward"], {"choices": {"reed": 2, "tonic": 3}, "chosen": None})
-            awarded = self.command("claim_event_reward", {"event": weekly, "choice": "reed"})
+            self.assertEqual(events()[weekly]["reward"], {"choices": choices, "chosen": None})
+            awarded = self.command(action, first_choice, key="first-survey-choice")
             self.assertEqual(awarded["items"]["reed"], completed["items"].get("reed", 0) + 2)
-            self.now = 379_020
+
+        self.now = 379_020
+        with self.serve():
+            self.assertEqual(self.enter(role)["items"], awarded["items"])
             self.assertEqual(events()[weekly], {
                 "id": weekly, "open": False, "starts_at": 983_400, "ends_at": 983_820,
             })
+            self.assertEqual(self.command(action, next_choice, status=409), unavailable)
+            self.assertEqual(self.command(action, first_choice, key="first-survey-choice"), awarded)
+
+            self.now = 983_400
+            self.assertNotIn("reward", events()[weekly])
+            self.assertEqual(self.command(action, next_choice, status=409), unavailable)
+            self.command("accept", weekly)
+            self.command("talk", "lab-guide")
+            self.command("turn_in", weekly)
+            self.assertEqual(events()[weekly]["reward"], {"choices": choices, "chosen": None})
+            next_award = self.command(action, next_choice, key="next-survey-choice")
+            self.assertEqual(next_award["items"], {
+                **awarded["items"], "tonic": awarded["items"].get("tonic", 0) + 3,
+            })
+            self.assertEqual(self.command(action, first_choice, key="first-survey-choice"), awarded)
+            self.assertEqual(self.enter(role)["items"], next_award["items"])
+            self.assertEqual(events()[weekly]["reward"], {"choices": choices, "chosen": "tonic"})
 
     def test_tutorial_event_reward_rolls_back_if_its_receipt_is_not_saved(self):
         """Preserve the unclaimed event reward until its receipt can be saved."""

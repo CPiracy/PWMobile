@@ -13586,6 +13586,129 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([body for message, body in defeated if message == 11468], [{1: 2}])
                 self.assertEqual(game.role("second", second_role)["experience"], 4)
 
+    def test_shared_target_corpse_and_respawn_boundaries_are_visible_to_observers(self):
+        """Publish the corpse, the empty slot and the restored target on the shared clock."""
+        scene_id, actor_id, skill_id, model_id = 1201, 77021, 77022, 77023
+        position = (1.25, 0.5, 2.0)
+        scene = Scene(scene_id, position, npcs=(SceneNpc(actor_id, model_id, position, 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 80, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor_id, "hp": 80,
+                         "experience": 7, "shared_corpse_ms": 5500, "shared_respawn_ms": 1000}],
+        }
+        attack = integer(1, skill_id) + integer(2, actor_id)
+        now_ms = 100_000
+
+        def updates(client, *, until=2):
+            """Read lifecycle packets until the expected packet or a ping barrier.
+
+            Args:
+                client: Connected TCP observer.
+                until: Packet that ends the read, including the pong by default.
+
+            Returns:
+                Lifecycle messages for the target in arrival order.
+            """
+            if until == 2:
+                client.send(1)
+            events = []
+            while True:
+                message, body = client.receive()
+                if message == 1:
+                    client.send(2)
+                if message in (10528, 10672, 10870):
+                    fields = dict(scalar_fields(body))
+                    if message == 10870:
+                        fields = dict(scalar_fields(fields[1]))
+                    if fields[1] != actor_id:
+                        continue
+                    events.append((message, fields))
+                if message == until:
+                    return events
+
+        def enter(client, role=None, *, name=None):
+            """Enter the scene and acknowledge the initial world snapshot.
+
+            Args:
+                client: Authenticated TCP connection.
+                role: Existing role ID, if reentering.
+                name: Name of the role to create on first entry.
+
+            Returns:
+                ID of the selected role.
+            """
+            self.take(client, 10003)
+            if role is None:
+                role = self.create(client, name)
+            else:
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+            self.read_scene(client, role, class_id=scene_id)
+            client.send(10276, integer(1, 1))
+            for message in (11754, 12914, 12432):
+                self.take(client, message)
+            return role
+
+        def assert_spawn(events, hp):
+            """Check the target model, slot coordinates and health in its create packet.
+
+            Args:
+                events: Lifecycle packets received by the observer.
+                hp: Expected current health.
+            """
+            [(message, npc)] = events
+            self.assertEqual((message, npc[1], npc[2], npc[12], npc[15]), (10870, actor_id, model_id, hp, 80))
+            self.assertEqual(struct.unpack("<3f", npc[3] + npc[4] + npc[5]), position)
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        serve = partial(self.serve, scene, combat=combat, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+        with patch("global_game.time_ns", side_effect=lambda: now_ms * 1_000_000), serve() as (web, game):
+            web.clock = lambda: now_ms / 1000
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as first:
+                first_role = enter(first, name="MeadowNorth")
+                assert_spawn(updates(first, until=10870), 80)
+                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as second:
+                    second_role = enter(second, name="MeadowWatch")
+                    assert_spawn(updates(second, until=10870), 80)
+                    self.assertEqual(self.take(second, 12507)[4], first_role)
+                    self.assertEqual(self.take(first, 12507)[4], second_role)
+                    first.send(12890, attack)
+                    for client in (first, second):
+                        self.assertEqual(updates(client, until=10672), [(10672, {1: actor_id, 2: 0})])
+                        self.assertEqual(updates(client), [])
+
+                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as second:
+                    now_ms = 105_499
+                    game.service_actions()
+                    enter(second, second_role)
+                    assert_spawn(updates(second, until=12507), 0)
+                    second.send(12890, attack)
+                    self.assertEqual(updates(second), [])
+                    self.assertEqual(updates(first), [])
+                    self.assertEqual(game.role("local", first_role)["experience"], 7)
+                    self.assertEqual(game.role("second", second_role)["experience"], 0)
+                    now_ms = 105_500
+                    game.service_actions()
+                    for client in (first, second):
+                        self.assertEqual(updates(client, until=10528), [(10528, {1: actor_id})])
+                        self.assertEqual(updates(client), [])
+
+                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as second:
+                    now_ms = 106_499
+                    game.service_actions()
+                    enter(second, second_role)
+                    self.assertEqual(updates(second, until=12507), [])
+                    self.assertEqual(updates(first), [])
+                    now_ms = 106_500
+                    game.service_actions()
+                    for client in (first, second):
+                        assert_spawn(updates(client, until=10870), 80)
+                        self.assertEqual(updates(client), [])
+                    second.send(12890, attack)
+                    self.assertEqual(updates(second, until=10672), [(10672, {1: actor_id, 2: 0})])
+                    self.assertEqual(game.role("second", second_role)["experience"], 7)
+
     def test_shared_target_awards_one_winner_when_two_roles_finish_it_after_restart(self):
         """Resume a wounded target and grant its defeat to one of two competing roles."""
         scene_id, actor_id, skill_id = 1201, 77021, 77022

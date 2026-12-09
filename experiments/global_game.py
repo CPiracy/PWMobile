@@ -40,12 +40,12 @@ from global_flight import (
 from global_combat import (
     ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, GROUPED_COMBAT_COOLDOWN_SCHEMA,
     NORMAL_FINISH,
-    PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHARED_SPAWN_SCHEMA, SHOW_DAMAGE,
+    PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHOW_DAMAGE,
     SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
-    known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health, parse_combat,
-    practice_skill_upgrade_argument, restore_due_shared_spawns, save_practice_skill_learn, save_practice_skill_rank,
-    shared_spawn_rooms_due,
+    initialize_shared_spawns, known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health,
+    parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, restore_due_shared_spawns,
+    save_practice_skill_learn, save_practice_skill_rank, shared_spawn_rooms_due,
     skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message,
 )
 from global_craft import (
@@ -1635,18 +1635,19 @@ class GameHandler(BaseRequestHandler):
         player = self.scene_player
         for npc, current in self.server.shared_target_snapshot(self.scene):
             previous = self.visible_shared_targets.get(npc.server_id)
+            was_visible = previous is not None and previous.visible
             if npc.server_id in occupied_ids:
-                if previous is not None and previous.hp:
+                if was_visible:
                     self.write_reply(DELETE_OBJECT, integer(1, npc.server_id), expected_player=player)
                 self.visible_shared_targets.pop(npc.server_id, None)
                 continue
             if previous == current:
                 continue
-            same_life = previous is not None and previous.generation == current.generation
-            if previous is not None and previous.hp and (not same_life or not current.hp):
+            same_life = was_visible and previous.generation == current.generation
+            if was_visible and (not same_life or not current.visible):
                 self.write_reply(DELETE_OBJECT, integer(1, npc.server_id), expected_player=player)
-            if current.hp:
-                if same_life and previous.hp:
+            if current.visible:
+                if same_life:
                     state = integer(1, npc.server_id) + integer(2, current.hp)
                     self.write_reply(TARGET_HP, state, expected_player=player)
                 else:
@@ -4486,7 +4487,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
                 database.execute(GROUPED_COMBAT_COOLDOWN_SCHEMA)
             if self.shared_targets:
-                database.execute(SHARED_SPAWN_SCHEMA)
+                initialize_shared_spawns(database)
             if self.skill_bars:
                 database.execute(SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:
@@ -5097,7 +5098,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     pass
 
     def advance_shared_respawns(self):
-        """Restore due shared targets and notify observers after their state commits."""
+        """Advance shared corpse removals and respawns before notifying observers."""
         now = int(self.world.clock() * 1000)
         try:
             with closing(self.world.connect()) as database, database:
@@ -5105,7 +5106,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not rooms:
                     return
                 database.execute("BEGIN IMMEDIATE")
-                changed = {room for room in rooms if restore_due_shared_spawns(database, *room, now)}
+                changed = set()
+                for room in rooms:
+                    removed = remove_due_shared_corpses(database, *room, now)
+                    restored = restore_due_shared_spawns(database, *room, now)
+                    if removed or restored:
+                        changed.add(room)
         except sqlite3.Error as error:
             record("game_shared_respawn_delayed", reason=type(error).__name__)
             return
@@ -5304,8 +5310,11 @@ class GlobalGameServer(ThreadingTCPServer):
                         continue
                     if nearby_hp := available_health(actor):
                         targets.append((actor, nearby_hp))
-            shared_hits = {actor_id: (state.max_hp, shared[actor_id].shared_respawn_ms, state.generation)
-                           for actor_id, state in shared_health.items()}
+            shared_hits = {
+                actor_id: (state.max_hp, state.generation, shared[actor_id].shared_corpse_ms,
+                           shared[actor_id].shared_respawn_ms)
+                for actor_id, state in shared_health.items()
+            }
             impacts = apply_attack(database, role_id, scene, targets, effect, time_ns() // 1_000_000,
                                    shared=shared_hits, shared_now=shared_now)
             if not impacts:

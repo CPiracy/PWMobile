@@ -89,6 +89,37 @@ class SharedSpawnTest(unittest.TestCase):
             self.assertEqual(combat.restore_due_shared_spawns(database, *edge[:2], 2**32),
                              {1: combat.SharedSpawn(7, 2, None, 7)})
 
+    def test_existing_respawn_survives_upgrade_and_next_corpse_survives_reopen(self):
+        """Preserve the old deadline and use a persisted corpse deadline for the next life."""
+        with self.writer() as database:
+            database.execute("ALTER TABLE global_shared_combat_spawns DROP COLUMN corpse_until_ms")
+            database.execute("""
+                INSERT INTO global_shared_combat_spawns
+                    (scene_class, scene_instance, actor_id, hp, max_hp, generation, respawn_at_ms)
+                VALUES (?, ?, ?, 0, 7, 1, 1250)
+            """, KEY)
+        with self.writer() as database:
+            combat.initialize_shared_spawns(database)
+            self.assertEqual(combat.load_shared_spawns(database, *ROOM), {ACTOR: combat.SharedSpawn(0, 1, 1250, 7)})
+            self.assertEqual(combat.shared_spawn_rooms_due(database, 1249), ())
+            self.assertEqual(combat.restore_due_shared_spawns(database, *ROOM, 1250),
+                             {ACTOR: combat.SharedSpawn(7, 2, None, 7)})
+            combat.damage_shared_spawn(database, KEY, max_hp=7, expected_generation=2, damage=7,
+                                       now_ms=1250, corpse_ms=5500, respawn_ms=1000)
+        with self.writer() as database:
+            combat.initialize_shared_spawns(database)
+            self.assertEqual(combat.load_shared_spawns(database, *ROOM),
+                             {ACTOR: combat.SharedSpawn(0, 2, 7750, 7, 6750)})
+            self.assertEqual(combat.shared_spawn_rooms_due(database, 6749), ())
+            self.assertEqual(combat.shared_spawn_rooms_due(database, 6750), (ROOM,))
+            self.assertEqual(combat.remove_due_shared_corpses(database, *ROOM, 6750), 1)
+            self.assertEqual(combat.remove_due_shared_corpses(database, *ROOM, 6750), 0)
+            self.assertEqual(combat.restore_due_shared_spawns(database, *ROOM, 6750), {})
+        with self.writer() as database:
+            self.assertEqual(combat.load_shared_spawns(database, *ROOM), {ACTOR: combat.SharedSpawn(0, 2, 7750, 7)})
+            self.assertEqual(combat.restore_due_shared_spawns(database, *ROOM, 7750),
+                             {ACTOR: combat.SharedSpawn(7, 3, None, 7)})
+
     def test_a_write_failure_rolls_back_the_caller_and_all_due_spawns(self):
         with self.writer() as database:
             database.execute("CREATE TABLE observations (value INTEGER)")

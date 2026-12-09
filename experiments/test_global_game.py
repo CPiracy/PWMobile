@@ -8626,6 +8626,68 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(database.execute("SELECT guid, quantity FROM global_bag").fetchone()), (guid, 2))
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag_cooldowns").fetchone()[0], 1)
 
+    def test_owned_inventory_move_receipt_does_not_restore_a_consumed_item(self):
+        item_id, destination = 78031, 1
+        bag = {"slots": 2, "items": {str(item_id): {
+            "max_stack": 5, "bound": True, "restore_hp": 20, "cooldown_id": 7, "cooldown_ms": 90_000,
+        }}}
+        stats = {"1:0": dict(LAB_STARTING_STATS["1:0"], hp=10)}
+        serve = partial(self.serve, bag=bag, starting_stats=stats)
+
+        with serve() as (web, game):
+            owner, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Moving Remedy")
+                self.read_scene(client, role)
+            self.assertTrue(game.grant_item("local", role, item_id, 3))
+            path = f"/characters/{role}/inventory"
+            status, before = request(web.server_port, "GET", path, owner)
+            self.assertEqual(status, 200)
+            stack, = before["items"]
+            guid = stack["guid"]
+            move = {"action": "move", "request_id": "move-remedy", "guid": guid, "destination_slot": destination}
+            moved = before | {"items": [stack | {"slot": destination}]}
+            self.assertEqual(request(web.server_port, "POST", path, owner, move), (200, moved))
+
+        with serve() as (web, game):
+            owner, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                loaded = self.take(client, 10408)
+                self.assertEqual((loaded[2], dict(scalar_fields(loaded[3]))),
+                                 (destination, {1: item_id, 2: guid, 3: 1, 4: 3}))
+                self.assertEqual(self.take(client, 12432)[2], 10)
+                client.send(10894, integer(1, 0) + integer(2, guid) + integer(3, 1))
+                changed = self.take(client, 10408)
+                self.assertEqual((changed[2], dict(scalar_fields(changed[3]))),
+                                 (destination, {1: item_id, 2: guid, 3: 1, 4: 2}))
+                self.assertEqual(self.take(client, 12432)[2], 30)
+                self.assertEqual(self.take(client, 10241)[1], 7)
+                self.assertEqual(request(web.server_port, "POST", path, owner, move), (200, moved))
+                self.flush_commands(client)
+            consumed = before | {"items": [stack | {"slot": destination, "quantity": 2}]}
+            self.assertEqual(request(web.server_port, "GET", path, owner), (200, consumed))
+
+        with serve() as (web, game):
+            owner, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10408), changed)
+                self.assertEqual(self.take(client, 10241)[1], 7)
+                self.assertEqual(self.take(client, 12432)[2], 30)
+            self.assertEqual(request(web.server_port, "GET", path, owner), (200, consumed))
+
     def test_bag_consumable_restores_committed_use_when_reply_is_lost(self):
         def lose_update(connection, message, body):
             if message == 10408:

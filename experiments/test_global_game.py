@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, nullcontext, redirect_stdout
 from functools import partial
+from http.client import RemoteDisconnected
 from io import StringIO
 import json
 from pathlib import Path
@@ -20,7 +21,7 @@ from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
 from global_game import GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
-from local_world import LocalWorldServer
+from local_world import LocalWorldServer, WorldHandler
 from test_local_world import TEST_KEY, request
 
 
@@ -5571,7 +5572,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual([storage(web, owner, role)[1] for role in (first, second)], bags)
 
     def test_native_depot_and_account_storage_keep_separate_owners_and_counts(self):
-        """Preserve private Depot rows while two roles race for an account stack."""
+        """Recover the winning shared withdrawal after its HTTP reply is lost."""
         from global_depot import DepotProfile, load_depot
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
@@ -5681,22 +5682,50 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(storage(web, owner, first)[1]["storage"]["items"], [shared])
 
             arrivals = Barrier(2)
+            send_reply = WorldHandler.reply
 
             def withdraw_together(role):
-                arrivals.wait(timeout=5)
-                return storage(web, owner, role, withdraw)[0]
+                """Return the HTTP status, or None when the reply is lost.
 
-            with ThreadPoolExecutor(max_workers=2) as workers:
+                Args:
+                    role: Owned role attempting the shared withdrawal.
+
+                Returns:
+                    The HTTP status or None on server disconnect.
+                """
+                arrivals.wait(timeout=5)
+                try:
+                    return storage(web, owner, role, withdraw)[0]
+                except RemoteDisconnected:
+                    return None
+
+            def drop_winning_reply(handler, status, value):
+                """Close the successful withdrawal connection before writing the reply.
+
+                Args:
+                    handler: HTTP handler sending the transfer result.
+                    status: HTTP status of the response.
+                    value: JSON response body.
+                """
+                if status == 200 and handler.command == "POST" and handler.path.endswith("/account-storage"):
+                    handler.close_connection = True
+                    handler.connection.shutdown(socket.SHUT_RDWR)
+                else:
+                    send_reply(handler, status, value)
+
+            with patch.object(WorldHandler, "reply", drop_winning_reply), ThreadPoolExecutor(max_workers=2) as workers:
                 statuses = list(workers.map(withdraw_together, (first, second)))
-            self.assertEqual(sorted(statuses), [200, 409])
+            self.assertCountEqual(statuses, [None, 409])
             after = [storage(web, owner, role)[1] for role in (first, second)]
             self.assertEqual([state["bag"]["items"] for state in after],
-                             [[shared] if status == 200 else [] for status in statuses])
+                             [[shared] if status is None else [] for status in statuses])
             self.assertTrue(all(not state["storage"]["items"] for state in after))
 
         with run() as (web, game):
             owner, owner_ticket = self.ticket(web, TEST_KEY)
             other, _ = self.ticket(web, OTHER_KEY)
+            self.assertEqual(storage(web, owner, (first, second)[statuses.index(None)], withdraw),
+                             (409, {"error": "storage_transfer_unavailable"}))
             self.assertEqual([storage(web, owner, role)[1] for role in (first, second)], after)
             self.assertEqual(storage(web, other, foreign)[1]["storage"]["items"], [foreign_shared])
             self.assertEqual(private_rows(web), original_private)

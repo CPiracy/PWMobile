@@ -84,6 +84,20 @@ def snapshot(database, character_id):
     return result
 
 
+def blocked_chat_sender_ids(database, recipient_id):
+    """Return authors whose messages the recipient has chosen to hide.
+
+    Args:
+        database: SQLite connection to the local world.
+        recipient_id: Identifier of the character reading chat.
+    Returns:
+        The set of blocked sender IDs.
+    """
+    return {row[0] for row in database.execute(
+        "SELECT sender_id FROM local_chat_blocks WHERE recipient_id = ?", (recipient_id,),
+    )}
+
+
 def blocks_private_chat(database, recipient_id, sender_id):
     """Check whether the recipient blocks private messages from the sender.
 

@@ -67,6 +67,39 @@ class LocalFriendsTest(unittest.TestCase):
         body = {"action": action, "target": target}
         return self.call("POST", ROUTE, self.tokens[account], body, status=status)
 
+    def test_scene_chat_rechecks_the_readers_saved_block(self):
+        """Hide scene text only for the reader who currently blocks its author."""
+        path = "/world/chat"
+        first = {"text": "Meet at the bridge"}
+        later = {"text": "The bridge is clear"}
+        own = {"text": "On my way"}
+        with self.serve():
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            sender_token, recipient_token, outsider_token = (self.tokens[account] for account in ACCOUNTS)
+            first_message = {"author": sender, **first}
+            self.assertEqual(self.call("POST", path, sender_token, first, status=201), {"message": first_message})
+            self.assertEqual(self.call("GET", path, recipient_token), {"messages": [first_message]})
+            self.act("recipient", "block", sender["id"])
+            self.assertEqual(self.call("GET", path, recipient_token), {"messages": []})
+            own_message = {"author": recipient, **own}
+            self.call("POST", path, recipient_token, own, status=201)
+            later_message = {"author": sender, **later}
+            self.call("POST", path, sender_token, later, status=201)
+            self.assertEqual(self.call("GET", path, recipient_token), {"messages": [own_message]})
+            complete = {"messages": [first_message, own_message, later_message]}
+            self.assertEqual(self.call("GET", path, sender_token), complete)
+            self.assertEqual(self.call("GET", path, outsider_token), complete)
+
+        with self.serve():
+            self.enter("sender", sender)
+            self.enter("recipient", recipient)
+            recipient_token = self.tokens["recipient"]
+            self.call("POST", path, self.tokens["sender"], later, status=201)
+            self.assertEqual(self.call("GET", path, recipient_token), {"messages": []})
+            self.act("recipient", "unblock", sender["id"])
+            self.assertEqual(self.call("GET", path, recipient_token), {"messages": [later_message]})
+
+
     def test_friend_inbox_delivers_one_saved_message_after_restart(self):
         """Recover one private message for the intended role after an offline send."""
         path = "/world/friends/inbox"

@@ -1442,6 +1442,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         A selected frame requires the author's own saved quest completion.
         An item link publishes only a catalog ID owned by the selected character.
         Authored emotes use the same history and scope as text.
+        Readers see only messages from authors they have not blocked.
 
         Args:
             publish: Whether to read a message from the request and publish it.
@@ -1504,7 +1505,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                         history.append((scope, message))
                         result = {"message": message}
                     else:
-                        result = {"messages": [message for area, message in history if area == scope]}
+                        with closing(self.server.connect()) as database:
+                            blocked = friends.blocked_chat_sender_ids(database, account.character_id)
+                        result = {"messages": [message for area, message in history
+                                               if area == scope and message["author"]["id"] not in blocked]}
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return

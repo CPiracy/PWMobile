@@ -1,0 +1,24 @@
+{
+  "role": {
+    "id": 1,
+    "name": "LabForger"
+  },
+  "bag": [
+    {
+      "guid": 2,
+      "slot": 0,
+      "item_id": 96568,
+      "bound": 1,
+      "quantity": 1
+    }
+  ],
+  "depot": [
+    {
+      "guid": 3,
+      "slot": 0,
+      "item_id": 6000,
+      "bound": 1,
+      "quantity": 4
+    }
+  ]
+}

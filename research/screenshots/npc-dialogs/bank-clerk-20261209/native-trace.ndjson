@@ -1,0 +1,10 @@
+{"entry": "first", "time": "2026-12-09T02:12:45+00:00", "event": "game_role_selected", "role_id": 1}
+{"entry": "first", "time": "2026-12-09T02:12:45+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 6, "instance": 1, "position": [186.92999267578125, 300.01, 182.0399932861328]}
+{"entry": "first", "time": "2026-12-09T02:12:52+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 6}
+{"entry": "first", "time": "2026-12-09T02:16:03+00:00", "event": "dialog73_ui_request", "role_id": 1, "message_id": 10404}
+{"entry": "first", "time": "2026-12-09T02:16:03+00:00", "event": "game_depot_transfer", "role_id": 1, "deposit": true, "guid": 3, "item_id": 6000}
+{"entry": "reentry", "time": "2026-12-09T02:18:44+00:00", "event": "game_role_selected", "role_id": 1}
+{"entry": "reentry", "time": "2026-12-09T02:18:44+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 6, "instance": 1, "position": [187.5749969482422, 300.010009765625, 182.36862182617188]}
+{"entry": "reentry", "time": "2026-12-09T02:18:50+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 6}
+{"entry": "reentry", "time": "2026-12-09T02:20:24+00:00", "event": "dialog73_ui_request", "role_id": 1, "message_id": 12535}
+{"entry": "reentry", "time": "2026-12-09T02:20:24+00:00", "event": "game_depot_transfer", "role_id": 1, "deposit": false, "guid": 3, "item_id": 6000}

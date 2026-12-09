@@ -1,0 +1,28 @@
+{
+  "profile": {
+    "locale": "ES",
+    "revision": "3715",
+    "matching_locale_records": 371,
+    "publisher_locale_records": 371
+  },
+  "state": {
+    "role_id": 2,
+    "name": "LabDecEs",
+    "sex": 0,
+    "profession": 4,
+    "scene": 11,
+    "level": 1,
+    "experience": 16,
+    "silver": 29,
+    "missions": [
+      {
+        "mission_id": 105,
+        "stage": 3
+      },
+      {
+        "mission_id": 254,
+        "stage": 1
+      }
+    ]
+  }
+}

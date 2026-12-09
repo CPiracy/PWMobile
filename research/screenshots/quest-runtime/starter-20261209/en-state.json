@@ -1,0 +1,76 @@
+{
+  "after_award": {
+    "role": [
+      {
+        "id": 1,
+        "name": "LabDecNine",
+        "sex": 0,
+        "profession": 4,
+        "scene_class": 11
+      }
+    ],
+    "stats": [
+      {
+        "level": 1,
+        "experience": 16,
+        "hp": 49,
+        "max_hp": 49,
+        "mp": 61,
+        "max_mp": 61
+      }
+    ],
+    "missions": [
+      {
+        "mission_id": 105,
+        "stage": 3
+      },
+      {
+        "mission_id": 254,
+        "stage": 1
+      }
+    ],
+    "silver": [
+      {
+        "balance": 29
+      }
+    ],
+    "role_count": 1
+  },
+  "after_reentry": {
+    "role": [
+      {
+        "id": 1,
+        "name": "LabDecNine",
+        "sex": 0,
+        "profession": 4,
+        "scene_class": 11
+      }
+    ],
+    "stats": [
+      {
+        "level": 1,
+        "experience": 16,
+        "hp": 49,
+        "max_hp": 49,
+        "mp": 61,
+        "max_mp": 61
+      }
+    ],
+    "missions": [
+      {
+        "mission_id": 105,
+        "stage": 3
+      },
+      {
+        "mission_id": 254,
+        "stage": 1
+      }
+    ],
+    "silver": [
+      {
+        "balance": 29
+      }
+    ],
+    "role_count": 1
+  }
+}

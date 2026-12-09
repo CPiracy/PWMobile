@@ -255,6 +255,62 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.rounds("second"), [finished])
             self.assertEqual(self.act("first", "move_ball", **goal, status=409), {"error": "round_finished"})
 
+    def test_ball_target_score_persists_goal_reset_and_finishes_on_the_second_goal(self):
+        """Keep the next turn and accumulated score in one durable ball move."""
+        with self.serve():
+            roles = {player: self.enter(player) for player in ("first", "second")}
+            target = roles["second"]["id"]
+            for mode, value in ((None, 2), ("ball", 1), ("ball", 4), ("ball", True), ("ball", None)):
+                self.assertEqual(self.act("first", "invite", target=target, mode=mode, target_score=value, status=400),
+                                 {"error": "invalid_round_mode"})
+            pending = self.act("first", "invite", target=target, mode="ball", target_score=2, status=201)["round"]
+            self.assertEqual(pending["target_score"], 2)
+            round_id = pending["id"]
+            self.act("second", "accept", round_id=round_id)
+            self.act("first", "move_ball", round_id=round_id, direction=1, version=0)
+            near = self.act("second", "move_ball", round_id=round_id, direction=1, version=1)["round"]
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_ball_reset BEFORE UPDATE OF ball_version ON local_rounds
+                    WHEN NEW.ball_version = 3 BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.act("first", "move_ball", round_id=round_id, direction=1, version=2, status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.rounds("second"), [near])
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_ball_reset")
+            first = self.act("first", "move_ball", round_id=round_id, direction=1, version=2)["round"]
+            self.assertEqual(first["status"], "active")
+            self.assertEqual(first["ball"], {"position": 0, "version": 3, "turn_id": target})
+            self.assertEqual([player["score"] for player in first["players"]], [1, 0])
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.rounds("first"), [first])
+            self.assertEqual(self.act("first", "move_ball", round_id=round_id, direction=1, version=2, status=409),
+                             {"error": "round_ball_stale"})
+            for version, account in enumerate(("second", "first", "second"), 3):
+                finished = self.act(account, "move_ball", round_id=round_id, direction=1, version=version)["round"]
+            self.assertEqual(finished["ball"], {"position": 0, "version": 6, "turn_id": None})
+            self.assertEqual([player["score"] for player in finished["players"]], [2, 0])
+            self.assertEqual(finished["result"], {"winner_id": roles["first"]["id"], "draw": False})
+
+            other = self.act("first", "invite", target=target, mode="ball", target_score=3, status=201)["round"]
+            started = self.act("second", "accept", round_id=other["id"])["round"]
+            for version, account in enumerate(("first", "second", "first")):
+                self.act(account, "move_ball", round_id=other["id"], direction=-1, version=version)
+            self.now = started["deadline"]
+            self.assertEqual(self.act("second", "move_ball", round_id=other["id"], direction=-1, version=3, status=409),
+                             {"error": "round_finished"})
+            timed_out = self.rounds("second")[-1]
+            self.assertEqual(timed_out["result"], {"winner_id": target, "draw": False})
+
+        with self.serve():
+            for player, role in roles.items():
+                self.enter(player, role)
+                self.assertEqual(self.rounds(player), [finished, timed_out])
+
     def test_ball_respects_deadline_and_preserves_a_legacy_marker_invitation(self):
         """Migrate older rounds and prevent a ball move at the exact deadline."""
         with self.serve():
@@ -263,7 +319,7 @@ class LocalRoundTest(unittest.TestCase):
             marker = self.act("first", "invite", target=target, status=201)["round"]
         with closing(sqlite3.connect(self.database)) as database, database:
             columns = {row[1] for row in database.execute("PRAGMA table_info(local_rounds)")}
-            for column in ("ball_version", "ball_position"):
+            for column in ("ball_version", "ball_position", "ball_goals"):
                 if column in columns:
                     database.execute(f"ALTER TABLE local_rounds DROP COLUMN {column}")
 

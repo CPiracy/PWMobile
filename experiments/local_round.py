@@ -1,6 +1,7 @@
 """Run timed two-character rounds in the tutorial world."""
 
 from dataclasses import dataclass
+import json
 from sqlite3 import IntegrityError
 
 import local_campaign as campaign
@@ -127,6 +128,7 @@ def initialize(database):
             season_id TEXT,
             ball_version INTEGER CHECK (ball_version >= 0),
             ball_position {BALL_POSITION_SQL},
+            ball_goals TEXT,
             CHECK (first_id <> second_id),
             CHECK (deadline IS NOT NULL OR (first_score = 0 AND second_score = 0 AND finished = 0))
         );
@@ -159,6 +161,8 @@ def initialize(database):
             database.execute("ALTER TABLE local_rounds ADD COLUMN ball_version INTEGER CHECK (ball_version >= 0)")
         if "ball_position" not in columns:
             database.execute(f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
+        if "ball_goals" not in columns:
+            database.execute("ALTER TABLE local_rounds ADD COLUMN ball_goals TEXT")
 
 
 def ball_turn(row):
@@ -191,6 +195,13 @@ def ball_snapshot(row, status):
     }}
 
 
+def ball_scores(row):
+    """Return the optional target and both scores, including legacy rounds."""
+    if row["ball_goals"] is not None:
+        return json.loads(row["ball_goals"])
+    return None, row["first_score"], row["second_score"]
+
+
 def view(row, now):
     """Report the time, server-owned marker, scores and final outcome.
 
@@ -204,6 +215,7 @@ def view(row, now):
         A JSON-ready snapshot seen identically by both participants.
     """
     deadline = row["deadline"]
+    target_score, first, second = ball_scores(row)
     status = "pending" if deadline is None else "active"
     remaining = None if deadline is None else max(0, deadline - now)
     result = None
@@ -211,7 +223,6 @@ def view(row, now):
         status, remaining = "finished", 0
         left_by = row["left_by"]
         if left_by is None:
-            first, second = row["first_score"], row["second_score"]
             winner = row["first_id"] if first > second else row["second_id"]
             result = {"winner_id": None if first == second else winner, "draw": first == second}
         else:
@@ -219,11 +230,12 @@ def view(row, now):
             result = {"winner_id": winner, "draw": False, "left_by": left_by}
     return {
         "id": row["id"], "status": status, "deadline": deadline, "remaining": remaining,
-        "players": [{"character_id": row["first_id"], "score": row["first_score"]},
-                    {"character_id": row["second_id"], "score": row["second_score"]}],
+        "players": [{"character_id": row["first_id"], "score": first},
+                    {"character_id": row["second_id"], "score": second}],
         "marker": f"marker-{row['id']}" if status == "active" and row["ball_version"] is None else None,
         "result": result,
         **ball_snapshot(row, status),
+        **({"target_score": target_score} if target_score is not None else {}),
         **({"finish_on_marker": True} if row["finish_on_marker"] else {}),
         **({"season_id": row["season_id"]} if row["season_id"] is not None else {}),
     }
@@ -314,7 +326,7 @@ def active(database, row, now):
 
 
 def move_ball(database, row, character_id, now, body):
-    """Move the ball one cell and settle the first boundary reached.
+    """Move the ball one cell and reset it at each scored boundary.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
@@ -342,10 +354,19 @@ def move_ball(database, row, character_id, now, body):
     position = row["ball_position"] + direction
     first_score, second_score = int(position == BALL_EDGE), int(position == -BALL_EDGE)
     goal = first_score or second_score
+    target_score, first, second = ball_scores(row)
+    ball_goals, finished = None, goal
+    if target_score is not None:
+        first += first_score
+        second += second_score
+        ball_goals = json.dumps([target_score, first, second])
+        finished = max(first, second) >= target_score
+        first_score, second_score = 0, 0
     saved = database.execute("""
-        UPDATE local_rounds SET ball_version = ?, ball_position = ?, first_score = ?, second_score = ?, finished = ?
+        UPDATE local_rounds
+        SET ball_version = ?, ball_position = ?, first_score = ?, second_score = ?, finished = ?, ball_goals = ?
         WHERE id = ? AND ball_version = ? AND finished = 0
-    """, (version + 1, 0 if goal else position, first_score, second_score, goal, row["id"], version))
+    """, (version + 1, 0 if goal else position, first_score, second_score, finished, ball_goals, row["id"], version))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save ball move")
     return True
@@ -463,8 +484,11 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         mode = body.get("mode")
         finish_on_marker = body.get("finish_on_marker", False)
         seasonal = body.get("seasonal", False)
+        target_score = body.get("target_score")
         require(type(finish_on_marker) is bool and type(seasonal) is bool and mode in (None, "ball")
-                and not (mode == "ball" and finish_on_marker),
+                and not (mode == "ball" and finish_on_marker)
+                and ("target_score" not in body or (mode == "ball" and type(target_score) is int
+                                                    and target_score in (2, 3))),
                 "invalid_round_mode", 400)
         require(type(target) is int and 0 < target < 2**63 and target != character_id,
                 "invalid_round_target", 400)
@@ -474,10 +498,11 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         season = active_season(seasons, now) if seasonal else None
         require(not seasonal or season is not None, "round_season_unavailable")
         round_id = database.execute("""
-            INSERT INTO local_rounds (first_id, second_id, finish_on_marker, season_id, ball_version)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO local_rounds (first_id, second_id, finish_on_marker, season_id, ball_version, ball_goals)
+            VALUES (?, ?, ?, ?, ?, ?)
         """, (character_id, target, finish_on_marker, season.id if season is not None else None,
-              0 if mode == "ball" else None)).lastrowid
+              0 if mode == "ball" else None,
+              json.dumps([target_score, 0, 0]) if target_score is not None else None)).lastrowid
         return 201, {"round": view(owned_round(database, character_id, round_id), now)}
 
     round_id = body.get("round_id")

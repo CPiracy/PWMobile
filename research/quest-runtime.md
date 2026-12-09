@@ -92,6 +92,21 @@
 
 Hablar вызвала `10254` для того же объекта 2001309 в 10:56:17. Диалог показал Guía и Continuar. Сдача `12895 → 12550` в 10:56:28 дала те же 16 EXP и 29 серебра. В 10:56:43 трекер принял 254 и показал Ayudar en tiempos de peligro 0/1. Ручное движение в ES и автопуть в EN приводят к одной настроенной цели на стенде. Условие исходного `MisExploration[149]` остаётся отдельной границей исследования. [Испанский диалог](screenshots/quest-runtime/starter-20261209/es-guide-dialogue.png) · [Открытая цель 254](screenshots/quest-runtime/starter-20261209/es-254.png) · [Награда](screenshots/quest-runtime/starter-20261209/es-reward-stats.png) · [Очищенные события](screenshots/quest-runtime/starter-20261209/es-events.ndjson) · [Локаль и SQLite](screenshots/quest-runtime/starter-20261209/es-state.json)
 
+#### Контроль порядка разговора и зачёта 105
+
+В исходном локальном профиле LabCtrlEn подошёл на 1,834 м к Guide при 105 на стадии 1. Кнопка Speak запустила автоматический подход до 0,10 м. Пакеты движения вызвали `11827(105,0,2)` в 11:04:22 UTC. Запрос диалога `10254(105,3,2001309)` пришёл в 11:04:23.
+
+Для раздельной проверки разговора и движения в контрольном профиле только центр авторской области 105 сдвинули на +2,35 м по X до `122.99 / 299.48 / 72.14`. Радиус остался 1,8 м. NPC Guide 5657, объект 2001309, и награда совпадали с предыдущим профилем. Две свежие роли Blademaster получили 105 до назначения Etherblade. После `10254(105,3,2001309)` нажали Continue или Continuar, выждали без движения и затем пересекли границу области обычным джойстиком.
+
+| Роль | Подтверждение UTC | Последняя точка за границей, цель 0/1 | Первый вход в область | Зачёт `11827(105,0,2)` UTC |
+| --- | --- | --- | --- | --- |
+| LabGateEn, EN | 11:19:01.733 | 1,803 м от центра | 1,270 м | 11:19:34.400, через 6,787 мс после `13032` |
+| LabGateEs, ES | 11:30:49.777 | 2,004 м от центра | 1,539 м | 11:31:20.793, через 9,319 мс после `13032` |
+
+Обе роли отдельно сдали 105 и приняли 254. После нового входа сохранились завершённое 105, активное 254, 16 EXP и 29 серебра. В ES клиент штатно переключился на Español, и локальный индекс ASTC 3715 совпал по 371 из 371 записи ES. [Continue](screenshots/quest-runtime/guide-order-20261209/en-retry-confirmed-button.png) · [Continuar](screenshots/quest-runtime/guide-order-20261209/es-confirmed-button.png) · [Зачёт EN](screenshots/quest-runtime/guide-order-20261209/en-retry-goal.png) · [Зачёт ES](screenshots/quest-runtime/guide-order-20261209/es-goal.png) · [Трасса EN](screenshots/quest-runtime/guide-order-20261209/role-3-events.ndjson) · [Трасса ES](screenshots/quest-runtime/guide-order-20261209/role-4-events.ndjson) · [Вход EN](screenshots/quest-runtime/guide-order-20261209/en-after-reentry.json) · [Вход ES](screenshots/quest-runtime/guide-order-20261209/es-after-reentry.json) · [Локаль ES](screenshots/quest-runtime/guide-order-20261209/es-profile.json)
+
+Контрольный профиль воспроизвёл порядок из [архива Conquest](#сверка-первого-задания-105). В этом профиле границу задаёт серверная область, и Continue оставляет цель 0/1 до нового движения. Вклад Continue и координаты срабатывания исходного `MisExploration[149]` остаются неизвестными.
+
 #### Источники целей, сценариев и текста
 
 | Что проверяется | Источник и граница наблюдения |

@@ -1,0 +1,43 @@
+{"time": "2026-12-09T11:28:39+00:00", "event": "game_role_created", "role_id": 4, "profession": 4}
+{"time": "2026-12-09T11:28:39+00:00", "event": "game_mission_accepted", "role_id": 4, "mission_id": 105}
+{"time": "2026-12-09T11:28:39+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 10482, "fields": {"1": {"1": 105, "2": 1}, "2": 1}, "observed_at": "2026-12-09T11:28:39.866602+00:00"}
+{"time": "2026-12-09T11:28:39+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 11827, "fields": {"1": 105, "2": 0, "3": 1}, "observed_at": "2026-12-09T11:28:39.867684+00:00"}
+{"time": "2026-12-09T11:28:39+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 10954, "fields": {"1": 11, "2": 1, "3": 1, "5": 4}, "observed_at": "2026-12-09T11:28:39.871144+00:00"}
+{"time": "2026-12-09T11:28:39+00:00", "event": "game_scene_assigned", "role_id": 4, "scene": 11, "instance": 1, "position": [112.6, 299.48, 67.38]}
+{"time": "2026-12-09T11:28:48+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 10276, "fields": {}, "observed_at": "2026-12-09T11:28:48.808686+00:00"}
+{"time": "2026-12-09T11:28:48+00:00", "event": "game_scene_acknowledged", "role_id": 4, "scene": 11}
+{"time": "2026-12-09T11:28:48+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 12432, "fields": {"10": 0}, "observed_at": "2026-12-09T11:28:48.812084+00:00"}
+{"time": "2026-12-09T11:28:48+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 12432, "fields": {"9": 0}, "observed_at": "2026-12-09T11:28:48.813152+00:00"}
+{"time": "2026-12-09T11:30:01+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 113.32916259765625, "2": 299.4800109863281, "3": 67.84843444824219}, "observed_at": "2026-12-09T11:30:01.762362+00:00"}
+{"time": "2026-12-09T11:30:02+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 114.0583267211914, "2": 299.4800109863281, "3": 68.31686401367188}, "observed_at": "2026-12-09T11:30:02.042036+00:00"}
+{"time": "2026-12-09T11:30:02+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 115.18012237548828, "2": 299.4800109863281, "3": 69.03752899169922}, "observed_at": "2026-12-09T11:30:02.165029+00:00"}
+{"time": "2026-12-09T11:30:08+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 115.68453979492188, "2": 299.4800109863281, "3": 69.36243438720703}, "observed_at": "2026-12-09T11:30:08.458795+00:00"}
+{"time": "2026-12-09T11:30:08+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 116.21417999267578, "2": 299.4800109863281, "3": 69.70358276367188}, "observed_at": "2026-12-09T11:30:08.754981+00:00"}
+{"time": "2026-12-09T11:30:08+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 117.21460723876953, "2": 299.4800109863281, "3": 70.34798431396484}, "observed_at": "2026-12-09T11:30:08.883276+00:00"}
+{"time": "2026-12-09T11:30:22+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 117.85427856445312, "2": 299.4800109863281, "3": 70.70658874511719}, "observed_at": "2026-12-09T11:30:22.335133+00:00"}
+{"time": "2026-12-09T11:30:22+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 118.49394226074219, "2": 299.4800109863281, "3": 71.06520080566406}, "observed_at": "2026-12-09T11:30:22.508008+00:00"}
+{"time": "2026-12-09T11:30:32+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 118.92569732666016, "2": 299.4800109863281, "3": 71.32389831542969}, "observed_at": "2026-12-09T11:30:32.209218+00:00"}
+{"time": "2026-12-09T11:30:32+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 119.12557983398438, "2": 299.4800109863281, "3": 71.44428253173828}, "observed_at": "2026-12-09T11:30:32.346087+00:00"}
+{"time": "2026-12-09T11:30:42+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 119.91311645507812, "2": 299.4800109863281, "3": 71.80607604980469}, "observed_at": "2026-12-09T11:30:42.169159+00:00"}
+{"time": "2026-12-09T11:30:42+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 10254, "fields": {"1": 105, "3": 3, "4": 2001309}, "observed_at": "2026-12-09T11:30:42.518301+00:00"}
+{"time": "2026-12-09T11:31:08+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 120.44564056396484, "2": 299.4800109863281, "3": 71.83549499511719}, "observed_at": "2026-12-09T11:31:08.523095+00:00"}
+{"time": "2026-12-09T11:31:08+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 121.00479125976562, "2": 299.4800109863281, "3": 71.86638641357422}, "observed_at": "2026-12-09T11:31:08.648095+00:00"}
+{"time": "2026-12-09T11:31:20+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 121.47074890136719, "2": 299.4800109863281, "3": 71.89212799072266}, "observed_at": "2026-12-09T11:31:20.783216+00:00"}
+{"time": "2026-12-09T11:31:20+00:00", "event": "game_mission_completed", "role_id": 4, "mission_id": 105}
+{"time": "2026-12-09T11:31:20+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 11827, "fields": {"1": 105, "2": 0, "3": 2}, "observed_at": "2026-12-09T11:31:20.792535+00:00"}
+{"time": "2026-12-09T11:31:20+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 13032, "fields": {"1": 121.63383483886719, "2": 299.4800109863281, "3": 71.90113830566406}, "observed_at": "2026-12-09T11:31:20.935625+00:00"}
+{"time": "2026-12-09T11:31:30+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 10254, "fields": {"1": 105, "3": 3, "4": 2001309}, "observed_at": "2026-12-09T11:31:30.494297+00:00"}
+{"time": "2026-12-09T11:31:37+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 12895, "fields": {}, "observed_at": "2026-12-09T11:31:37.745766+00:00"}
+{"time": "2026-12-09T11:31:37+00:00", "event": "game_mission_turned_in", "role_id": 4, "mission_id": 105, "npc_data_id": 5657}
+{"time": "2026-12-09T11:31:37+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 12550, "fields": {"1": 105, "2": 1}, "observed_at": "2026-12-09T11:31:37.978758+00:00"}
+{"time": "2026-12-09T11:31:37+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 12432, "fields": {"9": 16}, "observed_at": "2026-12-09T11:31:37.983634+00:00"}
+{"time": "2026-12-09T11:31:37+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 12432, "fields": {"10": 29}, "observed_at": "2026-12-09T11:31:37.984105+00:00"}
+{"time": "2026-12-09T11:31:52+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 11257, "fields": {}, "observed_at": "2026-12-09T11:31:52.599789+00:00"}
+{"time": "2026-12-09T11:31:52+00:00", "event": "game_mission_accepted", "role_id": 4, "mission_id": 254, "npc_data_id": 5657}
+{"time": "2026-12-09T11:31:52+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 10482, "fields": {"1": {"1": 254, "2": 1}, "2": 1}, "observed_at": "2026-12-09T11:31:52.609317+00:00"}
+{"time": "2026-12-09T11:34:24+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 10954, "fields": {"1": 11, "2": 1, "3": 1, "5": 4}, "observed_at": "2026-12-09T11:34:24.376399+00:00"}
+{"time": "2026-12-09T11:34:24+00:00", "event": "game_scene_assigned", "role_id": 4, "scene": 11, "instance": 1, "position": [121.63383483886719, 299.4800109863281, 71.90113830566406]}
+{"time": "2026-12-09T11:34:33+00:00", "event": "quest14_client_request", "role_id": 4, "message_id": 10276, "fields": {}, "observed_at": "2026-12-09T11:34:33.763893+00:00"}
+{"time": "2026-12-09T11:34:33+00:00", "event": "game_scene_acknowledged", "role_id": 4, "scene": 11}
+{"time": "2026-12-09T11:34:33+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 12432, "fields": {"10": 29}, "observed_at": "2026-12-09T11:34:33.766930+00:00"}
+{"time": "2026-12-09T11:34:33+00:00", "event": "quest14_server_reply", "role_id": 4, "message_id": 12432, "fields": {"9": 16}, "observed_at": "2026-12-09T11:34:33.767271+00:00"}

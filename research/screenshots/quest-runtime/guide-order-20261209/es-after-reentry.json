@@ -1,0 +1,28 @@
+{
+  "character_id": 4,
+  "name": "LabGateEs",
+  "sex": 0,
+  "profession": 4,
+  "scene_class": 11,
+  "x": 121.63383483886719,
+  "y": 299.4800109863281,
+  "z": 71.90113830566406,
+  "observed_at": "2026-12-09T11:34:43.013017+00:00",
+  "guide_distance_m": 1.022,
+  "area_distance_m": 1.377,
+  "stats": {
+    "level": 1,
+    "experience": 16
+  },
+  "missions": [
+    {
+      "mission_id": 105,
+      "stage": 3
+    },
+    {
+      "mission_id": 254,
+      "stage": 1
+    }
+  ],
+  "silver": 29
+}

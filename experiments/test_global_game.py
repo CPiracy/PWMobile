@@ -7080,7 +7080,7 @@ class GlobalGameTest(unittest.TestCase):
             (container, None, {587: 0}),
             (dict(container, advertise_kitpack=True), None, {587: 0, 921: 1}),
             (dict(container, advertise_kitpack=False), {962562}, {587: 0, 1946: 1}),
-            (dict(container, advertise_kitpack=True), {962562}, {587: 0, 921: 1, 1946: 1}),
+            (dict(container, advertise_kitpack=True, native_sack_slot=True), {962562}, {587: 0, 921: 1, 1946: 1}),
         )
         role = None
         for rule, knapsack, expected in cases:
@@ -7096,6 +7096,38 @@ class GlobalGameTest(unittest.TestCase):
                             client.send(11271, integer(1, role))
                             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                         self.read_scene(client, role, class_id=scene.class_id, config=expected)
+
+    def test_authored_sack_equipment_uses_native_slot_and_survives_restart(self):
+        """Publish the equipped Sack using the client slot across entry and removal."""
+        sack_id = 962563
+        bag = {"slots": 2, "container": {"item_id": sack_id, "slots": 1, "native_sack_slot": True},
+               "items": {str(sack_id): {"max_stack": 1, "bound": True}}}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            role = game.create_role("local", "NativeSack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 109 WHERE character_id = ?", (role,))
+            self.assertTrue(game.grant_item("local", role, sack_id, 2))
+            with self.gem_socket_client(web, game, role, level=109) as (_, client, slots):
+                sack, spare = slots[0, 0], slots[0, 1]
+                client.send(11816, integer(1, sack[2]))
+                cleared = self.take(client, 10408)
+                equipped = self.take(client, 10408)
+                self.assertEqual((cleared[1], cleared[2], dict(scalar_fields(cleared[3]))[4]), (0, 0, 0))
+                self.assertEqual((equipped[1], equipped[2], dict(scalar_fields(equipped[3]))), (1, 14, sack))
+                client.send(11816, integer(1, spare[2]))
+                self.flush_commands(client)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role, level=109) as (_, client, slots):
+            self.assertEqual(slots, {(0, 1): spare, (1, 14): sack})
+            client.send(10657, integer(1, sack[2]))
+            cleared = self.take(client, 10408)
+            returned = self.take(client, 10408)
+            self.assertEqual((cleared[1], cleared[2], dict(scalar_fields(cleared[3]))[4]), (1, 14, 0))
+            self.assertEqual((returned[1], returned[2], dict(scalar_fields(returned[3]))), (0, 0, sack))
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role, level=109) as (_, _, slots):
+            self.assertEqual(slots, {(0, 0): sack, (0, 1): spare})
 
     def test_equipped_container_transfers_owned_whole_stacks_and_survives_restart(self):
         """Keep whole stacks tied to one equipped instance through refusals and restart."""

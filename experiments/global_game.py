@@ -82,7 +82,7 @@ from global_depot import (
     depot_item_guid, load_account_storage, load_depot, move_account_storage, move_depot,
 )
 from global_equipment import (
-    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
+    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, SACK_CLIENT_SLOT, UNEQUIP_ITEM, WEAPON_SLOT,
     equipment_guid, load_equipped_container, load_equipment, move_container_stack, move_equipment, weapon_visual_id,
 )
 from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
@@ -3378,13 +3378,19 @@ class GameHandler(BaseRequestHandler):
     def publish_equipment_slot(self, slot, stack, *, refinement_level=0):
         """Send one changed slot from the selected role's equipment pack.
 
+        Keep the authored container's storage index when publishing its
+        native Sack index to the client.
+
         Args:
-            slot: Zero-based equipment slot index.
+            slot: Zero-based stored equipment slot index.
             stack: Equipped item or None to clear the slot.
             refinement_level: Saved rank, or zero for an unrefined item.
         """
+        container = self.server.bag.container
+        client_slot = (SACK_CLIENT_SLOT if slot == EQUIPPED_CONTAINER_SLOT and container is not None
+                       and container.native_sack_slot else slot)
         self.reply(UPDATE_ITEM, item_message(
-            slot, stack, pack_type=EQUIPMENT_PACK, refinement_level=refinement_level or None,
+            client_slot, stack, pack_type=EQUIPMENT_PACK, refinement_level=refinement_level or None,
         ))
         if stack is None:
             self.equipment_slots.discard(slot)

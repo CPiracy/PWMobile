@@ -131,6 +131,7 @@ class EquippedContainer:
     item_id: int
     slots: int
     advertise_kitpack: bool = False
+    native_sack_slot: bool = False
 
 
 @dataclass(frozen=True)
@@ -178,7 +179,7 @@ def parse_bag(config):
 
     Item entries can opt in to permanent discard independently of binding
     or use effects. An authored timed appearance is a cosmetic use effect.
-    Equipped containers can opt in to advertising the client KitPack gate.
+    Equipped containers can opt in to the client KitPack gate and Sack slot.
 
     Args:
         config: Backpack settings, a parsed profile, or None to disable the backpack.
@@ -272,12 +273,14 @@ def parse_bag(config):
     equipment = {}
     if "container" in config:
         rule = config["container"]
-        if (not isinstance(rule, dict) or rule.keys() - {"advertise_kitpack"} != {"item_id", "slots"}
+        if (not isinstance(rule, dict) or rule.keys() - {"advertise_kitpack", "native_sack_slot"} != {"item_id", "slots"}
                 or not all(positive_item_integer(rule[key]) for key in ("item_id", "slots"))
                 or items.get(rule["item_id"]) != BagItem(1, True)):
             raise ValueError("An equipped container needs a bound single-stack item and a positive capacity")
         if type(rule.get("advertise_kitpack", False)) is not bool:
             raise ValueError("The equipped container KitPack advertisement must be boolean")
+        if type(rule.get("native_sack_slot", False)) is not bool:
+            raise ValueError("The equipped container native Sack slot flag must be boolean")
         container = EquippedContainer(**rule)
         equipment[container.item_id] = EquipmentRule(EQUIPPED_CONTAINER_SLOT, 0, MAX_ITEM_INTEGER, -1)
     return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,

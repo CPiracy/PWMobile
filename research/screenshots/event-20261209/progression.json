@@ -1,0 +1,14 @@
+{
+  "automatic": {
+    "max_auto_level": 59,
+    "server_level": 79,
+    "levels": {
+      "14": {
+        "exp_required": 100,
+        "stat_increases_by_profession": {
+          "4": {}
+        }
+      }
+    }
+  }
+}

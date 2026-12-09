@@ -21,6 +21,7 @@ import global_costumes
 import global_daily_sign_in
 import global_duels
 import global_party
+import global_practice
 import global_starplate
 import lab_gem_socket
 import lab_refinement
@@ -1360,6 +1361,10 @@ class GameHandler(BaseRequestHandler):
     def dispatch(self, message, body, *, sequence=None):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if message == global_practice.UPGRADE_REQUEST:
+            if self.server.practice is not None and self.scene_acknowledged and not self.role_selection_pending:
+                self.upgrade_practice(transform(body, self.nonce))
             return
         if message == PET_SUMMON_REQUEST and self.server.scene_players:
             self.handle_pet_request(transform(body, self.nonce))
@@ -2873,6 +2878,31 @@ class GameHandler(BaseRequestHandler):
         if role is not None and (attributes := self.server.role_live_attributes(role)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
+    def upgrade_practice(self, payload):
+        """Buy the configured Practice rank and publish committed changes.
+
+        Args:
+            payload: Encoded request containing the selected Practice node.
+        """
+        practice = self.server.practice
+        if global_practice.upgrade_node(payload) != practice.node_id:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                balance = practice.purchase(database, role, self.server.wallet_defaults[SILVER_COIN])
+                if balance is None:
+                    return
+        except sqlite3.IntegrityError:
+            record("game_practice_write_rejected", role_id=self.role_id)
+            return
+        self.reply(global_practice.UPGRADE_RESPONSE, practice.rank_payload())
+        self.publish_wallet({SILVER_COIN: balance})
+        self.sync_attributes(role)
+
     def sync_practice_life_state(self, role):
         """Publish the saved life state for an authored recovery scene.
 
@@ -4099,12 +4129,16 @@ class GameHandler(BaseRequestHandler):
         copy_quest = self.server.copy_event_quests.get(scene.class_id)
         early_event = None
         frame = None
+        practice = self.server.practice if destination is None else None
+        practice_state = b""
         with closing(self.server.world.connect()) as database:
             titles = load_titles(database, role["id"])
             title_id = selected_title(database, role["id"], titles)
             membership = local_party.party_for(database, role["id"])
             if destination is None and self.server.chat_frame:
                 frame = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
+            if practice is not None and practice.learned(database, self.role_id):
+                practice_state = blob(1, practice.rank_payload())
             if copy_quest is not None and copy_quest.copy_scene.announce_first_event_on_assignment:
                 if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
                     early_event = copy_quest.copy_scene.events[0].start
@@ -4157,6 +4191,8 @@ class GameHandler(BaseRequestHandler):
             if titles or self.server.has_title_rewards:
                 self.reply(SYNC_TITLE_INFO, title_info(titles, title_id))
             self.mission_list_sent = False
+        if practice is not None:
+            self.reply(global_practice.SYNC_PRACTICE, practice_state)
         self.reply(ENTER_SCENE, scene_message(scene, role))
         visual = self.server.weapon_visual(role["id"])
         self.reply(CREATE_PLAYER, player_message(
@@ -4346,7 +4382,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  daily_sign_in=False,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
-                 starplate=None):
+                 starplate=None, practice=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4391,6 +4427,7 @@ class GlobalGameServer(ThreadingTCPServer):
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
             starplate: Optional equipment-gated trait selection profile.
+            practice: Optional authored Practice node and rank purchase rules.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -4525,7 +4562,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
         if self.mail is not None or any(quest.silver for quest in self.missions.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
-        if self.craft is not None and self.craft.rank_up is not None:
+        self.practice = global_practice.Practice.parse(practice)
+        if self.practice is not None or (self.craft is not None and self.craft.rank_up is not None):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.mail is not None or self.vouchers is not None or self.test_recharges is not None:
             self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
@@ -4761,6 +4799,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 reserve_bag_guids(database)
             if self.wallet_defaults or self.test_bid_credits is not None:
                 initialize_wallet(database, self.wallet_defaults)
+            if self.practice is not None:
+                database.execute(global_practice.PRACTICE_SCHEMA)
             if self.test_bid_credits is not None:
                 local_auction_bid.initialize(database)
             if self.vouchers is not None:
@@ -5925,7 +5965,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The live attributes, or None if the role has none to send.
         """
-        attributes = live_attributes(self.role_with_title_luck(role), self.level_limits)
+        attributes = live_attributes(self.role_with_effective_luck(role), self.level_limits)
         if self.has_fixed_weapon_attack:
             attack = attack or self.physical_attack_report(role["id"])
             return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack["effective"][0]}
@@ -5944,7 +5984,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The available Stats attributes indexed by wire tag.
         """
-        display = self.role_with_display_stats(self.role_with_title_luck(role))
+        display = self.role_with_display_stats(self.role_with_effective_luck(role))
         attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
         crit_field, crit_property = ROLE_VIEW_CRIT_RATE
         if crit_property in display:
@@ -5958,8 +5998,8 @@ class GlobalGameServer(ThreadingTCPServer):
             attributes.update({35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level})
         return attributes
 
-    def role_with_title_luck(self, role):
-        """Apply the displayed title's configured luck to a role's base stats.
+    def role_with_effective_luck(self, role):
+        """Apply configured title and Practice luck to a role's base stats.
 
         The authored profile treats unset base luck as zero. Sending that
         base value when a title is hidden clears the previous live bonus.
@@ -5970,12 +6010,19 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The effective role attributes with any configured title luck.
         """
-        if not self.title_luck_bonuses or role["hp"] is None:
+        practice = self.practice
+        if role["hp"] is None or (not self.title_luck_bonuses and practice is None):
             return role
+        bonus = 0
         with closing(self.world.connect()) as database:
-            titles = load_titles(database, role["id"])
-            title_id = selected_title(database, role["id"], titles)
-        bonus = self.title_luck_bonuses.get(title_id, 0)
+            if self.title_luck_bonuses:
+                titles = load_titles(database, role["id"])
+                title_id = selected_title(database, role["id"], titles)
+                bonus = self.title_luck_bonuses.get(title_id, 0)
+            if practice is not None and practice.learned(database, role["id"]):
+                bonus += practice.luck_bonus
+        if not bonus and not self.title_luck_bonuses:
+            return role
         return dict(role, luck=min(MAX_STAT, (role["luck"] or 0) + bonus))
 
     def role_with_display_stats(self, role):

@@ -1882,6 +1882,37 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(restored["position"], [2, 0, 0])
             self.assertNotIn("region", restored)
 
+    def test_regional_landmark_hides_saved_dialogue_and_prompt_after_profile_change(self):
+        """Hide a now-inaccessible conversation without changing historical receipts."""
+        timing = {"command": "signal-ready", "duration_seconds": 9}
+        with self.serve(story_timing=timing):
+            role = self.create("Regional Reader")
+            self.enter(role)
+            self.open_note_dialogue()
+            original = self.command("dialogue_choose", "take-note", key="old-prompt")
+            self.assertEqual(original["dialogue"]["npc"], "trail-keeper")
+            self.assertIn("story_prompt", original)
+
+        field = CONTENT["scenes"]["lab-field"]
+        boundary = {"x": 1, "west": "meadow", "east": "orchard", "landmarks": {"trail-keeper": "orchard"}}
+        scenes = CONTENT["scenes"] | {"lab-field": field | {"region_boundary": boundary}}
+        with patch.dict(CONTENT, {"scenes": scenes}), self.serve(story_timing=timing):
+            restored = self.enter(role)
+            self.assertEqual(restored["region"], "meadow")
+            status, state = request(self.port, "GET", "/world/state", self.token)
+            self.assertEqual(status, 200)
+            for view in (restored, state["campaign"]):
+                self.assertNotIn("trail-keeper", {npc["id"] for npc in view["npcs"]})
+                self.assertNotIn("dialogue", view)
+                self.assertNotIn("story_prompt", view)
+            self.assertEqual(self.command("talk", "trail-keeper", status=404), {"error": "npc_not_found"})
+            self.assertEqual(self.command("dialogue_choose", "leave", status=404), {"error": "npc_not_found"})
+            self.assertEqual(self.command("dialogue_choose", "take-note", key="old-prompt"), original)
+            east = self.command("move", [1, 0, 0])
+            self.assertEqual(east["region"], "orchard")
+            self.assertEqual(east["dialogue"], original["dialogue"])
+            self.assertEqual(east["story_prompt"], original["story_prompt"])
+
     def test_authored_flight_follows_destination_policy_across_restart(self):
         """Keep flight through an allowed portal and clear it at a grounded destination."""
         with self.serve():

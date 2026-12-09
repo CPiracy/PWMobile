@@ -280,6 +280,11 @@ class Campaign:
             return boundary[side]
         return None
 
+    def region_allows_npc(self, name):
+        """Check regional visibility for an NPC from the observer's current tile."""
+        region = self.scene.get("region_boundary", {}).get("landmarks", {}).get(name)
+        return region is None or region == self.region
+
     def visible_npcs(self):
         """Read the scene NPCs available to the current role.
 
@@ -289,11 +294,9 @@ class Campaign:
             The visible NPC identifiers and their positions.
         """
         shared = self.scene.get("shared_talk", {})
-        landmarks = self.scene.get("region_boundary", {}).get("landmarks", {})
-        region = self.region
         return {name: position for name, position in self.scene.get("npcs", {}).items()
                 if (name not in shared or self.is_current_goal(**shared[name]))
-                and (name not in landmarks or landmarks[name] == region)}
+                and self.region_allows_npc(name)}
 
     def accept(self, target):
         """Accept a personal quest from its configured NPC.
@@ -1878,7 +1881,8 @@ class Campaign:
                     and distance(self.data["position"], position) <= NPC_REACH
                     and self.quest_turn_in_error(quest, definition) is None):
                 quests[quest] = quests[quest] | {"reward_choices": choices}
-        dialogue = self.dialogue_view(locale)
+        show_dialogue = self.region_allows_npc(self.data.get("dialogue", {}).get("npc"))
+        dialogue = self.dialogue_view(locale) if show_dialogue else None
         story_prompt = self.data.get("story_prompt")
         brace_deadline = self.brace_deadline
         plot_owner = self.data.get("plot_visit_owner")
@@ -1910,7 +1914,8 @@ class Campaign:
             **({"skill_ranks": self.data["skill_ranks"]} if "skill_ranks" in self.data else {}),
             **({"dialogue": dialogue} if dialogue is not None else {}),
             **({"story_prompt": story_prompt}
-               if self.story_timing is not None and story_prompt is not None and self.now < story_prompt["deadline"]
+               if show_dialogue and self.story_timing is not None and story_prompt is not None
+               and self.now < story_prompt["deadline"]
                and self.data.get("dialogue") == STORY_PROMPT_DIALOGUE and self.data["health"] > 0 else {}),
             **({"pending_cast": pending} if (pending := self.pending_cast) is not None else {}),
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),

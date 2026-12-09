@@ -1,0 +1,161 @@
+"""Material-only meridian activation in an authored local profile."""
+
+from dataclasses import dataclass
+from sqlite3 import IntegrityError
+
+from global_inventory import consume_item_stack, load_bag, positive_item_integer
+from global_wire import blob, integer, scalar_fields
+
+
+ACTIVATE = 12272
+SYNC = 10236
+INITIAL_SYNC = 1
+MANUAL_UPDATE = 2
+SLOT_COUNT = 50
+SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_meridian_nodes (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        manual_id INTEGER NOT NULL,
+        slot_id INTEGER NOT NULL,
+        PRIMARY KEY (character_id, manual_id, slot_id)
+    )
+"""
+
+
+@dataclass(frozen=True)
+class MeridianProfile:
+    manual_id: int
+    manual_level: int
+    min_role_level: int
+    material_id: int
+    nodes: dict[int, tuple[int, int | None]]
+
+
+def parse_profile(raw, bag):
+    """Validate an authored manual, its material, and its ordered node catalog.
+
+    Dependencies must refer to an earlier node, so a prerequisite chain
+    always terminates at a root.
+
+    Args:
+        raw: Profile dictionary, or None to disable the feature.
+        bag: Parsed backpack catalog for the authored material.
+
+    Returns:
+        Validated meridian profile, or None when disabled.
+
+    Raises:
+        ValueError: A manual, material, node, or prerequisite is invalid.
+    """
+    if raw is None:
+        return None
+    numeric = {"manual_id", "manual_level", "min_role_level", "material_id"}
+    if (not isinstance(raw, dict) or raw.keys() != numeric | {"nodes"}
+            or not all(positive_item_integer(raw[key]) for key in numeric)
+            or bag is None or raw["material_id"] not in bag.items
+            or not isinstance(raw["nodes"], list) or not raw["nodes"]):
+        raise ValueError("Meridians require a manual, levels, backpack material, and nodes")
+    nodes = {}
+    for node in raw["nodes"]:
+        if (not isinstance(node, dict) or node.keys() - {"requires"} != {"slot_id", "cost"}
+                or not positive_item_integer(node["slot_id"]) or node["slot_id"] >= SLOT_COUNT
+                or node["slot_id"] in nodes or not positive_item_integer(node["cost"])):
+            raise ValueError("Invalid or duplicate meridian slot or cost")
+        prerequisite = node.get("requires")
+        if "requires" in node and (not positive_item_integer(prerequisite) or prerequisite not in nodes):
+            raise ValueError("Meridian prerequisite must refer to an earlier slot")
+        nodes[node["slot_id"]] = (node["cost"], prerequisite)
+    return MeridianProfile(**(raw | {"nodes": nodes}))
+
+
+def request_slot(payload, profile):
+    """Read an activation request for one material-funded node in the profile.
+
+    Args:
+        payload: Protobuf body of the activation request.
+        profile: Enabled authored meridian catalog.
+
+    Returns:
+        The requested slot, or None for a malformed or unsupported request.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types=dict.fromkeys(range(1, 6), 0)))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if (len(fields) != 5 or len(values) != 5 or values[1] != profile.manual_id
+            or values[2] not in profile.nodes or values[3] != 0 or values[4] != 0 or values[5] not in (0, 1)):
+        return None
+    return values[2]
+
+
+def active_slots(database, role_id, profile):
+    """Read active slots belonging to the configured manual.
+
+    Args:
+        database: Open connection to the local world database.
+        role_id: Selected character.
+        profile: Enabled authored meridian catalog.
+
+    Returns:
+        Set of saved slot IDs that still belong to the configured manual.
+    """
+    return {slot for slot, in database.execute("""
+        SELECT slot_id FROM global_meridian_nodes WHERE character_id = ? AND manual_id = ?
+    """, (role_id, profile.manual_id)) if slot in profile.nodes}
+
+
+def sync_payload(profile=None, slots=(), *, sync_type=INITIAL_SYNC):
+    """Encode a manual and its slot flags indexed by slot ID.
+
+    Args:
+        profile: Authored manual catalog, or None for the empty entry.
+        slots: Active slot IDs.
+        sync_type: Message mode for initial synchronization or a manual update.
+
+    Returns:
+        Protobuf body of the synchronization message.
+    """
+    manual_id, manual_level = (profile.manual_id, profile.manual_level) if profile is not None else (0, 0)
+    flags = b"".join(integer(5, slot in slots) for slot in range(SLOT_COUNT))
+    manual = integer(1, manual_id) + integer(2, manual_level) + integer(3, 0) + flags
+    return integer(1, sync_type) + integer(2, 0) + blob(3, manual)
+
+
+def activate_node(database, role_id, profile, slot_id):
+    """Spend the material and insert the node in the caller's write transaction.
+
+    Args:
+        database: Connection in the transaction that validated role ownership and level.
+        role_id: Character activating the node.
+        profile: Enabled authored meridian catalog.
+        slot_id: Validated requested slot.
+
+    Returns:
+        Changed backpack slots and the manual update, or None if rejected.
+
+    Raises:
+        IntegrityError: A validated write did not affect the required row.
+    """
+    cost, prerequisite = profile.nodes[slot_id]
+    slots = active_slots(database, role_id, profile)
+    if slot_id in slots or (prerequisite is not None and prerequisite not in slots):
+        return None
+    stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
+              if stack.item_id == profile.material_id]
+    if sum(stack.quantity for _, stack in stacks) < cost:
+        return None
+    changed = {}
+    for slot, stack in stacks:
+        quantity = min(cost, stack.quantity)
+        changed.update(consume_item_stack(database, role_id, slot, stack, quantity))
+        cost -= quantity
+        if not cost:
+            break
+    written = database.execute("""
+        INSERT INTO global_meridian_nodes (character_id, manual_id, slot_id) VALUES (?, ?, ?)
+    """, (role_id, profile.manual_id, slot_id))
+    if written.rowcount != 1:
+        raise IntegrityError("Could not save the validated meridian activation")
+    slots.add(slot_id)
+    return changed, sync_payload(profile, slots, sync_type=MANUAL_UPDATE)

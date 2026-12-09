@@ -1859,6 +1859,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
     parser.add_argument("--game-item-combine", type=Path, help="JSON profile for bound-material Item Combine")
+    parser.add_argument("--game-meridians", type=Path, help="JSON profile for material-only meridian activation")
     parser.add_argument("--game-sacred-books", type=Path, help="JSON profile for authored Sacred Book activations")
     parser.add_argument("--game-mount-skins", type=Path, help="Global export of mount skin color arrays by FashionBase ID")
     parser.add_argument("--game-knapsack-catalog", type=Path,
@@ -1899,6 +1900,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
     if args.game_item_combine is not None and args.game_bag is None:
         parser.error("--game-item-combine requires --game-bag with the material and product items")
+    if args.game_meridians is not None and args.game_bag is None:
+        parser.error("--game-meridians requires --game-bag with the authored material")
     if args.game_sacred_books is not None and args.game_bag is None:
         parser.error("--game-sacred-books requires --game-bag with the activation items")
     if args.game_mount_skins is not None and args.game_bag_data is None:
@@ -1914,7 +1917,7 @@ def main(argv=None, *, game_factory=None):
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
     if (game_factory is not None or args.game_extra_scene or args.game_progression or args.game_quest or args.game_combat
             or args.game_level_gate or args.game_starting_stats or args.game_title_luck_bonuses or args.game_practice
-            or args.game_bag or args.game_shop
+            or args.game_bag or args.game_meridians or args.game_shop
             or args.game_mail or args.game_market or args.game_auction or args.game_test_bid_credits is not None
             or args.game_mall or args.game_exchange
             or args.game_token_shop or args.game_vouchers or args.game_test_recharges
@@ -2006,6 +2009,11 @@ def main(argv=None, *, game_factory=None):
                         if args.game_mount_skins is not None and mount_skins is None:
                             raise ValueError("--game-mount-skins requires a JSON object")
                         bag = backpack_from_tables(args.game_bag_data, bag, mount_skins=mount_skins)
+                meridians = None
+                if args.game_meridians is not None:
+                    meridians = json.loads(args.game_meridians.read_text(encoding="utf-8-sig"))
+                    if not isinstance(meridians, dict):
+                        raise ValueError("--game-meridians requires a JSON object")
                 item_combine = None
                 if args.game_item_combine is not None:
                     item_combine = json.loads(args.game_item_combine.read_text(encoding="utf-8-sig"))
@@ -2109,6 +2117,7 @@ def main(argv=None, *, game_factory=None):
                     **({"nearby_chat_radius": args.game_nearby_chat_radius}
                        if args.game_nearby_chat_radius is not None else {}),
                     **({"item_combine": item_combine} if item_combine is not None else {}),
+                    **({"meridians": meridians} if meridians is not None else {}),
                     **({"sacred_books": sacred_books} if sacred_books is not None else {}),
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),

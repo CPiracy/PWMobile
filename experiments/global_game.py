@@ -20,6 +20,7 @@ import global_chat_frames
 import global_costumes
 import global_daily_sign_in
 import global_duels
+import global_meridians
 import global_party
 import global_practice
 import global_sacred_books
@@ -1366,6 +1367,15 @@ class GameHandler(BaseRequestHandler):
             if self.server.practice is not None and self.scene_acknowledged and not self.role_selection_pending:
                 self.upgrade_practice(transform(body, self.nonce))
             return
+        if message == global_meridians.ACTIVATE and self.server.meridians is not None:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                result = self.server.activate_meridian(self.account.id, self.role_id, transform(body, self.nonce))
+                if result is not None:
+                    slots, snapshot = result
+                    self.publish_bag_slots(slots)
+                    self.reply(global_meridians.SYNC, snapshot)
+            return
         if message == PET_SUMMON_REQUEST and self.server.scene_players:
             self.handle_pet_request(transform(body, self.nonce))
             return
@@ -1585,6 +1595,14 @@ class GameHandler(BaseRequestHandler):
                         with closing(self.server.world.connect()) as database:
                             books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
                         self.reply(global_sacred_books.BOOK_MASTER_INFO, global_sacred_books.book_master_info(books))
+                    if self.server.meridians is not None and role is not None:
+                        profile = self.server.meridians
+                        snapshot = global_meridians.sync_payload()
+                        if role["level"] >= profile.min_role_level:
+                            with closing(self.server.world.connect()) as database:
+                                active = global_meridians.active_slots(database, role["id"], profile)
+                            snapshot = global_meridians.sync_payload(profile, active)
+                        self.reply(global_meridians.SYNC, snapshot)
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
                     if self.server.wallet_defaults:
@@ -4413,7 +4431,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  daily_sign_in=False,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
-                 starplate=None, practice=None, sacred_books=None):
+                 starplate=None, practice=None, sacred_books=None, meridians=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4460,6 +4478,7 @@ class GlobalGameServer(ThreadingTCPServer):
             starplate: Optional equipment-gated trait selection profile.
             practice: Optional authored Practice node and rank purchase rules.
             sacred_books: Authored first-rank activations keyed by book ID.
+            meridians: Optional authored manual and material-only meridian rules.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -4498,6 +4517,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        self.meridians = global_meridians.parse_profile(meridians, self.bag)
         self.costumes_enabled = self.bag is not None and any(
             item.costume is not None for item in self.bag.items.values()
         )
@@ -4820,6 +4840,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(global_costumes.COSTUME_SELECTION_SCHEMA)
             if self.starplate is not None:
                 database.execute(global_starplate.STARPLATE_SCHEMA)
+            if self.meridians is not None:
+                database.execute(global_meridians.SCHEMA)
             if self.kitbag_items is not None:
                 oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
                                              (MAX_BACKPACK_SLOTS_WITH_KITBAG,)).fetchone()
@@ -6971,6 +6993,27 @@ class GlobalGameServer(ThreadingTCPServer):
                     pass
         record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
         return True
+
+    def activate_meridian(self, account_id, role_id, payload):
+        """Commit a valid meridian activation and its backpack spend together.
+
+        Args:
+            account_id: Account expected to own the selected role.
+            role_id: Selected character activating the node.
+            payload: Activation request body.
+
+        Returns:
+            Changed backpack slots and the manual update, or None if rejected.
+        """
+        profile = self.meridians
+        if profile is None or (slot := global_meridians.request_slot(payload, profile)) is None:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or role["level"] < profile.min_role_level:
+                return None
+            return global_meridians.activate_node(database, role_id, profile, slot)
 
     def use_inventory_item(self, account_id, role_id, guid, count=1):
         """Commit a consumable's effect, stack and any cooldown together.

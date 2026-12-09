@@ -15,6 +15,7 @@ import struct
 from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
 
+import global_achievements
 import global_auction
 import global_card_formation
 import global_chat_frames
@@ -410,6 +411,7 @@ class AutomaticProgression:
     server_level: int
     rules: dict
     show_achievement_level: bool = False
+    achievement_level_records: tuple[tuple[int, int], ...] = ()
 
     @classmethod
     def parse(cls, config):
@@ -428,11 +430,13 @@ class AutomaticProgression:
             ValueError: A level limit, transition, or display setting is invalid.
         """
         if (not isinstance(config, dict)
-                or config.keys() - {"show_achievement_level"} != {"max_auto_level", "server_level", "levels"}):
+                or config.keys() - {"show_achievement_level", "achievement_level_records"}
+                != {"max_auto_level", "server_level", "levels"}):
             raise ValueError("Automatic progression requires two level limits and level rules")
         show_achievement_level = config.get("show_achievement_level", False)
         if type(show_achievement_level) is not bool:
             raise ValueError("show_achievement_level must be a boolean")
+        records = global_achievements.parse_level_records(config.get("achievement_level_records", {}))
         auto, server, levels = config["max_auto_level"], config["server_level"], config["levels"]
         if (type(auto) is not int or type(server) is not int or not 1 < auto <= server <= MAX_STAT
                 or not isinstance(levels, dict) or not levels):
@@ -454,7 +458,7 @@ class AutomaticProgression:
         rules = {profession: parse_progression(rows) for profession, rows in by_profession.items()}
         if any(max(rows) >= auto for rows in rules.values()):
             raise ValueError("An automatic transition must start below max_auto_level")
-        return cls(auto, server, rules, show_achievement_level)
+        return cls(auto, server, rules, show_achievement_level or bool(records), records)
 
 
 def valid_position(position):
@@ -1047,6 +1051,7 @@ class GameHandler(BaseRequestHandler):
         self.world_chat_author = None
         self.guild_chat_membership_announced = False
         self.mission_list_sent = False
+        self.achievement_level_seen = None
         self.next_mission_deadline = None
         self.next_practice_counter_buff_deadline = None
         self.bag_slots = set()
@@ -1930,7 +1935,7 @@ class GameHandler(BaseRequestHandler):
                 self.sync_practice_life_state(role)
                 if self.server.has_practice_counter_buffs:
                     self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
-                self.sync_achievement_level(role)
+                self.sync_achievement_level(role, snapshot=True)
             if (self.server.missions and role is not None and self.scene_acknowledged
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
                 self.sync_missions(send_list=not self.mission_list_sent)
@@ -4231,17 +4236,30 @@ class GameHandler(BaseRequestHandler):
             if profile is not None and profile.unlock_mission == mission_id:
                 self.sync_combat_skills(role)
 
-    def sync_achievement_level(self, role):
-        """Publish the saved level as the numeric progress of level achievements.
+    def sync_achievement_level(self, role, *, snapshot=False):
+        """Publish numeric level progress and any configured completion records.
 
         Use the same committed role row as the scene and level updates, so the
-        display recovers its value on login and only advances after a save.
+        display recovers its value on login and only advances after a save. The
+        last level sent to this role identifies which thresholds were crossed.
 
         Args:
             role: Committed role row containing the current level.
+            snapshot: Whether the scene entry needs all configured records.
         """
-        if self.server.show_achievement_level:
-            self.reply(ACHIEVEMENT_VALUE_INFO, integer(1, ACHIEVEMENT_LEVEL_TYPE) + integer(2, role["level"]))
+        if not self.server.show_achievement_level:
+            return
+        level = role["level"]
+        self.reply(ACHIEVEMENT_VALUE_INFO, integer(1, ACHIEVEMENT_LEVEL_TYPE) + integer(2, level))
+        records = self.server.automatic_progression.achievement_level_records
+        if not records or not self.scene_acknowledged:
+            return
+        if snapshot:
+            self.reply(global_achievements.SYNC_ACHIEVEMENT_INFO, global_achievements.level_snapshot(records, level))
+        elif (previous := self.achievement_level_seen) is not None and previous[0] == role["id"]:
+            for body in global_achievements.level_updates(records, previous[1], level):
+                self.reply(global_achievements.UPDATE_ACHIEVEMENT_INFO, body)
+        self.achievement_level_seen = role["id"], level
 
     def publish_level(self, role):
         """Publish the committed public level to the owner and visible scene peers.

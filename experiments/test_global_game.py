@@ -13209,6 +13209,115 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 11468), {1: 7})
                         self.flush_commands(client)
 
+    def test_authored_achievement_records_follow_combat_level_and_restore_per_role(self):
+        """Check the achievement threshold, its one update and the saved snapshot over TCP."""
+        scene_class, target, skill, next_target = 2401701, 2401702, 2401703, 2401705
+        achieved, later = 2401801, 2401802
+        scene = Scene(scene_class, (14, 0, 27), npcs=(
+            SceneNpc(target, 2401704, (15, 0, 27), 1, 1),
+            SceneNpc(next_target, 2401706, (16, 0, 27), 1, 1),
+        ))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1, "damage": 5,
+                         "radius": 4, "cooldown_ms": 100}],
+            "targets": [
+                {"scene_class": scene_class, "server_id": target, "hp": 5, "experience": 7},
+                {"scene_class": scene_class, "server_id": next_target, "hp": 5, "experience": 80},
+            ],
+        }
+        progression = {"automatic": {
+            "max_auto_level": 9, "server_level": 9,
+            "levels": {
+                "1": {"exp_required": 100, "stat_increases_by_profession": {"1": {}}},
+                "2": {"exp_required": 80, "stat_increases_by_profession": {"1": {}}},
+            },
+            "achievement_level_records": {str(achieved): 2, str(later): 4},
+        }}
+        options = dict(combat=combat, progression=progression, starting_stats=LAB_STARTING_STATS)
+        config = {587: 0, 448: 1}
+        attack = integer(1, skill) + integer(2, target)
+
+        def commands(client):
+            """Read queued application packets through the heartbeat response.
+
+            Args:
+                client: Connected TCP client.
+            Returns:
+                Application packets sent before the response, in wire order.
+            """
+            client.send(1)
+            packets = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    packets.append(packet)
+            return packets
+
+        def verify_entry(client, level):
+            """Check record and numerical snapshots after confirming the scene.
+
+            Args:
+                client: TCP client waiting to confirm scene entry.
+                level: Saved level whose thresholds should be reflected.
+            """
+            client.send(10276, integer(1, 1))
+            packets = [(message, body) for message, body in commands(client) if message in (12428, 10511, 11798)]
+            self.assertEqual(packets, [
+                (12428, integer(1, 0) + integer(2, level)),
+                (10511, integer(1, achieved) + integer(1, later) + integer(2, level >= 2)
+                 + integer(2, 0) + integer(3, 0) * 2),
+            ])
+
+        with patch("global_game.time_ns", return_value=200_000_000_000) as clock, self.serve(
+            scene, **options,
+        ) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LanternWalker", profession=1)
+                self.read_scene(client, role, class_id=scene_class, config=config)
+                with closing(web.connect()) as database:
+                    database.execute("UPDATE global_role_stats SET experience = ? WHERE character_id = ?", (93, role))
+                verify_entry(client, 1)
+
+                client.send(11068, integer(1, 0) + integer(2, 99))
+                self.assertFalse(any(message in (10511, 11798) for message, _ in commands(client)))
+                client.send(12890, attack)
+                packets = commands(client)
+                self.assertIn((10672, integer(1, target) + integer(2, 0)), packets)
+                self.assertEqual([(message, body) for message, body in packets if message in (12428, 10511, 11798)],
+                                 [(12428, integer(1, 0) + integer(2, 2)),
+                                  (11798, integer(1, achieved) + integer(2, 1) + integer(3, 0))])
+                self.assertEqual(game.role("local", role)["level"], 2)
+                clock.return_value += 100_000_000
+                client.send(12890, attack)
+                self.assertFalse(any(message in (10672, 10511, 11798) for message, _ in commands(client)))
+                client.send(12890, integer(1, skill) + integer(2, next_target))
+                packets = commands(client)
+                self.assertIn((10672, integer(1, next_target) + integer(2, 0)), packets)
+                self.assertEqual([(message, body) for message, body in packets if message in (12428, 10511, 11798)],
+                                 [(12428, integer(1, 0) + integer(2, 3))])
+                self.assertEqual(game.role("local", role)["level"], 3)
+                client.send(10276, integer(1, 1))
+                self.assertFalse(any(message in (10511, 11798) for message, _ in commands(client)))
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=3, class_id=scene_class, config=config)
+                verify_entry(client, 3)
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                other = self.create(client, "LanternVisitor", profession=1)
+                self.read_scene(client, other, class_id=scene_class, config=config)
+                verify_entry(client, 1)
+
     def test_server_experience_advances_only_supported_professions_and_thresholds(self):
         options = dict(progression=EARLY_CONQUEST_PROGRESSION, starting_stats=EARLY_CONQUEST_STARTING_STATS)
         with self.serve(**options) as (_, game):

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from global_inventory import consume_item_stack, load_bag, positive_item_integer
+from global_star_shift import StarShift
 from global_wire import blob, integer, scalar_fields
 
 
@@ -37,13 +38,14 @@ class Constellation:
     planet_id: int
     minimum_level: int
     slots: dict[int, Slot]
+    star_shift: StarShift | None
 
     @classmethod
     def parse(cls, config, bag):
         """Parse the optional authored Constellation profile.
 
         Args:
-            config: Planet ID, minimum role level and slots in dependency order.
+            config: Planet ID, minimum role level, ordered slots and optional Star Shift.
             bag: Backpack profile with the required materials.
         Returns:
             A configured Constellation or None when disabled.
@@ -53,7 +55,7 @@ class Constellation:
         if config is None:
             return None
         if (bag is None or not isinstance(config, dict)
-                or config.keys() != {"planet_id", "minimum_level", "slots"}
+                or config.keys() - {"star_shift"} != {"planet_id", "minimum_level", "slots"}
                 or not all(positive_item_integer(config[field]) for field in ("planet_id", "minimum_level"))
                 or not isinstance(config["slots"], list) or not config["slots"]):
             raise ValueError("Constellation requires a backpack, a planet, a minimum level and an ordered slot list")
@@ -66,7 +68,7 @@ class Constellation:
                 raise ValueError("Constellation slots need distinct IDs and quantities of configured Bag items")
             slots[row["slot_id"]] = Slot(row["item_id"], row["quantity"], previous_slot)
             previous_slot = row["slot_id"]
-        return cls(config["planet_id"], config["minimum_level"], slots)
+        return cls(config["planet_id"], config["minimum_level"], slots, StarShift.parse(config.get("star_shift"), slots))
 
     def upgraded_slots(self, database, role_id):
         """Read the selected role's completed first ranks for this planet.
@@ -81,21 +83,37 @@ class Constellation:
             SELECT slot_id FROM global_constellation_slots WHERE character_id = ? AND planet_id = ?
         """, (role_id, self.planet_id))}
 
-    def snapshot(self, level, upgraded):
+    def unlocked(self, level, slot_id, upgraded):
+        """Check the minimum role level and preceding slot's first rank.
+
+        Args:
+            level: Current character level.
+            slot_id: Profile slot whose access is being checked.
+            upgraded: Set of committed first-rank slots.
+        Returns:
+            Whether the slot is available for a new operation.
+        """
+        previous = self.slots[slot_id].previous_slot
+        return level >= self.minimum_level and (previous is None or previous in upgraded)
+
+    def snapshot(self, database, role, upgraded):
         """Encode the planet and its ordered slot IDs, ranks and unlock flags.
 
         Args:
-            level: Current character level used for authored slot eligibility.
+            database: Connection containing the role's confirmed replacement properties.
+            role: Authenticated character whose state is being encoded.
             upgraded: Set of committed first-rank slots.
         Returns:
             Encoded planet-state payload.
         """
         fields = integer(1, self.planet_id) + integer(2, PLANET_UNLOCKED)
-        for slot_id, slot in self.slots.items():
+        for slot_id in self.slots:
             rank = int(slot_id in upgraded)
-            unlocked = rank or (level >= self.minimum_level
-                                and (slot.previous_slot is None or slot.previous_slot in upgraded))
-            fields += blob(3, integer(1, slot_id) + integer(2, rank) + integer(3, int(unlocked)))
+            unlocked = rank or self.unlocked(role["level"], slot_id, upgraded)
+            slot = integer(1, slot_id) + integer(2, rank) + integer(3, int(unlocked))
+            if unlocked and self.star_shift is not None and slot_id == self.star_shift.slot_id:
+                slot += self.star_shift.current(database, role["id"], self.planet_id).slot_fields()
+            fields += blob(3, slot)
         return blob(1, fields)
 
     def upgrade(self, database, role, slot_id):
@@ -113,8 +131,7 @@ class Constellation:
         role_id = role["id"]
         slot = self.slots[slot_id]
         upgraded = self.upgraded_slots(database, role_id)
-        if (role["level"] < self.minimum_level or slot_id in upgraded
-                or (slot.previous_slot is not None and slot.previous_slot not in upgraded)):
+        if slot_id in upgraded or not self.unlocked(role["level"], slot_id, upgraded):
             return None
         materials = [(index, stack) for index, stack in load_bag(database, role_id).items()
                      if stack.item_id == slot.item_id]
@@ -134,7 +151,7 @@ class Constellation:
         """, (role_id, self.planet_id, slot_id))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the validated Constellation upgrade")
-        return changes, self.snapshot(role["level"], upgraded | {slot_id})
+        return changes, self.snapshot(database, role, upgraded | {slot_id})
 
 
 def upgrade_request(payload):

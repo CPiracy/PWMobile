@@ -133,6 +133,9 @@ from global_shop import (
     MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
     WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
 )
+from global_star_shift import (
+    CONFIRM_STAR_SHIFT, REQUEST_STAR_SHIFT, STAR_SHIFT_PREVIEW, STAR_SHIFT_SCHEMA, shift_request,
+)
 from global_titles import (
     BROADCAST_CURRENT_TITLE, EQUIP_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, TITLE_SELECTION_SCHEMA, UNEQUIP_TITLE,
     UPDATE_TITLE, award_title, current_title, load_titles, parse_title_luck_bonuses, selected_title,
@@ -936,6 +939,7 @@ class GameHandler(BaseRequestHandler):
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.item_combine_sequence = None
+        self.star_shift_draft = None
         self.exchange_day = None
         self.activeness_day = None
         self.daily_sign_in_day = None
@@ -959,6 +963,7 @@ class GameHandler(BaseRequestHandler):
         except (IndexError, ValueError, OSError, struct.error, sqlite3.Error) as error:
             record("game_session_closed", reason=type(error).__name__)
         finally:
+            self.star_shift_draft = None
             if self.account is not None:
                 with self.account.lock:
                     self.clear_pending_cast()
@@ -1453,6 +1458,10 @@ class GameHandler(BaseRequestHandler):
             if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
                 self.upgrade_constellation(transform(body, self.nonce))
             return
+        if message in (REQUEST_STAR_SHIFT, CONFIRM_STAR_SHIFT):
+            if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
+                self.shift_constellation(message, transform(body, self.nonce))
+            return
         if message in (EQUIP_TITLE, UNEQUIP_TITLE):
             if (self.scene_acknowledged
                     and (choice := title_choice_request(message, transform(body, self.nonce))) is not None):
@@ -1647,8 +1656,10 @@ class GameHandler(BaseRequestHandler):
                 self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
             if first_ack and role is not None and (constellation := self.server.constellation) is not None:
                 with closing(self.server.world.connect()) as database:
+                    database.execute("BEGIN")
                     upgraded = constellation.upgraded_slots(database, self.role_id)
-                self.reply(global_constellation.PLANET_INFO, constellation.snapshot(role["level"], upgraded))
+                    snapshot = constellation.snapshot(database, role, upgraded)
+                self.reply(global_constellation.PLANET_INFO, snapshot)
             self.sync_attributes(role)
             if first_ack and role is not None:
                 if self.server.starplate is not None:
@@ -3071,6 +3082,47 @@ class GameHandler(BaseRequestHandler):
             self.reply(global_constellation.PLANET_INFO, snapshot)
         self.reply(global_constellation.UPGRADE_RESULT, integer(1, int(purchased is not None)) + integer(2, slot))
 
+    def shift_constellation(self, message, payload):
+        """Preview an authored Star Shift or confirm the matching session draft.
+
+        Args:
+            message: Preview or replacement opcode.
+            payload: Encoded identifier of the slot to preview or confirm.
+        """
+        constellation = self.server.constellation
+        shift = constellation.star_shift
+        slot = shift_request(payload)
+        if shift is None or slot != shift.slot_id:
+            return
+        confirm = message == CONFIRM_STAR_SHIFT
+        draft = (self.role_id, slot, shift.replacement)
+        if confirm and self.star_shift_draft != draft:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE" if confirm else "BEGIN")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                upgraded = constellation.upgraded_slots(database, self.role_id)
+                if (not constellation.unlocked(role["level"], slot, upgraded)
+                        or shift.current(database, self.role_id, constellation.planet_id) == shift.replacement):
+                    return
+                if confirm:
+                    shift.save(database, self.role_id, constellation.planet_id, self.star_shift_draft[2])
+                    snapshot = constellation.snapshot(database, role, upgraded)
+        except sqlite3.IntegrityError:
+            record("game_star_shift_write_rejected", role_id=self.role_id, slot_id=slot)
+            return
+
+        if confirm:
+            self.star_shift_draft = None
+            record("game_star_shift_confirmed", role_id=self.role_id, slot_id=slot)
+            self.reply(global_constellation.PLANET_INFO, snapshot)
+        else:
+            self.star_shift_draft = draft
+            self.reply(STAR_SHIFT_PREVIEW, shift.preview())
+
     def sort_backpack(self):
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -4158,6 +4210,7 @@ class GameHandler(BaseRequestHandler):
         had_scene_player = self.scene_player is not None
         with self.send_lock:
             self.scene_acknowledged = False
+            self.star_shift_draft = None
             self.entry_friend_list = None
             self.role_id = None
             self.world_chat_author = None
@@ -4286,6 +4339,7 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
+            self.star_shift_draft = None
             self.visible_shared_targets.clear()
             self.clear_visible_practice_pet()
             with self.scene_update_condition:
@@ -5001,6 +5055,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(BAG_SCHEMA)
                 if self.constellation is not None:
                     database.execute(global_constellation.SLOT_SCHEMA)
+                    if self.constellation.star_shift is not None:
+                        database.execute(STAR_SHIFT_SCHEMA)
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)

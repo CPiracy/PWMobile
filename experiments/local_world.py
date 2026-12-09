@@ -35,6 +35,10 @@ SESSION_SECONDS = 3600
 BODY_LIMIT = 4096
 SCENE_CHAT_HISTORY_LIMIT = 64
 SCENE_CHAT_TEXT_LIMIT = 256
+GROUP_SIGNAL_LENGTH = 64
+GROUP_SIGNAL_SECONDS = 3
+GROUP_SIGNAL_LIMIT = 32
+GROUP_SIGNAL_ROUTE = "/world/party/signal"
 DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -55,6 +59,7 @@ class LocalAccount:
         self.game_socket = None
         self.world_chat_deadline = 0
         self.character_id = None
+        self.group_signal = None
         self.clear_session()
 
     def clear_session(self):
@@ -218,6 +223,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.scene_chat()
         elif self.path == "/world/chat/nearby":
             self.nearby_chat()
+        elif self.path == GROUP_SIGNAL_ROUTE:
+            self.group_signal()
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory(?:\?restore=([^&]*))?", self.path):
@@ -537,6 +544,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/world/chat/nearby":
             self.nearby_chat(publish=True)
+            return
+        if self.path == GROUP_SIGNAL_ROUTE:
+            self.group_signal(update=True)
             return
         if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
             self.account_storage(int(match[1]), write=True)
@@ -1093,6 +1103,47 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(201 if publish else 200, result)
 
+    def group_signal(self, *, update=False):
+        """Read or exchange short PCM samples for selected party roles.
+
+        Check membership in the same transaction that chooses an audience so
+        a session change or leaving the party cannot revive a previous opt-in.
+
+        Args:
+            update: Whether to read an opt-in change or sample from the request.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            body = self.read_body() if update else {}
+            if body is None:
+                return
+            enabled = body.get("enabled")
+            samples = body.get("samples")
+            if update and not (
+                body.keys() == {"enabled"} and type(enabled) is bool
+                or body.keys() == {"samples"} and isinstance(samples, list)
+                and len(samples) == GROUP_SIGNAL_LENGTH and all(type(value) is int and 0 <= value <= 255
+                                                                for value in samples)
+            ):
+                self.reply(400, {"error": "invalid_group_signal"})
+                return
+            try:
+                campaign.require(account.character_id is not None, "enter_world_first")
+                with closing(self.server.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    self.owned_character(database, account, account.character_id)
+                    membership = party.party_for(database, account.character_id)
+                    campaign.require(membership is not None, "party_membership_required", 403)
+                    result = self.server.exchange_group_signal(database, account, membership, enabled, samples)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(201 if samples is not None else 200, result)
+
     def nearby_chat(self, *, publish=False):
         """Publish or read local text for the account's confirmed game role.
 
@@ -1454,6 +1505,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.nearby_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.guild_chat_lock = Lock()
         self.guild_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
+        self.group_signal_history = deque(maxlen=GROUP_SIGNAL_LIMIT)
         self.tls = tls
         self.clock = time
         self.game = None
@@ -1535,13 +1587,61 @@ class LocalWorldServer(ThreadingHTTPServer):
             return self.accounts.get(account_id)
 
     def select_online_role(self, account, character_id):
-        """Set presence while the caller holds this account's session lock.
+        """Set presence and clear signal opt-in under the account's session lock.
 
         Clear the role before resetting its session deadline so that a selected
         role always has the deadline of the session that selected it.
         """
         with self.accounts_lock:
             account.character_id = character_id
+            account.group_signal = None
+
+    def exchange_group_signal(self, database, account, membership, enabled, samples):
+        """Scope a temporary signal to the current members and opt-in sessions.
+
+        Recheck the recorded audience on read. A changed membership or opt-in
+        has a different identity even when the same character returns.
+
+        Args:
+            database: Connection holding the current membership transaction.
+            account: Caller whose selected session is locked.
+            membership: Caller's active party membership.
+            enabled: New opt-in state, or None to leave it unchanged.
+            samples: Validated PCM samples to publish, or None to read.
+
+        Returns:
+            The send acknowledgement or the caller's opt-in and buffered signals.
+
+        Raises:
+            campaign.RuleError: The caller tries to send before opting in.
+        """
+        members = dict(database.execute(
+            "SELECT character_id, membership_id FROM party_members WHERE party_id = ?", (membership["id"],),
+        ))
+        with self.accounts_lock:
+            now = monotonic()
+            member_id = membership["membership_id"]
+            if account.group_signal is not None and account.group_signal[0] != member_id:
+                account.group_signal = None
+            if enabled is False:
+                account.group_signal = None
+            elif enabled is True and account.group_signal is None:
+                account.group_signal = (member_id, secrets.token_hex(16))
+            selection = account.group_signal
+            active = {peer.group_signal for peer in self.accounts.values()
+                      if peer.group_signal is not None and now < peer.deadline
+                      and members.get(peer.character_id) == peer.group_signal[0]}
+            history = self.group_signal_history
+            while history and history[0][0] <= now:
+                history.popleft()
+            if samples is not None:
+                campaign.require(selection is not None, "group_signal_disabled")
+                message = {"sender_id": account.character_id, "samples": samples}
+                history.append((now + GROUP_SIGNAL_SECONDS, selection, active - {selection}, message))
+                return {"status": "sent"}
+            return {"enabled": selection is not None, "samples": [
+                message for _, source, audience, message in history if selection in audience and source in active
+            ]}
 
     def online_role_ids(self):
         """Snapshot selected roles with unexpired sessions without locking accounts."""

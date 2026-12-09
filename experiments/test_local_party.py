@@ -151,6 +151,85 @@ class PartyTest(unittest.TestCase):
             for x in range(1, 7):
                 self.command(player, "move", [x, 0, 0])
 
+    def test_group_signal_is_limited_to_enabled_current_party_sessions(self):
+        """Keep muted and rejoining listeners outside the previously selected audience."""
+        path = "/world/party/signal"
+        empty = {"enabled": False, "samples": []}
+        enabled = empty | {"enabled": True}
+        samples = [128, 138, 148, 138, 128, 118, 108, 118] * 8
+        frame = {"samples": samples}
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+            party_id = self.join_party("north", "west")
+            self.call("south", "GET", path, status=403)
+            self.assertEqual(self.call("west", "GET", path), empty)
+            self.call("north", "POST", path, frame, status=409)
+            for player in ("north", "west"):
+                self.assertEqual(self.call(player, "POST", path, {"enabled": True}), enabled)
+            for invalid in ([], samples + [128], samples[:-1] + [True], samples[:-1] + [256]):
+                self.call("north", "POST", path, {"samples": invalid}, status=400)
+            self.call("north", "POST", path, frame, status=201)
+            self.call("south", "GET", path, status=403)
+            self.join_party("north", "south")
+            self.call("north", "POST", path, frame, status=201)
+            message = frame | {"sender_id": self.roles["north"]}
+            received = enabled | {"samples": [message]}
+            self.assertEqual(self.call("west", "GET", path), enabled | {"samples": [message, message]})
+            self.assertEqual(self.call("south", "GET", path), empty)
+            self.assertEqual(self.call("south", "POST", path, {"enabled": True}), enabled)
+            self.assertEqual(self.call("south", "GET", path), enabled)
+            self.assertEqual(self.call("west", "POST", path, {"enabled": False}), empty)
+            self.call("north", "POST", path, frame, status=201)
+            self.assertEqual(self.call("west", "GET", path), empty)
+            self.assertEqual(self.call("west", "POST", path, {"enabled": True}), enabled)
+            self.assertEqual(self.call("west", "GET", path), enabled)
+            self.call("north", "POST", path, frame, status=201)
+            self.assertEqual(self.call("west", "GET", path), received)
+
+            self.leave("west", party_id)
+            self.call("west", "GET", path, status=403)
+            self.join_party("north", "west")
+            self.assertEqual(self.call("west", "GET", path), empty)
+            self.call("west", "POST", path, {"enabled": True})
+            self.assertEqual(self.call("west", "GET", path), enabled)
+            self.call("north", "POST", path, frame, status=201)
+            self.assertEqual(self.call("west", "GET", path), received)
+            self.call("west", "DELETE", "/session")
+            self.call("west", "GET", path, status=401)
+            status, new_session = request(self.port, "POST", "/session", ACCOUNTS["west"])
+            self.assertEqual(status, 201)
+            self.tokens["west"] = new_session["token"]
+            self.call("west", "GET", path, status=409)
+            self.enter("west")
+            self.assertEqual(self.call("west", "POST", path, {"enabled": True}), enabled)
+            self.assertEqual(self.call("west", "GET", path), enabled)
+            self.call("north", "POST", path, frame, status=201)
+            self.assertEqual(self.call("west", "GET", path), received)
+            self.leave("north", party_id)
+            self.assertEqual(self.call("west", "GET", path), enabled)
+
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+            self.enter("west")
+            self.assertEqual(self.call("west", "GET", path), empty)
+
+    def test_group_signal_evicts_old_samples_and_expires_recent_samples(self):
+        """Keep only recent short samples within the local buffer limit."""
+        path = "/world/party/signal"
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+            for player in ("north", "west"):
+                self.enter(player)
+            self.join_party("north", "west")
+            for player in ("north", "west"):
+                self.call(player, "POST", path, {"enabled": True})
+            for index in range(34):
+                self.call("north", "POST", path, {"samples": [128 + index] * 64}, status=201)
+            self.now += 2
+            received = self.call("west", "GET", path)["samples"]
+            self.assertEqual([frame["samples"][0] for frame in received], list(range(130, 162)))
+            self.now += 1
+            self.assertEqual(self.call("west", "GET", path), {"enabled": True, "samples": []})
+
     def test_matchmaking_waits_and_two_roles_reach_the_same_annex_after_restart(self):
         path = "/world/matchmaking"
         with self.serve():

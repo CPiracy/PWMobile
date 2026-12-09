@@ -908,6 +908,75 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(owner, sibling_id, class_id=scene_id, config=config)
                 self.assertEqual(self.take(owner, 12852), {2: 0, 3: 1})
 
+    def test_select_practice_pet_restores_only_the_owned_guid_after_restart(self):
+        """Keep the saved battle selection for the owner across a server restart."""
+        scene_id, data_id, target_id = 971_301, 971_302, 2_713_003
+        spawn = (6.0, 3.0, 15.0)
+        profile = self.directory / "battle-pet-scene.json"
+        profile.write_text(json.dumps({
+            "class_id": scene_id, "spawn": spawn,
+            "npcs": [{"server_id": target_id, "data_id": data_id + 1, "position": spawn, "level": 1, "force": 0}],
+            "practice_pet": {"role_id": 1, "data_id": data_id, "name": "Linenfin", "tame_target_id": target_id},
+        }), encoding="utf-8")
+        scene = load_scene(profile)
+        serve = partial(self.serve, scene, game_factory=partial(GlobalGameServer, scene_players=True))
+
+        def enter(client, role):
+            """Enter a saved role and return its initial pet roster."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.take(client, 12035)
+            self.assertEqual(self.take(client, 10954)[1], scene_id)
+            self.assertEqual(self.take(client, 12507)[4], role)
+            return self.take(client, 12852)
+
+        with serve() as (_, game):
+            owner_id = game.create_role("local", "LinenfinKeeper", {2: 0, 3: 1}, ())["id"]
+            visitor_id = game.create_role("second", "LinenfinVisitor", {2: 0, 3: 1}, ())["id"]
+            self.assertEqual(scene.practice_pet.role_id, owner_id)
+            self.assertTrue(game.grant_practice_tame("local", scene.practice_pet))
+        with closing(sqlite3.connect(self.database, isolation_level=None)) as database:
+            columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
+            if "battle_selected" in columns:
+                database.execute("ALTER TABLE global_practice_tames DROP COLUMN battle_selected")
+
+        selection = integer(1, owner_id)
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as visitor:
+                self.assertEqual(enter(visitor, visitor_id), {2: 0, 3: 1})
+                visitor.send(10276, integer(1, 1))
+                self.take(visitor, 10870)
+                for request in (selection, integer(1, visitor_id)):
+                    visitor.send(13022, request)
+                    self.flush_commands(visitor)
+
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                roster = enter(owner, owner_id)
+                self.assertEqual(roster[2], 0)
+                self.assertEqual(dict(scalar_fields(roster[1]))[5], owner_id)
+                owner.send(13022, selection)
+                self.flush_commands(owner)
+                owner.send(10276, integer(1, 1))
+                self.take(owner, 10870)
+                for request in (integer(1, visitor_id), selection * 2, b"\x08"):
+                    with self.subTest(payload=request.hex()):
+                        owner.send(13022, request)
+                        self.flush_commands(owner)
+
+                for _ in range(2):
+                    owner.send(13022, selection)
+                    owner.send(1)
+                    self.assertEqual(self.take(owner, 12044), {1: owner_id})
+                    self.assertEqual(self.take(owner, 2), {})
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.assertEqual(enter(owner, owner_id), roster | {2: owner_id})
+
     def test_practice_pet_appears_and_is_recalled_on_reusable_scene_sockets(self):
         """Publish the owner's pet only to ready peers sharing the same instance."""
         profile = self.directory / "pet-scene.json"

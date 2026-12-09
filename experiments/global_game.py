@@ -74,7 +74,9 @@ from global_ground_items import (
     pickup_object_id, place_ground_drop,
 )
 from global_homestead import (
-    FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, empty_map_reply,
+    ENTER_HOME, FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD,
+    PERSONAL_HOME_SCHEMA, SYNC_HOME_DATA, empty_map_reply, personal_home, personal_home_message,
+    prepare_personal_home, requested_home,
 )
 from global_inventory import (
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
@@ -1529,6 +1531,12 @@ class GameHandler(BaseRequestHandler):
         if message in MAP_REQUESTS and self.server.homestead_map and self.scene_acknowledged:
             if (response := empty_map_reply(message, transform(body, self.nonce))) is not None:
                 self.reply(*response)
+            return
+        if message == ENTER_HOME and self.server.home_scene is not None:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.scene.class_id == self.server.scene.class_id and self.practice_aircraft is None
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.enter_owned_home(transform(body, self.nonce))
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
@@ -4045,6 +4053,22 @@ class GameHandler(BaseRequestHandler):
             self.server.refresh_team(role_id)
         record("game_role_returned_to_list", role_id=role_id)
 
+    def enter_owned_home(self, payload):
+        """Transfer the active role only when the request names its own home.
+
+        Args:
+            payload: Protobuf body of an authorized session's entry request.
+        """
+        guid = requested_home(payload)
+        if guid is None:
+            return
+        with closing(self.server.world.connect()) as database:
+            if personal_home(database, self.role_id) != guid:
+                return
+        role = self.server.role(self.account.id, self.role_id)
+        if role is not None:
+            self.enter_scene(role, destination=replace(self.server.home_scene, instance=role["id"]))
+
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.
 
@@ -4107,7 +4131,15 @@ class GameHandler(BaseRequestHandler):
             starting_missions: Missions to publish on entry.
         """
         saved_class = role["scene_class"]
+        home_guid = None
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        if destination is None and (home_scene := self.server.home_scene) is not None:
+            with closing(self.server.world.connect()) as database:
+                home_guid = prepare_personal_home(
+                    database, role["id"], eligible=role["level"] >= self.server.home_min_level,
+                )
+            if home_guid is not None and saved_class == home_scene.class_id:
+                scene = replace(home_scene, instance=role["id"])
         arrival = entry_position or scene.spawn
         position = tuple(role[axis] for axis in "xyz")
         aircraft, clear_flight = self.server.scene_entry_flight(role, scene, transfer=destination is not None)
@@ -4223,8 +4255,8 @@ class GameHandler(BaseRequestHandler):
                 config += b"".join(integer(field, limit) for field, limit in (
                     (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),
                 ) if limit is not None)
-            if self.server.homestead_map:
-                config += integer(OPEN_HOME_FIELD, 1) + integer(OPEN_HOME_LEVEL_FIELD, OPEN_HOME_LEVEL)
+            if self.server.homestead_map or self.server.home_scene is not None:
+                config += integer(OPEN_HOME_FIELD, 1) + integer(OPEN_HOME_LEVEL_FIELD, self.server.home_min_level)
             if self.server.native_role_socket:
                 config += (integer(lab_gem_socket.OPEN_GEM, 1)
                            + integer(lab_gem_socket.GEM_MIN_LEVEL, self.server.gem_socket.min_level))
@@ -4237,6 +4269,8 @@ class GameHandler(BaseRequestHandler):
                     self.reply(lab_gem_socket.SYNC_GEM_SLOTS, lab_gem_socket.role_gem_slots(database, role["id"]))
             if self.server.homestead_map:
                 self.reply(FREE_SETTLEMENT, integer(1, 0))
+            if home_guid is not None:
+                self.reply(SYNC_HOME_DATA, personal_home_message(home_guid, role["id"]))
             if titles or self.server.has_title_rewards:
                 self.reply(SYNC_TITLE_INFO, title_info(titles, title_id))
             self.mission_list_sent = False
@@ -4431,7 +4465,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  daily_sign_in=False,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
-                 starplate=None, practice=None, sacred_books=None, meridians=None):
+                 starplate=None, practice=None, sacred_books=None, meridians=None,
+                 home_scene=None, home_min_level=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4479,6 +4514,8 @@ class GlobalGameServer(ThreadingTCPServer):
             practice: Optional authored Practice node and rank purchase rules.
             sacred_books: Authored first-rank activations keyed by book ID.
             meridians: Optional authored manual and material-only meridian rules.
+            home_scene: Private scene template reserved for authored personal homes.
+            home_min_level: Optional minimum level for the first personal home assignment.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -4635,6 +4672,16 @@ class GlobalGameServer(ThreadingTCPServer):
                         if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None]
         self.has_practice_tames = bool(tame_targets)
         self.scenes = {profile.class_id: profile for profile in profiles}
+        if home_min_level is not None and (home_scene is None or not positive_item_integer(home_min_level)):
+            raise ValueError("Personal home level requires a private scene and a positive level")
+        if home_scene is not None and (
+            not isinstance(home_scene, Scene) or home_scene.class_id in self.scenes
+            or (home_scene.exit_to is not None and home_scene.exit_to not in self.scenes)
+            or any((home_scene.practice_recovery, home_scene.practice_flight, home_scene.practice_pet, home_scene.duel))
+        ):
+            raise ValueError("Personal homes require a separate scene without practice or duel rules")
+        self.home_scene = home_scene
+        self.home_min_level = home_min_level or (1 if home_scene is not None else OPEN_HOME_LEVEL)
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
         if len(self.scenes) != len(profiles):
             raise ValueError("Duplicate scene class")
@@ -4760,6 +4807,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
             """)
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
+            if self.home_scene is not None:
+                database.execute(PERSONAL_HOME_SCHEMA)
             if "appearance" not in columns:
                 database.execute("ALTER TABLE global_roles ADD COLUMN appearance BLOB NOT NULL DEFAULT X''")
             if "ground_profile" not in columns:

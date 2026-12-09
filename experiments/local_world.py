@@ -1883,6 +1883,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-test-recharges", type=Path, help="JSON file with local test checkout products")
     parser.add_argument("--game-airbus", type=Path, help="JSON list of AirBus boarding points and their unlock missions")
     parser.add_argument("--game-homestead-map", action="store_true", help="enable the empty Homestead Tribe map")
+    parser.add_argument("--game-home-scene", type=Path, help="authored scene profile for private TCP homes")
+    parser.add_argument("--game-home-min-level", type=int, help="minimum role level for an authored private home")
     parser.add_argument("--game-mail", type=Path, help="JSON list of system mail deliveries for existing roles")
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
     parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
@@ -1900,6 +1902,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
     if args.game_item_combine is not None and args.game_bag is None:
         parser.error("--game-item-combine requires --game-bag with the material and product items")
+    if args.game_home_min_level is not None and args.game_home_scene is None:
+        parser.error("--game-home-min-level requires --game-home-scene")
     if args.game_meridians is not None and args.game_bag is None:
         parser.error("--game-meridians requires --game-bag with the authored material")
     if args.game_sacred_books is not None and args.game_bag is None:
@@ -1924,6 +1928,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_craft or args.game_activeness or args.game_starplate or args.game_recharge_catalog or args.game_airbus
             or args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
+            or args.game_home_scene is not None
             or args.game_nearby_chat_radius is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -2143,6 +2148,8 @@ def main(argv=None, *, game_factory=None):
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
                     **({"homestead_map": True} if args.game_homestead_map else {}),
+                    **({"home_scene": load_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}
+                       if args.game_home_scene is not None else {}),
                     **({"scene_players": True} if args.game_scene_players else {}),
                 )
         except (OSError, ValueError, sqlite3.Error) as error:

@@ -842,6 +842,62 @@ class PartyTest(unittest.TestCase):
             self.act("south", "accept", invite["id"], status=409)
             self.assertIsNone(self.party("south")["party"])
 
+    def test_party_leader_can_hand_over_control_without_leaving(self):
+        """Transfer admission and rally control while preserving the original roster."""
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            party_id = self.join_party("north", "west")
+            original = self.party("north")["party"]
+            memberships = {name: self.party(name)["membership_id"] for name in ("north", "west")}
+            rally = self.act("north", "rally")["rally"]
+            self.act("north", "invite", self.roles["south"])
+            invitation = self.party("south")["invitations"][0]
+            self.act("south", "apply_to_join", party_id)
+            application = self.party("north")["join_requests"][0]
+
+            def transfer(actor, target, status=200, membership=None):
+                return self.act(actor, "transfer_leadership", self.roles[target], status=status,
+                                membership_id=membership if membership is not None else memberships[actor])
+
+            self.assertEqual(transfer("west", "north", 403), {"error": "leader_required"})
+            self.assertEqual(transfer("north", "west", 409, "0" * 32), {"error": "party_changed"})
+            self.assertEqual(transfer("north", "south", 409), {"error": "member_required"})
+            for operation in ("UPDATE OF leader_id ON parties", "DELETE ON party_invites", "DELETE ON party_rallies"):
+                with self.subTest(operation=operation):
+                    with closing(sqlite3.connect(self.database)) as database, database:
+                        database.execute(f"""
+                            CREATE TRIGGER skip_leadership BEFORE {operation}
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    try:
+                        self.assertEqual(transfer("north", "west", 503), {"error": "storage_unavailable"})
+                        self.assertEqual(self.party("north")["party"], original)
+                        self.assertEqual(self.party("west")["rally"], rally)
+                        self.assertEqual(self.party("south")["invitations"], [invitation])
+                    finally:
+                        with closing(sqlite3.connect(self.database)) as database, database:
+                            database.execute("DROP TRIGGER skip_leadership")
+
+            expected = {**original, "leader_id": self.roles["west"]}
+            self.assertEqual(transfer("north", "west")["party"], expected)
+            self.assertEqual(transfer("north", "west", 403), {"error": "leader_required"})
+            self.assertEqual(self.party("west")["party"], expected)
+            self.assertEqual(self.party("south")["invitations"], [])
+            self.assertEqual(self.party("west")["join_requests"], [application])
+            self.assertNotIn("join_requests", self.party("north"))
+            self.assertNotIn("rally", self.party("west"))
+            self.assertEqual(self.act("north", "rally", status=403), {"error": "leader_required"})
+
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            self.assertEqual(self.party("west")["party"], expected)
+            self.assertEqual(self.party("west")["join_requests"], [application])
+            for name, membership in memberships.items():
+                self.assertEqual(self.party(name)["membership_id"], membership)
+            self.assertEqual(self.act("west", "rally")["rally"]["leader_id"], self.roles["west"])
+
     def test_party_rally_uses_the_leader_position_and_expires_at_its_deadline(self):
         """Publish the current leader's position without moving any member."""
         with self.serve():

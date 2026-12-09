@@ -532,6 +532,56 @@ def respond_to_join_request(database, leader_id, request_id, now, accept):
         database.execute("DELETE FROM party_join_requests WHERE id = ?", (request_id,))
 
 
+def change_leader(database, party_id, leader_id):
+    """Store the new leader and revoke actions issued by the previous leader.
+
+    Pending applications target the party, so the new leader can resolve
+    them. Invitations and rally points are issued in the leader's name.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        party_id: Party whose leadership is changing.
+        leader_id: Current member taking over the party.
+
+    Raises:
+        sqlite3.IntegrityError: The leadership change or revocation was not stored.
+    """
+    if database.execute("UPDATE parties SET leader_id = ? WHERE id = ?", (leader_id, party_id)).rowcount != 1:
+        raise sqlite3.IntegrityError("Party leadership transfer did not update its party row")
+    database.execute("DELETE FROM party_invites WHERE party_id = ?", (party_id,))
+    database.execute("DELETE FROM party_rallies WHERE party_id = ?", (party_id,))
+    if database.execute("""
+        SELECT 1 FROM party_invites WHERE party_id = ?
+        UNION ALL SELECT 1 FROM party_rallies WHERE party_id = ? LIMIT 1
+    """, (party_id, party_id)).fetchone():
+        raise sqlite3.IntegrityError("Could not revoke the previous leader's invitations and rally")
+
+
+def transfer_leadership(database, leader_id, target_id, membership_id):
+    """Hand over a party without changing its roster or member identities.
+
+    The membership token binds the request to the leader's selected party.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        leader_id: Current leader requesting the transfer.
+        target_id: Different member chosen as the next leader.
+        membership_id: Token from the requesting leader's party snapshot.
+
+    Raises:
+        local_rules.RuleError: The membership, authority or target is invalid.
+        sqlite3.IntegrityError: The leadership change or revocation was not stored.
+    """
+    require(isinstance(membership_id, str) and re.fullmatch(r"[a-f0-9]{32}", membership_id),
+            "invalid_membership_id", 400)
+    party = party_for(database, leader_id)
+    require(party is not None and party["leader_id"] == leader_id, "leader_required", 403)
+    require(party["membership_id"] == membership_id, "party_changed")
+    target = party_for(database, target_id)
+    require(target_id != leader_id and target is not None and target["id"] == party["id"], "member_required")
+    change_leader(database, party["id"], target_id)
+
+
 def leave(database, character_id, party_id, membership_id):
     """Leave a party within the caller's transaction.
 
@@ -556,10 +606,7 @@ def leave(database, character_id, party_id, membership_id):
     if party["leader_id"] == character_id:
         remaining = members(database, party_id)
         if remaining:
-            if database.execute("UPDATE parties SET leader_id = ? WHERE id = ?",
-                                (remaining[0]["id"], party_id)).rowcount != 1:
-                raise sqlite3.IntegrityError("Party leadership transfer did not update its party row")
-            database.execute("DELETE FROM party_invites WHERE party_id = ?", (party_id,))
+            change_leader(database, party_id, remaining[0]["id"])
         elif database.execute("DELETE FROM parties WHERE id = ?", (party_id,)).rowcount != 1:
             raise sqlite3.IntegrityError("Could not disband the empty party")
 
@@ -578,7 +625,7 @@ def apply(database, character_id, body, now):
     """
     action, target = body.get("action"), body.get("target")
     require(isinstance(action, str) and action in {
-        "invite", "accept", "decline", "cancel_invite", "leave",
+        "invite", "accept", "decline", "cancel_invite", "leave", "transfer_leadership",
         "apply_to_join", "accept_join_request", "decline_join_request",
     }, "unknown_action", 400)
     require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
@@ -588,6 +635,8 @@ def apply(database, character_id, body, now):
         cancel_invite(database, character_id, target, now)
     elif action == "leave":
         leave(database, character_id, target, body.get("membership_id"))
+    elif action == "transfer_leadership":
+        transfer_leadership(database, character_id, target, body.get("membership_id"))
     elif action == "apply_to_join":
         request_join(database, character_id, target, now)
     elif action in {"accept_join_request", "decline_join_request"}:

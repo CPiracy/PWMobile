@@ -422,7 +422,7 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
         role_id: Character who owns both stacks.
         profile: Backpack catalogue with the stack limit.
         guid: Selected stack's GUID.
-        destination_guid: Explicit recipient with matching binding for the local operation.
+        destination_guid: Matching recipient in an active slot for the local operation.
             Without it, use the existing automatic bound-stack selection.
 
     Returns:
@@ -450,8 +450,8 @@ def merge_stacks(database, role_id, profile, guid, *, destination_guid=None):
     else:
         recipient_slot, recipient = next(((slot, stack) for slot, stack in occupied.items()
                                           if stack.guid == destination_guid), (None, None))
-        if (recipient is None or recipient_slot == selected_slot or recipient.item_id != selected.item_id
-                or recipient.bound != selected.bound):
+        if (recipient is None or not 0 <= recipient_slot < profile.slots or recipient_slot == selected_slot
+                or recipient.item_id != selected.item_id or recipient.bound != selected.bound):
             return None
         donor_slot, donor = selected_slot, selected
     quantity = recipient.quantity + donor.quantity

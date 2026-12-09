@@ -5144,6 +5144,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 guid, destination_guid = arguments
                 changes = merge_stacks(database, role_id, self.bag, guid, destination_guid=destination_guid)
             else:
+                occupied = database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?", (role_id,))
+                if occupied.fetchone()[0] > self.bag.slots:
+                    raise RuleError("inventory_sort_unavailable", 409)
                 changes = sort_bag(database, role_id)
             if changes is None:
                 raise RuleError(f"inventory_{action}_unavailable", 409)

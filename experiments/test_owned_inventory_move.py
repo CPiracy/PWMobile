@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from global_game import GlobalGameServer, Scene
 from global_inventory import Stack
@@ -212,3 +212,70 @@ class OwnedInventoryMoveTest(unittest.TestCase):
             self.assertEqual(self.inventory(world, owner, role, merge), (200, before))
             self.assertEqual(self.inventory(world, owner, role, sort), (200, sorted_pack))
             self.assertEqual(self.inventory(world, owner, role), (200, sorted_pack))
+
+    def test_sort_refuses_over_capacity_after_profile_change_and_retries(self):
+        """Keep overflowing saved slots intact and still compact a pack that fits."""
+        sort = {"action": "sort", "request_id": "sort-after-resize"}
+        with self.serve() as (world, game):
+            owner = self.owner(world)
+            full = game.create_role("local", "Full Satchel", {2: 0, 3: 1}, ())["id"]
+            sparse = game.create_role("local", "Sparse Satchel", {2: 0, 3: 1}, ())["id"]
+            for role, quantity in ((full, 11), (sparse, 1)):
+                self.assertTrue(game.grant_item("local", role, 78032, 1))
+                self.assertTrue(game.grant_item("local", role, 78031, quantity))
+            _, full_start = self.inventory(world, owner, full)
+            _, sparse_start = self.inventory(world, owner, sparse)
+            move = {"action": "move", "request_id": "make-sparse", "guid": sparse_start["items"][0]["guid"],
+                    "destination_slot": 3}
+            status, sparse_saved = self.inventory(world, owner, sparse, move)
+            self.assertEqual(status, 200, sparse_saved)
+            self.assertEqual([item["slot"] for item in sparse_saved["items"]], [1, 3])
+
+        with patch.dict(BAG, slots=2), self.serve() as (world, _):
+            owner = self.owner(world)
+            self.assertEqual(self.inventory(world, owner, full, sort), (409, {"error": "inventory_sort_unavailable"}))
+            self.assertEqual(self.inventory(world, owner, full), (200, full_start | {"capacity": 2}))
+            compact = [item | {"slot": slot} for slot, item in enumerate(sparse_saved["items"])]
+            self.assertEqual(self.inventory(world, owner, sparse, sort), (200, {"capacity": 2, "items": compact}))
+
+        with self.serve() as (world, _):
+            owner = self.owner(world)
+            self.assertEqual(self.inventory(world, owner, full), (200, full_start))
+            ordered = sorted(full_start["items"], key=lambda item: item["item_id"])
+            sorted_pack = full_start | {"items": [item | {"slot": slot} for slot, item in enumerate(ordered)]}
+            self.assertEqual(self.inventory(world, owner, full, sort), (200, sorted_pack))
+            self.assertEqual(self.inventory(world, owner, full, sort), (200, sorted_pack))
+
+    def test_merge_requires_active_recipient_but_recovers_a_stack_from_a_retired_slot(self):
+        """Recover items into an active slot and keep receipts from the old capacity."""
+        with self.serve() as (world, game):
+            owner = self.owner(world)
+            role = game.create_role("local", "Recovered Satchel", {2: 0, 3: 1}, ())["id"]
+            self.assertTrue(game.grant_item("local", role, 78031, 5))
+            _, start = self.inventory(world, owner, role)
+            split = {"action": "split", "request_id": "first-split", "guid": start["items"][0]["guid"],
+                     "quantity": 2, "destination_slot": 3}
+            status, separated = self.inventory(world, owner, role, split)
+            self.assertEqual(status, 200, separated)
+            first, last = separated["items"]
+            old_merge = {"action": "merge", "request_id": "original-merge", "guid": first["guid"],
+                         "destination_guid": last["guid"]}
+            status, old_receipt = self.inventory(world, owner, role, old_merge)
+            self.assertEqual(status, 200, old_receipt)
+            status, saved = self.inventory(world, owner, role, split | {
+                "request_id": "second-split", "guid": last["guid"], "quantity": 3, "destination_slot": 0,
+            })
+            self.assertEqual(status, 200, saved)
+            active, retired = saved["items"]
+
+        with patch.dict(BAG, slots=2), self.serve() as (world, _):
+            owner = self.owner(world)
+            self.assertEqual(self.inventory(world, owner, role, old_merge), (200, old_receipt))
+            refused = old_merge | {"request_id": "recover-merge", "guid": active["guid"]}
+            self.assertEqual(self.inventory(world, owner, role, refused),
+                             (409, {"error": "inventory_merge_unavailable"}))
+            self.assertEqual(self.inventory(world, owner, role), (200, saved | {"capacity": 2}))
+            recover = refused | {"guid": retired["guid"], "destination_guid": active["guid"]}
+            recovered = {"capacity": 2, "items": [active | {"quantity": 5}]}
+            self.assertEqual(self.inventory(world, owner, role, recover), (200, recovered))
+            self.assertEqual(self.inventory(world, owner, role, recover), (200, recovered))

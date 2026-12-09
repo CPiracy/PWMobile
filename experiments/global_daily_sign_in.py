@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import sqlite3
 
 from global_inventory import add_items, positive_item_integer
+from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer
 
 
@@ -30,9 +31,16 @@ CALENDAR_SCHEMA = """
 
 
 @dataclass(frozen=True)
+class DailySignInReward:
+    item_id: int = 0
+    quantity: int = 0
+    silver: int = 0
+
+
+@dataclass(frozen=True)
 class DailySignIn:
     starts_at: int | None
-    rewards: tuple[tuple[int, int], ...]
+    rewards: tuple[DailySignInReward, ...]
 
     def day(self, now):
         """Find the active day in the authored calendar.
@@ -77,34 +85,43 @@ class DailySignIn:
             The protobuf payload of the Daily Sign-In snapshot.
         """
         fields = []
-        for index, (item_id, quantity) in enumerate(self.rewards, FIRST_DAY):
+        for index, reward in enumerate(self.rewards, FIRST_DAY):
             fields.extend(((2, index), (3, SIGNED if index in claims else NOT_SIGNED),
-                           (5, 0), (6, 0), (7, 0), (9, 0), (10, item_id), (11, quantity),
+                           (5, 0), (6, 0), (7, reward.silver), (9, 0),
+                           (10, reward.item_id), (11, reward.quantity),
                            (12, 0), (13, 0), (14, 100)))
         display_day = min(max(day, FIRST_DAY), len(self.rewards))
         fields.extend(((15, display_day), (16, 1), (17, display_day), (18, len(claims)), (19, int(day in claims)),
                        (20, 0), (21, 0), (22, 1), (23, int(day == display_day)), (24, 0)))
         return b"".join(integer(tag, value) for tag, value in fields)
 
-    def grant(self, database, role_id, bag, day):
-        """Grant the eligible day's reward and write its mark in the same transaction.
+    def grant(self, database, role_id, bag, day, *, starting_silver):
+        """Grant the day's item or silver and write its mark in the same transaction.
 
         Args:
             database: SQLite connection in the caller's write transaction.
             role_id: ID of the character eligible to claim.
             bag: Backpack profile for the character.
             day: Active, unclaimed day confirmed by the caller.
+            starting_silver: Initial silver balance for characters without a wallet row.
 
         Returns:
-            The updated bag slots, or None if the reward does not fit.
+            Updated bag slots and an optional silver balance, or None if the reward cannot fit.
 
         Raises:
             sqlite3.IntegrityError: The claim mark was not inserted.
         """
-        item_id, quantity = self.rewards[day - FIRST_DAY]
-        slots = add_items(database, role_id, bag, item_id, quantity, bound=True)
-        if slots is None:
-            return None
+        reward = self.rewards[day - FIRST_DAY]
+        slots, balance = (), None
+        if reward.silver:
+            balance = wallet_balance(database, role_id, SILVER_COIN, starting_silver) + reward.silver
+            if balance > MAX_BALANCE:
+                return None
+            save_wallet_balance(database, role_id, SILVER_COIN, balance)
+        else:
+            slots = add_items(database, role_id, bag, reward.item_id, reward.quantity, bound=True)
+            if slots is None:
+                return None
         if self.starts_at is None:
             mark = database.execute("INSERT INTO global_first_daily_sign_in (character_id) VALUES (?)", (role_id,))
         else:
@@ -113,7 +130,7 @@ class DailySignIn:
             """, (role_id, self.starts_at, day))
         if mark.rowcount != 1:
             raise sqlite3.IntegrityError("Daily sign-in claim marker was not inserted")
-        return slots
+        return slots, balance
 
 
 def parse_daily_sign_in(config, bag):
@@ -134,17 +151,20 @@ def parse_daily_sign_in(config, bag):
     if config is True:
         if bag is None or FIRST_REWARD not in bag.items:
             raise ValueError("Daily sign-in requires item 807 in the authored Bag")
-        return DailySignIn(None, ((FIRST_REWARD, 1),))
-    if bag is None or not isinstance(config, dict) or config.keys() != {"starts_at", "rewards"}:
-        raise ValueError("A daily sign-in calendar requires an explicit start, rewards and a Bag")
+        return DailySignIn(None, (DailySignInReward(item_id=FIRST_REWARD, quantity=1),))
+    if not isinstance(config, dict) or config.keys() != {"starts_at", "rewards"}:
+        raise ValueError("A daily sign-in calendar requires an explicit start and rewards")
     start, rewards = config["starts_at"], config["rewards"]
     if type(start) is not int or not 0 <= start < 2**53 or not isinstance(rewards, list) or not 1 <= len(rewards) <= 28:
         raise ValueError("Invalid daily sign-in start or calendar length")
-    items = []
+    entries = []
     for reward in rewards:
-        if (not isinstance(reward, dict) or reward.keys() != {"item_id", "quantity"}
-                or not all(positive_item_integer(value) for value in reward.values())
-                or reward["item_id"] not in bag.items):
+        if not isinstance(reward, dict) or not all(positive_item_integer(value) for value in reward.values()):
             raise ValueError("Invalid daily sign-in calendar reward")
-        items.append((reward["item_id"], reward["quantity"]))
-    return DailySignIn(start, tuple(items))
+        if reward.keys() == {"silver"}:
+            entries.append(DailySignInReward(silver=reward["silver"]))
+        elif reward.keys() == {"item_id", "quantity"} and bag is not None and reward["item_id"] in bag.items:
+            entries.append(DailySignInReward(item_id=reward["item_id"], quantity=reward["quantity"]))
+        else:
+            raise ValueError("Invalid daily sign-in calendar reward")
+    return DailySignIn(start, tuple(entries))

@@ -2809,7 +2809,7 @@ class GameHandler(BaseRequestHandler):
         self.daily_sign_in_day = day
 
     def claim_daily_sign_in(self, payload):
-        """Publish an eligible reward only after the Bag and claim mark commit.
+        """Publish an eligible reward after the reward and claim mark commit.
 
         Args:
             payload: Protobuf request carrying a calendar day index.
@@ -2819,7 +2819,7 @@ class GameHandler(BaseRequestHandler):
                          if payload == integer(1, index)), None)
         if selected is None:
             return
-        slots = None
+        grant = None
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
@@ -2828,11 +2828,16 @@ class GameHandler(BaseRequestHandler):
             day = calendar.day(self.server.world.clock())
             claims = calendar.claims(database, self.role_id)
             if selected == day and day not in claims:
-                slots = calendar.grant(database, self.role_id, self.server.bag, day)
-                if slots is not None:
+                grant = calendar.grant(database, self.role_id, self.server.bag, day,
+                                       starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0))
+                if grant is not None:
                     claims.add(day)
-        if slots:
-            self.publish_bag_slots(slots)
+        if grant is not None:
+            slots, balance = grant
+            if slots:
+                self.publish_bag_slots(slots)
+            if balance is not None:
+                self.publish_wallet({SILVER_COIN: balance})
         self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, calendar.packet(day, claims))
         self.daily_sign_in_day = day
 
@@ -5350,7 +5355,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.currency_exchange is not None:
             self.wallet_defaults.setdefault(GOLD_COIN, 0)
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
-        if self.mail is not None or any(quest.silver for quest in self.missions.values()):
+        if (self.mail is not None or any(quest.silver for quest in self.missions.values())
+                or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.practice = global_practice.Practice.parse(practice)
         if self.practice is not None or self.starting_contribution is not None:

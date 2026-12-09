@@ -13647,6 +13647,81 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual([item["quantity"] for item in request(web.server_port, "GET", path, token)[1]["items"]],
                              [1, 2])
 
+    def test_daily_sign_in_calendar_credits_silver_once_after_claim_commit(self):
+        """Grant a synthetic cash reward and restore both the mark and wallet."""
+        start = 1_800_000_123
+        factory = partial(GlobalGameServer, daily_sign_in={"starts_at": start, "rewards": [{"silver": 17}]})
+        claim = integer(1, 1)
+
+        def enter(client, role, *, balance, signed):
+            """Read the scene, wallet and claim state after login."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, config={49: 1, 587: 0})
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+            snapshot(client, signed=signed)
+            self.take(client, 12432)
+
+        def snapshot(client, *, signed):
+            """Check the advertised silver, reward type and sign-in mark."""
+            fields = self.take(client, 11823)
+            self.assertEqual({tag: fields[tag] for tag in (2, 3, 7, 10, 11, 18, 19, 22, 23)},
+                             {2: 1, 3: 1 + signed, 7: 17, 10: 0, 11: 0, 18: signed,
+                              19: signed, 22: 1, 23: 1})
+
+        def assert_saved(database, credits, days):
+            """Read wallet and calendar rows from a separate SQLite connection."""
+            wallet_rows = database.execute(
+                "SELECT currency_type, balance FROM global_wallet WHERE character_id = ?", (role,)
+            )
+            mark_rows = database.execute(
+                "SELECT starts_at, day FROM global_daily_sign_in_claims WHERE character_id = ?", (role,)
+            )
+            self.assertEqual(list(map(tuple, wallet_rows)), credits)
+            self.assertEqual(list(map(tuple, mark_rows)), days)
+
+        with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            web.clock = lambda: start
+            role = game.create_role("local", "SignInSilver", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                enter(client, role, balance=0, signed=0)
+                client.send(11934, integer(1, 2))
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    assert_saved(database, [], [])
+                    database.execute("""
+                        CREATE TRIGGER skip_silver_mark BEFORE INSERT ON global_daily_sign_in_claims
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(11934, claim)
+                self.assertIsNone(client.receive_before_disconnect())
+
+            with closing(web.connect()) as database, database:
+                assert_saved(database, [], [])
+                database.execute("DROP TRIGGER skip_silver_mark")
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                enter(client, role, balance=0, signed=0)
+                client.send(11934, claim)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 17})
+                snapshot(client, signed=1)
+                client.send(11934, claim)
+                snapshot(client, signed=1)
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                assert_saved(database, [(0, 17)], [(start, 1)])
+
+        with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            web.clock = lambda: start
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                enter(client, role, balance=17, signed=1)
+                client.send(11934, claim)
+                snapshot(client, signed=1)
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                assert_saved(database, [(0, 17)], [(start, 1)])
+
     def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):
         activeness = {
             "day_start_hour_utc": 16, "minimum_level": 15,

@@ -1,0 +1,2 @@
+{"time": "2026-12-09T12:33:11+00:00", "event": "lab_auction_request", "role_id": 2, "message": 11627, "fields": {}, "monotonic_ns": 11824462618933}
+{"time": "2026-12-09T12:33:11+00:00", "event": "lab_auction_written", "role_id": 2, "message": 12867, "monotonic_ns": 11824463705628}

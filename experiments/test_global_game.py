@@ -3418,6 +3418,115 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([letter.guid for letter in inbox(database, buyer, deadline)],
                                  [RETURN_MAIL_GUID_BASE + sold])
 
+    def test_world_auction_lists_a_replacement_at_the_fixed_price_deadline(self):
+        """Use the expired listing's quota without a separate seller refresh.
+
+        Roll back the old return and preserve the new stack if the
+        replacement fails, then recover with one letter after reconnecting.
+        """
+        from global_auction import LOT_GUID_BASE, RETURN_MAIL_GUID_BASE
+        from global_inventory import load_bag
+        from global_mail import inbox
+        from global_shop import SILVER_COIN, wallet_balance
+
+        items = (78031, 78032)
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in items}}
+        auction = {
+            "items": list(items), "starting_silver": 100, "max_lots": 1,
+            "base_min": 10, "base_max": 50, "buyout_min": 20, "buyout_max": 100,
+            "fee_rate": 3, "max_fee": 22, "step_percent": 5, "presentation_seconds": 90,
+            "buyout_starting_balance": 75,
+        }
+        start = 1_800_000_000
+        deadline = start + auction["presentation_seconds"]
+        look = integer(1, 0) + integer(2, 3) + integer(4, 100)
+        with self.serve(bag=bag, auction=auction) as (web, game), ExitStack() as stack:
+            web.clock = lambda: start
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            _, buyer_ticket = self.ticket(web, OTHER_KEY)
+            seller = stack.enter_context(self.connect(game, seller_ticket))
+            buyer = stack.enter_context(self.connect(game, buyer_ticket))
+            self.take(seller, 10003)
+            self.take(buyer, 10003)
+            seller_role = self.create(seller, "ExpirySeller")
+            buyer_role = self.create(buyer, "ExpiryBuyer")
+            config = {485: 1, 587: 0, 2147: 1}
+            for client, role in ((seller, seller_role), (buyer, buyer_role)):
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432)[10], 100)
+
+            for item in items:
+                self.assertTrue(game.grant_item("local", seller_role, item, 2))
+                guid = dict(scalar_fields(self.take(seller, 10408)[3]))[2]
+                payload = integer(1, guid) + integer(2, 10) + integer(3, 30)
+                if item == items[0]:
+                    seller.send(12061, payload)
+                    self.take(seller, 10408)
+                    self.assertEqual(self.take(seller, 12432), {1: seller_role, 10: 78})
+                    self.take(seller, 12530)
+                    self.take(seller, 12276)
+
+            buyer.send(11944, look)
+            first = dict(scalar_fields(self.take(buyer, 10892)[18]))
+            web.clock = lambda: deadline - 1
+            seller.send(12061, payload)
+            self.flush_commands(seller)
+            web.clock = lambda: deadline
+            seller.send(12061, integer(1, guid) + integer(2, 1) + integer(3, 30))
+            self.flush_commands(seller)
+            with closing(web.connect()) as database:
+                self.assertEqual(inbox(database, seller_role, deadline), [])
+                database.execute("""
+                    CREATE TRIGGER skip_auction_replacement BEFORE INSERT ON global_auction_lots
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            seller.send(12061, payload)
+            seller.send(1)
+            self.assertIsNone(seller.receive_before_disconnect())
+            with closing(web.connect()) as database:
+                lots = database.execute("SELECT id, cancelled_at FROM global_auction_lots").fetchall()
+                self.assertEqual([tuple(lot) for lot in lots], [(first[1] - LOT_GUID_BASE, None)])
+                self.assertEqual(wallet_balance(database, seller_role, SILVER_COIN, 100), 78)
+                self.assertEqual(inbox(database, seller_role, deadline), [])
+                self.assertEqual([(item.guid, item.quantity) for item in load_bag(database, seller_role).values()],
+                                 [(guid, 2)])
+                database.execute("DROP TRIGGER skip_auction_replacement")
+
+            _, seller_ticket = self.ticket(web, TEST_KEY)
+            seller = stack.enter_context(self.connect(game, seller_ticket))
+            self.take(seller, 10003)
+            seller.send(11271, integer(1, seller_role))
+            self.assertEqual(self.take(seller, 12354), {1: 0, 2: seller_role})
+            self.read_scene(seller, seller_role, config=config)
+            seller.send(10276, integer(1, 1))
+            self.take(seller, 11606)
+            self.assertEqual(dict(scalar_fields(self.take(seller, 10408)[3]))[2], guid)
+            self.assertEqual(self.take(seller, 12432)[10], 78)
+            seller.send(12061, payload)
+            self.take(seller, 10408)
+            self.assertEqual(self.take(seller, 12432), {1: seller_role, 10: 56})
+            mail = self.take(seller, 10041)
+            self.assertEqual(mail[1], RETURN_MAIL_GUID_BASE + first[1] - LOT_GUID_BASE)
+            attachment = dict(scalar_fields(mail[16]))
+            self.assertEqual((attachment[1], attachment[4]), (items[0], 2))
+            self.assertEqual(self.take(seller, 12530), {1: 1, 2: 1})
+            self.take(seller, 12276)
+            seller.send(12061, payload)
+            self.flush_commands(seller)
+
+            buyer.send(11944, look)
+            listing = self.take(buyer, 10892)
+            self.assertEqual(listing[19], 1)
+            replacement = dict(scalar_fields(listing[18]))
+            self.assertNotEqual(first[1], replacement[1])
+            self.assertEqual(dict(scalar_fields(replacement[4]))[1], items[1])
+            with closing(web.connect()) as database:
+                self.assertEqual(len(inbox(database, seller_role, deadline)), 1)
+                self.assertEqual(inbox(database, buyer_role, deadline), [])
+                self.assertEqual(load_bag(database, seller_role), {})
+
     def test_world_auction_escrows_a_stack_and_returns_it_once_to_the_seller(self):
         from global_auction import cancel_listing
 

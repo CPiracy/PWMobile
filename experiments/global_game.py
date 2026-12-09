@@ -2345,8 +2345,9 @@ class GameHandler(BaseRequestHandler):
         """Update auctions and publish committed changes to the current role.
 
         A seller refreshing the local fixed-price list collects unsold
-        lots whose display windows have ended. Other auction profiles
-        continue using their ordinary presentation and cancellation flow.
+        lots whose display windows have ended. A new listing collects
+        the same returns before checking the quota and commits them only
+        when the replacement listing succeeds.
 
         Args:
             message: Auction command received from the active session.
@@ -2397,7 +2398,7 @@ class GameHandler(BaseRequestHandler):
             return
         reserved = returned = None
         expired = []
-        collect_expired = message == global_auction.ASK_SELL_LIST and local_fixed_price
+        collect_expired = local_fixed_price and message in (global_auction.ASK_SELL_LIST, global_auction.SELL)
         writes = collect_expired or message in (global_auction.SELL, global_auction.CANCEL)
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE" if writes else "BEGIN")
@@ -2408,6 +2409,7 @@ class GameHandler(BaseRequestHandler):
                 reserved = global_auction.list_stack(database, profile, self.role_id, request[1], request[2],
                                                       request[3], now)
                 if reserved is None:
+                    database.rollback()
                     return
             elif message == global_auction.CANCEL:
                 returned = global_auction.cancel_listing(database, self.role_id, request[1], now)

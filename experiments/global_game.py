@@ -34,9 +34,10 @@ from global_activeness import (
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_combat import (
     ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE,
-    SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP,
-    USE_SKILL, USE_SKILL_RESULT, apply_attack, attack_arguments, known_skill_message, load_target_health,
-    parse_combat, skill_bar_arguments, skill_bar_slots, skill_result_message,
+    SHARED_SPAWN_SCHEMA, SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
+    TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
+    known_skill_message, load_shared_spawns, load_target_health, parse_combat, restore_due_shared_spawns,
+    shared_spawn_rooms_due, skill_bar_arguments, skill_bar_slots, skill_result_message,
 )
 from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
@@ -742,6 +743,7 @@ class GameHandler(BaseRequestHandler):
         self.next_mount_skin_deadline = None
         self.scene_move_serial = 0
         self.visible_scene_players = {}
+        self.visible_shared_targets = {}
         self.scene_update_condition = Condition()
         self.scene_updates_closed = False
         self.scene_refresh_pending = False
@@ -880,6 +882,8 @@ class GameHandler(BaseRequestHandler):
                         del self.visible_scene_players[role_id]
                         self.scene_moves.pop(role_id, None)
                     self.write_reply(DELETE_OBJECT, integer(1, role_id))
+            if room[0] in self.server.shared_targets:
+                self.sync_shared_targets_locked(peers.keys() | {self.role_id})
             newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
             if not newcomers:
                 return
@@ -971,7 +975,9 @@ class GameHandler(BaseRequestHandler):
                         continue
                     check_player = (echo is not None or guild_id is not None
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
-                                                   FRIEND_ADDED))
+                                                   FRIEND_ADDED)
+                                    or (expected_player is not None and message in (CREATE_NPC, TARGET_HP,
+                                                                                    DELETE_OBJECT)))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
@@ -1356,8 +1362,40 @@ class GameHandler(BaseRequestHandler):
             target = self.server.combat_targets.get((self.scene.class_id, npc.server_id))
             if target is None:
                 self.reply(CREATE_NPC, npc_message(npc))
-            elif target.available(health) and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0:
+            elif (target.shared_respawn_ms is None and target.available(health)
+                  and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0):
                 self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp))
+
+    def sync_shared_targets_locked(self, occupied_ids):
+        """Publish the latest shared targets for the acknowledged scene.
+
+        The caller holds the send lock and has retired departed players. Clear
+        colliding NPC objects before new players are announced on the same IDs.
+
+        Args:
+            occupied_ids: Live player IDs in this room, including the receiver.
+        """
+        player = self.scene_player
+        for npc, current in self.server.shared_target_snapshot(self.scene):
+            previous = self.visible_shared_targets.get(npc.server_id)
+            if npc.server_id in occupied_ids:
+                if previous is not None and previous.hp:
+                    self.write_reply(DELETE_OBJECT, integer(1, npc.server_id), expected_player=player)
+                self.visible_shared_targets.pop(npc.server_id, None)
+                continue
+            if previous == current:
+                continue
+            same_life = previous is not None and previous.generation == current.generation
+            if previous is not None and previous.hp and (not same_life or not current.hp):
+                self.write_reply(DELETE_OBJECT, integer(1, npc.server_id), expected_player=player)
+            if current.hp:
+                if same_life and previous.hp:
+                    state = integer(1, npc.server_id) + integer(2, current.hp)
+                    self.write_reply(TARGET_HP, state, expected_player=player)
+                else:
+                    state = npc_message(npc, hp=current.hp, max_hp=current.max_hp)
+                    self.write_reply(CREATE_NPC, state, expected_player=player)
+            self.visible_shared_targets[npc.server_id] = current
 
     def sync_combat_skills(self, role):
         if role["id"] == self.server.empty_probe_skills_role_id:
@@ -1449,8 +1487,8 @@ class GameHandler(BaseRequestHandler):
     def use_skill(self, payload, sequence):
         """Resolve one selected role's attack and publish its committed effects.
 
-        Only the accepted animation is shared with visible peers; health,
-        rewards and quest changes belong to the acting role's combat state.
+        Shared authored targets publish committed health to their scene. Other
+        targets, rewards and quest changes keep their existing scope.
 
         Args:
             payload: Encoded attack arguments from the acting role.
@@ -1463,23 +1501,35 @@ class GameHandler(BaseRequestHandler):
         if (arguments := attack_arguments(payload)) is None:
             return
         skill_id, target_id = arguments
-        result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id)
+        shared = self.server.shared_targets.get(self.scene.class_id, {})
+        seen = None
+        if shared:
+            with self.send_lock:
+                seen = {actor_id: state.generation for actor_id, state in self.visible_shared_targets.items()
+                        if state.hp}
+        result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen)
         if result is None:
             return
         impacts, direction, position, progress, activeness, unlocked, return_scene, award, changed_role = result
         animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
         self.reply(USE_SKILL_RESULT, animation)
+        changed_shared = False
         for npc, hp, damage in impacts:
             record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=npc.server_id, hp=hp,
                    damage=damage)
-            self.reply(TARGET_HP, integer(1, npc.server_id) + integer(2, hp))
+            if npc.server_id in shared:
+                changed_shared = True
+            else:
+                self.reply(TARGET_HP, integer(1, npc.server_id) + integer(2, hp))
             self.reply(SHOW_DAMAGE, integer(1, npc.server_id) + integer(2, TARGET_DAMAGE_FROM_PLAYER)
                        + integer(3, damage))
         completed = integer(1, self.role_id) + integer(2, NORMAL_FINISH) + integer(3, skill_id)
         self.reply(SKILL_FINISH, completed)
         self.publish_skill_animation(animation, completed)
+        if changed_shared:
+            self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
         for npc, hp, _ in impacts:
-            if hp == 0:
+            if hp == 0 and npc.server_id not in shared:
                 self.reply(BROADCAST_ATTRIBUTES, integer(1, npc.server_id) + integer(6, 1))
                 self.reply(DELETE_OBJECT, integer(1, npc.server_id))
         for mission_id, count, stage in progress:
@@ -3240,6 +3290,7 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
+            self.visible_shared_targets.clear()
             with self.scene_update_condition:
                 previous_peers = sorted(self.visible_scene_players)
                 self.visible_scene_players.clear()
@@ -3697,6 +3748,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.empty_probe_skills_role_id = self.auto_probe_role_id
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        self.shared_targets = {}
+        for (scene_class, actor_id), target in self.combat_targets.items():
+            if target.shared_respawn_ms is None:
+                continue
+            if not self.scene_players or scene_class in self.copy_event_quests:
+                raise ValueError("Shared combat targets require an authored scene with scene observers and no script")
+            self.shared_targets.setdefault(scene_class, {})[actor_id] = target
         for quest in self.missions.values():
             copy = quest.copy_scene
             if copy is None or not copy.defeat_targets:
@@ -3787,6 +3845,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
+            if self.shared_targets:
+                database.execute(SHARED_SPAWN_SCHEMA)
             if self.skill_bars:
                 database.execute(SKILL_BAR_SCHEMA)
             if self.bag is not None:
@@ -4156,6 +4216,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def service_actions(self):
         """Advance each live session's timers and heartbeat independently."""
+        if self.shared_targets:
+            self.advance_shared_respawns()
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
         if not heartbeat_due and not self.has_mission_timers:
@@ -4178,6 +4240,50 @@ class GlobalGameServer(ThreadingTCPServer):
                     handler.stop_scene_updates()
                 except OSError:
                     pass
+
+    def advance_shared_respawns(self):
+        """Restore due shared targets and notify observers after their state commits."""
+        now = int(self.world.clock() * 1000)
+        try:
+            with closing(self.world.connect()) as database, database:
+                rooms = [room for room in shared_spawn_rooms_due(database, now) if room[0] in self.shared_targets]
+                if not rooms:
+                    return
+                database.execute("BEGIN IMMEDIATE")
+                changed = {room for room in rooms if restore_due_shared_spawns(database, *room, now)}
+        except sqlite3.Error as error:
+            record("game_shared_respawn_delayed", reason=type(error).__name__)
+            return
+        self.refresh_shared_rooms(changed)
+
+    def refresh_shared_rooms(self, rooms):
+        """Queue reconciliation for ready observers in the changed rooms.
+
+        Args:
+            rooms: Scene class and instance pairs with committed changes.
+        """
+        if not rooms:
+            return
+        with self.connections_lock:
+            listeners = [peer for peer in self.connections if peer.scene_player is not None
+                         and peer.scene_player.room in rooms]
+        for peer in listeners:
+            peer.queue_scene_update(refresh=True)
+
+    def shared_target_snapshot(self, scene):
+        """Read the committed state used to reconcile one room's shared actors.
+
+        Args:
+            scene: Current scene and instance for the recipient.
+
+        Returns:
+            Scene actors and their saved or initial shared state.
+        """
+        entries = self.shared_targets[scene.class_id]
+        with closing(self.world.connect()) as database:
+            saved = load_shared_spawns(database, scene.class_id, scene.instance)
+        return [(npc, saved.get(npc.server_id, SharedSpawn(entry.hp, 1, None, entry.hp)))
+                for npc in scene.npcs if (entry := entries.get(npc.server_id)) is not None]
 
     def server_close(self):
         if self.scene_players:
@@ -4243,7 +4349,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return 0
         return min(target.hp, health.get(actor.server_id, target.hp))
 
-    def attack(self, account_id, role_id, scene, skill_id, target_id):
+    def attack(self, account_id, role_id, scene, skill_id, target_id, *, visible_shared=None):
         """Apply an attack and any resulting copy scene victory.
 
         Save both resource changes with the cooldown, target HP and rewards.
@@ -4257,6 +4363,7 @@ class GlobalGameServer(ThreadingTCPServer):
             scene: Character's active scene.
             skill_id: Requested attack skill.
             target_id: Primary target in the scene.
+            visible_shared: Shared actor generations already published to the attacker.
 
         Returns:
             Combat impacts and progress with optional return, experience, and
@@ -4269,6 +4376,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or self.scenes.get(scene.class_id) is not scene):
             return None
         npc = next(npc for npc in scene.npcs if npc.server_id == target_id)
+        shared = self.shared_targets.get(scene.class_id, {})
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
@@ -4301,7 +4409,29 @@ class GlobalGameServer(ThreadingTCPServer):
             if distance > effect.radius:
                 return None
             health = load_target_health(database, role_id, scene)
-            hp = self.combat_target_hp(database, role_id, scene, npc, health)
+            shared_health = {}
+            shared_now = None
+            if shared:
+                room = (scene.class_id, scene.instance)
+                with self.connections_lock:
+                    occupied = {player.role["id"] for peer in self.connections
+                                if (player := peer.scene_player) is not None and player.room == room
+                                and peer.owns_scene_player(player)} | {role_id}
+                current = load_shared_spawns(database, scene.class_id, scene.instance)
+                seen = visible_shared or {}
+                for actor_id, entry in shared.items():
+                    state = current.get(actor_id, SharedSpawn(entry.hp, 1, None, entry.hp))
+                    if actor_id not in occupied and seen.get(actor_id) == state.generation:
+                        shared_health[actor_id] = state
+                shared_now = int(self.world.clock() * 1000)
+
+            def available_health(actor):
+                if actor.server_id in shared:
+                    state = shared_health.get(actor.server_id)
+                    return state.hp if state is not None else 0
+                return self.combat_target_hp(database, role_id, scene, actor, health)
+
+            hp = available_health(npc)
             if not hp:
                 return None
             targets = [(npc, hp)]
@@ -4309,9 +4439,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 for actor in scene_npcs:
                     if actor.server_id == target_id or math.dist(actor.position, npc.position) > effect.area_radius:
                         continue
-                    if nearby_hp := self.combat_target_hp(database, role_id, scene, actor, health):
+                    if nearby_hp := available_health(actor):
                         targets.append((actor, nearby_hp))
-            impacts = apply_attack(database, role_id, scene, targets, effect, time_ns() // 1_000_000)
+            shared_hits = {actor_id: (state.max_hp, shared[actor_id].shared_respawn_ms, state.generation)
+                           for actor_id, state in shared_health.items()}
+            impacts = apply_attack(database, role_id, scene, targets, effect, time_ns() // 1_000_000,
+                                   shared=shared_hits, shared_now=shared_now)
             if not impacts:
                 return None
             defeated = [actor for actor, hp, _ in impacts if not hp]
@@ -4339,6 +4472,8 @@ class GlobalGameServer(ThreadingTCPServer):
             unlocked = []
             return_scene = None
             for actor in defeated:
+                if actor.server_id in shared:
+                    continue
                 if (activity := self.activeness) is not None:
                     activeness = activity.award_defeat(database, role, activity.day(time()), actor.data_id) or activeness
                 for mission in self.missions.values():

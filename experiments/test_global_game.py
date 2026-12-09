@@ -10922,6 +10922,244 @@ class GlobalGameTest(unittest.TestCase):
                     )]
                 self.assertEqual(recorded, [(actor_role, 7)])
 
+    def test_authored_shared_target_has_one_life_and_respawn_across_sessions(self):
+        """Share health and the respawn boundary without sharing the victory award."""
+        scene_id, actor_id, skill_id = 1201, 77021, 77022
+        scene = Scene(scene_id, (0, 0, 0), npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor_id, "hp": 5,
+                         "experience": 2, "shared_respawn_ms": 60_000}],
+        }
+        factory = partial(GlobalGameServer, scene_players=True)
+        serve = partial(self.serve, scene, combat=combat, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+        now = [100.0]
+        attack = integer(1, skill_id) + integer(2, actor_id)
+
+        def acknowledge(client, *, health=None):
+            client.send(10276, integer(1, 1))
+            self.take(client, 11754)
+            self.take(client, 12914)
+            self.take(client, 12432)
+            if health is not None:
+                npc = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((npc[1], npc[12], npc[15]), (actor_id, health, 5))
+
+        def messages_before_reply(client):
+            client.send(1)
+            result = []
+            while True:
+                message, body = client.receive()
+                if message == 2:
+                    return result
+                if message == 1:
+                    client.send(2)
+                elif message != 10615:
+                    result.append((message, dict(scalar_fields(body))))
+
+        def wait_for_updates(client, *required):
+            waiting = set(required)
+            result = []
+            while waiting:
+                message, body = client.receive()
+                if message == 1:
+                    client.send(2)
+                elif message != 10615:
+                    waiting.discard(message)
+                    result.append((message, dict(scalar_fields(body))))
+            return result
+
+        with patch("global_game.time_ns", side_effect=lambda: int(now[0] * 1_000_000_000)), serve() as (web, game):
+            web.clock = lambda: now[0]
+            _, first_ticket = self.ticket(web, TEST_KEY)
+            _, second_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, first_ticket) as first, self.connect(game, second_ticket) as second:
+                self.take(first, 10003)
+                first_role = self.create(first, "MeadowFirst")
+                self.read_scene(first, first_role, class_id=scene_id)
+                acknowledge(first, health=5)
+                self.take(second, 10003)
+                second_role = self.create(second, "MeadowSecond")
+                self.read_scene(second, second_role, class_id=scene_id)
+                acknowledge(second, health=5)
+                self.assertEqual(self.take(first, 12507)[4], second_role)
+                self.assertEqual(self.take(second, 12507)[4], first_role)
+
+                first.send(12890, attack)
+                first_frames = wait_for_updates(first, 10672)
+                second_frames = wait_for_updates(second, 10672)
+                for frames in (first_frames, second_frames):
+                    self.assertIn((10672, {1: actor_id, 2: 2}), frames)
+
+                second.send(12890, attack)
+                second_frames = wait_for_updates(second, 10528, 11468)
+                first_frames = wait_for_updates(first, 10528) + messages_before_reply(first)
+                for frames in (first_frames, second_frames):
+                    self.assertIn((10528, {1: actor_id}), frames)
+                self.assertEqual([body for message, body in first_frames if message == 11468], [])
+                self.assertEqual([body for message, body in second_frames if message == 11468], [{1: 2}])
+                self.assertEqual(game.role("local", first_role)["experience"], 0)
+                self.assertEqual(game.role("second", second_role)["experience"], 2)
+
+        with patch("global_game.time_ns", side_effect=lambda: int(now[0] * 1_000_000_000)), serve() as (web, game):
+            web.clock = lambda: now[0]
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, second_role))
+                self.take(client, 12354)
+                self.read_scene(client, second_role, class_id=scene_id)
+                acknowledge(client)
+                now[0] = 159.999
+                game.service_actions()
+                client.send(12890, attack)
+                premature = [message for message, _ in messages_before_reply(client)]
+                self.assertNotIn(10870, premature)
+                self.assertNotIn(10639, premature)
+                with closing(web.connect()) as database:
+                    hp = database.execute("SELECT hp FROM global_shared_combat_spawns").fetchone()[0]
+                    self.assertEqual(hp, 0)
+                now[0] = 160.0
+                game.service_actions()
+                npc = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((npc[1], npc[12], npc[15]), (actor_id, 5, 5))
+                game.service_actions()
+                self.assertNotIn(10870, [message for message, _ in messages_before_reply(client)])
+                self.assertEqual(game.role("second", second_role)["experience"], 2)
+                client.send(12890, attack)
+                self.assertIn((10672, {1: actor_id, 2: 2}), wait_for_updates(client, 10672))
+                now[0] += 1
+                client.send(12890, attack)
+                defeated = wait_for_updates(client, 10528, 11468)
+                self.assertIn((10528, {1: actor_id}), defeated)
+                self.assertEqual([body for message, body in defeated if message == 11468], [{1: 2}])
+                self.assertEqual(game.role("second", second_role)["experience"], 4)
+
+    def test_shared_target_snapshot_is_isolated_across_active_scene_transfers(self):
+        scene_id, actor_id, skill_id = 1201, 77021, 77022
+        scene = Scene(scene_id, (0, 0, 0), instance=1, npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))
+        separate = Scene(scene_id, (0, 0, 0), instance=2, npcs=scene.npcs)
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor_id, "hp": 5, "shared_respawn_ms": 60_000}],
+        }
+
+        def acknowledge(client, hp):
+            client.send(10276, integer(1, 1))
+            for message in (11754, 12914, 12432):
+                self.take(client, message)
+            npc = dict(scalar_fields(self.take(client, 10870)[1]))
+            self.assertEqual((npc[1], npc[12]), (actor_id, hp))
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(scene, combat=combat, game_factory=factory, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, first_ticket = self.ticket(web, TEST_KEY)
+            _, second_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, first_ticket) as first, self.connect(game, second_ticket) as second:
+                self.take(first, 10003)
+                first_role = self.create(first, "FirstRoom")
+                self.read_scene(first, first_role, class_id=scene_id)
+                acknowledge(first, 5)
+                first.send(12890, integer(1, skill_id) + integer(2, actor_id))
+                for message in (10639, 10708, 10937):
+                    self.take(first, message)
+                self.assertEqual(self.take(first, 10672), {1: actor_id, 2: 2})
+
+                self.take(second, 10003)
+                second_role = self.create(second, "LateRoom")
+                self.read_scene(second, second_role, class_id=scene_id)
+                acknowledge(second, 2)
+                self.assertEqual(self.take(second, 12507)[4], first_role)
+                self.assertEqual(self.take(first, 12507)[4], second_role)
+
+                account = web.account_for_session("second")
+                for destination, hp in ((separate, 5), (scene, 2)):
+                    with account.lock:
+                        handler = game.active_handler(account, second_role)
+                        handler.enter_scene(game.role(account.id, second_role), destination=destination)
+                    if destination is separate:
+                        self.assertEqual(self.take(second, 10528), {1: first_role})
+                        self.assertEqual(self.take(first, 10528), {1: second_role})
+                    self.assertEqual(self.take(second, 10954)[2], destination.instance)
+                    self.assertEqual(self.take(second, 12507)[2], destination.instance)
+                    acknowledge(second, hp)
+                self.assertEqual(self.take(second, 12507)[4], first_role)
+                self.assertEqual(self.take(first, 12507)[4], second_role)
+
+    def test_shared_target_yields_its_id_to_a_live_player_in_the_same_room(self):
+        """Hide a colliding actor before publishing the joining player object."""
+        scene_id, actor_id, skill_id = 1201, 2, 77022
+        scene = Scene(scene_id, (0, 0, 0), npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 5, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor_id, "hp": 5, "shared_respawn_ms": 60_000}],
+        }
+
+        def enter(client, name):
+            self.take(client, 10003)
+            role = self.create(client, name)
+            self.read_scene(client, role, class_id=scene_id)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11754)
+            self.take(client, 12914)
+            self.take(client, 12432)
+            return role
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(scene, combat=combat, game_factory=factory, starting_stats=LAB_STARTING_STATS) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as first:
+                first_role = enter(first, "MeadowObserver")
+                self.assertEqual(dict(scalar_fields(self.take(first, 10870)[1]))[1], actor_id)
+                with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as second:
+                    self.assertEqual(enter(second, "MeadowVisitor"), actor_id)
+                    self.assertEqual(self.take(first, 10528), {1: actor_id})
+                    self.assertEqual(self.take(first, 12507)[4], actor_id)
+                    self.assertEqual(self.take(second, 12507)[4], first_role)
+                    first.send(12890, integer(1, skill_id) + integer(2, actor_id))
+                    self.flush_commands(first)
+                    self.flush_commands(second)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute("SELECT COUNT(*) FROM global_shared_combat_spawns").fetchone()[0], 0)
+                self.assertEqual(self.take(first, 10528), {1: actor_id})
+                self.assertEqual(dict(scalar_fields(self.take(first, 10870)[1]))[1], actor_id)
+
+    def test_shared_target_stays_alive_if_the_victory_award_cannot_commit(self):
+        """Keep the shared target, award and cooldown in one transaction."""
+        scene_id, actor_id, skill_id = 1201, 77021, 77022
+        scene = Scene(scene_id, (0, 0, 0), npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 5, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor_id, "hp": 5,
+                         "experience": 2, "shared_respawn_ms": 60_000}],
+        }
+        factory = partial(GlobalGameServer, scene_players=True)
+        serve = partial(self.serve, scene, combat=combat, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "MeadowWriteFailure")
+            self.read_scene(client, role, class_id=scene_id)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11754)
+            self.take(client, 12914)
+            self.take(client, 12432)
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[12], 5)
+            self.flush_commands(client)
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_shared_award BEFORE UPDATE OF experience ON global_role_stats
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            client.send(12890, integer(1, skill_id) + integer(2, actor_id))
+            self.assertIsNone(client.receive_before_disconnect())
+            self.assertEqual(game.role("local", role)["experience"], 0)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_shared_combat_spawns").fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_combat_cooldowns").fetchone()[0], 0)
+
     def test_practice_target_counters_surviving_hits_and_allows_healing(self):
         """Check nonlethal practice and restore target HP and cooldown on reconnect."""
         target, skill = 8001, 77001

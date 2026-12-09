@@ -1694,7 +1694,7 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(role), sold)
 
     def test_merchant_offer_opens_daily_and_sells_one_discounted_tonic_per_role(self):
-        """Refresh a merchant offer, settle it once, and reopen it in the next UTC window."""
+        """Settle once per UTC window and keep prior receipts separate from the current quota."""
         path = "/world/state?include=merchant_offer"
 
         def storefront():
@@ -1782,11 +1782,15 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command(action, offer_id, status=409), closed)
             self.now += 1
             self.assertEqual(storefront(), upcoming | {"open": True})
-            self.assertEqual(self.command(action, offer_id, status=409), {"error": "insufficient_coins"})
-            self.assertEqual(storefront()["remaining"], 1)
+            retry_key = "morning-offer-next"
+            self.assertEqual(self.command(action, offer_id, key=retry_key, status=409),
+                             {"error": "insufficient_coins"})
+            self.assertEqual(self.command(action, offer_id, key="morning-offer-first"), discounted)
+            self.assertEqual(self.enter(avatar), discounted)
+            self.assertEqual(storefront(), upcoming | {"open": True})
             self.command("sell", "tonic")
             self.command("sell", "tonic")
-            renewed = self.command(action, offer_id)
+            renewed = self.command(action, offer_id, key=retry_key)
             self.assertEqual((renewed["coins"], renewed["items"]), (0, {"tonic": 2}))
             self.assertEqual(storefront()["remaining"], 0)
 

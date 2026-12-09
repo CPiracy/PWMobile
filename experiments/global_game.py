@@ -3817,8 +3817,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.wallet_defaults or self.test_bid_credits is not None:
                 initialize_wallet(database, self.wallet_defaults)
             if self.test_bid_credits is not None:
-                database.execute(local_auction_bid.SCHEMA)
-                database.execute(local_auction_bid.DELIVERY_SCHEMA)
+                local_auction_bid.initialize(database)
             if self.vouchers is not None:
                 database.execute(lab_vouchers.VOUCHER_SCHEMA)
             if self.test_recharges is not None:
@@ -4712,12 +4711,16 @@ class GlobalGameServer(ThreadingTCPServer):
         if action == "create" and "item_guid" in body:
             expected.add("item_guid")
             require(body["item_guid"] is not None, "invalid_auction_item_guid", 400)
+        if action == "create" and "guild_only" in body:
+            expected.add("guild_only")
+            require(type(body["guild_only"]) is bool, "invalid_auction_guild_scope", 400)
         require(expected and body.keys() == expected,
                 "invalid_test_auction_action", 400)
         require(lot_id is None or (type(lot_id) is int and 0 < lot_id < 2**63), "invalid_auction_lot", 400)
         if "lot_id" in fields[action]:
             require(lot_id is not None, "invalid_auction_lot", 400)
         require(self.role(account.id, role_id) is not None, "character_not_found", 404)
+        role_selected = account.character_id == role_id
         clock = self.world.clock
         initial = self.test_bid_credits
         with closing(self.world.connect()) as database:
@@ -4725,23 +4728,25 @@ class GlobalGameServer(ThreadingTCPServer):
                 available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
                 return {"available": available}
             if action == "create":
+                guild_only = body.get("guild_only", False)
+                require(not guild_only or role_selected, "enter_world_first")
                 lot = local_auction_bid.create_bid_lot(database, role_id, body["expires_at"], clock,
-                                                      bag=self.bag, item_guid=body.get("item_guid"))
+                                                      bag=self.bag, item_guid=body.get("item_guid"), guild_only=guild_only)
                 return {"lot_id": lot}
             if action == "read":
-                lot = local_auction_bid.read_bid_lot(database, lot_id)
-                require(lot is not None, "auction_lot_unavailable", 404)
+                lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
                 if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
-                    local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial, bag=self.bag)
-                    lot = local_auction_bid.read_bid_lot(database, lot_id)
+                    local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial, viewer_id=role_id,
+                                                   bag=self.bag, role_selected=role_selected)
+                    lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
                 return lot
             if action == "bid":
                 amount = body["amount"]
                 balance = local_auction_bid.place_bid(database, lot_id, role_id, amount, clock, initial=initial,
-                                                    bag=self.bag)
+                                                    bag=self.bag, role_selected=role_selected)
                 return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
             closed = local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial,
-                                                     owner_id=role_id, bag=self.bag)
+                                                     owner_id=role_id, bag=self.bag, role_selected=role_selected)
             return {"lot_id": lot_id, "closed": closed}
 
     def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):

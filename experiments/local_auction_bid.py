@@ -7,6 +7,7 @@ from global_inventory import (
     MAX_BAG_GUID, MAX_ITEM_INTEGER, BagItem, add_items, consume_item_stack, owned_bag_stack, positive_item_integer,
 )
 from global_shop import MAX_BALANCE, save_wallet_balance, wallet_balance
+from local_guild import membership
 from local_rules import require
 
 
@@ -20,6 +21,7 @@ SCHEMA = f"""
         bidder_id INTEGER REFERENCES global_roles (character_id),
         amount INTEGER NOT NULL DEFAULT 0,
         closed_at INTEGER,
+        guild_id INTEGER CHECK (guild_id > 0),
         CHECK ((bidder_id IS NULL AND amount = 0)
             OR (bidder_id IS NOT NULL AND amount BETWEEN 1 AND {MAX_BID_CREDITS})),
         CHECK (closed_at IS NULL OR bidder_id IS NULL)
@@ -36,7 +38,22 @@ DELIVERY_SCHEMA = f"""
 """
 
 
-def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid=None):
+def initialize(database):
+    """Initialize the bid tables and keep older lots unrestricted.
+
+    Keep the captured guild ID after a guild dissolves so an outstanding
+    hold remains settleable by the seller.
+
+    Args:
+        database: Connection used to initialize the synthetic profile.
+    """
+    database.execute(SCHEMA)
+    database.execute(DELIVERY_SCHEMA)
+    if not any(row[1] == "guild_id" for row in database.execute("PRAGMA table_info(lab_auction_bid_lots)")):
+        database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN guild_id INTEGER CHECK (guild_id > 0)")
+
+
+def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid=None, guild_only=False):
     """Create a synthetic lot and optionally hold one of the owner's items.
 
     Args:
@@ -46,6 +63,7 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
         clock: Callable returning Unix seconds after the write transaction begins.
         bag: Catalogue of backpack items accepted by the synthetic profile.
         item_guid: Optional unbound backpack stack from which to hold one item.
+        guild_only: Whether to scope the lot to the seller's current guild.
     Returns:
         The identifier of the new bid lot.
     Raises:
@@ -56,6 +74,11 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
     with database:
         require(type(expires_at) is int and int(clock()) < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
         _require_role(database, owner_id)
+        guild_id = None
+        if guild_only:
+            member = membership(database, owner_id)
+            require(member is not None, "guild_membership_required", 403)
+            guild_id = member["id"]
         if item_guid is not None:
             require(type(item_guid) is int and 0 < item_guid <= MAX_BAG_GUID, "invalid_auction_item_guid", 400)
             require(bag is not None, "auction_bid_delivery_unavailable")
@@ -64,8 +87,8 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
             slot, stack = selected
             require(not stack.bound and stack.item_id in bag.items, "auction_bid_item_ineligible")
         saved = database.execute("""
-            INSERT INTO lab_auction_bid_lots (owner_id, expires_at) VALUES (?, ?)
-        """, (owner_id, expires_at))
+            INSERT INTO lab_auction_bid_lots (owner_id, expires_at, guild_id) VALUES (?, ?, ?)
+        """, (owner_id, expires_at, guild_id))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save auction bid lot")
         if item_guid is not None:
@@ -88,7 +111,8 @@ def read_bid_lot(database, lot_id):
         The lot state, or None if the identifier does not exist.
     """
     lot = database.execute("""
-        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount, l.closed_at, d.item_id, d.recipient_id, d.price
+        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount, l.closed_at,
+               d.item_id, d.recipient_id, d.price, l.guild_id
         FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
         WHERE l.id = ?
     """, (lot_id,)).fetchone()
@@ -96,13 +120,40 @@ def read_bid_lot(database, lot_id):
         return None
     fields = ("lot_id", "owner_id", "expires_at", "bidder_id", "amount", "closed_at")
     state = dict(zip(fields, lot[:6], strict=True))
-    item, recipient, price = lot[6:]
+    item, recipient, price, guild_id = lot[6:]
     if item is not None:
         state["delivery"] = {"item_id": item, "recipient_id": recipient, "price": price}
+    if guild_id is not None:
+        state["guild_id"] = guild_id
     return state
 
 
-def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None):
+def read_bid_lot_for(database, lot_id, role_id, *, role_selected):
+    """Read one lot if its current scope permits the role to see it.
+
+    Read the lot and the membership in the same SQLite snapshot.
+
+    Args:
+        database: Connection outside a transaction.
+        lot_id: Identifier of the bid lot.
+        role_id: Role requesting the lot.
+        role_selected: Whether the session currently selected this role.
+
+    Returns:
+        The visible lot state.
+
+    Raises:
+        RuleError: The lot is missing or outside the role's scope.
+    """
+    with database:
+        database.execute("BEGIN")
+        lot = read_bid_lot(database, lot_id)
+        require(lot is not None and _can_view(database, lot.get("guild_id"), lot["owner_id"], role_id, role_selected),
+                "auction_lot_unavailable", 404)
+    return lot
+
+
+def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, role_selected=True):
     """Reserve a strictly higher bid and release a replaced bidder's hold.
 
     An immediate transaction serializes competing bids and closures. Its time
@@ -117,6 +168,7 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None):
         clock: Callable returning Unix seconds after the write transaction begins.
         initial: Profile credits for a role without a wallet row.
         bag: Current catalogue used to verify an escrowed item is still offered.
+        role_selected: Whether the bidder is the session's selected HTTP role.
     Returns:
         The bidder's remaining available balance.
     Raises:
@@ -129,12 +181,15 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None):
     with database:
         now = int(clock())
         lot = database.execute("""
-            SELECT l.owner_id, l.bidder_id, l.amount, d.item_id
+            SELECT l.owner_id, l.bidder_id, l.amount, d.item_id, l.guild_id
             FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
             WHERE l.id = ? AND l.closed_at IS NULL AND l.expires_at > ?
         """, (lot_id, now)).fetchone()
         require(lot is not None, "auction_lot_unavailable", 404)
-        owner_id, previous_bidder, previous_amount, item_id = lot
+        owner_id, previous_bidder, previous_amount, item_id, guild_id = lot
+        if guild_id is not None:
+            require(role_selected and _is_guild_member(database, guild_id, role_id)
+                    and _is_guild_member(database, guild_id, owner_id), "auction_lot_unavailable", 404)
         require(item_id is None or (bag is not None and item_id in bag.items), "auction_bid_delivery_unavailable")
         require(role_id != owner_id, "own_auction_lot")
         _require_role(database, role_id)
@@ -154,7 +209,7 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None):
     return remaining
 
 
-def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, bag=None):
+def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=None, bag=None, role_selected=True):
     """Close a synthetic lot, settling delivery or releasing the hold once.
 
     An expired lot with an item and a winner pays the seller and delivers the
@@ -168,7 +223,9 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, bag=None):
         clock: Callable returning Unix seconds after the write transaction begins.
         initial: Profile credits for a role without a wallet row.
         owner_id: Seller requesting closure before the deadline, if any.
+        viewer_id: Role triggering automatic settlement when reading, if any.
         bag: Catalogue used to deliver or return an item to a backpack.
+        role_selected: Whether the actor is the session's selected HTTP role.
     Returns:
         Whether the lot was closed by this call.
     Raises:
@@ -180,13 +237,16 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, bag=None):
     with database:
         now = int(clock())
         lot = database.execute("""
-            SELECT l.owner_id, l.expires_at, l.bidder_id, l.amount, d.item_id
+            SELECT l.owner_id, l.expires_at, l.bidder_id, l.amount, d.item_id, l.guild_id
             FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
             WHERE l.id = ? AND l.closed_at IS NULL AND (l.expires_at <= ? OR l.owner_id = ?)
         """, (lot_id, now, owner_id)).fetchone()
         if lot is None:
             return False
-        seller, expires_at, bidder_id, amount, item_id = lot
+        seller, expires_at, bidder_id, amount, item_id, guild_id = lot
+        actor_id = owner_id if owner_id is not None else viewer_id
+        if not _can_view(database, guild_id, seller, actor_id, role_selected):
+            return False
         sold = item_id is not None and bidder_id is not None and now >= expires_at
         if bidder_id is not None:
             _credit_bid_wallet(database, seller if sold else bidder_id, amount, initial)
@@ -209,6 +269,40 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, bag=None):
         if saved.rowcount != 1:
             raise IntegrityError("Could not close auction bid lot")
     return True
+
+
+def _can_view(database, guild_id, owner_id, actor_id, role_selected):
+    """Check whether an actor may read a lot or trigger its settlement.
+
+    A selected seller can inspect their own hold after leaving the guild.
+
+    Args:
+        database: Connection in the transaction reading the lot.
+        guild_id: Captured guild, or None for an unrestricted lot.
+        owner_id: Seller who created the lot.
+        actor_id: Role requesting access.
+        role_selected: Whether the actor is selected in the session.
+
+    Returns:
+        Whether the current actor is allowed access.
+    """
+    return guild_id is None or (role_selected and (actor_id == owner_id
+                                                   or _is_guild_member(database, guild_id, actor_id)))
+
+
+def _is_guild_member(database, guild_id, role_id):
+    """Check for an accepted role in the captured guild.
+
+    Args:
+        database: Connection in the transaction reading or changing the lot.
+        guild_id: Guild captured when the lot was created.
+        role_id: Role to check.
+
+    Returns:
+        Whether the role currently belongs to that guild.
+    """
+    member = membership(database, role_id)
+    return member is not None and member["id"] == guild_id
 
 
 def _require_role(database, role_id):

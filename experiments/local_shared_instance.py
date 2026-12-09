@@ -41,8 +41,8 @@ def enter(database, character_id, game, portal):
     """Open or join a group instance through the requested portal.
 
     The instance must be saved before the caller can save the character's
-    position and record a successful entry. Apply the destination's minimum
-    party size when opening a new instance.
+    position and record a successful entry. Apply the matched destination
+    and its minimum party size when opening a new instance.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -70,6 +70,7 @@ def enter(database, character_id, game, portal):
     game.apply("travel", portal, None)
     instance = game.data["instance"]
     require(instance is not None, "not_instance_portal")
+    require(party["match_destination"] in (None, game.data["scene"]), "match_destination_required")
     instance["party_id"] = party_id
     if active is not None:
         require(active["scene"] == game.data["scene"], "party_instance_already_active")

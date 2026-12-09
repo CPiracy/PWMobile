@@ -365,6 +365,73 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.enter("west")["campaign"]["instance"], instance)
             self.assertEqual(self.call("west", "GET", path), chosen)
 
+    def test_matchmaking_changes_waiting_destination_and_enters_one_matched_vault(self):
+        """Match equal goals only, preserve readiness after restart, and use both vault entrances."""
+        path = "/world/matchmaking"
+        annex = {"action": "join", "require_ready": True, "destination": "lab-annex"}
+        vault = annex | {"destination": "lab-vault"}
+        with self.serve():
+            self.reach_vault("north", "study-gate")
+            self.reach_vault("west", "vault-gate")
+            self.enter("south")
+            self.assertEqual(self.call("north", "POST", path, vault | {"destination": "unknown"}, status=400),
+                             {"error": "invalid_matchmaking_request"})
+            north = self.call("north", "POST", path, vault)
+            west = self.call("west", "POST", path, annex)
+            south = self.call("south", "POST", path, annex | {"require_ready": False})
+            for entry, destination in ((north, "lab-vault"), (west, "lab-annex"), (south, "lab-annex")):
+                self.assertEqual((entry["status"], entry["destination"]), ("waiting", destination))
+            self.now += 1
+            self.assertEqual(self.call("north", "POST", path, vault), north)
+            proposal = self.call("west", "POST", path, vault)
+            self.assertEqual((proposal["status"], proposal["destination"]), ("confirming", "lab-vault"))
+            self.assertEqual(self.call("north", "GET", path), proposal)
+            self.assertEqual(self.call("south", "GET", path), south)
+            self.assertEqual(self.call("west", "POST", path, annex, status=409),
+                             {"error": "match_proposal_destination_locked"})
+            ready = {"action": "ready", "proposal_id": proposal["proposal_id"]}
+            self.assertEqual(self.call("north", "POST", path, ready), proposal | {"confirmed": True})
+
+        with self.serve():
+            for player in ("north", "west", "south"):
+                self.enter(player)
+            self.assertEqual(self.call("north", "GET", path), proposal | {"confirmed": True})
+            self.assertEqual(self.call("west", "GET", path), proposal)
+            grouped = self.call("west", "POST", path, ready)
+            self.assertEqual((grouped["status"], grouped["party"]["destination"]), ("grouped", "lab-vault"))
+            self.assertEqual(self.call("north", "GET", path), grouped)
+            self.assertEqual(self.call("south", "GET", path), south)
+
+            for z in (3, 4):
+                self.command("north", "move", [0, 0, z])
+            before = self.world("north")
+            self.assertEqual(self.command("north", "party_travel", "annex-gate", status=409),
+                             {"error": "match_destination_required"})
+            self.assertEqual(self.world("north"), before)
+            opened = self.command("north", "party_travel", "study-gate")
+            joined = self.command("west", "party_travel", "vault-gate")
+            self.assertEqual((opened["scene"], joined["scene"]), ("lab-vault", "lab-vault"))
+            for field in ("id", "deadline", "phase", "party_id"):
+                self.assertEqual(opened["instance"][field], joined["instance"][field])
+            self.assertEqual(self.call("south", "GET", path), south)
+
+        with self.serve():
+            self.assertEqual(self.enter("west")["campaign"]["instance"], joined["instance"])
+            self.assertEqual(self.call("west", "GET", path), grouped)
+
+    def test_legacy_annex_join_can_replay_an_explicit_annex_proposal(self):
+        """Treat an omitted destination as annex when a waiter repeats a join."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            waiting = self.call("north", "POST", path, join)
+            self.assertNotIn("destination", waiting)
+            proposal = self.call("west", "POST", path, join | {"destination": "lab-annex"})
+            self.assertEqual((proposal["status"], proposal["destination"]), ("confirming", "lab-annex"))
+            self.assertEqual(self.call("north", "POST", path, join), proposal)
+
     def test_matchmaking_rolls_back_if_the_second_membership_write_is_skipped(self):
         """Restore the first queued role and retry after a failed second membership."""
         path = "/world/matchmaking"
@@ -621,8 +688,9 @@ class PartyTest(unittest.TestCase):
             self.enter("north")
             waiting = self.call("north", "POST", path, join)
         with closing(sqlite3.connect(self.database)) as database, database:
-            for column in ("require_ready", "proposal_id", "confirmed"):
+            for column in ("require_ready", "proposal_id", "confirmed", "destination"):
                 database.execute(f"ALTER TABLE party_match_queue DROP COLUMN {column}")
+            database.execute("ALTER TABLE parties DROP COLUMN match_destination")
         with self.serve():
             self.enter("north")
             self.enter("west")

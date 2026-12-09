@@ -9,6 +9,8 @@ from local_rules import require
 
 MATCH_WAIT_SECONDS = 60
 MATCH_READY_SECONDS = 30
+DEFAULT_MATCH_DESTINATION = "lab-annex"
+MATCH_DESTINATIONS = (DEFAULT_MATCH_DESTINATION, "lab-vault")
 INVITE_SECONDS = 300
 RALLY_SECONDS = 30
 
@@ -22,7 +24,8 @@ def initialize(database):
     database.executescript("""
         CREATE TABLE IF NOT EXISTS parties (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            leader_id INTEGER NOT NULL REFERENCES characters (id)
+            leader_id INTEGER NOT NULL REFERENCES characters (id),
+            match_destination TEXT
         );
         CREATE TABLE IF NOT EXISTS party_members (
             character_id INTEGER PRIMARY KEY REFERENCES characters (id),
@@ -36,7 +39,8 @@ def initialize(database):
             expires_at INTEGER NOT NULL,
             require_ready INTEGER NOT NULL DEFAULT 0,
             proposal_id INTEGER,
-            confirmed INTEGER NOT NULL DEFAULT 0
+            confirmed INTEGER NOT NULL DEFAULT 0,
+            destination TEXT
         );
         CREATE TABLE IF NOT EXISTS party_invites (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,11 +79,16 @@ def initialize(database):
             database.execute("ALTER TABLE party_match_queue ADD COLUMN require_ready INTEGER NOT NULL DEFAULT 0")
             database.execute("ALTER TABLE party_match_queue ADD COLUMN proposal_id INTEGER")
             database.execute("ALTER TABLE party_match_queue ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0")
+        if "destination" not in queue_columns:
+            database.execute("ALTER TABLE party_match_queue ADD COLUMN destination TEXT")
+        party_columns = {row["name"] for row in database.execute("PRAGMA table_info(parties)")}
+        if "match_destination" not in party_columns:
+            database.execute("ALTER TABLE parties ADD COLUMN match_destination TEXT")
 
 
 def party_for(database, character_id):
     return database.execute("""
-        SELECT parties.id, parties.leader_id, party_members.membership_id
+        SELECT parties.id, parties.leader_id, party_members.membership_id, parties.match_destination
         FROM party_members JOIN parties ON parties.id = party_members.party_id
         WHERE party_members.character_id = ?
     """, (character_id,)).fetchone()
@@ -118,6 +127,9 @@ def snapshot(database, character_id, now):
     if party is not None:
         party = dict(party)
         result["membership_id"] = party.pop("membership_id")
+        destination = party.pop("match_destination")
+        if destination is not None:
+            party["destination"] = destination
         result["party"] = {**party, "members": [dict(row) for row in members(database, party["id"])]}
         if party["leader_id"] == character_id:
             led_party_id = party["id"]
@@ -236,8 +248,10 @@ def active_rally(database, party_id, now):
     return point
 
 
-def create(database, leader_id):
-    party_id = database.execute("INSERT INTO parties (leader_id) VALUES (?)", (leader_id,)).lastrowid
+def create(database, leader_id, *, match_destination=None):
+    """Create a party and preserve its optional matchmaking destination."""
+    party_id = database.execute("INSERT INTO parties (leader_id, match_destination) VALUES (?, ?)",
+                                (leader_id, match_destination)).lastrowid
     join(database, leader_id, party_id)
     database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (leader_id,))
     return party_id
@@ -252,8 +266,9 @@ def _cancel_matchmaking(database, character_id):
     """, (character_id, character_id))
 
 
-def _create_matched_party(database, leader_id, member_id):
-    join(database, member_id, create(database, leader_id))
+def _create_matched_party(database, leader_id, member_id, destination):
+    """Create one party for a matched pair and close their queue entries."""
+    join(database, member_id, create(database, leader_id, match_destination=destination))
     database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (member_id,))
 
 
@@ -272,7 +287,7 @@ def _matchmaking_proposal(database, character_id, proposal_id):
         RuleError: The proposal no longer exists or excludes the role.
     """
     entries = database.execute("""
-        SELECT character_id, confirmed, expires_at FROM party_match_queue
+        SELECT character_id, confirmed, expires_at, destination FROM party_match_queue
         WHERE proposal_id = ? ORDER BY id
     """, (proposal_id,)).fetchall()
     require(len(entries) == 2 and any(entry["character_id"] == character_id for entry in entries),
@@ -281,8 +296,11 @@ def _matchmaking_proposal(database, character_id, proposal_id):
 
 
 def _confirm_matchmaking(database, character_id, proposal_id, entries):
+    """Record readiness or create the party once both participants agree."""
     if any(entry["confirmed"] and entry["character_id"] != character_id for entry in entries):
-        _create_matched_party(database, entries[0]["character_id"], entries[1]["character_id"])
+        first, second = entries
+        _create_matched_party(database, first["character_id"], second["character_id"],
+                              first["destination"] or second["destination"])
         return
     updated = database.execute("""
         UPDATE party_match_queue SET confirmed = 1 WHERE character_id = ? AND proposal_id = ?
@@ -296,6 +314,7 @@ def update_matchmaking(database, character_id, account_id, now, body):
 
     A proposal can be withdrawn by either participant after its deadline.
     Confirming readiness requires a proposal whose deadline is still in the future.
+    A waiting entry may switch destinations before a proposal is made.
 
     Args:
         database: Campaign connection with an active write transaction.
@@ -330,35 +349,46 @@ def update_matchmaking(database, character_id, account_id, now, body):
         _cancel_matchmaking(database, character_id)
         return
     require_ready = body.get("require_ready", False)
-    require(action == "join" and body.keys() <= {"action", "require_ready"}
+    destination = body.get("destination")
+    require(action == "join" and body.keys() <= {"action", "require_ready", "destination"}
+            and ("destination" not in body or destination in MATCH_DESTINATIONS)
             and type(require_ready) is bool, "invalid_matchmaking_request", 400)
+    effective_destination = destination or DEFAULT_MATCH_DESTINATION
     if party_for(database, character_id) is not None:
         return
     entry = database.execute(
-        "SELECT expires_at, require_ready FROM party_match_queue WHERE character_id = ?", (character_id,),
+        "SELECT expires_at, require_ready, proposal_id, destination FROM party_match_queue WHERE character_id = ?",
+        (character_id,),
     ).fetchone()
     if entry is not None and entry["expires_at"] > now:
         require(entry["require_ready"] == require_ready, "match_queue_mode_conflict")
-        return
+        if entry["destination"] == destination:
+            return
+        if entry["proposal_id"] is not None:
+            require((entry["destination"] or DEFAULT_MATCH_DESTINATION) == effective_destination,
+                    "match_proposal_destination_locked")
+            return
     _cancel_matchmaking(database, character_id)
     partner = database.execute("""
-        SELECT queue.id, queue.character_id FROM party_match_queue AS queue
+        SELECT queue.id, queue.character_id, queue.destination FROM party_match_queue AS queue
         JOIN characters ON characters.id = queue.character_id
         WHERE queue.expires_at > ? AND characters.account_id != ?
             AND queue.require_ready = ? AND queue.proposal_id IS NULL
+            AND COALESCE(queue.destination, ?) = ?
         ORDER BY queue.id LIMIT 1
-    """, (now, account_id, require_ready)).fetchone()
+    """, (now, account_id, require_ready, DEFAULT_MATCH_DESTINATION, effective_destination)).fetchone()
     if partner is not None and not require_ready:
-        _create_matched_party(database, partner["character_id"], character_id)
+        _create_matched_party(database, partner["character_id"], character_id, destination or partner["destination"])
         return
     database.execute("""
-        INSERT INTO party_match_queue (character_id, expires_at, require_ready) VALUES (?, ?, ?)
-    """, (character_id, now + MATCH_WAIT_SECONDS, require_ready))
+        INSERT INTO party_match_queue (character_id, expires_at, require_ready, destination) VALUES (?, ?, ?, ?)
+    """, (character_id, now + MATCH_WAIT_SECONDS, require_ready, destination))
     if partner is not None:
         offered = database.execute("""
-            UPDATE party_match_queue SET proposal_id = ?, expires_at = ?
+            UPDATE party_match_queue SET proposal_id = ?, expires_at = ?, destination = ?
             WHERE character_id IN (?, ?)
-        """, (partner["id"], now + MATCH_READY_SECONDS, character_id, partner["character_id"]))
+        """, (partner["id"], now + MATCH_READY_SECONDS, destination or partner["destination"],
+              character_id, partner["character_id"]))
         if offered.rowcount != 2:
             raise sqlite3.IntegrityError("Could not save matchmaking proposal")
 
@@ -381,16 +411,19 @@ def matchmaking_status(database, character_id, now):
     if current_party is not None:
         return {"status": "grouped", "party": current_party}
     entry = database.execute(
-        "SELECT expires_at, proposal_id, confirmed FROM party_match_queue WHERE character_id = ?", (character_id,),
+        "SELECT expires_at, proposal_id, confirmed, destination FROM party_match_queue WHERE character_id = ?",
+        (character_id,),
     ).fetchone()
     if entry is None:
         return {"status": "idle"}
     if entry["expires_at"] <= now:
         return {"status": "expired"}
+    result = {"status": "waiting", "expires_at": entry["expires_at"]}
+    if entry["destination"] is not None:
+        result["destination"] = entry["destination"]
     if entry["proposal_id"] is not None:
-        return {"status": "confirming", "proposal_id": entry["proposal_id"],
-                "expires_at": entry["expires_at"], "confirmed": bool(entry["confirmed"])}
-    return {"status": "waiting", "expires_at": entry["expires_at"]}
+        result.update(status="confirming", proposal_id=entry["proposal_id"], confirmed=bool(entry["confirmed"]))
+    return result
 
 
 def invite(database, inviter_id, invitee_id, now, *, lifetime=INVITE_SECONDS):

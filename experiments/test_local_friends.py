@@ -12,6 +12,8 @@ from test_local_world import TEST_KEY, request
 
 ACCOUNTS = {"sender": TEST_KEY, "recipient": OTHER_KEY, "outsider": "another-key-for-friend-tests-only"}
 ROUTE = "/world/friends"
+APPOINTMENT_ROUTE = "/world/partner/appointment"
+APPOINTMENT_SLOT = {"starts_at": 1_020, "ends_at": 1_040}
 
 
 class LocalFriendsTest(unittest.TestCase):
@@ -21,23 +23,26 @@ class LocalFriendsTest(unittest.TestCase):
         self.now = 1_000
 
     @contextmanager
-    def serve(self, proposal_seconds=None):
+    def serve(self, proposal_seconds=None, *, appointment=None, accounts=ACCOUNTS):
         """Serve the same database with fresh sessions and a controlled clock.
 
         Args:
             proposal_seconds: Optional lifetime for new partnership proposals.
+            appointment: Optional appointment slot for this server.
+            accounts: Configured local test accounts.
         Yields:
             Control to the test while the server accepts requests.
         """
-        with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS,
-                              partnership_proposal_seconds=proposal_seconds) as server:
+        with LocalWorldServer(self.database, port=0, accounts=accounts,
+                              partnership_proposal_seconds=proposal_seconds,
+                              partnership_appointment=appointment) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
             worker = Thread(target=server.serve_forever)
             worker.start()
             try:
                 self.tokens = {name: self.call("POST", "/session", key, status=201)["token"]
-                               for name, key in ACCOUNTS.items()}
+                               for name, key in accounts.items()}
                 yield
             finally:
                 server.shutdown()
@@ -144,6 +149,155 @@ class LocalFriendsTest(unittest.TestCase):
         method = "GET" if action is None else "POST"
         body = None if action is None else {"action": action, "target": target}
         return self.call(method, "/world/partner", self.tokens.get(account), body, status=status)
+
+    def appointment(self, account, body=None, *, status=200):
+        """Read or act on the appointment as the selected local role."""
+        response = self.call("GET" if body is None else "POST", APPOINTMENT_ROUTE,
+                             self.tokens.get(account), body, status=status)
+        return response["slot"] if status == 200 else response
+
+    def test_partnership_appointment_access_uses_saved_bounds_and_exact_guest_after_restart(self):
+        empty = {"error": "accepted_partnership_required"}
+        with self.serve(appointment=APPOINTMENT_SLOT):
+            self.appointment("anonymous", status=401)
+            self.appointment("sender", status=409)
+            sender, recipient, guest = (self.enter(account) for account in ACCOUNTS)
+            alternate = self.call("POST", "/characters", self.tokens["outsider"], {"name": "Scout"}, status=201)
+            proposal = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            reserve = {"action": "reserve", "guest_id": guest["id"]}
+            self.assertEqual(self.appointment("sender", reserve, status=403), empty)
+            self.partner("recipient", "accept", proposal["id"])
+            self.assertEqual(self.appointment("recipient"), {
+                **APPOINTMENT_SLOT, "reservation_id": None, "guest_id": None, "can_enter": False,
+            })
+            reserved = self.appointment("sender", reserve)
+            self.assertEqual(reserved, {
+                **APPOINTMENT_SLOT, "reservation_id": reserved["reservation_id"],
+                "guest_id": guest["id"], "can_enter": False,
+            })
+            self.assertGreater(reserved["reservation_id"], 0)
+            self.assertEqual(self.appointment("recipient"), reserved)
+            self.assertEqual(self.appointment("outsider"), reserved)
+            self.enter("outsider", alternate)
+            self.assertIsNone(self.appointment("outsider"))
+
+        moved_slot = {"starts_at": 1_050, "ends_at": 1_060}
+        with self.serve(appointment=moved_slot):
+            for account, role in zip(ACCOUNTS, (sender, recipient, guest)):
+                self.enter(account, role)
+            self.now = 1_019.99
+            self.assertEqual(self.appointment("outsider"), reserved)
+            self.assertEqual(self.appointment("recipient", reserve), reserved)
+            moved_reserve = reserve | {"guest_id": alternate["id"]}
+            self.assertEqual(self.appointment("recipient", moved_reserve, status=409),
+                             {"error": "appointment_unavailable"})
+            self.now = 1_020
+            for account in ACCOUNTS:
+                self.assertEqual(self.appointment(account), reserved | {"can_enter": True})
+            self.enter("outsider", alternate)
+            self.assertIsNone(self.appointment("outsider"))
+            self.enter("outsider", guest)
+            self.now = 1_040
+            self.assertIsNone(self.appointment("outsider"))
+            self.assertEqual(self.appointment("recipient"), {
+                **moved_slot, "reservation_id": None, "guest_id": None, "can_enter": False,
+            })
+            replacement = self.appointment("recipient", moved_reserve)
+            self.assertGreater(replacement["reservation_id"], reserved["reservation_id"])
+            self.assertIsNone(self.appointment("outsider"))
+            self.enter("outsider", alternate)
+            self.assertEqual(self.appointment("outsider"), replacement)
+
+    def test_partnership_appointment_serializes_competing_reservations_and_retries(self):
+        accounts = ACCOUNTS | {"rival": "rival-key-for-appointment-tests-only",
+                               "guest": "guest-key-for-appointment-tests-only"}
+        with self.serve(appointment=APPOINTMENT_SLOT, accounts=accounts):
+            sender, recipient, outsider, rival, guest = (self.enter(account) for account in accounts)
+            first = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.partner("recipient", "accept", first["id"])
+            second = self.partner("outsider", "propose", rival["id"])["outgoing"][0]
+            self.partner("rival", "accept", second["id"])
+            reserve = {"action": "reserve", "guest_id": guest["id"]}
+            attempts = together(
+                lambda: request(self.port, "POST", APPOINTMENT_ROUTE, self.tokens["sender"], reserve),
+                lambda: request(self.port, "POST", APPOINTMENT_ROUTE, self.tokens["outsider"], reserve),
+            )
+            self.assertCountEqual([status for status, _ in attempts], [200, 409])
+            winner, other_partner, loser = (("sender", "recipient", "outsider") if attempts[0][0] == 200
+                                            else ("outsider", "rival", "sender"))
+            self.assertIsNone(self.appointment(loser))
+            reserved = self.appointment(winner)
+            self.assertEqual(self.appointment(other_partner, reserve), reserved)
+            other_role = outsider if loser == "outsider" else sender
+            self.assertEqual(
+                self.appointment(winner, reserve | {"guest_id": other_role["id"]}, status=409),
+                {"error": "appointment_unavailable"},
+            )
+            self.assertEqual(self.appointment("guest"), reserved)
+
+    def test_partnership_appointment_cancellation_revokes_guest_access_and_rejects_stale_id(self):
+        with self.serve(appointment=APPOINTMENT_SLOT):
+            sender, recipient, guest = (self.enter(account) for account in ACCOUNTS)
+            proposal = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.partner("recipient", "accept", proposal["id"])
+            reserve = {"action": "reserve", "guest_id": guest["id"]}
+            first = self.appointment("sender", reserve)
+            cancel = {"action": "cancel", "reservation_id": first["reservation_id"]}
+            self.appointment("outsider", cancel, status=404)
+            self.assertIsNone(self.appointment("recipient", cancel)["reservation_id"])
+            self.assertIsNone(self.appointment("outsider"))
+            second = self.appointment("recipient", reserve)
+            self.assertNotEqual(second["reservation_id"], first["reservation_id"])
+            self.appointment("sender", cancel, status=404)
+            self.assertEqual(self.appointment("outsider"), second)
+            self.now = 1_025
+            self.assertTrue(self.appointment("outsider")["can_enter"])
+            self.assertIsNone(self.appointment("sender", cancel | {"reservation_id": second["reservation_id"]}))
+            self.assertIsNone(self.appointment("outsider"))
+
+        with self.serve(appointment=APPOINTMENT_SLOT):
+            self.enter("outsider", guest)
+            self.assertIsNone(self.appointment("outsider"))
+
+    def test_partnership_appointment_rejects_invalid_guest_and_booking_at_start(self):
+        with self.serve(appointment=APPOINTMENT_SLOT):
+            sender, recipient, guest = (self.enter(account) for account in ACCOUNTS)
+            proposal = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.partner("recipient", "accept", proposal["id"])
+
+            for target, status in ((True, 400), (sender["id"], 400), (recipient["id"], 400), (2**62, 404)):
+                with self.subTest(target=target):
+                    self.appointment("sender", {"action": "reserve", "guest_id": target}, status=status)
+            self.assertIsNone(self.appointment("sender")["reservation_id"])
+
+            self.now = 1_020
+            self.appointment("sender", {"action": "reserve", "guest_id": guest["id"]}, status=409)
+            self.assertIsNone(self.appointment("sender"))
+
+    def test_partnership_appointment_loses_guest_access_when_partnership_ends(self):
+        with self.serve(appointment=APPOINTMENT_SLOT):
+            sender, recipient, guest = (self.enter(account) for account in ACCOUNTS)
+            proposal = self.partner("sender", "propose", recipient["id"])["outgoing"][0]
+            self.partner("recipient", "accept", proposal["id"])
+            self.appointment("sender", {"action": "reserve", "guest_id": guest["id"]})
+            self.now = 1_020
+            self.assertTrue(self.appointment("outsider")["can_enter"])
+            self.partner("recipient", "end", proposal["id"])
+            self.assertIsNone(self.appointment("outsider"))
+
+    def test_partnership_appointment_validates_authored_bounds_before_starting(self):
+        for slot in ({"starts_at": 1_040, "ends_at": 1_040}, {"starts_at": False, "ends_at": 1_040},
+                     {"starts_at": -1, "ends_at": 1_040}, {"starts_at": 1_020, "ends_at": 2**53},
+                     {"starts_at": 1_020}, ["1020", "1040"]):
+            with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, "Invalid partnership appointment"):
+                with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, partnership_appointment=slot):
+                    pass
+        self.assertFalse(self.database.exists())
+
+    def test_partnership_appointment_disabled_without_authored_slot(self):
+        with self.serve():
+            self.enter("sender")
+            self.appointment("sender", status=404)
 
     def test_partnership_requires_consent_and_survives_restarts_until_either_role_ends_it(self):
         """Only the invited role may accept, and an ended proposal cannot be replayed."""

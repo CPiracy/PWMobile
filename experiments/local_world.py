@@ -39,6 +39,7 @@ GROUP_SIGNAL_LENGTH = 64
 GROUP_SIGNAL_SECONDS = 3
 GROUP_SIGNAL_LIMIT = 32
 GROUP_SIGNAL_ROUTE = "/world/party/signal"
+PARTNERSHIP_APPOINTMENT_ROUTE = "/world/partner/appointment"
 DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -247,7 +248,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.world_relationships(friends)
         elif self.path == "/world/friends/presence":
             self.friend_presence()
-        elif self.path == "/world/partner":
+        elif self.path in {"/world/partner", PARTNERSHIP_APPOINTMENT_ROUTE}:
             self.world_relationships(partners)
         elif self.path == "/world/round":
             self.world_round()
@@ -530,7 +531,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path in {"/world/friends", "/world/friends/inbox"}:
             self.world_relationships(friends, update=True)
             return
-        if self.path == "/world/partner":
+        if self.path in {"/world/partner", PARTNERSHIP_APPOINTMENT_ROUTE}:
             self.world_relationships(partners, update=True)
             return
         if self.path == "/world/guild":
@@ -1028,6 +1029,10 @@ class WorldHandler(BaseHTTPRequestHandler):
             relationships: Local friendship or partnership storage module.
             update: Whether to read and apply an action from JSON.
         """
+        appointment = self.path == PARTNERSHIP_APPOINTMENT_ROUTE
+        if appointment and self.server.partnership_appointment is None:
+            self.reply(404, {"error": "unknown_route"})
+            return
         with self.account_session() as account:
             if account is None:
                 return
@@ -1045,6 +1050,10 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if self.path == "/world/friends/inbox":
                         result = ({"messages": friends.inbox(database, character_id)} if body is None
                                   else friends.send_message(database, character_id, body))
+                    elif appointment:
+                        result = {"slot": partners.appointment(
+                            database, character_id, self.server.clock(), self.server.partnership_appointment, body,
+                        )}
                     elif relationships is partners:
                         now = self.server.clock()
                         if body is not None:
@@ -1470,7 +1479,8 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 class LocalWorldServer(ThreadingHTTPServer):
     def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False,
-                 partnership_proposal_seconds=None, round_seasons=None, story_timing=None, party_follow=False):
+                 partnership_proposal_seconds=None, partnership_appointment=None,
+                 round_seasons=None, story_timing=None, party_follow=False):
         """Configure the local HTTP world and its state.
 
         Args:
@@ -1481,6 +1491,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             accounts: Configured account identifiers and access keys.
             allow_registration: Whether clients can register additional accounts.
             partnership_proposal_seconds: Optional lifetime in seconds for new partnership proposals.
+            partnership_appointment: Optional authored UTC window for one calendar reservation.
             round_seasons: Optional authored UTC windows for seasonal tutorial rounds.
             story_timing: Optional author profile for the route-note response.
             party_follow: Whether to enable explicit follow steps for this HTTP world.
@@ -1505,6 +1516,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.allow_registration = allow_registration
         self.party_follow = party_follow
         self.partnership_proposal_seconds = partnership_proposal_seconds
+        self.partnership_appointment = partners.configure_appointment(partnership_appointment)
         self.round_seasons = rounds.configure_seasons(round_seasons)
         self.configured_accounts = (
             account_profiles(access_key, accounts) if access_key is not None or accounts is not None else {}
@@ -1711,6 +1723,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--party-follow", action="store_true", help="enable explicit party follow steps in the HTTP world")
     parser.add_argument("--partnership-proposal-seconds", type=int,
                         help="lifetime in seconds of new local partnership proposals")
+    parser.add_argument("--partnership-appointment", type=Path,
+                        help="JSON file with the UTC start and end of one local partnership appointment")
     parser.add_argument("--round-seasons", type=Path, help="JSON file with UTC windows for seasonal tutorial rounds")
     parser.add_argument("--tls-cert", type=Path, help="certificate for the local service")
     parser.add_argument("--tls-key", type=Path, help="private key for the local service")
@@ -1799,10 +1813,15 @@ def main(argv=None, *, game_factory=None):
             round_seasons = json.loads(args.round_seasons.read_text(encoding="utf-8-sig"))
             if round_seasons is None:
                 raise ValueError("--round-seasons requires a nonempty JSON array")
+        appointment = None
+        if args.partnership_appointment is not None:
+            appointment = json.loads(args.partnership_appointment.read_text(encoding="utf-8-sig"))
+            if appointment is None:
+                raise ValueError("--partnership-appointment requires a JSON object")
         server = LocalWorldServer(
             args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
             allow_registration=args.allow_registration, round_seasons=round_seasons, party_follow=args.party_follow,
-            partnership_proposal_seconds=args.partnership_proposal_seconds,
+            partnership_proposal_seconds=args.partnership_proposal_seconds, partnership_appointment=appointment,
             story_timing=json.loads(args.story_timing.read_text(encoding="utf-8")) if args.story_timing else None,
         )
     except (OSError, ValueError, sqlite3.Error) as error:

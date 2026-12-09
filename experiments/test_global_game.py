@@ -6341,6 +6341,35 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(separated, original | {"guid": separated["guid"], "slot": 2, "quantity": 3})
             self.assertEqual(request(web.server_port, "GET", path, owner), (200, after))
 
+    def test_authored_kitpack_advertisement_is_independent_of_knapsack(self):
+        """Publish the KitPack flag only for an explicitly opted-in profile."""
+        scene = Scene(436121, (0, 0, 0))
+        container = {"item_id": 962561, "slots": 2}
+        bag = {"slots": 40, "items": {
+            "962561": {"max_stack": 1, "bound": True},
+            "962562": {"max_stack": 10, "bound": False},
+        }}
+        cases = (
+            (container, None, {587: 0}),
+            (dict(container, advertise_kitpack=True), None, {587: 0, 921: 1}),
+            (dict(container, advertise_kitpack=False), {962562}, {587: 0, 1946: 1}),
+            (dict(container, advertise_kitpack=True), {962562}, {587: 0, 921: 1, 1946: 1}),
+        )
+        role = None
+        for rule, knapsack, expected in cases:
+            with self.subTest(rule=rule, knapsack=knapsack):
+                factory = partial(GlobalGameServer, kitbag_items=knapsack)
+                with self.serve(scene, bag=dict(bag, container=rule), game_factory=factory) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        if role is None:
+                            role = self.create(client, "KitPackGate")
+                        else:
+                            client.send(11271, integer(1, role))
+                            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        self.read_scene(client, role, class_id=scene.class_id, config=expected)
+
     def test_equipped_container_transfers_owned_whole_stacks_and_survives_restart(self):
         """Keep whole stacks tied to one equipped instance through refusals and restart."""
         from global_equipment import move_equipment

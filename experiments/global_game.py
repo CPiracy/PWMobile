@@ -196,6 +196,7 @@ OPEN_ACHIEVEMENT = 448
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
 OPEN_FASHION = 801
+OPEN_KITPACK = 921
 OPEN_KITBAG = 1946
 OPEN_WORLD_CHAT = 223
 OPEN_NEARBY_CHAT = 225
@@ -4465,6 +4466,9 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_FASHION, 1)
             if self.server.kitbag_items is not None:
                 config += integer(OPEN_KITBAG, 1)
+            if ((bag := self.server.bag) is not None and bag.container is not None
+                    and bag.container.advertise_kitpack):
+                config += integer(OPEN_KITPACK, 1)
             if self.server.world_chat_cooldown is not None:
                 config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
                 config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)

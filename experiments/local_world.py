@@ -1869,6 +1869,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-token-shop", type=Path, help="JSON file with a saved Global Token Exchange event")
     parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and crafting recipe")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
+    parser.add_argument("--game-daily-sign-in", action="store_true", help="Enable the first-day Daily Sign-In lab reward")
     parser.add_argument("--game-recharge-catalog", action="store_true", help="show the built-in recharge catalogue")
     parser.add_argument("--game-vouchers", type=Path, help="JSON file with one-time test wallet credits")
     parser.add_argument("--game-test-recharges", type=Path, help="JSON file with local test checkout products")
@@ -1909,6 +1910,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_mall or args.game_exchange
             or args.game_token_shop or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_recharge_catalog or args.game_airbus
+            or args.game_daily_sign_in
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or args.game_nearby_chat_radius is not None
             or any(option is not None for option in game_options)) and None in game_options:
@@ -2090,6 +2092,7 @@ def main(argv=None, *, game_factory=None):
                     **({"token_shop": token_shop} if token_shop is not None else {}),
                     **({"craft": craft} if craft is not None else {}),
                     **({"activeness": activeness} if activeness is not None else {}),
+                    **({"daily_sign_in": True} if args.game_daily_sign_in else {}),
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
                     **({"vouchers": vouchers} if vouchers is not None else {}),
                     **({"test_recharges": test_recharges} if test_recharges is not None else {}),

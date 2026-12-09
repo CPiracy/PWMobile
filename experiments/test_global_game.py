@@ -12175,6 +12175,75 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
                 self.assertEqual(saved(web, role), (0, 2, 1, 1, 7, 1))
 
+    def test_first_daily_sign_in_rewards_one_bound_item_and_keeps_its_mark(self):
+        """Publish the first-day reward once and keep its mark after restart."""
+        factory = partial(GlobalGameServer, daily_sign_in=True)
+        bag = {"slots": 1, "items": {"807": {"max_stack": 999, "bound": True}}}
+        claim = integer(1, 1)
+
+        def sign_in_status(client, *, claimed):
+            snapshot = self.take(client, 11823)
+            self.assertEqual({tag: snapshot.get(tag, 0) for tag in (2, 3, 10, 11, 18, 19, 22, 23)},
+                             {2: 1, 3: 2 if claimed else 1, 10: 807, 11: 1, 18: int(claimed),
+                              19: int(claimed), 22: 1, 23: 1})
+
+        def enter(client, role):
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, config={49: 1, 587: 0})
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            role = game.create_role("local", "SignInProbe", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                enter(client, role)
+                sign_in_status(client, claimed=False)
+                self.take(client, 12432)
+                client.send(11934, integer(1, 2))
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_daily_sign_in BEFORE INSERT ON global_first_daily_sign_in
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(11934, claim)
+                self.assertIsNone(client.receive_before_disconnect())
+            path = f"/characters/{role}/inventory"
+            self.assertEqual(request(web.server_port, "GET", path, token)[1]["items"], [])
+            with closing(web.connect()) as database, database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_first_daily_sign_in").fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_daily_sign_in")
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                enter(client, role)
+                sign_in_status(client, claimed=False)
+                self.take(client, 12432)
+                client.send(11934, claim)
+                received = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((received[1], received[3], received[4]), (807, 1, 1))
+                sign_in_status(client, claimed=True)
+                client.send(11934, claim)
+                sign_in_status(client, claimed=True)
+                self.flush_commands(client)
+            self.assertEqual(request(web.server_port, "GET", path, token)[1]["items"][0]["quantity"], 1)
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                enter(client, role)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), received)
+                sign_in_status(client, claimed=True)
+                self.take(client, 12432)
+                client.send(11934, claim)
+                sign_in_status(client, claimed=True)
+                self.flush_commands(client)
+            self.assertEqual(request(web.server_port, "GET", path, token)[1]["items"][0]["quantity"], 1)
+
     def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):
         activeness = {
             "day_start_hour_utc": 16, "minimum_level": 15,

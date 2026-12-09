@@ -1,0 +1,6 @@
+{"time": "2026-12-09T18:04:05+00:00", "event": "daily_probe_bootstrap", "message_id": 11823, "mode": "archived", "allow_show": [0], "allow_sign": [0]}
+{"time": "2026-12-09T18:08:32+00:00", "event": "daily_probe_bootstrap", "message_id": 11823, "mode": "visible", "allow_show": [1], "allow_sign": [0]}
+{"time": "2026-12-09T18:12:31+00:00", "event": "daily_probe_bootstrap", "message_id": 11823, "mode": "eligible", "allow_show": [1], "allow_sign": [1]}
+{"time": "2026-12-09T18:16:50+00:00", "event": "daily_probe_bootstrap", "message_id": 11823, "mode": "eligible", "allow_show": [1], "allow_sign": [1]}
+{"action": "eligible-first", "time": "2026-12-09T18:13:49+00:00", "event": "daily_probe_request", "message_id": 11934, "fields": [[1, 1]]}
+{"action": "eligible-repeat", "time": "2026-12-09T18:14:10+00:00", "event": "daily_probe_request", "message_id": 11934, "fields": [[1, 1]]}

@@ -17,6 +17,7 @@ from time import monotonic, time, time_ns
 
 import global_auction
 import global_chat_frames
+import global_daily_sign_in
 import global_duels
 import global_party
 import lab_gem_socket
@@ -1408,6 +1409,11 @@ class GameHandler(BaseRequestHandler):
             elif message == ACTIVENESS_CLAIM:
                 self.claim_activeness(payload)
             return
+        if (message == global_daily_sign_in.CLAIM_DAILY_SIGN_IN and self.server.daily_sign_in
+                and self.scene_acknowledged):
+            if transform(body, self.nonce) == integer(1, global_daily_sign_in.FIRST_DAY):
+                self.claim_daily_sign_in()
+            return
         if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
             if not transform(body, self.nonce):
                 self.reply(RECHARGE_CATALOG_VISIBILITY, integer(1, int(self.server.recharge_catalog)))
@@ -1513,6 +1519,11 @@ class GameHandler(BaseRequestHandler):
                     now = time()
                     self.sync_exchange_count(now)
                     self.sync_activeness(now)
+                    if self.server.daily_sign_in:
+                        with closing(self.server.world.connect()) as database:
+                            claimed = global_daily_sign_in.first_sign_in_claimed(database, self.role_id)
+                        self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN,
+                                   global_daily_sign_in.first_sign_in_message(claimed))
                     if self.server.recharge_catalog:
                         self.reply(SYNC_RECHARGE_DATA, integer(36, 1))
                     if self.server.mail is not None:
@@ -2182,6 +2193,18 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
             self.reply(ACTIVENESS_UPDATE, state)
             self.activeness_day = day
+
+    def claim_daily_sign_in(self):
+        """Publish the first-day reward only after the Bag and claim marker commit."""
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            slots, claimed = global_daily_sign_in.grant_first_sign_in(database, self.role_id, self.server.bag)
+        if slots:
+            self.publish_bag_slots(slots)
+        self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, global_daily_sign_in.first_sign_in_message(claimed))
 
     def publish_wallet(self, balances):
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
@@ -3876,6 +3899,8 @@ class GameHandler(BaseRequestHandler):
                     early_event = copy_quest.copy_scene.events[0].start
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
+            if self.server.daily_sign_in:
+                config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
             if self.server.show_achievement_level:
                 config += integer(OPEN_ACHIEVEMENT, 1)
             if self.server.bag is not None and self.server.bag.mount_skins_enabled:
@@ -4094,6 +4119,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  level_gate=None, combat=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
+                 daily_sign_in=False,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None):
         """Initialize the game service with scene and feature profiles.
@@ -4124,6 +4150,7 @@ class GlobalGameServer(ThreadingTCPServer):
             token_shop: Token shop offers.
             craft: Crafting recipes.
             activeness: Daily objectives and rewards.
+            daily_sign_in: Enable the authored first-day Daily Sign-In reward.
             recharge_catalog: Enable the local Recharge catalog.
             depot: Personal storage rules.
             airbus: Configured transit lines.
@@ -4176,6 +4203,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        if daily_sign_in and (self.bag is None or global_daily_sign_in.FIRST_REWARD not in self.bag.items):
+            raise ValueError("Daily sign-in requires item 807 in the authored Bag")
+        self.daily_sign_in = daily_sign_in
         attack_base = self.bag.physical_attack_base if self.bag is not None else None
         refinement = self.bag.refinement if self.bag is not None else None
         if refinement is not None and refinement.physical_attack_bonus_by_rank:
@@ -4509,6 +4539,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(ACCOUNT_DAILY_PURCHASE_SCHEMA)
             if self.exchange is not None:
                 database.execute(EXCHANGE_SCHEMA)
+            if self.daily_sign_in:
+                database.execute(global_daily_sign_in.DAILY_SIGN_IN_SCHEMA)
             if self.activeness is not None:
                 database.execute(ACTIVENESS_SCHEMA)
                 if self.activeness.additional_rewards:

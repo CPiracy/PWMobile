@@ -1590,10 +1590,12 @@ class GameHandler(BaseRequestHandler):
             if self.server.practice is not None and self.scene_acknowledged and not self.role_selection_pending:
                 self.upgrade_practice(transform(body, self.nonce))
             return
-        if message == global_meridians.ACTIVATE and self.server.meridians is not None:
+        if message in (global_meridians.ACTIVATE, global_meridians.MANUAL_OPERATION) and self.server.meridians is not None:
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.active_handler(self.account, self.role_id) is self):
-                result = self.server.activate_meridian(self.account.id, self.role_id, transform(body, self.nonce))
+                result = self.server.apply_meridian_request(
+                    self.account.id, self.role_id, message, transform(body, self.nonce),
+                )
                 if result is not None:
                     slots, snapshot = result
                     self.publish_bag_slots(slots)
@@ -1874,8 +1876,10 @@ class GameHandler(BaseRequestHandler):
                         snapshot = global_meridians.sync_payload()
                         if role["level"] >= profile.min_role_level:
                             with closing(self.server.world.connect()) as database:
-                                active = global_meridians.active_slots(database, role["id"], profile)
-                            snapshot = global_meridians.sync_payload(profile, active)
+                                database.execute("BEGIN")
+                                active = global_meridians.active_slots(database, self.role_id, profile)
+                                level = global_meridians.manual_level(database, self.role_id, profile)
+                            snapshot = global_meridians.sync_payload(profile, active, level=level)
                         self.reply(global_meridians.SYNC, snapshot)
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
@@ -5763,6 +5767,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_starplate.STARPLATE_EXPERIENCE_SCHEMA)
             if self.meridians is not None:
                 database.execute(global_meridians.SCHEMA)
+                if self.meridians.upgrade_cost is not None:
+                    database.execute(global_meridians.MANUAL_RANK_SCHEMA)
             if self.kitbag_items is not None:
                 oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
                                              (MAX_BACKPACK_SLOTS_WITH_KITBAG,)).fetchone()
@@ -8121,25 +8127,32 @@ class GlobalGameServer(ThreadingTCPServer):
         record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
         return True
 
-    def activate_meridian(self, account_id, role_id, payload):
-        """Commit a valid meridian activation and its backpack spend together.
+    def apply_meridian_request(self, account_id, role_id, message, payload):
+        """Commit a node activation or manual upgrade with its material cost.
 
         Args:
             account_id: Account expected to own the selected role.
-            role_id: Selected character activating the node.
-            payload: Activation request body.
+            role_id: Selected character owning the prepared manual.
+            message: Game opcode for the submitted action.
+            payload: Body of the requested activation or upgrade.
 
         Returns:
             Changed backpack slots and the manual update, or None if rejected.
         """
         profile = self.meridians
-        if profile is None or (slot := global_meridians.request_slot(payload, profile)) is None:
+        upgrade = message == global_meridians.MANUAL_OPERATION
+        if upgrade:
+            if not global_meridians.requests_upgrade(payload, profile):
+                return None
+        elif (slot := global_meridians.request_slot(payload, profile)) is None:
             return None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["level"] < profile.min_role_level:
                 return None
+            if upgrade:
+                return global_meridians.upgrade_manual(database, role_id, profile)
             return global_meridians.activate_node(database, role_id, profile, slot)
 
     def train_guild_rank(self, account_id, role_id, payload):

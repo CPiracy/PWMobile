@@ -58,19 +58,20 @@ class AuthoredMeridianTest(unittest.TestCase):
                 messages.append(packet)
         return messages
 
-    def assert_snapshot(self, messages, *active, sync_type=1):
+    def assert_snapshot(self, messages, *active, sync_type=1, manual_level=2):
         """Check an authored manual packet and its exact slot positions.
 
         Args:
             messages: Ordered application messages from the operation or entry.
             *active: Slot IDs expected to have their flags set.
             sync_type: Expected initialization or update mode.
+            manual_level: Expected saved level of the prepared manual.
         """
         payload, = [payload for message, payload in messages if message == 10236]
         actual_type, energy, manual = list(scalar_fields(payload))
         self.assertEqual((actual_type, energy, manual[0]), ((1, sync_type), (2, 0), 3))
         fields = list(scalar_fields(manual[1]))
-        self.assertEqual(fields[:3], [(1, MANUAL), (2, 2), (3, 0)])
+        self.assertEqual(fields[:3], [(1, MANUAL), (2, manual_level), (3, 0)])
         self.assertEqual(fields[3:], [(5, int(slot in active)) for slot in range(50)])
 
     def set_level(self, game, role, level):
@@ -161,6 +162,74 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.enter_role(client, role)
                 client.send(10276, integer(1, 1))
                 self.assert_snapshot(self.replies(client), ROOT, CHILD)
+                self.assertEqual(self.balance(game, role), 1)
+
+    def test_manual_upgrade_migrates_node_state_and_spends_material_once(self):
+        """Restore an active node while applying exactly one saved manual upgrade."""
+        serve = partial(self.serve, SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS)
+        upgrade = integer(1, 2) + integer(2, MANUAL)
+        old_factory = partial(GlobalGameServer, meridians=PROFILE)
+        new_factory = partial(GlobalGameServer, meridians=PROFILE | {"upgrade_cost": 4})
+
+        with serve(game_factory=old_factory) as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "StoneLeaf")
+                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.set_level(game, role, MIN_LEVEL)
+                self.assertTrue(game.grant_item("local", role, MATERIAL, 8))
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client))
+                client.send(12272, self.request(ROOT))
+                self.assert_snapshot(self.replies(client), ROOT, sync_type=2)
+                client.send(12836, upgrade)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(self.balance(game, role), 5)
+
+        with serve(game_factory=new_factory) as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), ROOT)
+                with closing(game.world.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_manual BEFORE INSERT ON global_meridian_manual_ranks
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(12836, upgrade)
+                self.assertIsNone(client.receive_before_disconnect())
+                self.assertEqual(self.balance(game, role), 5)
+                with closing(game.world.connect()) as database:
+                    database.execute("DROP TRIGGER reject_manual")
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role)
+                client.send(12836, upgrade)
+                self.assertEqual(self.replies(client), [])
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), ROOT)
+                for invalid in (integer(1, 1) + integer(2, MANUAL), integer(1, 2) + integer(2, MANUAL + 1),
+                                upgrade + integer(3, 1)):
+                    client.send(12836, invalid)
+                    self.assertEqual(self.replies(client), [])
+                self.assertEqual(self.balance(game, role), 5)
+                client.send(12836, upgrade)
+                changed = self.replies(client)
+                self.assertIn(10408, [message for message, _ in changed])
+                self.assert_snapshot(changed, ROOT, sync_type=2, manual_level=3)
+                self.assertEqual(self.balance(game, role), 1)
+                client.send(12836, upgrade)
+                self.assertEqual(self.replies(client), [])
+                self.assertTrue(game.grant_item("local", role, MATERIAL, 7))
+                self.replies(client)
+                client.send(12272, self.request(CHILD))
+                self.assert_snapshot(self.replies(client), ROOT, CHILD, sync_type=2, manual_level=3)
+                self.assertEqual(self.balance(game, role), 1)
+
+        with serve(game_factory=new_factory) as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), ROOT, CHILD, manual_level=3)
                 self.assertEqual(self.balance(game, role), 1)
 
     def test_failed_activation_write_restores_spent_material(self):

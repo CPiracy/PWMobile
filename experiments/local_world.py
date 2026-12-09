@@ -1864,7 +1864,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
     parser.add_argument("--game-item-combine", type=Path, help="JSON profile for bound-material Item Combine")
-    parser.add_argument("--game-meridians", type=Path, help="JSON profile for material-only meridian activation")
+    parser.add_argument("--game-meridians", type=Path, help="JSON profile for meridian node activation and manual upgrades")
     parser.add_argument("--game-sacred-books", type=Path, help="JSON profile for authored Sacred Book activations")
     parser.add_argument("--game-mount-skins", type=Path, help="Global export of mount skin color arrays by FashionBase ID")
     parser.add_argument("--game-knapsack-catalog", type=Path,

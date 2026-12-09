@@ -431,7 +431,8 @@ def claim_season_reward(database, character_id, now, season_id, seasons):
 
     An issued receipt remains available after the season or reward is removed
     from the profile. For new claims the caller's immediate transaction covers
-    round finalization, the campaign update, and the receipt.
+    round finalization, the campaign update, and the receipt. An ineligible
+    claim still commits the due outcomes used to decide eligibility.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
@@ -441,10 +442,11 @@ def claim_season_reward(database, character_id, now, season_id, seasons):
         seasons: Configured UTC windows for seasonal rounds.
 
     Returns:
-        HTTP 201 and a new receipt, or HTTP 200 and the existing receipt.
+        HTTP 201 and a new receipt, HTTP 200 and the existing receipt,
+        or HTTP 409 when the character has no win in the finished season.
 
     Raises:
-        local_rules.RuleError: The season does not offer a claimable reward to this character.
+        local_rules.RuleError: The season has not ended or does not offer a reward.
         IntegrityError: A required write did not affect one row.
     """
     receipt = database.execute("""
@@ -457,7 +459,8 @@ def claim_season_reward(database, character_id, now, season_id, seasons):
     require(season is not None, "round_season_reward_not_found", 404)
     require(now >= season.ends_at, "round_season_not_finished")
     round_views = snapshot(database, character_id, now)["rounds"]
-    require(season_tally(season, round_views, character_id)["wins"] > 0, "round_season_reward_ineligible")
+    if season_tally(season, round_views, character_id)["wins"] == 0:
+        return 409, {"error": "round_season_reward_ineligible"}
     game = campaign.load(database, character_id, now)
     game.change_item(season.reward, 1)
     campaign.save(database, character_id, game)

@@ -776,6 +776,38 @@ class LocalRoundTest(unittest.TestCase):
                 self.assertEqual(state["season"]["current"]["wins"], new_wins)
             self.assertEqual(self.rounds("outsider"), [])
 
+    def test_ineligible_claim_settles_expired_round_before_reconnect(self):
+        """Keep the due outcome when the first claim is from the losing role."""
+        window = {"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"}
+        claim = {"season_id": "10000:10005"}
+        with self.serve(round_seasons=[window]):
+            first, second = self.enter("first"), self.enter("second")
+            pending = self.act("first", "invite", target=second["id"], seasonal=True, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.act("first", "score", round_id=started["id"], marker=started["marker"])
+
+            self.now = 10_005
+            self.assertEqual(self.act("second", "claim_season_reward", status=409, **claim),
+                             {"error": "round_season_reward_ineligible"})
+            with closing(sqlite3.connect(self.database)) as database:
+                stored = database.execute("SELECT finished, first_score, second_score FROM local_rounds").fetchone()
+                self.assertEqual(stored, (1, 1, 0))
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM local_round_season_receipts").fetchone(), (0,))
+
+        with self.serve(round_seasons=[window]):
+            self.enter("first", first)
+            self.enter("second", second)
+            finished, = self.rounds("second")
+            self.assertEqual((finished["status"], finished["remaining"]), ("finished", 0))
+            self.assertEqual(finished["result"], {"winner_id": first["id"], "draw": False})
+            self.assertEqual(self.rounds("first"), [finished])
+            receipt = {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}}
+            self.assertEqual(self.act("first", "claim_season_reward", status=201, **claim), receipt)
+            self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
+            items = self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"]
+            self.assertEqual(items, {"tonic": 2})
+
+
     def test_claim_can_be_retried_after_a_receipt_write_failure(self):
         """Rollback the prize and due outcome together when recording a receipt fails."""
         window = {"starts_at": 10_000, "ends_at": 10_005}

@@ -30,10 +30,11 @@ class TrainingProfile:
     attribute_index: int
     guild_limits: dict[int, int]
     rank_costs: tuple[tuple[int, int], ...]
+    basic_damage_per_rank: int = 0
 
 
 def parse_training(raw):
-    """Validate costs and caps for the authored guild training attribute.
+    """Validate costs, caps and the optional basic damage bonus.
 
     Args:
         raw: Profile dictionary, or None when training is disabled.
@@ -42,12 +43,16 @@ def parse_training(raw):
         Validated profile or None.
 
     Raises:
-        ValueError: The attribute, a cost, or a guild cap is outside the profile.
+        ValueError: The attribute, a cost, a guild cap, or the bonus is invalid.
     """
     if raw is None:
         return None
-    if not isinstance(raw, dict) or raw.keys() != {"attribute_index", "guild_limits", "rank_costs"}:
+    if (not isinstance(raw, dict)
+            or raw.keys() - {"basic_damage_per_rank"} != {"attribute_index", "guild_limits", "rank_costs"}):
         raise ValueError("Guild training requires an attribute index, guild limits, and rank costs")
+    damage_bonus = raw.get("basic_damage_per_rank", 0)
+    if "basic_damage_per_rank" in raw and not positive_item_integer(damage_bonus):
+        raise ValueError("Guild training basic damage per rank must be a positive damage integer")
     index, limits, entries = raw["attribute_index"], raw["guild_limits"], raw["rank_costs"]
     if (type(index) is not int or not 0 <= index < ATTRIBUTE_COUNT or not isinstance(limits, dict) or not limits
             or not isinstance(entries, list) or not entries):
@@ -66,7 +71,7 @@ def parse_training(raw):
                 or type(cap) is not int or not 1 <= cap <= len(costs)):
             raise ValueError("Invalid guild ID or training rank cap")
         guild_limits[int(guild)] = cap
-    return TrainingProfile(index, guild_limits, tuple(costs))
+    return TrainingProfile(index, guild_limits, tuple(costs), basic_damage_per_rank=damage_bonus)
 
 
 def training_request(payload, index):

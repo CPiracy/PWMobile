@@ -7361,6 +7361,7 @@ class GlobalGameServer(ThreadingTCPServer):
         role's health without defeating the role.
         Scripted copies limit combat to actors in the role's saved event.
         Resolve outward skill IDs using the saved rank in the same transaction.
+        Read the personal guild training rank there for opted-in basic damage.
 
         Args:
             account_id: Account expected to own the attacker.
@@ -7402,6 +7403,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if skill_id in (attack.skill_id, *attack.followup_skill_ids):
                 effect = attack.effect
+                training = self.guild_training
+                if training is not None and training.basic_damage_per_rank:
+                    rank = global_guild_training.personal_rank(database, role_id, training.attribute_index)
+                    damage = min(MAX_ITEM_INTEGER, effect.damage + rank * training.basic_damage_per_rank)
+                    effect = replace(effect, damage=damage)
             else:
                 bar = self.skill_bars.get(role["profession"])
                 if bar is None or not bar.unlocked(database, role_id):

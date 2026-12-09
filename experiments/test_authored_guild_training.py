@@ -1,11 +1,16 @@
 """Verify personal guild rank spending in an authored TCP profile."""
 
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 import unittest
+from unittest.mock import patch
 
+from global_combat import SHOW_DAMAGE, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL
 from global_craft import contribution_balance, save_craft_contribution
-from global_game import GlobalGameServer, Scene
+from global_game import GlobalGameServer, Scene, SceneNpc
+from global_guild_training import parse_training
+from global_inventory import MAX_ITEM_INTEGER
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 import local_guild
@@ -204,17 +209,51 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 """)], [(member, 12), (outsider, 30)])
 
     def test_move_to_lower_hall_preserves_rank_and_uses_current_cap(self):
-        """Publish the new hall to the live role and retain its rank after restart."""
+        """Retain the role's attack bonus across hall changes and restarts."""
         high, low = 1, 2
         profile = PROFILE | {"guild_limits": {str(high): 3, str(low): 1}}
-        factory = partial(GlobalGameServer, guild_training=profile)
-        serve = partial(self.serve, SCENE, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+        target, legacy_target = 739092, 739093
+        skill, followup = 739094, 739095
+        scene = replace(SCENE, npcs=tuple(
+            SceneNpc(actor_id, actor_id, SCENE.spawn, 1, 0) for actor_id in (target, legacy_target)
+        ))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "followup_skill_ids": [followup],
+                         "min_level": 1, "damage": 10, "radius": 2, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": actor_id, "hp": hp}
+                        for actor_id, hp in ((target, 64), (legacy_target, 20))],
+        }
+        factory = partial(GlobalGameServer, guild_training=profile | {"basic_damage_per_rank": 2})
+        serve = partial(self.serve, scene, game_factory=factory, combat=combat,
+                        starting_stats=game_tests.LAB_STARTING_STATS)
+        now = 1_000_000_000
+        self.enterContext(patch("global_game.time_ns", side_effect=lambda: now))
+
+        def attack(client, hp, damage, *, actor=target, attack_skill=skill):
+            """Assert the target health and damage from one committed attack.
+
+            Args:
+                client: Attacking role's local TCP connection.
+                hp: Expected target health, or None for a cooldown refusal.
+                damage: Expected applied damage when the attack commits.
+                actor: Target object GUID.
+                attack_skill: Basic skill or its follow-up.
+            """
+            client.send(USE_SKILL, integer(1, attack_skill) + integer(2, actor))
+            impacts = [(message, dict(scalar_fields(body))) for message, body in self.replies(client)
+                       if message in (TARGET_HP, SHOW_DAMAGE)]
+            self.assertEqual(impacts, [] if hp is None else [
+                (TARGET_HP, {1: actor, 2: hp}),
+                (SHOW_DAMAGE, {1: actor, 2: TARGET_DAMAGE_FROM_PLAYER, 3: damage}),
+            ])
+
         high_request = integer(1, INDEX) + integer(2, high) + integer(3, 0)
         low_request = integer(1, INDEX) + integer(2, low) + integer(3, 0)
         with serve() as (web, game):
             high_chief = game.create_role("local", "PineKeeper", {2: 0, 3: 1}, ())["id"]
             low_chief = game.create_role("local", "LinenCompass", {2: 0, 3: 1}, ())["id"]
             member = self.seed_role(game, "second", "ReedMarker", contribution=15, silver=30)
+            untrained = game.create_role("second", "SedgeMarker", {2: 0, 3: 1}, ())["id"]
             with closing(game.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 local_guild.create(database, high_chief, "Daystone Crew")
@@ -231,9 +270,13 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                                                    {"character_id": role, "locale": "EN"})[0], 200)
             with self.connect(game, ticket) as client:
                 self.assert_snapshot(self.enter(client, member), 0, guild=high, cap=3)
-                for rank, contribution, silver in ((1, 12, 23), (2, 3, 12)):
+                attack(client, 54, 10)
+                for rank, contribution, silver, hp in ((1, 12, 23, 42), (2, 3, 12, 28)):
                     client.send(12639, high_request)
                     self.assertEqual(self.take(client, 10152), {1: INDEX, 2: rank, 3: 0, 4: contribution, 5: silver})
+                    now += 1_000_000_000
+                    attack(client, hp, 10 + 2 * rank)
+                    attack(client, None, None)
 
                 self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", member_token,
                                                    {"action": "leave"})[0], 200)
@@ -246,6 +289,13 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 for payload in (high_request, low_request):
                     client.send(12639, payload)
                     self.assertEqual(self.replies(client), [])
+                now += 1_000_000_000
+                attack(client, 14, 14, attack_skill=followup)
+
+            _, ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.enter(client, untrained)
+                attack(client, 54, 10)
 
         with serve() as (web, game):
             _, ticket = self.ticket(web, game_tests.OTHER_KEY)
@@ -256,3 +306,23 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                               [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432])
                 client.send(12639, low_request)
                 self.assertEqual(self.replies(client), [])
+                now += 1_000_000_000
+                attack(client, 0, 14)
+
+        legacy_factory = partial(GlobalGameServer, guild_training=profile)
+        with serve(game_factory=legacy_factory) as (web, game):
+            _, ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.assert_snapshot(self.enter(client, member), 2, guild=low, cap=1)
+                now += 1_000_000_000
+                attack(client, 10, 10, actor=legacy_target)
+
+    def test_basic_damage_per_rank_accepts_only_positive_damage_integers(self):
+        """Accept explicit damage bonuses only within the authored damage range."""
+        for value in (1, MAX_ITEM_INTEGER):
+            with self.subTest(value=value):
+                self.assertEqual(parse_training(PROFILE | {"basic_damage_per_rank": value}).basic_damage_per_rank,
+                                 value)
+        for value in (None, True, 0, -1, 1.5, "2", MAX_ITEM_INTEGER + 1):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_training(PROFILE | {"basic_damage_per_rank": value})

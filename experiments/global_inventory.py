@@ -101,6 +101,7 @@ class EquipmentSetRule:
     item_ids: frozenset[int]
     pieces: int
     strength_bonus: int
+    physical_critical_rate_bonus_bp: int = 0
 
 
 @dataclass(frozen=True)

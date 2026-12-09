@@ -181,8 +181,12 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     }
     equipment = {}
     for key, row in common.items():
-        if (row.get("ClassID"), row.get("SubClassID"), row["MaxStackSize"], row.get("UniqueEquip"),
-            row["NeedXiuZhenLv"], row["IsSeasonLimit"], row["SexReq"]) != ("1", "1", "1", "0", "-1", "0", "-1"):
+        subclass = row.get("SubClassID")
+        authored_slot = "equipment_slot" in items[key]
+        if subclass != "1" and not (subclass in {"2", "3"} and authored_slot):
+            continue
+        if (row.get("ClassID"), row["MaxStackSize"], row.get("UniqueEquip"), row["NeedXiuZhenLv"],
+            row["IsSeasonLimit"], row["SexReq"]) != ("1", "1", "0", "-1", "0", "-1"):
             continue
         if row.get("BindType") not in pickup_binding:
             continue
@@ -246,7 +250,7 @@ def parse_equipment_set(config, equipment):
     """Validate one authored set against the supported equipment slots.
 
     Args:
-        config: Member IDs, required piece count and additional strength.
+        config: Member IDs, piece count and the authored strength or physical-critical rate bonus.
         equipment: Equipment rules for the selected item IDs.
 
     Returns:
@@ -255,13 +259,18 @@ def parse_equipment_set(config, equipment):
     Raises:
         ValueError: The rule is invalid or too few member slots can be worn together.
     """
-    if not isinstance(config, dict) or config.keys() != {"item_ids", "pieces", "strength_bonus"}:
-        raise ValueError("An authored equipment set requires member IDs, a threshold and a strength bonus")
-    item_ids, pieces, bonus = config["item_ids"], config["pieces"], config["strength_bonus"]
+    required = {"item_ids", "pieces"}
+    bonuses = {"strength_bonus", "physical_critical_rate_bonus_bp"}
+    if not isinstance(config, dict) or not required <= config.keys() <= required | bonuses or not bonuses & config.keys():
+        raise ValueError("An authored equipment set requires member IDs, a threshold and a stat bonus")
+    item_ids, pieces = config["item_ids"], config["pieces"]
+    strength = config.get("strength_bonus", 0)
+    crit_rate = config.get("physical_critical_rate_bonus_bp", 0)
     if (not isinstance(item_ids, list)
             or any(not positive_item_integer(item) or item not in equipment for item in item_ids)
             or len(set(item_ids)) != len(item_ids) or type(pieces) is not int
             or not 2 <= pieces <= len({equipment[item].slot for item in item_ids})
-            or not positive_item_integer(bonus)):
-        raise ValueError("Invalid authored equipment set members, threshold or strength bonus")
-    return EquipmentSetRule(frozenset(item_ids), pieces, bonus)
+            or ("strength_bonus" in config and not positive_item_integer(strength))
+            or ("physical_critical_rate_bonus_bp" in config and (type(crit_rate) is not int or not 1 <= crit_rate <= 10_000))):
+        raise ValueError("Invalid authored equipment set members, threshold or stat bonus")
+    return EquipmentSetRule(frozenset(item_ids), pieces, strength, crit_rate)

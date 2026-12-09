@@ -8145,6 +8145,74 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(strength_view(client, web, token), baseline | {13: 10})
                 self.assertEqual(game.role("local", role)["strength"], 7)
 
+    def test_colddune_crit_rate_tracks_the_two_piece_threshold(self):
+        """Report two percentage points only while two Colddune pieces are worn."""
+        from global_item_data import backpack_from_tables
+
+        self.equipment_catalog()
+        members = {260051: (3, 2), 260052: (2, 8), 260053: (2, 6), 260054: (1, 0)}
+        with (self.directory / "CommonItem_JD.txt").open("a", encoding="utf-8") as table:
+            for item_id, (subclass, _) in members.items():
+                table.write(f"{item_id}\t1\t0\t99\t999\t-1\t0\t12\t-1\t1\t{subclass}\t1\t0\n")
+        bag = backpack_from_tables(self.directory, {
+            "slots": 4,
+            "items": {str(item_id): {"bound": True, "equipment_slot": slot}
+                      for item_id, (_, slot) in members.items()},
+            "equipment_set": {"item_ids": list(members), "pieces": 2, "physical_critical_rate_bonus_bp": 200},
+        })
+        self.assertEqual({item: rule.slot for item, rule in bag.equipment.items()},
+                         {item: slot for item, (_, slot) in members.items()})
+
+        def critical_rate(client, web, token):
+            """Read the physical-critical tooltip fraction from both private views."""
+            client.send(12356)
+            attributes = dict(scalar_fields(self.take(client, 10333)[1]))
+            rate, = struct.unpack("<f", attributes[41])
+            status, diagnostic = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+            self.assertEqual(status, 200)
+            self.assertAlmostEqual(diagnostic["messages"]["10333"]["fields"]["41"]["value"], rate)
+            self.assertEqual(attributes[13], 7)
+            return rate
+
+        def change(client, opcode, guid):
+            """Read the source and destination inventory updates for an equipment action."""
+            client.send(opcode, integer(1, guid))
+            self.take(client, 10408)
+            return self.take(client, 10408)
+
+        starting_stats = LAB_STARTING_STATS | {"12:0": LAB_STARTING_STATS["1:0"]}
+        serve = partial(self.serve, bag=bag, starting_stats=starting_stats)
+        with serve() as (web, game):
+            role = game.create_role("local", "Colddune Threshold", {2: 0, 3: 12, 4: 17, 5: 23, 6: 31},
+                                    [42, 131])["id"]
+            for item_id in members:
+                self.assertTrue(game.grant_item("local", role, item_id, 1))
+            with self.gem_socket_client(web, game, role) as (token, client, stacks):
+                initial = {stack[1]: stack[2] for stack in stacks.values()}
+                client.send(11816, integer(1, initial[260054]))
+                self.flush_commands(client)
+                self.assertEqual(critical_rate(client, web, token), 0.0)
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 99 WHERE character_id = ?", (role,))
+            with self.gem_socket_client(web, game, role, level=99) as (token, client, stacks):
+                self.assertEqual({stack[1]: stack[2] for stack in stacks.values()}, initial)
+                weapon = change(client, 11816, initial[260054])
+                self.assertEqual((weapon[1], weapon[2]), (1, 0))
+                self.assertEqual(critical_rate(client, web, token), 0.0)
+                plate = change(client, 11816, initial[260052])
+                self.assertEqual((plate[1], plate[2]), (1, 8))
+                self.assertAlmostEqual(critical_rate(client, web, token), 0.02)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role, level=99) as (token, client, stacks):
+            self.assertEqual(stacks[1, 0][2], initial[260054])
+            self.assertEqual(stacks[1, 8][2], initial[260052])
+            self.assertAlmostEqual(critical_rate(client, web, token), 0.02)
+            returned = change(client, 10657, initial[260052])
+            self.assertEqual(returned[1], 0)
+            stack = dict(scalar_fields(returned[3]))
+            self.assertEqual((stack[1], stack[2], stack[4]), (260052, initial[260052], 1))
+            self.assertEqual(critical_rate(client, web, token), 0.0)
+
     def test_authored_set_strength_ignores_a_piece_in_its_old_slot(self):
         """Keep a saved piece in its previous slot out of the new set count."""
         from global_item_data import backpack_from_tables

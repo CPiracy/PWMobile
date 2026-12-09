@@ -228,6 +228,7 @@ NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
 PHYSICAL_ATTACK_FIELD = 39
 ROLE_VIEW_ATTACK_ATTRIBUTES = ((67, "physical_attack_min"), (68, "physical_attack_max"))
+ROLE_VIEW_CRIT_RATE = (41, "physical_critical_rate")
 ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
@@ -683,7 +684,8 @@ def attribute_values(role, fields):
 
 
 def encode_attributes(values):
-    return b"".join(integer(field, value) for field, value in values.items())
+    return b"".join(real(field, value) if isinstance(value, float) else integer(field, value)
+                    for field, value in values.items())
 
 
 def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
@@ -759,7 +761,7 @@ def role_property_report(role, attributes, current):
         str(SELF_ROLE_VIEW): {
             "name": view["name"], "will_send": True, "container_tag": 1,
             "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES
-                                          + ROLE_VIEW_ATTACK_ATTRIBUTES, attributes),
+                                          + ROLE_VIEW_ATTACK_ATTRIBUTES + (ROLE_VIEW_CRIT_RATE,), attributes),
             "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
         },
         str(SYNC_ATTRIBUTES): {
@@ -5447,6 +5449,9 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         display = self.role_with_display_stats(self.role_with_title_luck(role))
         attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
+        crit_field, crit_property = ROLE_VIEW_CRIT_RATE
+        if crit_property in display:
+            attributes[crit_field] = display[crit_property]
         if (attack := attack or self.physical_attack_report(role["id"])) is not None:
             attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
         if (gate := self.level_gate) is not None:
@@ -5509,8 +5514,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 stack.item_id in set_rule.item_ids and self.bag.equipment[stack.item_id].slot == slot
                 for slot, stack in equipment.items()
             )
-            if pieces >= set_rule.pieces:
+            active = pieces >= set_rule.pieces
+            if active:
                 strength_bonus += set_rule.strength_bonus
+            if set_rule.physical_critical_rate_bonus_bp:
+                display[ROLE_VIEW_CRIT_RATE[1]] = set_rule.physical_critical_rate_bonus_bp / 10_000 if active else 0.0
         display["strength"] = min(MAX_STAT, role["strength"] + strength_bonus)
         return display
 

@@ -1,8 +1,9 @@
-"""One authored first-day Daily Sign-In reward for the Global lab."""
+"""Authored Daily Sign-In calendars for the Global lab."""
 
+from dataclasses import dataclass
 import sqlite3
 
-from global_inventory import add_items
+from global_inventory import add_items, positive_item_integer
 from global_wire import integer
 
 
@@ -18,33 +19,132 @@ DAILY_SIGN_IN_SCHEMA = """
         character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE
     )
 """
+CALENDAR_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_daily_sign_in_claims (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        starts_at INTEGER NOT NULL,
+        day INTEGER NOT NULL,
+        PRIMARY KEY (character_id, starts_at, day)
+    )
+"""
 
 
-def first_sign_in_claimed(database, role_id):
-    """Return whether the role claimed the authored first-day reward."""
-    return database.execute("SELECT 1 FROM global_first_daily_sign_in WHERE character_id = ?",
-                            (role_id,)).fetchone() is not None
+@dataclass(frozen=True)
+class DailySignIn:
+    starts_at: int | None
+    rewards: tuple[tuple[int, int], ...]
+
+    def day(self, now):
+        """Find the active day in the authored calendar.
+
+        Args:
+            now: Current time in Unix seconds.
+
+        Returns:
+            A one-based day, zero before opening, or the length plus one after closing.
+        """
+        if self.starts_at is None:
+            return FIRST_DAY
+        day = int((now - self.starts_at) // 86400) + 1
+        return min(max(day, 0), len(self.rewards) + 1)
+
+    def claims(self, database, role_id):
+        """Read the recorded claim days for a role in this calendar.
+
+        Args:
+            database: SQLite connection.
+            role_id: ID of the character whose calendar is being read.
+
+        Returns:
+            A set of one-based days with a recorded grant.
+        """
+        if self.starts_at is None:
+            rows = database.execute("SELECT 1 FROM global_first_daily_sign_in WHERE character_id = ?", (role_id,))
+        else:
+            rows = database.execute("""
+                SELECT day FROM global_daily_sign_in_claims WHERE character_id = ? AND starts_at = ?
+            """, (role_id, self.starts_at))
+        return {day for day, in rows}
+
+    def packet(self, day, claims):
+        """Encode a calendar snapshot with parallel lists of day and item fields.
+
+        Args:
+            day: Current day, including the values before opening and after closing.
+            claims: Days already claimed in this calendar by the selected character.
+
+        Returns:
+            The protobuf payload of the Daily Sign-In snapshot.
+        """
+        fields = []
+        for index, (item_id, quantity) in enumerate(self.rewards, FIRST_DAY):
+            fields.extend(((2, index), (3, SIGNED if index in claims else NOT_SIGNED),
+                           (5, 0), (6, 0), (7, 0), (9, 0), (10, item_id), (11, quantity),
+                           (12, 0), (13, 0), (14, 100)))
+        display_day = min(max(day, FIRST_DAY), len(self.rewards))
+        fields.extend(((15, display_day), (16, 1), (17, display_day), (18, len(claims)), (19, int(day in claims)),
+                       (20, 0), (21, 0), (22, 1), (23, int(day == display_day)), (24, 0)))
+        return b"".join(integer(tag, value) for tag, value in fields)
+
+    def grant(self, database, role_id, bag, day):
+        """Grant the eligible day's reward and write its mark in the same transaction.
+
+        Args:
+            database: SQLite connection in the caller's write transaction.
+            role_id: ID of the character eligible to claim.
+            bag: Backpack profile for the character.
+            day: Active, unclaimed day confirmed by the caller.
+
+        Returns:
+            The updated bag slots, or None if the reward does not fit.
+
+        Raises:
+            sqlite3.IntegrityError: The claim mark was not inserted.
+        """
+        item_id, quantity = self.rewards[day - FIRST_DAY]
+        slots = add_items(database, role_id, bag, item_id, quantity, bound=True)
+        if slots is None:
+            return None
+        if self.starts_at is None:
+            mark = database.execute("INSERT INTO global_first_daily_sign_in (character_id) VALUES (?)", (role_id,))
+        else:
+            mark = database.execute("""
+                INSERT INTO global_daily_sign_in_claims (character_id, starts_at, day) VALUES (?, ?, ?)
+            """, (role_id, self.starts_at, day))
+        if mark.rowcount != 1:
+            raise sqlite3.IntegrityError("Daily sign-in claim marker was not inserted")
+        return slots
 
 
-def first_sign_in_message(claimed):
-    """Report the one-day lab calendar and its recorded claim."""
-    fields = {
-        2: FIRST_DAY, 3: SIGNED if claimed else NOT_SIGNED,
-        5: 0, 6: 0, 7: 0, 9: 0, 10: FIRST_REWARD, 11: 1, 12: 0, 13: 0, 14: 100,
-        15: FIRST_DAY, 16: 1, 17: FIRST_DAY, 18: int(claimed), 19: int(claimed),
-        20: 0, 21: 0, 22: 1, 23: 1, 24: 0,
-    }
-    return b"".join(integer(tag, value) for tag, value in fields.items())
+def parse_daily_sign_in(config, bag):
+    """Load an authored calendar or retain the existing fixed first-day profile.
 
+    Args:
+        config: False to disable, True for the fixed first day, or a calendar mapping.
+        bag: Backpack profile that defines the reward items it can accept.
 
-def grant_first_sign_in(database, role_id, bag):
-    """Write the reward and claim marker together inside the caller's transaction."""
-    if first_sign_in_claimed(database, role_id):
-        return {}, True
-    slots = add_items(database, role_id, bag, FIRST_REWARD, 1, bound=True)
-    if slots is None:
-        return {}, False
-    if database.execute("INSERT INTO global_first_daily_sign_in (character_id) VALUES (?)",
-                        (role_id,)).rowcount != 1:
-        raise sqlite3.IntegrityError("Daily sign-in claim marker was not inserted")
-    return slots, True
+    Returns:
+        The Daily Sign-In profile, or None when disabled.
+
+    Raises:
+        ValueError: The calendar or one of its reward entries is invalid.
+    """
+    if config is False:
+        return None
+    if config is True:
+        if bag is None or FIRST_REWARD not in bag.items:
+            raise ValueError("Daily sign-in requires item 807 in the authored Bag")
+        return DailySignIn(None, ((FIRST_REWARD, 1),))
+    if bag is None or not isinstance(config, dict) or config.keys() != {"starts_at", "rewards"}:
+        raise ValueError("A daily sign-in calendar requires an explicit start, rewards and a Bag")
+    start, rewards = config["starts_at"], config["rewards"]
+    if type(start) is not int or not 0 <= start < 2**53 or not isinstance(rewards, list) or not 1 <= len(rewards) <= 28:
+        raise ValueError("Invalid daily sign-in start or calendar length")
+    items = []
+    for reward in rewards:
+        if (not isinstance(reward, dict) or reward.keys() != {"item_id", "quantity"}
+                or not all(positive_item_integer(value) for value in reward.values())
+                or reward["item_id"] not in bag.items):
+            raise ValueError("Invalid daily sign-in calendar reward")
+        items.append((reward["item_id"], reward["quantity"]))
+    return DailySignIn(start, tuple(items))

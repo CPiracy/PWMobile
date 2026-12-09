@@ -12483,6 +12483,100 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
             self.assertEqual(request(web.server_port, "GET", path, token)[1]["items"][0]["quantity"], 1)
 
+    def test_daily_sign_in_calendar_opens_the_second_day_at_the_configured_boundary(self):
+        """Grant each local calendar reward once and restore the marks on reentry."""
+        start = 1_800_000_123
+        boundary = start + 86400
+        factory = partial(GlobalGameServer, daily_sign_in={
+            "starts_at": start, "rewards": [{"item_id": 9101, "quantity": 1}, {"item_id": 9102, "quantity": 2}],
+        })
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 10, "bound": False} for item in (9101, 9102)}}
+        now = boundary - 1
+
+        def enter(client, role):
+            """Enter the scene and read the authored feature flag."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, config={49: 1, 587: 0})
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+
+        def snapshot(client, *, day, statuses, count, signed_today, allow_sign=1):
+            """Check the calendar list, current day and aggregate sign-in state."""
+            fields = self.take(client, 11823, repeated=True)
+            self.assertEqual([value for tag, value in fields if tag == 2], [1, 2])
+            self.assertEqual([value for tag, value in fields if tag == 3], statuses)
+            self.assertEqual([value for tag, value in fields if tag == 10], [9101, 9102])
+            self.assertEqual([value for tag, value in fields if tag == 11], [1, 2])
+            self.assertEqual({tag: value for tag, value in fields if tag in (15, 18, 19, 22, 23)},
+                             {15: day, 18: count, 19: signed_today, 22: 1, 23: allow_sign})
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            game.next_heartbeat = float("inf")
+            web.clock = lambda: now
+            token, ticket = self.ticket(web, TEST_KEY)
+            role = game.create_role("local", "SignInCalendar", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
+            path = f"/characters/{role}/inventory"
+            with self.connect(game, ticket) as client:
+                enter(client, role)
+                snapshot(client, day=1, statuses=[1, 1], count=0, signed_today=0)
+                self.take(client, 12432)
+                client.send(11934, integer(1, 2))
+                snapshot(client, day=1, statuses=[1, 1], count=0, signed_today=0)
+                self.assertEqual(request(web.server_port, "GET", path, token)[1]["items"], [])
+                client.send(11934, integer(1, 1))
+                first = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((first[1], first[3], first[4]), (9101, 1, 1))
+                snapshot(client, day=1, statuses=[2, 1], count=1, signed_today=1)
+
+                now = boundary
+                game.next_heartbeat = 0
+                snapshot(client, day=2, statuses=[2, 1], count=1, signed_today=0)
+                client.send(11934, integer(1, 1))
+                snapshot(client, day=2, statuses=[2, 1], count=1, signed_today=0)
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_second_day BEFORE INSERT ON global_daily_sign_in_claims
+                        WHEN NEW.day = 2 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(11934, integer(1, 2))
+                self.assertIsNone(client.receive_before_disconnect())
+            self.assertEqual([item["quantity"] for item in request(web.server_port, "GET", path, token)[1]["items"]],
+                             [1])
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_second_day")
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                enter(client, role)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), first)
+                snapshot(client, day=2, statuses=[2, 1], count=1, signed_today=0)
+                self.take(client, 12432)
+                client.send(11934, integer(1, 2))
+                second = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((second[1], second[3], second[4]), (9102, 1, 2))
+                snapshot(client, day=2, statuses=[2, 2], count=2, signed_today=1)
+                client.send(11934, integer(1, 2))
+                snapshot(client, day=2, statuses=[2, 2], count=2, signed_today=1)
+                self.flush_commands(client)
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            game.next_heartbeat = float("inf")
+            web.clock = lambda: now
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                enter(client, role)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), first)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), second)
+                snapshot(client, day=2, statuses=[2, 2], count=2, signed_today=1)
+                self.take(client, 12432)
+                now = boundary + 86400
+                client.send(11934, integer(1, 2))
+                snapshot(client, day=2, statuses=[2, 2], count=2, signed_today=0, allow_sign=0)
+                self.flush_commands(client)
+            self.assertEqual([item["quantity"] for item in request(web.server_port, "GET", path, token)[1]["items"]],
+                             [1, 2])
+
     def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):
         activeness = {
             "day_start_hour_utc": 16, "minimum_level": 15,

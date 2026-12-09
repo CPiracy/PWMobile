@@ -915,6 +915,7 @@ class GameHandler(BaseRequestHandler):
         self.item_combine_sequence = None
         self.exchange_day = None
         self.activeness_day = None
+        self.daily_sign_in_day = None
         self.copy_mount = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
@@ -1201,6 +1202,7 @@ class GameHandler(BaseRequestHandler):
                 self.expire_mail(wall_time)
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
+                self.sync_daily_sign_in(effect_time)
                 if self.server.scene_players:
                     self.server.refresh_team_invite(self)
             self.reply(HEARTBEAT, integer(1, wall_time))
@@ -1413,8 +1415,7 @@ class GameHandler(BaseRequestHandler):
             return
         if (message == global_daily_sign_in.CLAIM_DAILY_SIGN_IN and self.server.daily_sign_in
                 and self.scene_acknowledged):
-            if transform(body, self.nonce) == integer(1, global_daily_sign_in.FIRST_DAY):
-                self.claim_daily_sign_in()
+            self.claim_daily_sign_in(transform(body, self.nonce))
             return
         if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
             if not transform(body, self.nonce):
@@ -1525,11 +1526,7 @@ class GameHandler(BaseRequestHandler):
                     now = time()
                     self.sync_exchange_count(now)
                     self.sync_activeness(now)
-                    if self.server.daily_sign_in:
-                        with closing(self.server.world.connect()) as database:
-                            claimed = global_daily_sign_in.first_sign_in_claimed(database, self.role_id)
-                        self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN,
-                                   global_daily_sign_in.first_sign_in_message(claimed))
+                    self.sync_daily_sign_in(self.server.world.clock())
                     if self.server.recharge_catalog:
                         self.reply(SYNC_RECHARGE_DATA, integer(36, 1))
                     if self.server.mail is not None:
@@ -2242,17 +2239,49 @@ class GameHandler(BaseRequestHandler):
             self.reply(ACTIVENESS_UPDATE, state)
             self.activeness_day = day
 
-    def claim_daily_sign_in(self):
-        """Publish the first-day reward only after the Bag and claim marker commit."""
+    def sync_daily_sign_in(self, now):
+        """Publish the calendar on scene entry or after a day change.
+
+        Args:
+            now: World clock time in Unix seconds.
+        """
+        if (calendar := self.server.daily_sign_in) is None:
+            return
+        day = calendar.day(now)
+        if day == self.daily_sign_in_day:
+            return
+        with closing(self.server.world.connect()) as database:
+            claims = calendar.claims(database, self.role_id)
+        self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, calendar.packet(day, claims))
+        self.daily_sign_in_day = day
+
+    def claim_daily_sign_in(self, payload):
+        """Publish an eligible reward only after the Bag and claim mark commit.
+
+        Args:
+            payload: Protobuf request carrying a calendar day index.
+        """
+        calendar = self.server.daily_sign_in
+        selected = next((index for index in range(1, len(calendar.rewards) + 1)
+                         if payload == integer(1, index)), None)
+        if selected is None:
+            return
+        slots = None
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
             if role is None:
                 return
-            slots, claimed = global_daily_sign_in.grant_first_sign_in(database, self.role_id, self.server.bag)
+            day = calendar.day(self.server.world.clock())
+            claims = calendar.claims(database, self.role_id)
+            if selected == day and day not in claims:
+                slots = calendar.grant(database, self.role_id, self.server.bag, day)
+                if slots is not None:
+                    claims.add(day)
         if slots:
             self.publish_bag_slots(slots)
-        self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, global_daily_sign_in.first_sign_in_message(claimed))
+        self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, calendar.packet(day, claims))
+        self.daily_sign_in_day = day
 
     def publish_wallet(self, balances):
         fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
@@ -3906,6 +3935,7 @@ class GameHandler(BaseRequestHandler):
                 self.write_reply(DELETE_OBJECT, integer(1, peer_id))
             self.exchange_day = None
             self.activeness_day = None
+            self.daily_sign_in_day = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None
                 self.mail_expirations.clear()
@@ -4206,7 +4236,7 @@ class GlobalGameServer(ThreadingTCPServer):
             token_shop: Token shop offers.
             craft: Crafting recipes.
             activeness: Daily objectives and rewards.
-            daily_sign_in: Enable the authored first-day Daily Sign-In reward.
+            daily_sign_in: Enable the fixed first-day reward or supply an authored calendar.
             recharge_catalog: Enable the local Recharge catalog.
             depot: Personal storage rules.
             airbus: Configured transit lines.
@@ -4261,9 +4291,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
         self.starplate = global_starplate.Starplate.parse(starplate, self.bag)
-        if daily_sign_in and (self.bag is None or global_daily_sign_in.FIRST_REWARD not in self.bag.items):
-            raise ValueError("Daily sign-in requires item 807 in the authored Bag")
-        self.daily_sign_in = daily_sign_in
+        self.daily_sign_in = global_daily_sign_in.parse_daily_sign_in(daily_sign_in, self.bag)
         attack_base = self.bag.physical_attack_base if self.bag is not None else None
         refinement = self.bag.refinement if self.bag is not None else None
         if refinement is not None and refinement.physical_attack_bonus_by_rank:
@@ -4601,7 +4629,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.exchange is not None:
                 database.execute(EXCHANGE_SCHEMA)
             if self.daily_sign_in:
-                database.execute(global_daily_sign_in.DAILY_SIGN_IN_SCHEMA)
+                database.execute(global_daily_sign_in.DAILY_SIGN_IN_SCHEMA if self.daily_sign_in.starts_at is None
+                                 else global_daily_sign_in.CALENDAR_SCHEMA)
             if self.activeness is not None:
                 database.execute(ACTIVENESS_SCHEMA)
                 if self.activeness.additional_rewards:

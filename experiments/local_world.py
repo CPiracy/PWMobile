@@ -1870,7 +1870,11 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and crafting recipe")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
     parser.add_argument("--game-starplate", type=Path, help="JSON file with equipment-gated trait selection")
-    parser.add_argument("--game-daily-sign-in", action="store_true", help="Enable the first-day Daily Sign-In lab reward")
+    daily_sign_in_options = parser.add_mutually_exclusive_group()
+    daily_sign_in_options.add_argument("--game-daily-sign-in", action="store_true",
+                                       help="Enable the fixed first-day Daily Sign-In lab reward")
+    daily_sign_in_options.add_argument("--game-daily-sign-in-calendar", type=Path,
+                                       help="JSON file with a local Daily Sign-In start time and per-day rewards")
     parser.add_argument("--game-recharge-catalog", action="store_true", help="show the built-in recharge catalogue")
     parser.add_argument("--game-vouchers", type=Path, help="JSON file with one-time test wallet credits")
     parser.add_argument("--game-test-recharges", type=Path, help="JSON file with local test checkout products")
@@ -1911,7 +1915,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_mall or args.game_exchange
             or args.game_token_shop or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_starplate or args.game_recharge_catalog or args.game_airbus
-            or args.game_daily_sign_in
+            or args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or args.game_nearby_chat_radius is not None
             or any(option is not None for option in game_options)) and None in game_options:
@@ -2043,6 +2047,11 @@ def main(argv=None, *, game_factory=None):
                     starplate = json.loads(args.game_starplate.read_text(encoding="utf-8"))
                     if not isinstance(starplate, dict):
                         raise ValueError("--game-starplate requires a JSON object")
+                daily_sign_in = args.game_daily_sign_in
+                if args.game_daily_sign_in_calendar is not None:
+                    daily_sign_in = json.loads(args.game_daily_sign_in_calendar.read_text(encoding="utf-8"))
+                    if not isinstance(daily_sign_in, dict):
+                        raise ValueError("--game-daily-sign-in-calendar requires a JSON object")
                 airbus = None
                 if args.game_airbus is not None:
                     airbus = json.loads(args.game_airbus.read_text(encoding="utf-8"))
@@ -2099,7 +2108,7 @@ def main(argv=None, *, game_factory=None):
                     **({"craft": craft} if craft is not None else {}),
                     **({"activeness": activeness} if activeness is not None else {}),
                     **({"starplate": starplate} if starplate is not None else {}),
-                    **({"daily_sign_in": True} if args.game_daily_sign_in else {}),
+                    **({"daily_sign_in": daily_sign_in} if daily_sign_in is not False else {}),
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
                     **({"vouchers": vouchers} if vouchers is not None else {}),
                     **({"test_recharges": test_recharges} if test_recharges is not None else {}),

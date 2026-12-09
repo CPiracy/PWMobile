@@ -99,6 +99,20 @@ class Client:
         self.sequence += 1
         self.socket.sendall(HEADER.pack(HEADER.size + len(counter) + len(body), message) + counter + body)
 
+    def press_flight_button(self, xyz, *, finish_fly_mis, selected_aircraft):
+        """Send the documented takeoff packet when the synthetic HUD is ready.
+
+        The inputs stand in for the decoded state of two independent HUD
+        messages. The test begins after their respective payloads are decoded.
+
+        Args:
+            xyz: Ground coordinates of the role.
+            finish_fly_mis: Whether the synthetic HUD marks flight training complete.
+            selected_aircraft: Selected synthetic aircraft ID, or None before selection.
+        """
+        if finish_fly_mis and selected_aircraft is not None:
+            self.send(10285, position(xyz) + integer(4, selected_aircraft))
+
     def receive(self):
         header = self.stream.read(HEADER.size)
         if not header:
@@ -9976,6 +9990,62 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10285, takeoff)
                 self.assertIsNone(client.receive_before_disconnect())
                 self.assertEqual(saved(web, role), (start, []))
+
+    def test_flight_button_fixture_enters_and_leaves_mission_copy(self):
+        """Exercise the documented takeoff packet and the authored Q713 round trip."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+        aircraft = 867401
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                       practice_flight={"aircraft_id": aircraft, "profession": 1})
+        copy = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11)
+        quest = {"mission_id": 713, "scene_class": 11,
+                 "npc": {"data_id": 5657, "position": list(source.spawn), "radius": 3},
+                 "action": {"copy_scene": {"scene_class": 185, "min_level": 1,
+                                          "profession": 1, "excluded_missions": []}}}
+        request = integer(1, 713)
+
+        with (self.serve(source, extra_scenes=(copy,), quest=quest,
+                         starting_stats=LAB_STARTING_STATS) as (web, game),
+              self.connect(game, self.ticket(web, TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "FlightButton")
+            self.assertEqual(self.read_scene(client, role), source.spawn)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            self.take(client, 11306)
+            client.send(11257, request)
+            self.assert_mission_entry(self.take(client, 10482)[1], 713, 3)
+
+            for finish_fly_mis, selected_aircraft in ((False, aircraft), (True, None)):
+                next_sequence = client.sequence
+                client.press_flight_button(source.spawn, finish_fly_mis=finish_fly_mis,
+                                           selected_aircraft=selected_aircraft)
+                self.flush_commands(client)
+                self.assertEqual(client.sequence, next_sequence + 1)
+
+            client.press_flight_button(source.spawn, finish_fly_mis=True, selected_aircraft=aircraft)
+            lifted = self.take(client, 10721)
+            self.assertEqual((lifted[1], lifted[2], lifted[6]), (role, 1, aircraft))
+            self.assertEqual(struct.unpack("<3f", lifted[3] + lifted[4] + lifted[5]), (0.25, 4.5, 0.25))
+
+            client.send(11385, request)
+            self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 1})
+            self.assertEqual(self.read_scene(client, role, class_id=185, include_config=False), copy.spawn)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+
+            client.send(10449)
+            waiting = {1: 713, 2: 0, 3: 3}
+            self.assertEqual(self.take(client, 11827), waiting)
+            self.assertEqual(self.take(client, 11827), waiting)
+            self.assertEqual(self.take(client, 10167), {})
+            self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            self.flush_commands(client)
 
     def test_authored_flight_lands_on_mission_copy_entry_and_survives_lost_reply(self):
         """Store grounded copy arrival and flight removal before acknowledging entry."""

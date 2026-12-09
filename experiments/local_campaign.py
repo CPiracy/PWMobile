@@ -129,7 +129,7 @@ class Campaign:
 
     @property
     def max_health(self):
-        return BASE_HEALTH + 2 * (self.level - 1)
+        return BASE_HEALTH + 2 * (self.level - 1) + self.guild_training_bonus("max_health")
 
     @property
     def guild_training_rank(self):
@@ -137,9 +137,26 @@ class Campaign:
         return self.data.get("guild_training_rank", 0)
 
     @property
+    def guild_training_direction(self):
+        """Return the selected direction or the legacy energy direction."""
+        directions = CONTENT.get("guild_training_directions", {})
+        if not directions or not self.guild_training_rank:
+            return None
+        selected = self.data.get("guild_training_direction")
+        if selected in directions:
+            return selected
+        return next(name for name, effect in directions.items() if effect == "max_energy")
+
+    def guild_training_bonus(self, attribute):
+        """Return the personal rank bonus for the active attribute."""
+        directions = CONTENT.get("guild_training_directions", {})
+        effect = directions.get(self.guild_training_direction, "max_energy")
+        return self.guild_training_rank if effect == attribute else 0
+
+    @property
     def max_energy(self):
         """Return the personal energy capacity after guild training."""
-        return MAX_ENERGY + self.guild_training_rank
+        return MAX_ENERGY + self.guild_training_bonus("max_energy")
 
     @property
     def state_version(self):
@@ -1031,8 +1048,8 @@ class Campaign:
     def train_at_guild(self, hall_id=None):
         """Buy the next personal training rank with campaign coins.
 
-        The current hall limits new purchases, while earned energy stays with
-        the character even after changing guilds.
+        The current hall limits new purchases. The character keeps each earned
+        rank when changing guilds.
 
         Args:
             hall_id: Identifier of the current guild, if resolved by the caller.
@@ -1050,6 +1067,14 @@ class Campaign:
         require(self.data["coins"] >= cost, "insufficient_coins")
         self.data["coins"] -= cost
         self.data["guild_training_rank"] = rank + 1
+
+    def guild_select_training(self, target):
+        """Choose the effect of an earned personal training rank."""
+        require(target in CONTENT.get("guild_training_directions", {}), "guild_training_direction_not_found", 404)
+        require(self.guild_training_rank > 0, "guild_training_rank_required")
+        self.data["guild_training_direction"] = target
+        self.data["health"] = min(self.data["health"], self.max_health)
+        self.data["energy"] = min(self.data["energy"], self.max_energy)
 
     def equip(self, target):
         """Wear an owned item in its costume or combat equipment slot.
@@ -1793,6 +1818,8 @@ class Campaign:
             "max_health": self.max_health,
             "max_energy": self.max_energy,
             "guild_training_rank": self.guild_training_rank,
+            **({"guild_training_direction": direction}
+               if (direction := self.guild_training_direction) is not None else {}),
             "temporary_effects": [{
                 "id": "brace", "expires_at": brace_deadline, "remaining": brace_deadline - self.now,
                 "damage_reduction": BRACE_DAMAGE_REDUCTION,
@@ -1829,7 +1856,7 @@ TARGET_ACTIONS = {
     "skill_learn", "equip", "use_item", "buy", "sell", "claim_daily_reward", "claim_event_reward", "claim_achievement",
     "claim_activeness_reward",
     *COMPANION_ACTIONS, *guild.STORAGE_ACTIONS,
-    "train_companion", "learn_companion_skill",
+    "train_companion", "learn_companion_skill", "guild_select_training",
     "pick_party_loot", "drop_item", "pick_item",
 }
 NO_TARGET_ACTIONS = {
@@ -1954,8 +1981,15 @@ def initialize(database):
         database: Connection used to initialize the campaign schema.
 
     Raises:
-        ValueError: A movement, crafting, skill, or reward rule is invalid.
+        ValueError: A movement, training, crafting, skill, or reward rule is invalid.
     """
+    if "guild_training_directions" in CONTENT:
+        directions = CONTENT["guild_training_directions"]
+        if (not isinstance(directions, dict) or len(directions) != 2
+                or any(not isinstance(name, str) or not ID_PATTERN.fullmatch(name) for name in directions)
+                or list(directions.values()).count("max_energy") != 1
+                or list(directions.values()).count("max_health") != 1):
+            raise ValueError("Guild training requires one max_energy direction and one max_health direction")
     if "bag_item_kinds" in CRAFT_TRAINING:
         capacity = CRAFT_TRAINING["bag_item_kinds"]
         if type(capacity) is not int or capacity <= 0:

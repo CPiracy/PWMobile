@@ -228,6 +228,65 @@ class LocalGuildTest(unittest.TestCase):
             "character_id": role["id"], "action": action, "target": target, "request_id": key,
         }, status=status)
 
+    def test_training_direction_uses_the_authored_profile_and_preserves_old_saves(self):
+        """Keep the original capacity until the character chooses another effect."""
+        with patch.dict(CONTENT):
+            CONTENT.pop("guild_training_directions", None)
+            with self.serve():
+                role = self.enter("leader")
+                self.act("leader", "create", name="Workshop")
+                self.campaign_action("leader", role, "guild_train", "rank-one")
+                trained = self.campaign_action("leader", role, "wait", "fill-energy")["campaign"]
+                self.assertEqual((trained["guild_training_rank"], trained["energy"], trained["max_energy"]), (1, 7, 7))
+                self.assertNotIn("guild_training_direction", trained)
+                with closing(sqlite3.connect(self.database)) as database:
+                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
+                                              (role["id"],)).fetchone()
+                self.assertNotIn("guild_training_direction", json.loads(saved))
+                self.assertEqual(self.campaign_action("leader", role, "guild_select_training", "disabled", "vitality",
+                                                      status=404), {"error": "guild_training_direction_not_found"})
+
+        with self.serve():
+            self.enter("leader", role)
+            untrained = self.enter("member")
+            catalog = self.call("GET", "/world/catalog", self.tokens["leader"])
+            self.assertEqual(catalog["guild_training_directions"],
+                             {"endurance": "max_energy", "vitality": "max_health"})
+            world = self.call("GET", "/world/state", self.tokens["leader"])["campaign"]
+            self.assertEqual(world, trained | {"guild_training_direction": "endurance"})
+            for target, status, error in (
+                (["endurance", "vitality"], 400, "invalid_target"),
+                ("unlisted", 404, "guild_training_direction_not_found"),
+            ):
+                with self.subTest(target=target):
+                    failure = self.campaign_action("leader", role, "guild_select_training", "invalid", target,
+                                                   status=status)
+                    self.assertEqual(failure, {"error": error})
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["leader"])["campaign"], world)
+            self.assertEqual(self.campaign_action("member", untrained, "guild_select_training", "no-rank", "vitality",
+                                                  status=409), {"error": "guild_training_rank_required"})
+
+            receipt = self.campaign_action("leader", role, "guild_select_training", "switch", "vitality")
+            selected = receipt["campaign"]
+            self.assertEqual(selected, world | {
+                "guild_training_direction": "vitality", "energy": 6, "max_energy": 6, "max_health": 13,
+                "state_version": world["state_version"] + 1,
+            })
+            healed = self.campaign_action("leader", role, "use_item", "heal", "tonic")["campaign"]
+            self.assertEqual(healed["health"], 13)
+            self.act("leader", "leave")
+
+        with self.serve():
+            self.enter("leader", role)
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["leader"])["campaign"], healed)
+            replayed = self.campaign_action("leader", role, "guild_select_training", "switch", "vitality")
+            self.assertEqual(replayed, receipt)
+            restored = self.campaign_action("leader", role, "guild_select_training", "restore", "endurance")["campaign"]
+            self.assertEqual(restored, healed | {
+                "guild_training_direction": "endurance", "health": 12, "max_health": 12, "max_energy": 7,
+                "state_version": healed["state_version"] + 1,
+            })
+
     def test_upgraded_guild_training_refuses_insufficient_coins(self):
         """Keep the saved rank and coins when the upgraded training is unaffordable."""
         with self.serve():
@@ -304,15 +363,23 @@ class LocalGuildTest(unittest.TestCase):
                 self.assertEqual(trained["energy"], before["energy"])
                 self.assertEqual(action("guild_train", "rank-two"), receipt)
                 self.assertEqual(action("guild_train", "higher", status=409), {"error": "guild_training_cap"})
+                selected = action("guild_select_training", "vitality", "vitality")["campaign"]
+                self.assertEqual((selected["guild_training_rank"], selected["max_energy"], selected["max_health"],
+                                  selected["coins"]), (2, 6, 14, 0))
                 self.act("member", "leave")
                 self.act("outsider", "invite", target=role["id"])
                 self.act("member", "accept", guild_id=smaller["id"])
 
             with self.serve():
                 self.enter("member", role)
-                self.assertEqual(self.call("GET", "/world/state", self.tokens["member"])["campaign"], trained)
+                self.assertEqual(self.call("GET", "/world/state", self.tokens["member"])["campaign"], selected)
                 self.assertEqual(action("guild_train", "rank-two"), receipt)
                 self.assertEqual(action("guild_train", "smaller-hall", status=409), {"error": "guild_training_cap"})
+                restored = action("guild_select_training", "endurance", "endurance")["campaign"]
+                self.assertEqual(restored, selected | {
+                    "guild_training_direction": "endurance", "max_energy": 8, "max_health": 12,
+                    "state_version": selected["state_version"] + 1,
+                })
                 action("wait", "recover")
                 self.assertEqual(action("wait", "recover-cap")["campaign"]["energy"], 8)
 

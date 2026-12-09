@@ -24,6 +24,7 @@
   "guild_storage_item": "tonic",
   "guild_training_cost": 4,
   "guild_training_rank_two": {"hall_ids": [], "cost": 2},
+  "guild_training_directions": {"endurance": "max_energy", "vitality": "max_health"},
   "scenes": {
     "lab-entry": {
       "size": [8, 6],

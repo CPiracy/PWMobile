@@ -836,6 +836,17 @@ Healing Pill ×8 и 500 Gold Coin. Цена 1 Silver Coin за единицу с
 есть тип сумки и GUID. В проверенной форме Global нет операции продажи
 части выбранного стака.
 
+#### Обычная и акционная цена Phantom Mirage
+
+9 декабря 2026 года LabForger, уровень 9, вошёл в Tellus City `592/1` на Global 17990 / ASTC 3715 в Windows `emulator-5582`. В **Mall → Featured** выбрано одно и то же предложение `YuanBaoShop[2605]`, мужской Phantom Mirage H: Perm, предмет `23387`. Для обоих входов использованы та же роль, SQLite и игровой кошелёк. Менялось время локального игрового сервера, переданное через heartbeat. Часы Windows и гостевой Android продолжали идти по текущей дате.
+
+| МСК | Состояние витрины | Запрос и результат |
+| --- | --- | --- |
+| 11:30:18 | Обычная цена 588 Gold Ingots, в кошельке 1200. | `10148 [2605,1,0,588]`, одна выдача с GUID 4, остаток 612. [Карточка](screenshots/mall-20261209-prices/ordinary-offer.png) · [Остаток](screenshots/mall-20261209-prices/ordinary-after.png) |
+| 11:39:26 | При времени внутри окна 17 мая карточка показывает 588 и 518 и срок действия скидки. Повторный вход восстановил 612 и первый предмет. | `10148 [2605,1,0,518]`, одна выдача с GUID 5, остаток 94. Оба предмета привязаны. [Карточка](screenshots/mall-20261209-prices/sale-offer.png) · [Подтверждение](screenshots/mall-20261209-prices/sale-confirm.png) · [Остаток](screenshots/mall-20261209-prices/sale-after.png) |
+
+Окно скидки в строке 2605 задано с 13 мая 2026 02:00:00 до 19 мая 2026 23:59:59 по UTC+8. Локальный прогон проверил статическое предложение с акционной ценой и две покупки. Отдельные допуски и остатки динамических вкладок, а также реакция оригинального сервера на потерю ответа остаются в приёмке. [События](screenshots/mall-20261209-prices/native-trace.ndjson) · [SQLite после обычной покупки](screenshots/mall-20261209-prices/ordinary.json) · [SQLite после скидки](screenshots/mall-20261209-prices/sale.json) · [#17](https://github.com/CPiracy/PWMobile/issues/17)
+
 #### Повтор покупки после потери ответа
 
 TCP-регрессия `test_shop_recovers_committed_purchase_and_accepts_a_new_buy`

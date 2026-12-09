@@ -1,0 +1,96 @@
+{"time": "2026-12-09T08:27:28+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-09T08:27:50+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T08:27:50+00:00", "event": "mall17_wallet", "role_id": 1, "yuanbao": 1200}
+{"time": "2026-12-09T08:27:51+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782387}
+{"time": "2026-12-09T08:27:56+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782392}
+{"time": "2026-12-09T08:28:02+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782397}
+{"time": "2026-12-09T08:28:07+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782402}
+{"time": "2026-12-09T08:28:12+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782407}
+{"time": "2026-12-09T08:28:17+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782412}
+{"time": "2026-12-09T08:28:22+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782418}
+{"time": "2026-12-09T08:28:27+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782423}
+{"time": "2026-12-09T08:28:32+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782428}
+{"time": "2026-12-09T08:28:37+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782433}
+{"time": "2026-12-09T08:28:42+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782438}
+{"time": "2026-12-09T08:28:48+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782443}
+{"time": "2026-12-09T08:28:53+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782448}
+{"time": "2026-12-09T08:28:58+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782453}
+{"time": "2026-12-09T08:29:03+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782458}
+{"time": "2026-12-09T08:29:08+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782464}
+{"time": "2026-12-09T08:29:13+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782469}
+{"time": "2026-12-09T08:29:18+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782474}
+{"time": "2026-12-09T08:29:23+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782479}
+{"time": "2026-12-09T08:29:28+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782484}
+{"time": "2026-12-09T08:29:33+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782489}
+{"time": "2026-12-09T08:29:39+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782494}
+{"time": "2026-12-09T08:29:44+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782499}
+{"time": "2026-12-09T08:29:49+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782505}
+{"time": "2026-12-09T08:29:54+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782510}
+{"time": "2026-12-09T08:29:59+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782515}
+{"time": "2026-12-09T08:30:04+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782520}
+{"time": "2026-12-09T08:30:09+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782525}
+{"time": "2026-12-09T08:30:15+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782530}
+{"time": "2026-12-09T08:30:18+00:00", "event": "mall17_buy", "role_id": 1, "arguments": [2605, 1, 0, 588], "sequence": 55}
+{"time": "2026-12-09T08:30:18+00:00", "event": "game_mall_purchase", "role_id": 1, "goods_id": 2605, "count": 1, "cost": 588, "slots": [1]}
+{"time": "2026-12-09T08:30:18+00:00", "event": "mall17_bag", "role_id": 1, "item_id": 23387, "guid": 4, "quantity": 1}
+{"time": "2026-12-09T08:30:18+00:00", "event": "mall17_wallet", "role_id": 1, "yuanbao": 612}
+{"time": "2026-12-09T08:30:20+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782535}
+{"time": "2026-12-09T08:30:25+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782540}
+{"time": "2026-12-09T08:30:30+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782545}
+{"time": "2026-12-09T08:30:35+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782550}
+{"time": "2026-12-09T08:30:40+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782556}
+{"time": "2026-12-09T08:30:45+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782561}
+{"time": "2026-12-09T08:30:50+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782566}
+{"time": "2026-12-09T08:30:55+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782571}
+{"time": "2026-12-09T08:31:00+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782576}
+{"time": "2026-12-09T08:31:05+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782581}
+{"time": "2026-12-09T08:31:10+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782586}
+{"time": "2026-12-09T08:31:16+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782591}
+{"time": "2026-12-09T08:31:21+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782596}
+{"time": "2026-12-09T08:31:26+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1796782601}
+{"time": "2026-12-09T08:31:31+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778976707}
+{"time": "2026-12-09T08:36:40+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-09T08:36:54+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T08:36:54+00:00", "event": "mall17_bag", "role_id": 1, "item_id": 23387, "guid": 4, "quantity": 1}
+{"time": "2026-12-09T08:36:54+00:00", "event": "mall17_wallet", "role_id": 1, "yuanbao": 612}
+{"time": "2026-12-09T08:36:57+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977033}
+{"time": "2026-12-09T08:37:03+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977038}
+{"time": "2026-12-09T08:37:08+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977043}
+{"time": "2026-12-09T08:37:13+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977048}
+{"time": "2026-12-09T08:37:18+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977053}
+{"time": "2026-12-09T08:37:23+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977059}
+{"time": "2026-12-09T08:37:28+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977064}
+{"time": "2026-12-09T08:37:33+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977069}
+{"time": "2026-12-09T08:37:38+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977074}
+{"time": "2026-12-09T08:37:43+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977079}
+{"time": "2026-12-09T08:37:48+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977084}
+{"time": "2026-12-09T08:37:53+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977089}
+{"time": "2026-12-09T08:37:59+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977094}
+{"time": "2026-12-09T08:38:04+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977099}
+{"time": "2026-12-09T08:38:09+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977104}
+{"time": "2026-12-09T08:38:14+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977109}
+{"time": "2026-12-09T08:38:19+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977115}
+{"time": "2026-12-09T08:38:24+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977120}
+{"time": "2026-12-09T08:38:29+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977125}
+{"time": "2026-12-09T08:38:34+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977130}
+{"time": "2026-12-09T08:38:39+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977135}
+{"time": "2026-12-09T08:38:44+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977140}
+{"time": "2026-12-09T08:38:49+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977145}
+{"time": "2026-12-09T08:38:55+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977150}
+{"time": "2026-12-09T08:39:00+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977155}
+{"time": "2026-12-09T08:39:05+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977160}
+{"time": "2026-12-09T08:39:10+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977165}
+{"time": "2026-12-09T08:39:15+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977171}
+{"time": "2026-12-09T08:39:20+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977176}
+{"time": "2026-12-09T08:39:25+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977181}
+{"time": "2026-12-09T08:39:26+00:00", "event": "mall17_buy", "role_id": 1, "arguments": [2605, 1, 0, 518], "sequence": 53}
+{"time": "2026-12-09T08:39:26+00:00", "event": "game_mall_purchase", "role_id": 1, "goods_id": 2605, "count": 1, "cost": 518, "slots": [2]}
+{"time": "2026-12-09T08:39:26+00:00", "event": "mall17_bag", "role_id": 1, "item_id": 23387, "guid": 5, "quantity": 1}
+{"time": "2026-12-09T08:39:26+00:00", "event": "mall17_wallet", "role_id": 1, "yuanbao": 94}
+{"time": "2026-12-09T08:39:30+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977186}
+{"time": "2026-12-09T08:39:35+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977191}
+{"time": "2026-12-09T08:39:40+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977196}
+{"time": "2026-12-09T08:39:46+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977201}
+{"time": "2026-12-09T08:39:51+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977206}
+{"time": "2026-12-09T08:39:56+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977211}
+{"time": "2026-12-09T08:40:01+00:00", "event": "mall17_heartbeat", "role_id": 1, "unix": 1778977216}

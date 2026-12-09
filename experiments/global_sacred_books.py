@@ -1,20 +1,32 @@
-"""First-rank Sacred Book activation for authored Global profiles."""
+"""Sacred Book activation and rank progression for authored Global profiles."""
 
 from dataclasses import dataclass
+from sqlite3 import IntegrityError
 
-from global_inventory import positive_item_integer
+from global_inventory import consume_item_stack, load_bag, positive_item_integer
 from global_wire import integer, scalar_fields
 
 
 ACTIVATE_BOOK = 11657
+UPGRADE_BOOK = 12604
 BOOK_MASTER_INFO = 12638
 BOOK_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_sacred_books (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         book_id INTEGER NOT NULL CHECK (book_id BETWEEN 1 AND 2147483647),
+        rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2)),
         PRIMARY KEY (character_id, book_id)
     )
 """
+
+
+@dataclass(frozen=True)
+class BookUpgrade:
+    """Define the Bag material and the total Luck at the second rank."""
+
+    item_id: int
+    quantity: int
+    luck_bonus: int
 
 
 @dataclass(frozen=True)
@@ -23,6 +35,17 @@ class SacredBook:
 
     item_id: int
     luck_bonus: int
+    upgrade: BookUpgrade | None = None
+
+    def luck_at(self, rank):
+        """Return the authored total Luck for a saved rank.
+
+        Args:
+            rank: Persisted rank of the activated book.
+        Returns:
+            The configured rank bonus, with the original bonus as fallback.
+        """
+        return self.upgrade.luck_bonus if rank == 2 and self.upgrade is not None else self.luck_bonus
 
 
 def parse_sacred_books(config, bag):
@@ -32,7 +55,7 @@ def parse_sacred_books(config, bag):
     grants a permanent first rank and adds the configured positive luck bonus.
 
     Args:
-        config: Mapping of decimal book IDs to item IDs and bonuses, or None.
+        config: Mapping of decimal book IDs to items, bonuses and optional upgrades.
         bag: Parsed backpack profile supplying the referenced items.
     Returns:
         Book definitions keyed by their numeric protocol IDs.
@@ -49,15 +72,34 @@ def parse_sacred_books(config, bag):
                 or not key.isascii() or not key.isdecimal() or key.startswith("0")
                 or not positive_item_integer(int(key))):
             raise ValueError("Invalid Sacred Book ID")
-        if (not isinstance(row, dict) or row.keys() != {"item_id", "luck_bonus"}
-                or not all(map(positive_item_integer, row.values())) or row["item_id"] not in bag.items):
+        if (not isinstance(row, dict) or row.keys() - {"upgrade"} != {"item_id", "luck_bonus"}
+                or not all(positive_item_integer(row[field]) for field in ("item_id", "luck_bonus"))
+                or row["item_id"] not in bag.items):
             raise ValueError("A Sacred Book requires a configured backpack item and a positive luck bonus")
-        books[int(key)] = SacredBook(**row)
+        if (upgrade := row.get("upgrade")) is not None:
+            if (not isinstance(upgrade, dict) or upgrade.keys() != {"item_id", "quantity", "luck_bonus"}
+                    or not all(map(positive_item_integer, upgrade.values())) or upgrade["item_id"] not in bag.items):
+                raise ValueError("Sacred Book upgrade requires a configured Bag item, quantity and luck bonus")
+            upgrade = BookUpgrade(**upgrade)
+        books[int(key)] = SacredBook(**(row | {"upgrade": upgrade}))
     return books
 
 
-def activation_request(payload):
-    """Decode a single positive book ID from the activation request.
+def initialize_books(database):
+    """Create the rank-aware table and preserve earlier activations as rank one.
+
+    Args:
+        database: Connection used to initialize the role's feature schemas.
+    """
+    database.execute(BOOK_SCHEMA)
+    if "rank" not in {row[1] for row in database.execute("PRAGMA table_info(global_sacred_books)")}:
+        database.execute("""
+            ALTER TABLE global_sacred_books ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2))
+        """)
+
+
+def book_request(payload):
+    """Decode the single positive ID used by activation and upgrade requests.
 
     Args:
         payload: Protobuf bytes without frame headers or transport encoding.
@@ -93,6 +135,48 @@ def activate_book(database, role_id, book_id, book):
     """, (role_id, book_id, role_id, book.item_id)).rowcount == 1
 
 
+def upgrade_book(database, role_id, book_id, book):
+    """Spend the configured materials and save the second rank.
+
+    Args:
+        database: Connection in the caller's write transaction.
+        role_id: Current role whose account ownership has been checked.
+        book_id: Identifier of the configured book to upgrade.
+        book: Definition supplying the required materials for the next rank.
+    Returns:
+        Changed Bag positions, or None when the book or materials are ineligible.
+    Raises:
+        IntegrityError: A Bag or rank write failed and needs rollback.
+    """
+    upgrade = book.upgrade
+    if upgrade is None:
+        return None
+    current = database.execute("""
+        SELECT rank FROM global_sacred_books WHERE character_id = ? AND book_id = ?
+    """, (role_id, book_id)).fetchone()
+    if current is None or current[0] != 1:
+        return None
+
+    materials = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
+                 if stack.item_id == upgrade.item_id]
+    if sum(stack.quantity for _, stack in materials) < upgrade.quantity:
+        return None
+    changes = {}
+    remaining = upgrade.quantity
+    for slot, stack in materials:
+        amount = min(remaining, stack.quantity)
+        changes.update(consume_item_stack(database, role_id, slot, stack, amount))
+        remaining -= amount
+        if not remaining:
+            break
+    saved = database.execute("""
+        UPDATE global_sacred_books SET rank = 2 WHERE character_id = ? AND book_id = ? AND rank = 1
+    """, (role_id, book_id))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the checked Sacred Book rank")
+    return changes
+
+
 def active_books(database, role_id, books):
     """Load activated books supported by the current profile.
 
@@ -101,20 +185,21 @@ def active_books(database, role_id, books):
         role_id: Current role whose account ownership has been checked.
         books: Configured book definitions by numeric ID.
     Returns:
-        Active book IDs in ascending order.
+        Active book IDs and ranks ordered by book ID.
     """
     rows = database.execute("""
-        SELECT book_id FROM global_sacred_books WHERE character_id = ? ORDER BY book_id
+        SELECT book_id, rank FROM global_sacred_books WHERE character_id = ? ORDER BY book_id
     """, (role_id,))
-    return tuple(book_id for book_id, in rows if book_id in books)
+    return tuple((book_id, rank) for book_id, rank in rows if book_id in books)
 
 
-def book_master_info(active_ids):
-    """Encode the first-rank book snapshot as parallel repeated scalar fields.
+def book_master_info(entries):
+    """Encode book IDs and ranks as parallel repeated scalar fields.
 
     Args:
-        active_ids: Activated book IDs for the current role.
+        entries: Pairs of activated book ID and rank for the current role.
     Returns:
         Encoded IDs in tag 1 and one rank per ID in tag 2.
     """
-    return b"".join(integer(1, book_id) for book_id in active_ids) + integer(2, 1) * len(active_ids)
+    ids = b"".join(integer(1, book_id) for book_id, _ in entries)
+    return ids + b"".join(integer(2, rank) for _, rank in entries)

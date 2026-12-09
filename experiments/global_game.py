@@ -1684,9 +1684,9 @@ class GameHandler(BaseRequestHandler):
         if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
             self.combine_bag_items(transform(body, self.nonce), sequence)
             return
-        if message == global_sacred_books.ACTIVATE_BOOK:
+        if message in (global_sacred_books.ACTIVATE_BOOK, global_sacred_books.UPGRADE_BOOK):
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
-                self.activate_sacred_book(transform(body, self.nonce))
+                self.change_sacred_book(message, transform(body, self.nonce))
             return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
             if not transform(body, self.nonce):
@@ -3577,26 +3577,37 @@ class GameHandler(BaseRequestHandler):
         record("game_bag_combined", role_id=self.role_id, recipe_id=recipe_id, product_id=recipe.product)
         self.publish_bag_slots(changes)
 
-    def activate_sacred_book(self, payload):
-        """Commit first-rank activation for the selected role and publish its effect.
+    def change_sacred_book(self, message, payload):
+        """Commit a Sacred Book activation or upgrade and publish its effect.
 
         Args:
-            payload: Encoded request containing a configured book identifier.
+            message: Activation or upgrade opcode.
+            payload: Encoded request containing a configured book ID.
         """
-        book_id = global_sacred_books.activation_request(payload)
+        book_id = global_sacred_books.book_request(payload)
         if (book := self.server.sacred_books.get(book_id)) is None:
             return
+        activating = message == global_sacred_books.ACTIVATE_BOOK
+        changes = {}
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-                if role is None or not global_sacred_books.activate_book(database, self.role_id, book_id, book):
+                if role is None:
+                    return
+                if activating:
+                    if not global_sacred_books.activate_book(database, self.role_id, book_id, book):
+                        return
+                elif (changes := global_sacred_books.upgrade_book(database, self.role_id, book_id, book)) is None:
                     return
                 books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
         except sqlite3.IntegrityError:
             record("game_sacred_book_write_rejected", role_id=self.role_id, book_id=book_id)
             return
-        record("game_sacred_book_activated", role_id=self.role_id, book_id=book_id, rank=1)
+        event = "game_sacred_book_activated" if activating else "game_sacred_book_upgraded"
+        record(event, role_id=self.role_id, book_id=book_id, rank=1 if activating else 2)
+        if changes:
+            self.publish_bag_slots(changes)
         self.reply(global_sacred_books.BOOK_MASTER_INFO, global_sacred_books.book_master_info(books))
         self.sync_attributes(role)
 
@@ -5103,7 +5114,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
-            sacred_books: Authored first-rank activations keyed by book ID.
+            sacred_books: Authored first-rank activations and optional upgrades by book ID.
             meridians: Optional authored manual and material-only meridian rules.
             home_scene: Private scene template reserved for authored personal homes.
             home_min_level: Optional minimum level for the first personal home assignment.
@@ -5490,7 +5501,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.chat_frame:
                 database.execute(global_chat_frames.CHAT_FRAME_SCHEMA)
             if self.sacred_books:
-                database.execute(global_sacred_books.BOOK_SCHEMA)
+                global_sacred_books.initialize_books(database)
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
@@ -6911,7 +6922,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 bonus += practice.luck_bonus
             if self.sacred_books:
                 books = global_sacred_books.active_books(database, role["id"], self.sacred_books)
-                bonus += sum(self.sacred_books[book_id].luck_bonus for book_id in books)
+                bonus += sum(self.sacred_books[book_id].luck_at(rank) for book_id, rank in books)
         if not bonus and not title_enabled:
             return role
         return dict(role, luck=min(MAX_STAT, (role["luck"] or 0) + bonus))

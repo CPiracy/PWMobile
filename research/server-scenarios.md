@@ -260,6 +260,7 @@ python3 -B -m unittest discover -s experiments -p test_local_party.py -v
 |---|---|---|
 | `plot_place` | `{"kind":"waypost","cell":[1,1]}` | Ставит объект первого уровня в свободную клетку за 2 монеты |
 | `plot_upgrade` | `{"kind":"waypost","cell":[1,1]}` | Поднимает уровень установленного объекта за 3 монеты |
+| `plot_remove` | `{"kind":"waypost","cell":[1,1]}` | Убирает совпавший объект при `plot.allow_remove: true`. Баланс монет сохраняется |
 | `plot_guest` | `{"role_id":2,"allowed":true}` | Разрешает выбранной роли читать раскладку. `false` отзывает допуск |
 
 Цены и уровни задаёт собственный `lab_campaign.json`. Повтор установки

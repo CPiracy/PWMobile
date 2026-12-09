@@ -1712,6 +1712,16 @@ class Campaign:
         require(not any(item["cell"] == destination for item in objects), "plot_cell_occupied")
         current["cell"] = destination
 
+    def plot_remove(self, target):
+        """Remove the matching building from the owner's plot."""
+        kind, cell = target
+        self.require_plot_cell(cell)
+        objects = self.data.get("plot", {}).get("objects", [])
+        current = next((item for item in objects if item["cell"] == cell), None)
+        require(current is not None, "plot_cell_empty")
+        require(current["kind"] == kind, "plot_object_changed")
+        objects.remove(current)
+
     def plot_guest(self, target):
         """Set a selected character's permission to read this plot.
 
@@ -1981,7 +1991,7 @@ NO_TARGET_ACTIONS = {
 }
 FOLLOW_ACTIONS = {"follow_start", "follow_step", "follow_stop"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
-PLOT_EDIT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move"}
+PLOT_EDIT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_remove"}
 PLOT_ACTIONS = PLOT_EDIT_ACTIONS | {"plot_enter"}
 
 
@@ -2005,7 +2015,7 @@ def parse_plot_target(action, target):
         require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
         return target
     require(isinstance(target, dict), "invalid_target", 400)
-    if action in PLOT_BUILD_ACTIONS:
+    if action in PLOT_BUILD_ACTIONS or action == "plot_remove":
         kind, cell = target.get("kind"), target.get("cell")
         require(target.keys() == {"kind", "cell"} and isinstance(kind, str) and ID_PATTERN.fullmatch(kind)
                 and isinstance(cell, list) and len(cell) == 2 and all(type(value) is int for value in cell),
@@ -2168,8 +2178,11 @@ def initialize(database):
         or (reset["requires"] != INTRO_QUEST_ID and reset["requires"] not in CONTENT["quests"])
     ):
         raise ValueError("Skill reset requires an authored quest")
-    if "requires" in CONTENT.get("plot", {}):
-        quest_id = CONTENT["plot"]["requires"]
+    plot = CONTENT.get("plot", {})
+    if "allow_remove" in plot and type(plot["allow_remove"]) is not bool:
+        raise ValueError("Personal plot allow_remove must be a boolean")
+    if "requires" in plot:
+        quest_id = plot["requires"]
         if not isinstance(quest_id, str) or (quest_id != INTRO_QUEST_ID and quest_id not in CONTENT["quests"]):
             raise ValueError("Personal plot claim requires an authored quest")
     for skill, profile in CONTENT["skills"].items():
@@ -2542,6 +2555,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         require(receipt["command"] == command, "request_id_reused")
     elif action == "plot_claim":
         require("requires" in CONTENT.get("plot", {}), "unknown_action", 400)
+    elif action == "plot_remove":
+        require(CONTENT.get("plot", {}).get("allow_remove") is True, "unknown_action", 400)
     elif action == "claim_trial_progress":
         require("trial_progress" in CONTENT, "unknown_action", 400)
     elif action == "story_respond":

@@ -743,6 +743,57 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.action(first, owner, "move", "plot_move", movement), moved)
             self.assertEqual(self.call("GET", path, second), after)
 
+    def test_plot_remove_frees_the_cell_without_replaying_against_a_replacement(self):
+        """Remove an exact building only for its owner and retain the original receipt."""
+        target = {"kind": "waypost", "cell": [1, 0]}
+        with patch.dict(CONTENT["plot"], allow_remove=True), self.serve():
+            first, second = self.sign_in_both()
+            owner = self.create(first, "Removing Host")
+            guest = self.create(second, "Visiting Guest")
+            self.enter(first, owner)
+            self.enter(second, guest)
+            path = f"/world/plots/{owner['id']}"
+            self.action(first, owner, "build", "plot_place", target)
+            self.action(first, owner, "invite", "plot_guest", {"role_id": guest["id"], "allowed": True})
+            before = self.call("GET", path, first)
+            coins = self.call("GET", "/world/state", first)["campaign"]["coins"]
+            self.assertEqual(self.action(second, owner, "guest-remove", "plot_remove", target, status=409),
+                             {"error": "enter_world_first"})
+            for name, argument, error in (
+                ("empty", target | {"cell": [0, 0]}, "plot_cell_empty"),
+                ("outside", target | {"cell": [3, 0]}, "plot_cell_out_of_bounds"),
+                ("mismatch", target | {"kind": "test-other"}, "plot_object_changed"),
+            ):
+                with self.subTest(name=name):
+                    self.assertEqual(self.action(first, owner, name, "plot_remove", argument, status=409),
+                                     {"error": error})
+                    self.assertEqual(self.call("GET", path, second), before)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_plot_removal_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'remove' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.action(first, owner, "remove", "plot_remove", target, status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.call("GET", path, second), before)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_plot_removal_receipt")
+            removed = self.action(first, owner, "remove", "plot_remove", target)
+            self.assertEqual(removed["campaign"]["coins"], coins)
+            self.assertEqual(self.call("GET", path, second), before | {"objects": []})
+            self.action(first, owner, "replace", "plot_place", target)
+
+        with self.serve():
+            first, second = self.sign_in_both()
+            self.enter(first, owner)
+            self.enter(second, guest)
+            self.assertEqual(self.action(first, owner, "remove", "plot_remove", target), removed)
+            self.assertEqual(self.action(first, owner, "remove", "plot_remove", target | {"cell": [0, 0]}, status=409),
+                             {"error": "request_id_reused"})
+            self.assertEqual(self.action(first, owner, "fresh-remove", "plot_remove", target, status=400),
+                             {"error": "unknown_action"})
+            self.assertEqual(self.call("GET", path, second), before)
+
     def test_plot_guest_access_is_role_specific_and_can_be_revoked(self):
         """Share a live layout with one selected guest and keep writes private."""
         denied = {"error": "plot_not_found"}

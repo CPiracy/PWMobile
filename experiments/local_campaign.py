@@ -262,17 +262,29 @@ class Campaign:
             done >= earlier[2] for done, earlier in zip(progress[:goal], goals)
         )
 
+    @property
+    def region(self):
+        """Derive the optional region from the current accepted tile."""
+        boundary = self.scene.get("region_boundary")
+        if boundary is not None:
+            side = "west" if self.data["position"][0] < boundary["x"] else "east"
+            return boundary[side]
+        return None
+
     def visible_npcs(self):
         """Read the scene NPCs available to the current role.
 
-        Shared conversations are visible during their configured quest phase.
+        Shared conversations and regional landmarks keep their configured visibility.
 
         Returns:
             The visible NPC identifiers and their positions.
         """
         shared = self.scene.get("shared_talk", {})
+        landmarks = self.scene.get("region_boundary", {}).get("landmarks", {})
+        region = self.region
         return {name: position for name, position in self.scene.get("npcs", {}).items()
-                if name not in shared or self.is_current_goal(**shared[name])}
+                if (name not in shared or self.is_current_goal(**shared[name]))
+                and (name not in landmarks or landmarks[name] == region)}
 
     def accept(self, target):
         """Accept a personal quest from its configured NPC.
@@ -1892,6 +1904,7 @@ class Campaign:
             "companion": self.companion_view(),
             "companion_progress": companion_progress,
             "position": world_position(self.data["position"]),
+            **({"region": region} if (region := self.region) is not None else {}),
             "movement_mode": "flight" if self.flying else "ground",
             "level": self.level,
             "max_health": self.max_health,
@@ -2105,6 +2118,20 @@ def initialize(database):
     for scene, profile in CONTENT["scenes"].items():
         if "allow_flight" in profile and type(profile["allow_flight"]) is not bool:
             raise ValueError(f"Scene {scene}: allow_flight must be a boolean")
+        if "region_boundary" in profile:
+            boundary = profile["region_boundary"]
+            if (not isinstance(boundary, dict) or not {"x", "west", "east"} <= boundary.keys()
+                    <= {"x", "west", "east", "landmarks"} or type(boundary["x"]) is not int
+                    or not 0 < boundary["x"] < profile["size"][0]
+                    or not all(isinstance(boundary[side], str) and ID_PATTERN.fullmatch(boundary[side])
+                               for side in ("west", "east")) or boundary["west"] == boundary["east"]):
+                raise ValueError(f"Scene {scene}: region_boundary requires two distinct regions within the grid")
+            landmarks = boundary.get("landmarks", {})
+            if not isinstance(landmarks, dict) or any(
+                name not in profile.get("npcs", {}) or region not in (boundary["west"], boundary["east"])
+                for name, region in landmarks.items()
+            ):
+                raise ValueError(f"Scene {scene}: landmarks require known NPCs and regions")
         phases = ("entry", "warden") if "sentinel" in INSTANCES.get(scene, {}) else ("warden",)
         for portal in profile.get("portals", {}).values():
             if "instance_phase" in portal and (scene not in INSTANCES or portal["instance_phase"] not in phases):

@@ -1846,6 +1846,42 @@ class CampaignTest(unittest.TestCase):
             self.command("move", [0, 0, 1], key="same")
             self.assertEqual(self.enter(avatar)["position"], first["position"])
 
+    def test_walking_across_region_boundary_changes_landmark_access_after_restart(self):
+        """Use accepted tile movement and the visible NPC list for an authored region."""
+        field = CONTENT["scenes"]["lab-field"]
+        landmark = "test-waypost"
+        boundary = {"x": 3, "west": "meadow", "east": "orchard", "landmarks": {landmark: "orchard"}}
+        scenes = CONTENT["scenes"] | {"lab-field": field | {"region_boundary": boundary,
+                                                         "npcs": field["npcs"] | {landmark: [3, 0]}}}
+        with patch.dict(CONTENT, {"scenes": scenes}), self.serve():
+            role = self.create("Region Walker")
+            self.enter(role)
+            self.walk(1, 2, 3, 4)
+            start = self.command("travel", "field-path")
+            self.assertEqual(start["region"], "meadow")
+            self.walk(1, 2)
+            before = self.command("move", [2, 0, 1])
+            self.assertEqual(self.command("move", [3, 0, 1], status=409), {"error": "blocked_position"})
+            self.assertEqual(self.enter(role), before)
+            self.command("move", [2, 0, 0])
+            self.assertEqual(self.command("move", [4, 0, 0], status=409), {"error": "step_too_far"})
+            self.assertEqual(self.command("talk", landmark, status=404), {"error": "npc_not_found"})
+            east = self.command("move", [3, 0, 0])
+            self.assertEqual((east["scene"], east["position"], east["region"]), ("lab-field", [3, 0, 0], "orchard"))
+            self.assertIn({"id": landmark, "position": [3, 0, 0]}, east["npcs"])
+            east = self.command("talk", landmark)
+
+        with patch.dict(CONTENT, {"scenes": scenes}), self.serve():
+            self.assertEqual(self.enter(role), east)
+            west = self.command("move", [2, 0, 0])
+            self.assertEqual(west["region"], "meadow")
+            self.assertNotIn(landmark, {npc["id"] for npc in west["npcs"]})
+
+        with self.serve():
+            restored = self.enter(role)
+            self.assertEqual(restored["position"], [2, 0, 0])
+            self.assertNotIn("region", restored)
+
     def test_authored_flight_follows_destination_policy_across_restart(self):
         """Keep flight through an allowed portal and clear it at a grounded destination."""
         with self.serve():

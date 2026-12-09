@@ -49,25 +49,48 @@ def parse_target(action, target, items):
         return target
     require(isinstance(target, dict) and target.keys() == {"role_id", "give", "receive"}, "invalid_target", 400)
     role_id, give, receive = (target[field] for field in ("role_id", "give", "receive"))
-    require(type(role_id) is int and 0 < role_id < 2**63 and give != receive, "invalid_target", 400)
-    require(isinstance(give, str) or isinstance(receive, str), "invalid_target", 400)
-    for asset in (give, receive):
-        if isinstance(asset, str):
-            require(items.get(asset, {}).get("sell"), "invalid_target", 400)
-        else:
-            require(isinstance(asset, dict) and asset.keys() == {"coins"}
-                    and type(asset["coins"]) is int and 0 < asset["coins"] < 2**63, "invalid_target", 400)
+    require(type(role_id) is int and 0 < role_id < 2**63, "invalid_target", 400)
+    give, receive = (parse_asset(asset, items) for asset in (give, receive))
+    give_items, give_coins = asset_amounts(give)
+    receive_items, receive_coins = asset_amounts(receive)
+    require((give_items or receive_items) and (give_items, give_coins) != (receive_items, receive_coins),
+            "invalid_target", 400)
     return role_id, give, receive
 
 
+def parse_asset(asset, items):
+    """Validate a trade side and keep its item, coin, or bundle representation."""
+    if isinstance(asset, str):
+        require(items.get(asset, {}).get("sell"), "invalid_target", 400)
+        return asset
+    require(isinstance(asset, dict) and asset and asset.keys() <= {"items", "coins"}, "invalid_target", 400)
+    if "coins" in asset:
+        require(type(asset["coins"]) is int and 0 < asset["coins"] < 2**63, "invalid_target", 400)
+    if "items" not in asset:
+        return asset
+    quantities = asset["items"]
+    require(isinstance(quantities, dict) and quantities and all(
+        items.get(item, {}).get("sell") and type(count) is int and 0 < count < 2**63
+        for item, count in quantities.items()
+    ), "invalid_target", 400)
+    return {**dict(sorted(asset.items())), "items": dict(sorted(quantities.items()))}
+
+
+def asset_amounts(asset):
+    """Return item quantities and coins from a request or saved trade side."""
+    if isinstance(asset, str):
+        return {asset: 1}, 0
+    return asset.get("items", {}), asset.get("coins", 0)
+
+
 def read_offer(row):
-    """Restore an offer's coin terms while preserving item IDs in existing saves.
+    """Restore an offer's structured terms while preserving item IDs in existing saves.
 
     Args:
-        row: Stored SQLite offer with item IDs or serialized coin terms.
+        row: Stored SQLite offer with item IDs or serialized terms.
 
     Returns:
-        Offer mapping with item IDs and coin amounts in their HTTP representation.
+        Offer mapping with trade sides in their HTTP representation.
     """
     offer = dict(row)
     for side in ("give", "receive"):
@@ -79,7 +102,7 @@ def read_offer(row):
 def open_offer(database, sender_id, terms, now):
     """Save the sender's agreement to exchange the given and requested assets.
 
-    Coin terms use JSON in the same columns as item identifiers so existing offers
+    Structured terms use JSON in the same columns as item identifiers so existing offers
     remain readable without moving or rewriting their rows.
 
     Args:

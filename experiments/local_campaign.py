@@ -2169,44 +2169,21 @@ def share_talk(database, character_id, game, target):
         save(database, peer_id, peer)
 
 
-def require_trade_asset(game, asset):
-    """Check that a promised item or coin amount is still available.
-
-    Offered assets remain spendable while the trade is pending. Rechecking them
-    during acceptance also keeps equipped items with their current owner.
-
-    Args:
-        game: Campaign state whose inventory or balance is checked.
-        asset: Tutorial item identifier or a mapping of the offered coin amount.
-
-    Raises:
-        RuleError: The item or coin amount is no longer available to trade.
-    """
-    if isinstance(asset, str):
-        inventory = game.data["items"].get(asset, 0)
-        require(inventory > game.is_equipped(asset), "trade_item_unavailable")
-    else:
-        require(game.data["coins"] >= asset["coins"], "trade_coins_unavailable")
+def require_trade_assets(game, amounts):
+    """Check all offered quantities against the role's current unspent assets."""
+    items, coins = amounts
+    for item, count in items.items():
+        inventory = game.data["items"].get(item, 0)
+        require(inventory - game.is_equipped(item) >= count, "trade_item_unavailable")
+    require(game.data["coins"] >= coins, "trade_coins_unavailable")
 
 
-def transfer_trade_asset(source, recipient, asset):
-    """Move one side of the exchange in the caller's write transaction.
-
-    Args:
-        source: Campaign state spending the asset.
-        recipient: Campaign state receiving the asset.
-        asset: Tutorial item identifier or a mapping of the offered coin amount.
-
-    Raises:
-        RuleError: The source can no longer transfer the asset.
-    """
-    require_trade_asset(source, asset)
-    if isinstance(asset, str):
-        source.change_item(asset, -1)
-        recipient.change_item(asset, 1)
-    else:
-        source.data["coins"] -= asset["coins"]
-        recipient.data["coins"] += asset["coins"]
+def change_trade_assets(game, amounts, direction):
+    """Debit or credit one side's quantities in the caller's write transaction."""
+    items, coins = amounts
+    for item, count in items.items():
+        game.change_item(item, direction * count)
+    game.data["coins"] += direction * coins
 
 
 def apply_trade(database, character_id, game, action, target):
@@ -2224,7 +2201,7 @@ def apply_trade(database, character_id, game, action, target):
         RuleError: The offer is unavailable or either role lacks the promised asset.
     """
     if action == "trade_offer":
-        require_trade_asset(game, target[1])
+        require_trade_assets(game, trade.asset_amounts(target[1]))
         return trade.open_offer(database, character_id, target, game.now)
 
     cancel = action == "trade_cancel"
@@ -2234,8 +2211,13 @@ def apply_trade(database, character_id, game, action, target):
 
     sender_id = offer["sender_id"]
     sender = load(database, sender_id, game.now)
-    transfer_trade_asset(sender, game, offer["give"])
-    transfer_trade_asset(game, sender, offer["receive"])
+    give, receive = (trade.asset_amounts(offer[side]) for side in ("give", "receive"))
+    require_trade_assets(sender, give)
+    require_trade_assets(game, receive)
+    change_trade_assets(sender, give, -1)
+    change_trade_assets(game, receive, -1)
+    change_trade_assets(sender, receive, 1)
+    change_trade_assets(game, give, 1)
     save(database, sender_id, sender)
     return trade.close_offer(database, offer, "accepted")
 

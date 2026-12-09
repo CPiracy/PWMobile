@@ -58,6 +58,15 @@ COMBAT_COOLDOWN_SCHEMA = """
     )
 """
 
+GROUPED_COMBAT_COOLDOWN_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_combat_group_cooldowns (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        cooldown_id INTEGER NOT NULL CHECK (cooldown_id BETWEEN 1 AND 2147483647),
+        ready_at INTEGER NOT NULL,
+        PRIMARY KEY (character_id, cooldown_id)
+    )
+"""
+
 SKILL_BAR_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_skill_bar (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -95,6 +104,7 @@ class AttackEffect:
     hits: int = 1
     mana_cost: int = 0
     cooldown_id: int | None = None
+    cooldown_by_id: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,6 +201,7 @@ def parse_attack_effect(row):
     """Validate the authored damage, geometry, cooldown, and MP cost.
 
     A configured cooldown ID identifies the client's corresponding timer.
+    When requested, the same ID selects an independent server deadline.
 
     Args:
         row: JSON object describing a single attack effect.
@@ -202,9 +213,12 @@ def parse_attack_effect(row):
         ValueError: The object contains an invalid key or numeric value.
     """
     required = {"damage", "radius", "cooldown_ms"}
-    if (not isinstance(row, dict) or row.keys() - {"area_radius", "hits", "mana_cost", "cooldown_id"} != required
+    optional = {"area_radius", "hits", "mana_cost", "cooldown_id", "cooldown_by_id"}
+    if (not isinstance(row, dict) or row.keys() - optional != required
             or not all(positive_item_integer(row[key]) for key in ("damage", "cooldown_ms"))
             or ("cooldown_id" in row and not positive_item_integer(row["cooldown_id"]))
+            or type(row.get("cooldown_by_id", False)) is not bool
+            or (row.get("cooldown_by_id") and "cooldown_id" not in row)
             or type(row["radius"]) not in (int, float) or not 0 < row["radius"] <= 1e7
             or type(row.get("area_radius", 0)) not in (int, float) or not 0 <= row.get("area_radius", 0) <= 1e7
             or not positive_item_integer(row.get("hits", 1))
@@ -567,12 +581,23 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
     Raises:
         IntegrityError: A private or shared hit could not save its expected result.
     """
-    ready = database.execute("""
-        INSERT INTO global_combat_cooldowns (character_id, ready_at) VALUES (?, ?)
-        ON CONFLICT (character_id) DO UPDATE SET ready_at = excluded.ready_at
-        WHERE global_combat_cooldowns.ready_at <= ?
-    """, (role_id, now + effect.cooldown_ms, now)).rowcount
-    if not ready:
+    ready_at = now + effect.cooldown_ms
+    if effect.cooldown_by_id:
+        cooldown = database.execute("""
+            INSERT INTO global_combat_group_cooldowns (character_id, cooldown_id, ready_at)
+            SELECT ?, ?, ? WHERE NOT EXISTS (
+                SELECT 1 FROM global_combat_cooldowns WHERE character_id = ? AND ready_at > ?
+            )
+            ON CONFLICT (character_id, cooldown_id) DO UPDATE SET ready_at = excluded.ready_at
+            WHERE global_combat_group_cooldowns.ready_at <= ?
+        """, (role_id, effect.cooldown_id, ready_at, role_id, now, now))
+    else:
+        cooldown = database.execute("""
+            INSERT INTO global_combat_cooldowns (character_id, ready_at) VALUES (?, ?)
+            ON CONFLICT (character_id) DO UPDATE SET ready_at = excluded.ready_at
+            WHERE global_combat_cooldowns.ready_at <= ?
+        """, (role_id, ready_at, now))
+    if not cooldown.rowcount:
         return ()
     impacts = []
     for _ in range(effect.hits):

@@ -1,0 +1,8 @@
+{"time": "2026-12-09T18:23:24+00:00", "event": "dragonfall_mode", "mode": "diagnostic_start_only", "hp_mp_chi_cooldown_writes": false}
+{"time": "2026-12-09T18:27:42+00:00", "event": "dragonfall_reply", "message": 12432, "time_ns": 1796840862569622341, "fields": {"1": 1, "2": 49, "3": 61, "5": 49, "6": 61, "9": 0}}
+{"time": "2026-12-09T18:27:42+00:00", "event": "dragonfall_reply", "message": 12432, "time_ns": 1796840862569689538, "fields": {"1": 1, "4": 30000, "7": 30000}}
+{"time": "2026-12-09T18:28:32+00:00", "event": "dragonfall_skill_request", "message": 12890, "role": 1, "time_ns": 1796840912625800401, "fields": [41701, 2006667]}
+{"time": "2026-12-09T18:28:32+00:00", "event": "dragonfall_reply", "message": 10639, "time_ns": 1796840912626014456, "fields": {"1": 41701, "2": 1, "3": 2006667, "10": 0}}
+{"time": "2026-12-09T18:29:12+00:00", "event": "dragonfall_skill_request", "message": 12890, "role": 1, "time_ns": 1796840952081191110, "fields": [41701, 2006667]}
+{"time": "2026-12-09T18:29:12+00:00", "event": "dragonfall_reply", "message": 10639, "time_ns": 1796840952081344850, "fields": {"1": 41701, "2": 1, "3": 2006667, "10": 0}}
+{"time": "2026-12-09T18:29:12+00:00", "event": "dragonfall_interrupt_request", "message": 10177, "time_ns": 1796840952503920548, "payload_bytes": 0}

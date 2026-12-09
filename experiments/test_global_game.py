@@ -12897,6 +12897,85 @@ class GlobalGameTest(unittest.TestCase):
                     )], [(target, 99, 120)])
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_combat_targets").fetchone()[0], 0)
 
+    def test_opt_in_combat_cooldown_groups_allow_distinct_skills_and_persist(self):
+        """Share each opted-in deadline by client cooldown ID across restarts."""
+        tiger, flame, same_group, target = 41101, 40901, 876501, 806501
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": 42001, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 41, "server_id": target, "hp": 120}],
+            "skill_bar": [{"profession": 4, "known_skills": [tiger, flame, same_group], "editable_slots": [1, 2],
+                           "attack_skills": {str(skill): {"damage": damage, "radius": 2.5, "mana_cost": mana,
+                                                           "cooldown_ms": duration, "cooldown_id": cooldown,
+                                                           "cooldown_by_id": True}
+                                             for skill, damage, mana, duration, cooldown in (
+                                                 (tiger, 21, 3, 3000, 612), (flame, 15, 5, 6000, 610),
+                                                 (same_group, 7, 1, 3000, 612))}}],
+        }
+        stats = {"4:0": LAB_STARTING_STATS["1:0"]}
+        role = None
+
+        @contextmanager
+        def entered(web, game, mana):
+            """Open the original owner or restore the same role after restart."""
+            nonlocal role
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, "IndependentCooldown", profession=4)
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                for message in (10870, 11754, 12914):
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 12432)[3], mana)
+                yield client
+
+        def hit(client, skill, cooldown, duration, hp, damage, mp):
+            """Check accepted damage and the owner-only group timer in wire order."""
+            client.send(12890, integer(1, skill) + integer(2, target))
+            self.assertEqual(self.take(client, 10241), {1: cooldown, 2: duration})
+            self.assertEqual(self.take(client, 10639)[1], skill)
+            self.assertEqual(self.take(client, 10672), {1: target, 2: hp})
+            self.assertEqual(self.take(client, 10708), {1: target, 2: 7, 3: damage})
+            self.assertEqual(self.take(client, 10937), {1: role, 2: 2, 3: skill})
+            self.assertEqual(self.take(client, 12432)[3], mp)
+
+        with patch("global_game.time_ns", return_value=100_000_000_000) as clock:
+            with self.serve(scene, combat=combat, starting_stats=stats) as (web, game), entered(web, game, 61) as client:
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_combat_cooldowns VALUES (?, ?)", (role, 100000))
+                clock.return_value = 99_999_000_000
+                client.send(12890, integer(1, tiger) + integer(2, target))
+                self.flush_commands(client)
+                clock.return_value = 100_000_000_000
+                hit(client, tiger, 612, 3000, 99, 21, 58)
+                clock.return_value = 101_171_000_000
+                hit(client, flame, 610, 6000, 84, 15, 53)
+                client.send(12890, integer(1, same_group) + integer(2, target))
+                self.flush_commands(client)
+            with self.serve(scene, combat=combat, starting_stats=stats) as (web, game), entered(web, game, 53) as client:
+                clock.return_value = 102_999_000_000
+                for rejected in (same_group, flame):
+                    client.send(12890, integer(1, rejected) + integer(2, target))
+                self.flush_commands(client)
+                clock.return_value = 103_000_000_000
+                hit(client, same_group, 612, 3000, 77, 7, 52)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    groups = database.execute("""
+                        SELECT cooldown_id, ready_at FROM global_combat_group_cooldowns
+                        WHERE character_id = ? ORDER BY cooldown_id
+                    """, (role,)).fetchall()
+                    self.assertEqual([tuple(row) for row in groups], [(610, 107171), (612, 106000)])
+                    legacy = database.execute("SELECT ready_at FROM global_combat_cooldowns WHERE character_id = ?",
+                                              (role,)).fetchone()
+                    self.assertEqual(legacy[0], 100000)
+
     def test_authored_practice_rank_spends_silver_and_spirit_atomically(self):
         """Spend both configured resources only for a saved upgrade."""
         skill, target = 876501, 806501

@@ -38,7 +38,8 @@ from global_flight import (
     practice_air_move, practice_air_position, practice_surface,
 )
 from global_combat import (
-    ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH,
+    ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, GROUPED_COMBAT_COOLDOWN_SCHEMA,
+    NORMAL_FINISH,
     PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHARED_SPAWN_SCHEMA, SHOW_DAMAGE,
     SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
@@ -4478,6 +4479,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)
+                database.execute(GROUPED_COMBAT_COOLDOWN_SCHEMA)
             if self.shared_targets:
                 database.execute(SHARED_SPAWN_SCHEMA)
             if self.skill_bars:

@@ -35,6 +35,7 @@ def initialize(database):
             PRIMARY KEY (recipient_id, sender_id),
             CHECK (recipient_id <> sender_id)
         );
+        CREATE INDEX IF NOT EXISTS local_chat_blocks_by_sender ON local_chat_blocks (sender_id);
         CREATE TABLE IF NOT EXISTS local_friend_messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sender_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
@@ -95,6 +96,21 @@ def blocked_chat_sender_ids(database, recipient_id):
     """
     return {row[0] for row in database.execute(
         "SELECT sender_id FROM local_chat_blocks WHERE recipient_id = ?", (recipient_id,),
+    )}
+
+
+def blocked_chat_recipient_ids(database, sender_id):
+    """Find recipients who have hidden messages from the specified author.
+
+    Args:
+        database: SQLite connection in the caller's read transaction.
+        sender_id: Character publishing a message.
+
+    Returns:
+        The character IDs that have blocked the author.
+    """
+    return {row[0] for row in database.execute(
+        "SELECT recipient_id FROM local_chat_blocks WHERE sender_id = ?", (sender_id,),
     )}
 
 

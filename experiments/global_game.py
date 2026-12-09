@@ -6986,8 +6986,8 @@ class GlobalGameServer(ThreadingTCPServer):
     def send_guild_chat(self, handler, content, *, channel=GUILD_CHAT_CHANNEL):
         """Queue Guild text for ready roles in the sender's accepted guild.
 
-        Resolve the author and roster on the server so that a request cannot
-        route the message to a guild selected by the client.
+        Resolve the author, roster and recipient block list together. A client
+        cannot choose another guild or override a recipient's block.
 
         Args:
             handler: The ready game connection of the sender.
@@ -7006,13 +7006,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     return
                 guild_id = membership["id"]
                 members = {member["id"] for member in local_guild.members(database, guild_id)}
+                blocked = local_friends.blocked_chat_recipient_ids(database, role_id)
                 author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (handler.account.id, role_id)).fetchone()
         except sqlite3.Error:
             return
         if author is None:
             return
         body = blob(1, content) + integer(2, channel) + blob(5, chat_actor(author))
-        for recipient in peers.keys() & members:
+        for recipient in peers.keys() & (members - blocked):
             peer, player = peers[recipient]
             peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
 

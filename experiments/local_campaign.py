@@ -158,6 +158,15 @@ class Campaign:
         """Return the personal energy capacity after guild training."""
         return MAX_ENERGY + self.guild_training_bonus("max_energy")
 
+    def clamp_resources(self):
+        """Keep current health and energy within their caps and report any change."""
+        health, energy = self.data["health"], self.data["energy"]
+        limits = min(health, self.max_health), min(energy, self.max_energy)
+        if limits == (health, energy):
+            return False
+        self.data["health"], self.data["energy"] = limits
+        return True
+
     @property
     def state_version(self):
         return self.data.get("state_version", 0)
@@ -1073,8 +1082,7 @@ class Campaign:
         require(target in CONTENT.get("guild_training_directions", {}), "guild_training_direction_not_found", 404)
         require(self.guild_training_rank > 0, "guild_training_rank_required")
         self.data["guild_training_direction"] = target
-        self.data["health"] = min(self.data["health"], self.max_health)
-        self.data["energy"] = min(self.data["energy"], self.max_energy)
+        self.clamp_resources()
 
     def equip(self, target):
         """Wear an owned item in its costume or combat equipment slot.
@@ -2087,11 +2095,12 @@ def refresh(database, character_id, now, *, story_timing=None):
         story_timing: Optional author profile for the route-note response.
 
     Returns:
-        The campaign state after reconciling its saved timers and movement mode.
+        The campaign state after reconciling saved timers, movement mode and resource caps.
     """
     game = load(database, character_id, now, story_timing=story_timing)
     changed = game.expire_scheduled_quests()
     changed = game.clear_disallowed_flight() or changed
+    changed = game.clamp_resources() or changed
     changed = shared_instance.synchronize(database, character_id, game) or changed
     changed = game.respawn_due_monsters() or changed
     if game.expire() or changed:

@@ -287,6 +287,34 @@ class LocalGuildTest(unittest.TestCase):
                 "state_version": healed["state_version"] + 1,
             })
 
+    def test_training_profile_switch_clamps_and_saves_without_refilling_resources(self):
+        """Keep a trained role's current resources within the active profile."""
+        with self.serve():
+            role = self.enter("leader")
+            self.act("leader", "create", name="Workshop")
+            self.campaign_action("leader", role, "guild_train", "rank-one")
+            self.campaign_action("leader", role, "guild_select_training", "switch", "vitality")
+            healed = self.campaign_action("leader", role, "use_item", "heal", "tonic")["campaign"]
+            self.assertEqual((healed["health"], healed["max_health"], healed["energy"], healed["max_energy"]),
+                             (13, 13, 6, 6))
+
+        with patch.dict(CONTENT):
+            CONTENT.pop("guild_training_directions")
+            with self.serve():
+                self.enter("leader", role)
+                legacy = self.call("GET", "/world/state", self.tokens["leader"])["campaign"]
+                self.assertEqual((legacy["health"], legacy["max_health"], legacy["energy"], legacy["max_energy"]),
+                                 (12, 12, 6, 7))
+                self.assertEqual(legacy["state_version"], healed["state_version"] + 1)
+                self.assertNotIn("guild_training_direction", legacy)
+                self.enter("leader", role)
+                self.assertEqual(self.call("GET", "/world/state", self.tokens["leader"])["campaign"], legacy)
+
+        with self.serve():
+            self.enter("leader", role)
+            restored = self.call("GET", "/world/state", self.tokens["leader"])["campaign"]
+            self.assertEqual(restored, healed | {"health": 12, "state_version": legacy["state_version"]})
+
     def test_upgraded_guild_training_refuses_insufficient_coins(self):
         """Keep the saved rank and coins when the upgraded training is unaffordable."""
         with self.serve():

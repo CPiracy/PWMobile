@@ -9,6 +9,8 @@ from global_wire import blob, integer, scalar_fields
 
 EQUIP_ARTIFACT = 12688
 UPGRADE_ARTIFACT = 12503
+UPGRADE_ARTIFACT_SYNC = 11520
+ARTIFACT_SYNC_DATA = 12789
 ARTIFACT_EQUIPPED = 12673
 ARTIFACT_PACK = 11127
 NO_ARTIFACT = -1
@@ -41,6 +43,14 @@ ARTIFACT_SCHEMA = (
             REFERENCES global_artifact_pack (character_id, pack_pos) ON DELETE CASCADE
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS global_artifact_sync_levels (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        data_id INTEGER NOT NULL CHECK (data_id > 0),
+        sync_level INTEGER NOT NULL CHECK (sync_level BETWEEN 1 AND 2147483647),
+        PRIMARY KEY (character_id, data_id)
+    )
+    """,
 )
 
 
@@ -61,6 +71,7 @@ class Artifact:
     color: int
     base_level: int
     upgrade_material: UpgradeMaterial | None
+    initial_sync_level: int | None
 
     def pack_entry(self, data_id, position, base_level):
         """Encode one position and its visible artifact properties.
@@ -110,7 +121,8 @@ class ArtifactPack:
                     or not positive_item_integer(int(key))):
                 raise ValueError("Invalid artifact data ID")
             if (not isinstance(row, dict)
-                    or row.keys() - {"upgrade_material"} != {"minimum_level", "quality", "color", "base_level"}
+                    or row.keys() - {"upgrade_material", "initial_sync_level"}
+                    != {"minimum_level", "quality", "color", "base_level"}
                     or not positive_item_integer(row["minimum_level"])
                     or any(type(row[field]) is not int or not 0 <= row[field] <= MAX_ITEM_INTEGER
                            for field in ("quality", "color", "base_level"))):
@@ -121,7 +133,12 @@ class ArtifactPack:
                         or material["item_id"] not in bag.items or row["base_level"] == MAX_ITEM_INTEGER):
                     raise ValueError("Artifact upgrade requires a configured Bag item, quantity and an upgradeable level")
                 material = UpgradeMaterial(**material)
-            artifacts[int(key)] = Artifact(**(row | {"upgrade_material": material}))
+            sync_level = row.get("initial_sync_level")
+            if sync_level is not None and (type(sync_level) is not int or not 0 <= sync_level < MAX_ITEM_INTEGER):
+                raise ValueError("Artifact Sync requires an initial level with room for one increase")
+            artifacts[int(key)] = Artifact(**(row | {
+                "upgrade_material": material, "initial_sync_level": sync_level,
+            }))
         return cls(config["capacity"], artifacts)
 
     def snapshot(self, database, role_id):
@@ -223,6 +240,91 @@ class ArtifactPack:
         """, (role_id, self.capacity)).fetchone()
         equipped = active[0] if active is not None and active[1] in self.artifacts else NO_ARTIFACT
         return changes, artifact.pack_entry(data_id, position, level) + integer(2, UPDATE_ONE) + integer(3, equipped)
+
+    def sync_snapshot(self, database, role_id):
+        """Encode a full snapshot of the owned artifact Sync records.
+
+        Args:
+            database: Connection containing the saved artifact pack and Sync levels.
+            role_id: Current role whose account ownership has been checked.
+        Returns:
+            A full Sync payload or None when the role has no configured Sync records.
+        """
+        rows = database.execute("""
+            SELECT DISTINCT p.data_id, s.sync_level FROM global_artifact_pack p
+            LEFT JOIN global_artifact_sync_levels s USING (character_id, data_id)
+            WHERE p.character_id = ? AND p.pack_pos < ? ORDER BY p.data_id
+        """, (role_id, self.capacity))
+        entries = bytearray()
+        for data_id, saved_level in rows:
+            artifact = self.artifacts.get(data_id)
+            if artifact is not None and artifact.initial_sync_level is not None:
+                level = artifact.initial_sync_level if saved_level is None else saved_level
+                entries.extend(sync_entry(data_id, level))
+        return bytes(entries) + integer(2, SYNC_ALL) if entries else None
+
+    def upgrade_sync(self, database, role, data_id, target_level):
+        """Persist the configured artifact's one authored Sync step.
+
+        Args:
+            database: Connection in the caller's write transaction.
+            role: Authenticated character read in the current transaction.
+            data_id: Requested artifact base ID.
+            target_level: Explicit target Sync level.
+        Returns:
+            A one-record Sync payload or None on refusal.
+        Raises:
+            IntegrityError: A checked write failed and needs rollback.
+        """
+        artifact = self.artifacts.get(data_id)
+        if (artifact is None or artifact.initial_sync_level is None
+                or role["level"] < artifact.minimum_level or target_level != artifact.initial_sync_level + 1):
+            return None
+        role_id = role["id"]
+        if not database.execute("""
+            SELECT 1 FROM global_artifact_pack WHERE character_id = ? AND data_id = ? AND pack_pos < ?
+        """, (role_id, data_id, self.capacity)).fetchone():
+            return None
+        if database.execute("""
+            SELECT 1 FROM global_artifact_sync_levels WHERE character_id = ? AND data_id = ?
+        """, (role_id, data_id)).fetchone():
+            return None
+        saved = database.execute("""
+            INSERT INTO global_artifact_sync_levels (character_id, data_id, sync_level) VALUES (?, ?, ?)
+        """, (role_id, data_id, target_level))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save the checked artifact Sync level")
+        return sync_entry(data_id, target_level) + integer(2, UPDATE_ONE)
+
+
+def sync_entry(data_id, level):
+    """Encode an active artifact record with its current Sync level.
+
+    Args:
+        data_id: Artifact base ID, shared by its pack entries.
+        level: Current Sync level for this role and artifact.
+    Returns:
+        The nested artifact record in the repeated tag 1 of the Sync payload.
+    """
+    return blob(1, integer(1, data_id) + integer(2, 1) + integer(3, level))
+
+
+def sync_request(payload):
+    """Decode an explicit artifact base ID and target Sync level.
+
+    Args:
+        payload: Protobuf bytes without framing or transport encoding.
+    Returns:
+        The base ID and target level, or None for malformed requests.
+    """
+    try:
+        fields = tuple(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == 2 and values.keys() == {1, 2} and all(map(positive_item_integer, values.values())):
+        return values[1], values[2]
+    return None
 
 
 def pack_position_request(payload):

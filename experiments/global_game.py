@@ -49,8 +49,8 @@ from global_activeness import (
 )
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_artifacts import (
-    ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, EQUIP_ARTIFACT, UPGRADE_ARTIFACT,
-    ArtifactPack, pack_position_request,
+    ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, ARTIFACT_SYNC_DATA,
+    EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC, ArtifactPack, pack_position_request, sync_request,
 )
 from global_flight import (
     AIR_STEP_LIMIT, FAST_FLIGHT_RESULT, FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, TOGGLE_FAST_FLIGHT, PracticeFlight,
@@ -1770,13 +1770,15 @@ class GameHandler(BaseRequestHandler):
                 with suppress(RuleError):
                     self.server.role_title_state(self.account, self.role_id, choice)
             return
-        if message in (EQUIP_ARTIFACT, UPGRADE_ARTIFACT):
+        if message in (EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC):
             if self.server.artifacts is not None and self.scene_acknowledged and not self.role_selection_pending:
                 payload = transform(body, self.nonce)
                 if message == EQUIP_ARTIFACT:
                     self.equip_artifact(payload)
-                else:
+                elif message == UPGRADE_ARTIFACT:
                     self.upgrade_artifact(payload)
+                else:
+                    self.upgrade_artifact_sync(payload)
             return
         if message == global_costumes.EQUIP_COSTUME:
             if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
@@ -1947,7 +1949,10 @@ class GameHandler(BaseRequestHandler):
                     if self.server.artifacts is not None and role is not None:
                         with closing(self.server.world.connect()) as database:
                             snapshot = self.server.artifacts.snapshot(database, self.role_id)
+                            sync = self.server.artifacts.sync_snapshot(database, self.role_id)
                         self.reply(ARTIFACT_PACK, snapshot)
+                        if sync is not None:
+                            self.reply(ARTIFACT_SYNC_DATA, sync)
                     if copy_quest is None:
                         self.publish_scene_npcs()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
@@ -3632,6 +3637,26 @@ class GameHandler(BaseRequestHandler):
         record("game_artifact_upgraded", role_id=self.role_id, pack_pos=position)
         self.publish_bag_slots(changes)
         self.reply(ARTIFACT_PACK, update)
+
+    def upgrade_artifact_sync(self, payload):
+        """Commit an artifact Sync step before publishing its new level.
+
+        Args:
+            payload: Encoded request containing a base ID and target Sync level.
+        """
+        request = sync_request(payload)
+        if request is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or (update := self.server.artifacts.upgrade_sync(database, role, *request)) is None:
+                    return
+        except sqlite3.IntegrityError:
+            record("game_artifact_sync_rejected", role_id=self.role_id, data_id=request[0])
+            return
+        self.reply(ARTIFACT_SYNC_DATA, update)
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))

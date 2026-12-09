@@ -1,4 +1,4 @@
-"""Check saved Auto Battle acceptance traces without a client or server."""
+"""Check archived or newly collected Auto Battle acceptance traces."""
 
 import argparse
 from datetime import datetime
@@ -9,6 +9,12 @@ from pathlib import Path
 CAPTURES = Path(__file__).resolve().parents[1] / "research/screenshots/auto-combat"
 AUTO_SWITCH = 11214
 ATTACK = 12890
+LIVE_CASES = {
+    "with_target": frozenset({"target", "skill"}),
+    "without_target": frozenset({"skill"}),
+    "without_skill": frozenset({"target"}),
+}
+QUIET_SECONDS = 33
 
 
 def load_trace(path):
@@ -108,15 +114,72 @@ def check_controls(rows):
     }
 
 
+def check_live_case(rows, case):
+    """Verify one new run from its fixture, complete switch pair, and quiet window.
+
+    Use recorded row order for the stop boundary even if two rows share a
+    timestamp. The positive case can issue any number of in-window requests.
+
+    Args:
+        rows: Parsed capture with a synthetic setup and explicit observation end.
+        case: Name of the positive case or one of the two controls.
+
+    Returns:
+        Request count, active duration, and observed duration after Stop.
+
+    Raises:
+        ValueError: The setup, requests, or observation interval do not match the case.
+    """
+    switches = [index for index, row in enumerate(rows) if row.get("event") == "game_auto_probe_state"]
+    if len(switches) != 2 or rows[switches[0]].get("active") is not True or rows[switches[1]].get("active") is not False:
+        raise ValueError(f"{case}: expected one complete Auto on/off pair")
+    start, stop = switches
+    if rows[start]["time"] >= rows[stop]["time"]:
+        raise ValueError(f"{case}: expected a positive interval for Auto")
+    setups = [index for index, row in enumerate(rows) if row.get("event") == "lab_autobattle_fixture"]
+    if len(setups) != 1 or setups[0] >= start:
+        raise ValueError(f"{case}: expected one fixture before enabling Auto")
+    fixture = rows[setups[0]]
+    for field in ("target", "skill"):
+        value = fixture.get(field)
+        if field in LIVE_CASES[case]:
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{case}: expected a positive fixture {field}")
+        elif value is not None:
+            raise ValueError(f"{case}: fixture must not specify {field}")
+
+    attacks = [index for index, row in enumerate(rows) if row.get("event") == "game_auto_probe_attack_attempt"]
+    if any(not start < index < stop for index in attacks):
+        raise ValueError(f"{case}: attack request outside the Auto interval")
+    if case == "with_target":
+        if not attacks or any(rows[index].get("target_id") != fixture["target"] for index in attacks):
+            raise ValueError(f"{case}: expected attack requests for the recorded target")
+    elif attacks:
+        raise ValueError(f"{case}: expected no attack requests")
+
+    if rows[-1].get("event") != "lab_trace_observation_end":
+        raise ValueError(f"{case}: missing recorded observation end")
+    quiet = (rows[-1]["time"] - rows[stop]["time"]).total_seconds()
+    if quiet < QUIET_SECONDS:
+        raise ValueError(f"{case}: recorded less than {QUIET_SECONDS} seconds after Stop")
+    return {"attack_requests": len(attacks), "active_seconds": (rows[stop]["time"] - rows[start]["time"]).total_seconds(),
+            "quiet_after_stop_seconds": quiet}
+
+
 def main():
-    """Print the verified archive summary or exit with a diagnostic."""
+    """Print the verified summary or exit with a diagnostic."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-target", type=Path, default=CAPTURES / "level-7-trace.jsonl")
     parser.add_argument("--controls", type=Path, default=CAPTURES / "5582-controls.jsonl")
+    parser.add_argument("--live", type=Path, metavar="RUN_DIRECTORY",
+                        help="directory with new with_target, without_target, and without_skill JSONL captures")
     args = parser.parse_args()
     try:
-        result = {"with_target": check_target(load_trace(args.with_target))}
-        result.update(check_controls(load_trace(args.controls)))
+        if args.live is not None:
+            result = {case: check_live_case(load_trace(args.live / f"{case}.jsonl"), case) for case in LIVE_CASES}
+        else:
+            result = {"with_target": check_target(load_trace(args.with_target))}
+            result.update(check_controls(load_trace(args.controls)))
     except (OSError, KeyError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

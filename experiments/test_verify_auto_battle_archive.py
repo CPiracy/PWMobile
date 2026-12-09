@@ -1,5 +1,6 @@
 """Verify the archive checker accepts and rejects observable outcomes."""
 
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 import subprocess
@@ -70,3 +71,50 @@ class AutoBattleArchiveTest(unittest.TestCase):
                     result = self.run_checker(controls=modified)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn("error: Control trace", result.stderr)
+
+    def test_live_runs_must_report_the_expected_activity_and_a_complete_stop_window(self):
+        """Check variable active counts and require zero requests after the recorded stop."""
+        start = datetime(2030, 1, 1, tzinfo=UTC)
+
+        def row(seconds, **fields):
+            """Write one synthetic probe row at a known offset."""
+            return {"time": (start + timedelta(seconds=seconds)).isoformat(), **fields}
+
+        def save(folder, case, rows):
+            """Store ordered probe rows in the file consumed by the command."""
+            (folder / f"{case}.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            on = row(1, event="game_auto_probe_state", active=True)
+            off = row(3, event="game_auto_probe_state", active=False)
+            attack = row(2, event="game_auto_probe_attack_attempt", target_id=19)
+            end = row(36, event="lab_trace_observation_end")
+            for case, target, skill in (("with_target", 19, 7), ("without_target", None, 7),
+                                        ("without_skill", 19, None)):
+                setup = row(0, event="lab_autobattle_fixture", target=target, skill=skill)
+                active = [attack] if target is not None and skill is not None else []
+                save(folder, case, [setup, on, *active, off, end])
+
+            command = [sys.executable, "-B", str(EXPERIMENTS / "verify_auto_battle_archive.py"),
+                       "--live", str(folder)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {
+                case: {"attack_requests": count, "active_seconds": 2, "quiet_after_stop_seconds": 33}
+                for case, count in (("with_target", 1), ("without_target", 0), ("without_skill", 0))
+            })
+
+            setup = row(0, event="lab_autobattle_fixture", target=19, skill=None)
+            for label, rows in {
+                "active request": [setup, on, attack, off, end],
+                "request after the stop row": [setup, on, off, attack | {"time": off["time"]}, end],
+                "invalid on state": [setup, on | {"active": 1}, off, end],
+                "quiet window incomplete": [setup, on, off, row(35, event="lab_trace_observation_end")],
+                "missing observation marker": [setup, on, off, row(36, event="other")],
+            }.items():
+                with self.subTest(case=label):
+                    save(folder, "without_skill", rows)
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("error: without_skill", result.stderr)

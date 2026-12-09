@@ -146,6 +146,12 @@ SHA-256 пакета `fb_zhongmiaozhimen_single.data` равен `1af0e21aab69a1
 
 ## Окружение Water Zone
 
+### Штатный выход из Water Zone на Windows
+
+9 декабря Global AppGallery 17990 / ASTC 3715 загрузил `3553/1` после диагностического назначения точки 52,98 / 291,46 / 349,58 на исходной поверхности POLE. После `10276` сервер отправил `12908 {1:232}`. Клиент показал Water Zone UP, окружение и кнопку Leave. [Прибытие](screenshots/water-leave-20261209/water-zone-ready.png)
+
+В штатном подтверждении Leave кнопка Cancel оставила роль в 3553 и не отправила запрос выхода. После повторного открытия Confirm отправила один `10449`. Сервер ответил `10167` и назначил Etherblade `11/1` на координатах 121,64 / 299,48 / 72,14. После `10276` следующий пеший шаг сохранил Z 69,63 в SQLite. Штатный допуск к Water Zone, движение по воде и игровой этап копии остаются в приёмке. [Диалог](screenshots/water-leave-20261209/water-leave-dialog.png) · [После отмены](screenshots/water-leave-20261209/water-after-cancel.png) · [Пешком после выхода](screenshots/water-leave-20261209/water-return-footstep.png) · [События](screenshots/water-leave-20261209/events.ndjson) · [Состояние](screenshots/water-leave-20261209/walked-state.json) · [#15](https://github.com/CPiracy/PWMobile/issues/15)
+
 Таблица `DarkShadowCopyscene_JD[3]` указывает `m_SceneClassID=3553` и `m_EnviromentId=232`. Строка `[6]` связывает 235 с Chaos Zone (3556). В общем `fb_anyingkuangchao_Single` объект `WeatherSystem_HUNDUN` активен и задаёт `SceneEnvironment[5294].defaultDataId=235`. `WeatherSystem_SHUI` изначально выключен и задаёт `SceneEnvironment[5337].defaultDataId=232`. В `assets/ResData/common/environment.data` профиль 232 определяет бирюзовый туман `#92E9DB` на 25–65 м, а 235 — серый `#C1C5C8` на 15–35 м.
 
 В Global 17990 `GC_ENTER_COPY_SCENE_ENVIROMENT` (12908) передаёт `enviromentDataId` в varint-поле 1 (`Serialize` RVA `0x45E9AF4`). Обработчик по `0x58CF1BC` применяет ресурс с приоритетом 5. Сервер берёт значение из `environment_id` профиля сцены и отправляет пакет после первого успешного `CG_ENTER_SCENE_OK`. `GC_EXIT_COPY_SCENE_ENVIROMENT` (10167) без полей снимает приоритет 5 перед следующим `GC_ENTER_SCENE`. Профиль без `environment_id` продолжает использовать окружение сцены по умолчанию. [Реализация](../experiments/global_game.py), [регрессия](../experiments/test_global_game.py)

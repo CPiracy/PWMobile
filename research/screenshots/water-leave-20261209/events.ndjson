@@ -1,0 +1,20 @@
+{"time": "2026-12-09T18:18:44+00:00", "event": "flight79_reply", "role_id": 1, "message_id": 10954, "fields": {"1": 11, "2": 1, "3": 1, "5": 1, "6": 120.57992553710938, "7": 299.5494384765625, "8": 63.235618591308594}}
+{"time": "2026-12-09T18:18:53+00:00", "event": "flight79_request", "role_id": 1, "message_id": 10276, "scene": 11, "fields": {"1": 1}}
+{"time": "2026-12-09T18:18:53+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11}
+{"time": "2026-12-09T18:19:06+00:00", "event": "game_scene_transition", "role_id": 1, "source": 11, "destination": 3553, "position": [52.98, 291.46, 349.58]}
+{"time": "2026-12-09T18:19:06+00:00", "event": "flight79_reply", "role_id": 1, "message_id": 10954, "fields": {"1": 3553, "2": 1, "3": 1, "5": 1, "6": 52.97999954223633, "7": 291.4599914550781, "8": 349.5799865722656}}
+{"time": "2026-12-09T18:19:06+00:00", "event": "map_test_result", "destination": 3553, "role_id": 1, "transferred": true}
+{"time": "2026-12-09T18:19:45+00:00", "event": "flight79_request", "role_id": 1, "message_id": 10276, "scene": 3553, "fields": {"1": 1}}
+{"time": "2026-12-09T18:19:45+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 3553}
+{"time": "2026-12-09T18:19:45+00:00", "event": "flight79_reply", "role_id": 1, "message_id": 12908, "fields": {"1": 232}}
+{"time": "2026-12-09T18:21:06+00:00", "event": "flight79_request", "role_id": 1, "message_id": 10449, "scene": 3553, "fields": {}}
+{"time": "2026-12-09T18:21:06+00:00", "event": "game_scene_transition", "role_id": 1, "source": 3553, "destination": 11, "position": [121.63999938964844, 299.4800109863281, 72.13999938964844]}
+{"time": "2026-12-09T18:21:06+00:00", "event": "flight79_reply", "role_id": 1, "message_id": 10167, "fields": {}}
+{"time": "2026-12-09T18:21:06+00:00", "event": "flight79_reply", "role_id": 1, "message_id": 10954, "fields": {"1": 11, "2": 1, "3": 1, "5": 1, "6": 121.63999938964844, "7": 299.4800109863281, "8": 72.13999938964844}}
+{"time": "2026-12-09T18:21:17+00:00", "event": "flight79_request", "role_id": 1, "message_id": 10276, "scene": 11, "fields": {"1": 1}}
+{"time": "2026-12-09T18:21:17+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11}
+{"time": "2026-12-09T18:22:41+00:00", "event": "game_position_saved", "role_id": 1, "scene": 11, "position": [121.63770294189453, 299.4800109863281, 71.61500549316406]}
+{"time": "2026-12-09T18:22:41+00:00", "event": "game_position_saved", "role_id": 1, "scene": 11, "position": [121.6356430053711, 299.4800109863281, 71.14834594726562]}
+{"time": "2026-12-09T18:22:41+00:00", "event": "game_position_saved", "role_id": 1, "scene": 11, "position": [121.63333129882812, 299.4800109863281, 70.62335205078125]}
+{"time": "2026-12-09T18:22:41+00:00", "event": "game_position_saved", "role_id": 1, "scene": 11, "position": [121.63127136230469, 299.4800109863281, 70.15669250488281]}
+{"time": "2026-12-09T18:22:41+00:00", "event": "game_position_saved", "role_id": 1, "scene": 11, "position": [121.62897491455078, 299.4800109863281, 69.63169860839844]}

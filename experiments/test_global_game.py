@@ -12592,7 +12592,8 @@ class GlobalGameTest(unittest.TestCase):
                 "attack_skills": {"41101": {"damage": 11, "radius": 4, "cooldown_ms": 2000, "mana_cost": 3}},
                 "practice_upgrades": {"41101": {
                     "silver_cost": 143, "spirit_cost": 525, "rank_two_skill_id": 41102,
-                    "effect": {"damage": 21, "radius": 4, "cooldown_ms": 4500, "mana_cost": 7},
+                    "effect": {"damage": 21, "radius": 4, "cooldown_ms": 4500, "mana_cost": 7,
+                               "cooldown_id": 612},
                 }},
             }],
         }
@@ -12659,15 +12660,18 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(watcher, 12507)[4], owner_id)
 
                 owner.send(12890, integer(1, 41102) + integer(2, target))
-                owner_updates = updates(owner, 10639, 10672, 10708, 10937, 12432)
+                owner_updates = updates(owner, 10241, 10639, 10672, 10708, 10937, 12432)
                 watcher_updates = updates(watcher, 10639, 10672, 10937)
                 self.assertEqual(watcher_updates, {message: owner_updates[message] for message in watcher_updates})
+                self.assertEqual(next(iter(owner_updates)), 10241)
+                self.assertEqual(owner_updates[10241], {1: 612, 2: 4500})
                 self.assertEqual(tuple(owner_updates[10639][field] for field in (1, 2, 3)),
                                  (41102, owner_id, target))
                 self.assertEqual(owner_updates[10937], {1: owner_id, 2: 2, 3: 41102})
                 self.assertEqual(owner_updates[10672], {1: target, 2: 99})
                 self.assertEqual(owner_updates[10708], {1: target, 2: 7, 3: 21})
                 self.assertEqual((owner_updates[12432][1], owner_updates[12432][3]), (owner_id, 54))
+                owner.send(12890, integer(1, 41102) + integer(2, target))
                 self.flush_commands(owner)
                 self.flush_commands(watcher)
 

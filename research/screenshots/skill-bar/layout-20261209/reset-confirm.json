@@ -1,0 +1,81 @@
+{
+  "action": [
+    "swipe",
+    "552",
+    "359",
+    "552",
+    "359",
+    "450"
+  ],
+  "at_utc": "2026-12-09T17:44:15.603660+00:00",
+  "before": {
+    "role": [
+      4,
+      15,
+      4535
+    ],
+    "silver": 7,
+    "slots": [
+      [
+        2,
+        41101
+      ]
+    ],
+    "learned": [
+      [
+        41101
+      ]
+    ],
+    "ranks": [
+      [
+        41101,
+        2
+      ]
+    ]
+  },
+  "after": {
+    "role": [
+      4,
+      15,
+      4535
+    ],
+    "silver": 7,
+    "slots": [
+      [
+        2,
+        41101
+      ]
+    ],
+    "learned": [
+      [
+        41101
+      ]
+    ],
+    "ranks": [
+      [
+        41101,
+        2
+      ]
+    ]
+  },
+  "events": [
+    {
+      "time": "2026-12-09T17:44:15+00:00",
+      "event": "skillbar_probe_request",
+      "message_id": 2,
+      "fields": null
+    },
+    {
+      "time": "2026-12-09T17:44:16+00:00",
+      "event": "skillbar_probe_request",
+      "message_id": 12384,
+      "fields": []
+    },
+    {
+      "time": "2026-12-09T17:44:18+00:00",
+      "event": "skillbar_probe_request",
+      "message_id": 11068,
+      "fields": null
+    }
+  ]
+}

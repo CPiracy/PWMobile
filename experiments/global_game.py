@@ -1718,7 +1718,8 @@ class GameHandler(BaseRequestHandler):
         result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen)
         if result is None:
             return
-        impacts, direction, position, progress, activeness, unlocked, return_scene, award, changed_role, buff = result
+        (impacts, direction, position, progress, activeness, unlocked,
+         return_scene, award, changed_role, effect, buff) = result
         buff_start_ms = None
         if buff is not None:
             now_ms = int(self.server.world.clock() * 1000)
@@ -1727,6 +1728,8 @@ class GameHandler(BaseRequestHandler):
                 buff_start_ms = now_ms
                 self.account.practice_counter_buffs[self.role_id] = (buff, now_ms + buff.duration_ms)
         animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
+        if effect.cooldown_id is not None:
+            self.reply(UPDATE_COOLDOWN, cooldown_message(effect.cooldown_id, effect.cooldown_ms))
         self.reply(USE_SKILL_RESULT, animation)
         changed_shared = False
         for npc, hp, damage in impacts:
@@ -5013,7 +5016,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Returns:
             Combat impacts and progress with optional return, experience, and
-            role attributes and counter buff, or None if the attack was rejected.
+            role attributes, the committed skill effect and optional counter
+            buff. Return None if the attack was rejected.
 
         Raises:
             sqlite3.IntegrityError: The role's updated HP and MP could not be saved.
@@ -5155,7 +5159,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         progress.append((quest.mission_id, None, COMPLETED))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
-            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award, changed_role, buff
+            return (impacts, direction, npc.position, progress, activeness, unlocked,
+                    return_scene, award, changed_role, effect, buff)
 
     def scene_entry_flight(self, role, scene, *, transfer):
         """Return the aircraft to restore and whether to discard an invalid flight."""

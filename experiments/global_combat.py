@@ -94,6 +94,7 @@ class AttackEffect:
     area_radius: float = 0
     hits: int = 1
     mana_cost: int = 0
+    cooldown_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -189,7 +190,7 @@ class SkillBar:
 def parse_attack_effect(row):
     """Validate the authored damage, geometry, cooldown, and MP cost.
 
-    Existing effects omit mana_cost and keep a zero cost.
+    A configured cooldown ID identifies the client's corresponding timer.
 
     Args:
         row: JSON object describing a single attack effect.
@@ -201,8 +202,9 @@ def parse_attack_effect(row):
         ValueError: The object contains an invalid key or numeric value.
     """
     required = {"damage", "radius", "cooldown_ms"}
-    if (not isinstance(row, dict) or row.keys() - {"area_radius", "hits", "mana_cost"} != required
+    if (not isinstance(row, dict) or row.keys() - {"area_radius", "hits", "mana_cost", "cooldown_id"} != required
             or not all(positive_item_integer(row[key]) for key in ("damage", "cooldown_ms"))
+            or ("cooldown_id" in row and not positive_item_integer(row["cooldown_id"]))
             or type(row["radius"]) not in (int, float) or not 0 < row["radius"] <= 1e7
             or type(row.get("area_radius", 0)) not in (int, float) or not 0 <= row.get("area_radius", 0) <= 1e7
             or not positive_item_integer(row.get("hits", 1))

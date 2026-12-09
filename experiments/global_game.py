@@ -17,6 +17,7 @@ from time import monotonic, time, time_ns
 
 import global_auction
 import global_chat_frames
+import global_constellation
 import global_costumes
 import global_daily_sign_in
 import global_duels
@@ -1448,6 +1449,10 @@ class GameHandler(BaseRequestHandler):
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(transform(body, self.nonce))
             return
+        if message == global_constellation.UPGRADE_SLOT:
+            if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
+                self.upgrade_constellation(transform(body, self.nonce))
+            return
         if message in (EQUIP_TITLE, UNEQUIP_TITLE):
             if (self.scene_acknowledged
                     and (choice := title_choice_request(message, transform(body, self.nonce))) is not None):
@@ -1640,6 +1645,10 @@ class GameHandler(BaseRequestHandler):
                         self.reply(MY_MARKET_INFO, self.market_snapshot(int(time())))
             if first_ack and self.practice_aircraft is not None:
                 self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
+            if first_ack and role is not None and (constellation := self.server.constellation) is not None:
+                with closing(self.server.world.connect()) as database:
+                    upgraded = constellation.upgraded_slots(database, self.role_id)
+                self.reply(global_constellation.PLANET_INFO, constellation.snapshot(role["level"], upgraded))
             self.sync_attributes(role)
             if first_ack and role is not None:
                 if self.server.starplate is not None:
@@ -3034,6 +3043,33 @@ class GameHandler(BaseRequestHandler):
         """
         if self.scene.practice_recovery:
             self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(6, int(role["hp"] == 0)))
+
+    def upgrade_constellation(self, payload):
+        """Commit a first-rank purchase and publish the resulting Bag and planet.
+
+        Args:
+            payload: Encoded request containing a slot ID and blessing mode.
+        """
+        constellation = self.server.constellation
+        slot = global_constellation.upgrade_request(payload)
+        if slot not in constellation.slots:
+            return
+        purchased = None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is not None:
+                    purchased = constellation.upgrade(database, role, slot)
+        except sqlite3.IntegrityError:
+            purchased = None
+            record("game_constellation_write_rejected", role_id=self.role_id, slot_id=slot)
+        if purchased is not None:
+            changes, snapshot = purchased
+            record("game_constellation_upgraded", role_id=self.role_id, slot_id=slot, rank=1)
+            self.publish_bag_slots(changes)
+            self.reply(global_constellation.PLANET_INFO, snapshot)
+        self.reply(global_constellation.UPGRADE_RESULT, integer(1, int(purchased is not None)) + integer(2, slot))
 
     def sort_backpack(self):
         with closing(self.server.world.connect()) as database, database:
@@ -4547,7 +4583,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
                  starting_stats=None, world_chat_cooldown=None, homestead_map=False, bag=None, shop=None,
-                 level_gate=None, combat=None,
+                 level_gate=None, combat=None, constellation=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  daily_sign_in=False,
@@ -4576,6 +4612,7 @@ class GlobalGameServer(ThreadingTCPServer):
             shop: NPC shop configuration.
             level_gate: Manual promotion rules.
             combat: Encounter and combat rules.
+            constellation: Authored Constellation slots and their material costs.
             mail: Initial mailbox deliveries and availability.
             market: Riverside market rules.
             mall: Mall offers and supported currencies.
@@ -4696,6 +4733,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
         self.craft_lock = Lock()
+        self.constellation = global_constellation.Constellation.parse(constellation, self.bag)
         bag_items = self.bag.items if self.bag is not None else {}
         if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
@@ -4961,6 +4999,8 @@ class GlobalGameServer(ThreadingTCPServer):
             ).fetchone() is not None
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
+                if self.constellation is not None:
+                    database.execute(global_constellation.SLOT_SCHEMA)
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
                 database.execute(GROUND_DROP_SCHEMA)

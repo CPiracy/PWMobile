@@ -1871,6 +1871,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-exchange", type=Path, help="JSON file with the Hero's Order exchange")
     parser.add_argument("--game-token-shop", type=Path, help="JSON file with a saved Global Token Exchange event")
     parser.add_argument("--game-craft", type=Path, help="JSON file with one lab gather point and crafting recipe")
+    parser.add_argument("--game-constellation", type=Path, help="JSON profile for authored Constellation slots")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
     parser.add_argument("--game-starplate", type=Path, help="JSON file with equipment-gated trait selection")
     daily_sign_in_options = parser.add_mutually_exclusive_group()
@@ -1896,6 +1897,8 @@ def main(argv=None, *, game_factory=None):
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
+    if args.game_constellation is not None and args.game_bag is None:
+        parser.error("--game-constellation requires --game-bag with the slot materials")
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key are required together")
     if args.game_bag_data is not None and args.game_bag is None:
@@ -2001,6 +2004,11 @@ def main(argv=None, *, game_factory=None):
                     combat = json.loads(args.game_combat.read_text(encoding="utf-8"))
                     if combat is None:
                         raise ValueError("--game-combat requires a JSON object")
+                constellation = None
+                if args.game_constellation is not None:
+                    constellation = json.loads(args.game_constellation.read_text(encoding="utf-8-sig"))
+                    if not isinstance(constellation, dict):
+                        raise ValueError("--game-constellation requires a JSON object")
                 bag = None
                 if args.game_bag is not None:
                     bag = json.loads(args.game_bag.read_text(encoding="utf-8"))
@@ -2127,6 +2135,7 @@ def main(argv=None, *, game_factory=None):
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),
                     **({"combat": combat} if combat is not None else {}),
+                    **({"constellation": constellation} if constellation is not None else {}),
                     **({"mail": mail} if mail is not None else {}),
                     **({"market": market} if market is not None else {}),
                     **({"auction": auction, "auction_tables": args.game_bag_data} if auction is not None else {}),

@@ -240,8 +240,11 @@ GUILD_HORN_CHANNEL = 17
 GUILD_INFO = 11279
 PARTNERSHIP_SYNC = 12003
 NO_PARTNER = 2**64 - 1
+GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
+PROPOSE_GUILD_ALLIANCE = 0
 ACCEPT_GUILD_ALLIANCE = 0
+AUTHORED_GUILD_PROPOSAL_DAYS = 1
 NO_GUILD = 2**64 - 1
 NEARBY_CHAT_CHANNEL = 0
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
@@ -1536,6 +1539,11 @@ class GameHandler(BaseRequestHandler):
                         self.reply(global_guild_training.TRAINING_RESULT, result)
                 elif not payload:
                     self.publish_current_guild()
+            return
+        if message == GUILD_ALLIANCE_APPLY and self.server.guild_alliance_propose:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.server.propose_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
             return
         if message == GUILD_ALLIANCE_RESPONSE and self.server.guild_alliance_accept:
             if (self.scene_acknowledged and not self.role_selection_pending
@@ -5108,7 +5116,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
-                 partnership_snapshots=False, fate_presets=False):
+                 partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5161,6 +5169,7 @@ class GlobalGameServer(ThreadingTCPServer):
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             fate_presets: Enable the three selectable presets for each local role.
             guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
+            guild_alliance_propose: Allow guild leaders to submit authored alliance proposals over TCP.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
             sacred_books: Authored first-rank activations and optional upgrades by book ID.
@@ -5190,6 +5199,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.scene = scene
         self.scene_players = scene_players
         self.guild_alliance_accept = guild_alliance_accept
+        self.guild_alliance_propose = guild_alliance_propose
         self.partnership_snapshots = partnership_snapshots
         self.fate_presets = fate_presets
         self.nearby_chat_radius = nearby_chat_radius
@@ -6148,6 +6158,34 @@ class GlobalGameServer(ThreadingTCPServer):
             if handler is not None and not handler.role_selection_pending:
                 with suppress(OSError):
                     handler.publish_guild_chat_membership(guild_id)
+
+    def propose_guild_alliance(self, account_id, role_id, payload):
+        """Submit an alliance to the selected guild through the existing guild rules.
+
+        The authored profile accepts the one-day request shape and uses the
+        ordinary persistent local relation, whose lifecycle is explicit.
+
+        Args:
+            account_id: Account expected to own the selected role.
+            role_id: Current role sending the proposal.
+            payload: Protobuf body carrying the target, day value and operation.
+        """
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 2, 2: 0}))
+            values = dict(fields)
+            if len(fields) != 2 or values.get(2) != PROPOSE_GUILD_ALLIANCE:
+                return
+            apply_fields = list(scalar_fields(values.get(1, b""), wire_types={1: 0, 2: 0}))
+        except (IndexError, ValueError):
+            return
+        proposal = dict(apply_fields)
+        target = proposal.get(1, 0)
+        if len(apply_fields) != 2 or not 0 < target < 2**63 or proposal.get(2) != AUTHORED_GUILD_PROPOSAL_DAYS:
+            return
+        with suppress(RuleError), closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is not None:
+                local_guild.apply(database, role_id, account_id, {"action": "propose_pact", "target": target})
 
     def accept_guild_alliance(self, account_id, role_id, payload):
         """Accept a pending authored alliance through the existing guild rules.

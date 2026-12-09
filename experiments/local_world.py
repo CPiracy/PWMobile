@@ -1892,6 +1892,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-homestead-map", action="store_true", help="enable the empty Homestead Tribe map")
     parser.add_argument("--game-guild-alliance-accept", action="store_true",
                         help="enable TCP acceptance of existing authored guild proposals")
+    parser.add_argument("--game-guild-alliance-propose", action="store_true",
+                        help="enable TCP submission of authored guild proposals")
     parser.add_argument("--game-fate-presets", action="store_true",
                         help="enable selection of saved local Fate Chart presets")
     parser.add_argument("--game-partnership-snapshots", action="store_true",
@@ -1949,7 +1951,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or args.game_home_scene is not None
             or args.game_guild_training is not None or args.game_partnership_snapshots
-            or args.game_guild_alliance_accept or args.game_fate_presets
+            or args.game_guild_alliance_accept or args.game_guild_alliance_propose or args.game_fate_presets
             or args.game_nearby_chat_radius is not None or args.game_guild_horn
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -2205,6 +2207,7 @@ def main(argv=None, *, game_factory=None):
                     **({"partnership_snapshots": True} if args.game_partnership_snapshots else {}),
                     **({"fate_presets": True} if args.game_fate_presets else {}),
                     **({"guild_alliance_accept": True} if args.game_guild_alliance_accept else {}),
+                    **({"guild_alliance_propose": True} if args.game_guild_alliance_propose else {}),
                     **({"home_scene": load_scene(args.game_home_scene), "home_min_level": args.game_home_min_level}
                        if args.game_home_scene is not None else {}),
                     **({"scene_players": True} if args.game_scene_players else {}),

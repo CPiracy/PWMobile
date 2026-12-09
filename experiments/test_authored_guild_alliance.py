@@ -1,17 +1,18 @@
 """Verify an authored guild alliance response over the local TCP service."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from functools import partial
 import unittest
 
 from global_game import GlobalGameServer, Scene
-from global_wire import integer
+from global_wire import blob, integer
 import test_global_game as game_tests
 
 
 SCENE = Scene(739590, (8.0, 17.0, 23.0))
 GUILD_ROUTE = "/world/guild"
 MEMBER_KEY = "synthetic-guild-alliance-member-key"
+OBSERVER_KEY = "synthetic-guild-alliance-observer-key"
 
 
 class AuthoredGuildAllianceTest(unittest.TestCase):
@@ -95,6 +96,9 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
             self.guild(web, tokens[1], "invite", target=roles[2])
             self.guild(web, tokens[2], "accept", guild_id=recipient)
             self.guild(web, tokens[1], "set_withdraw_permission", target=roles[2], allowed=True)
+            clients[0].send(12064, blob(1, integer(1, recipient) + integer(2, 1)) + integer(2, 0))
+            self.flush_commands(clients[0])
+            self.assertNotIn("pacts", self.guild(web, tokens[0]))
             pending, = self.guild(web, tokens[0], "propose_pact", target=recipient)["pacts"]
             active = pending | {"status": "active"}
             response = integer(1, source) + integer(2, 0)
@@ -113,6 +117,82 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                     self.assertEqual(self.guild(web, token)["pacts"], [active])
 
         with serve() as (web, game):
+            for key, role in zip(keys[:2], roles):
+                token, _ = self.ticket(web, key)
+                self.select_role(web, token, role)
+                self.assertEqual(self.guild(web, token)["pacts"], [active])
+
+    def test_submit_and_accept_alliance_with_the_two_leaders_over_tcp(self):
+        """Use one private, durable relation for both TCP guild actions."""
+        accounts = game_tests.ACCOUNTS | {"member": MEMBER_KEY, "observer": OBSERVER_KEY}
+        keys = game_tests.TEST_KEY, game_tests.OTHER_KEY, MEMBER_KEY, OBSERVER_KEY
+        factory = partial(GlobalGameServer, guild_alliance_accept=True, guild_alliance_propose=True)
+        serve = partial(self.serve, SCENE, accounts=accounts, game_factory=factory)
+        with serve() as (web, game), ExitStack() as stack:
+            roles = [game.create_role(account_id, name, {2: 0, 3: 1}, ())["id"]
+                     for account_id, name in zip(accounts, ("SlateWeaver", "SedgeSailor", "AshMender", "ClayRook"))]
+            clients = []
+            tokens = []
+            for key, role in zip(keys, roles):
+                token, ticket = self.ticket(web, key)
+                self.select_role(web, token, role)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.enter(client, role)
+                clients.append(client)
+                tokens.append(token)
+
+            source = self.guild(web, tokens[0], "create", name="Slate Embankment")["id"]
+            recipient = self.guild(web, tokens[1], "create", name="Sedge Moorings")["id"]
+            self.guild(web, tokens[3], "create", name="Clay Landing")
+            self.guild(web, tokens[0], "invite", target=roles[2])
+            self.guild(web, tokens[2], "accept", guild_id=source)
+            self.guild(web, tokens[0], "set_withdraw_permission", target=roles[2], allowed=True)
+
+            target = blob(1, integer(1, recipient) + integer(2, 1))
+            proposal = target + integer(2, 0)
+            for client, payload in ((clients[2], proposal), (clients[0], target + integer(2, 1)),
+                                    (clients[0], target), (clients[0], proposal + integer(2, 0)),
+                                    (clients[0], blob(1, integer(1, recipient) + integer(2, 2)) + integer(2, 0)),
+                                    (clients[0], blob(1, integer(1, source) + integer(2, 1)) + integer(2, 0))):
+                client.send(12064, payload)
+                self.flush_commands(client)
+                self.assertNotIn("pacts", self.guild(web, tokens[0]))
+                self.assertNotIn("pacts", self.guild(web, tokens[1]))
+
+            clients[0].send(12064, proposal)
+            self.flush_commands(clients[0])
+            pacts = self.guild(web, tokens[0]).get("pacts", [])
+            self.assertEqual(len(pacts), 1)
+            pending, = pacts
+            self.assertEqual(pending, {"id": pending["id"], "guild_ids": [source, recipient], "status": "pending",
+                                       "proposed_by": source})
+            for client, payload in ((clients[0], proposal),
+                                    (clients[1], blob(1, integer(1, source) + integer(2, 1)) + integer(2, 0))):
+                client.send(12064, payload)
+                self.flush_commands(client)
+                for token in tokens[:2]:
+                    self.assertEqual(self.guild(web, token)["pacts"], [pending])
+
+            response = integer(1, source) + integer(2, 0)
+            clients[3].send(12136, response)
+            self.flush_commands(clients[3])
+            self.assertNotIn("pacts", self.guild(web, tokens[3]))
+            self.assertEqual(self.guild(web, tokens[1])["pacts"], [pending])
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, keys[1])
+            self.select_role(web, token, roles[1])
+            self.assertEqual(self.guild(web, token)["pacts"], [pending])
+            with self.connect(game, ticket) as client:
+                self.enter(client, roles[1])
+                client.send(12136, response)
+                self.flush_commands(client)
+
+        with serve() as (web, game), closing(game.world.connect()) as database:
+            active = pending | {"status": "active"}
+            self.assertEqual([tuple(row) for row in database.execute("""
+                SELECT id, first_guild_id, second_guild_id, proposed_by, status FROM local_guild_pacts
+            """)], [(pending["id"], source, recipient, source, "active")])
             for key, role in zip(keys[:2], roles):
                 token, _ = self.ticket(web, key)
                 self.select_role(web, token, role)

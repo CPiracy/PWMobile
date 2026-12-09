@@ -9916,6 +9916,129 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertIsNone(client.receive_before_disconnect())
                 self.assertEqual(saved(web, role), (start, []))
 
+    def test_authored_flight_lands_on_mission_copy_entry_and_survives_lost_reply(self):
+        """Store grounded copy arrival and flight removal before acknowledging entry."""
+        from dataclasses import replace
+
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+        aircraft = 867401
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                       practice_flight={"aircraft_id": aircraft, "profession": 1})
+        destination = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11)
+        mission = 713
+        quest = {"mission_id": mission, "scene_class": source.class_id,
+                 "npc": {"data_id": 5657, "position": list(source.spawn), "radius": 3},
+                 "action": {"copy_scene": {"scene_class": destination.class_id, "min_level": 1,
+                                          "profession": 1, "excluded_missions": []}}}
+        settings = {"quest": quest, "starting_stats": LAB_STARTING_STATS}
+        serve = partial(self.serve, source, extra_scenes=(destination,), **settings)
+        request = integer(1, mission)
+        takeoff = position(source.spawn) + integer(4, aircraft)
+        lifted = (0.25, 4.5, 0.25)
+        original_reply = GameHandler.reply
+
+        with self.assertRaisesRegex(ValueError, "Practice flight requires"):
+            replace(source, mount_min_level=3)
+        forbidden = replace(destination, exit_to=None, practice_flight=source.practice_flight)
+        with self.assertRaisesRegex(ValueError, "Practice flight cannot"):
+            with self.serve(source, extra_scenes=(forbidden,), **settings):
+                self.fail("A mission copy destination accepted a practice aircraft")
+
+        def saved(web, role):
+            """Read the role's location, mission stage and stored flight together.
+
+            Args:
+                web: Local HTTP server providing the database connection.
+                role: Identifier of the character in the flight scenario.
+
+            Returns:
+                The saved scene, coordinates, ground profile, stage, and aircraft ID.
+            """
+            with closing(web.connect()) as database:
+                return tuple(database.execute("""
+                    SELECT r.scene_class, r.x, r.y, r.z, r.ground_profile, q.stage, f.aircraft_id
+                    FROM global_roles r JOIN global_missions q USING (character_id)
+                    LEFT JOIN global_practice_flights f USING (character_id)
+                    WHERE r.character_id = ? AND q.mission_id = ?
+                """, (role, mission)).fetchone())
+
+        for interruption in (None, "flight_delete", "reply"):
+            with self.subTest(interruption=interruption):
+                self.database = self.directory / f"copy-flight-{interruption}.sqlite3"
+                rolled_back = interruption == "flight_delete"
+                active = (source.class_id, *lifted, source.ground_profile, 1, aircraft)
+                arrived = (destination.class_id, *destination.spawn, destination.ground_profile, 1, None)
+                before_reply = []
+
+                def drop_first_entry_frame(handler, message, body):
+                    """Disconnect after the transaction, before the first copy reply.
+
+                    Args:
+                        handler: Game connection that is sending the packet.
+                        message: Outgoing packet ID.
+                        body: Encoded outgoing packet body.
+
+                    Raises:
+                        BrokenPipeError: The first copy entry reply was lost.
+                    """
+                    if message == 11827 and dict(scalar_fields(body)) == {1: mission, 2: 0, 3: 1}:
+                        before_reply.append(saved(web, role))
+                        raise BrokenPipeError("copy entry reply lost")
+                    original_reply(handler, message, body)
+
+                with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "FlyingPractice")
+                    self.assertEqual(self.read_scene(client, role), source.spawn)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                    self.take(client, 11306)
+                    client.send(11257, request)
+                    self.assert_mission_entry(self.take(client, 10482)[1], mission, 3)
+                    client.send(10285, takeoff)
+                    lifted_packet = self.take(client, 10721)
+                    self.assertEqual((lifted_packet[1], lifted_packet[2], lifted_packet[6]), (role, 1, aircraft))
+                    self.assertEqual(saved(web, role), active)
+
+                    if rolled_back:
+                        with closing(web.connect()) as database, database:
+                            database.execute("""
+                                CREATE TRIGGER skip_flight_delete BEFORE DELETE ON global_practice_flights
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        client.send(11385, request)
+                        self.assertIsNone(client.receive_before_disconnect())
+                    elif interruption == "reply":
+                        with patch.object(GameHandler, "reply", drop_first_entry_frame):
+                            client.send(11385, request)
+                            self.assertIsNone(client.receive_before_disconnect())
+                        self.assertEqual(before_reply, [arrived])
+                    else:
+                        client.send(11385, request)
+                        self.assertEqual(self.take(client, 11827), {1: mission, 2: 0, 3: 1})
+                        self.assertEqual(self.read_scene(client, role, class_id=185, include_config=False),
+                                         destination.spawn)
+                    self.assertEqual(saved(web, role), active if rolled_back else arrived)
+
+                with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.assertEqual(self.read_scene(client, role, class_id=11 if rolled_back else 185),
+                                     lifted if rolled_back else destination.spawn)
+                    client.send(10276, integer(1, 1))
+                    if rolled_back:
+                        restored_flight = self.take(client, 10721)
+                        self.assertEqual((restored_flight[1], restored_flight[2], restored_flight[6]),
+                                         (role, 1, aircraft))
+                    self.take(client, 12432)
+                    snapshot = self.take(client, 11306, repeated=True)
+                    self.assert_mission_entry(snapshot[0][1], mission, 3 if rolled_back else 1)
+                    self.assertEqual(saved(web, role), active if rolled_back else arrived)
+
     def test_authored_flight_can_restart_after_profile_changes(self):
         for disable_profile in (True, False):
             with self.subTest(disable_profile=disable_profile):

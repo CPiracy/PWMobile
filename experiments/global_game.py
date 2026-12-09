@@ -3955,8 +3955,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
                 if destination.practice_recovery:
                     raise ValueError("Practice recovery cannot be used in a mission copy")
-                if source.practice_flight is not None or destination.practice_flight is not None:
-                    raise ValueError("Practice flight cannot be used on a mission copy route")
+                if destination.practice_flight is not None:
+                    raise ValueError("Practice flight cannot be used in a mission copy")
                 if copy.events:
                     npc_ids = {npc.server_id for npc in destination.npcs}
                     event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}

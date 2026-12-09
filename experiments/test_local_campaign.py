@@ -1313,6 +1313,48 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(owner)["companion_progress"], learned)
             self.assertEqual(self.command("gather", "reed-bank")["items"]["reed"], 1)
 
+    def test_companion_skill_slots_are_independent_across_profiles(self):
+        """Learn a compatible skill while another profile's saved skill is dormant."""
+        from local_campaign import COMPANION
+
+        scout_skill = {"id": "fern-sense", "slot": "fieldcraft", "gather_reach_bonus": 1}
+        with self.serve():
+            owners = [self.create(name) for name in ("Profile Reader", "Legacy Reader")]
+            for owner, skill in zip(owners, (scout_skill | {"companion_type": "field-scout"}, scout_skill)):
+                self.enter(owner)
+                self.command("talk", "lab-guide")
+                self.command("claim_companion", "field-scout")
+                self.command("summon_companion", "field-scout")
+                self.walk(1, 2, 3, 4)
+                self.command("travel", "field-path")
+                self.command("buy", "shoal-fieldbook")
+                with closing(sqlite3.connect(self.database)) as database, database:
+                    database.execute("""
+                        UPDATE campaign_state SET state = json_set(state, '$.companion_skill', json(?))
+                        WHERE character_id = ?
+                    """, (json.dumps(skill), owner))
+
+        scout_progress = {"rank": 1, "gather_reach": 2, "skill": {"id": "fern-sense", "slot": "fieldcraft"}}
+        shoal_progress = {"rank": 1, "gather_reach": 2, "skill": {"id": "shoal-sense", "slot": "fieldcraft"}}
+        shoal_profile = patch("local_campaign.COMPANION", COMPANION | {"id": "shoal-guide"})
+        with shoal_profile, self.serve():
+            for owner in owners:
+                with self.subTest(owner=owner):
+                    before = self.enter(owner)
+                    self.assertEqual(before["companion_progress"], {"rank": 1, "gather_reach": 1})
+                    learned = self.command("learn_companion_skill", "shoal-fieldbook", key="learn-shoal")
+                    self.assertEqual(learned["companion_progress"], shoal_progress)
+                    self.assertNotIn("shoal-fieldbook", learned["items"])
+                    self.assertEqual(self.command("learn_companion_skill", "shoal-fieldbook", key="learn-shoal"),
+                                     learned)
+
+        with self.serve():
+            for owner in owners:
+                self.assertEqual(self.enter(owner)["companion_progress"], scout_progress)
+        with shoal_profile, self.serve():
+            for owner in owners:
+                self.assertEqual(self.enter(owner)["companion_progress"], shoal_progress)
+
     def test_companion_training_receipts_are_scoped_to_the_selected_role(self):
         """Keep training receipts and material spending separate for each role."""
         companion = "field-scout"

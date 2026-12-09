@@ -1553,16 +1553,20 @@ class Campaign:
 
     @property
     def current_companion_skill(self):
-        """Return the learned skill if it belongs to the configured type and slot.
+        """Return the learned skill for the configured companion type and slot.
 
-        Legacy records establish their type through an unambiguous catalog
-        skill ID. Dormant skills stay in the save for a return to their profile.
+        Older single-skill saves remain readable. Untyped records establish
+        their type through an unambiguous skill ID in the catalog.
 
         Returns:
             The saved skill for the current companion profile, or None.
         """
+        slot = CONTENT.get("companion_skill_slot")
+        profile_skills = self.data.get("companion_skills", {}).get(COMPANION["id"], {})
+        if slot in profile_skills:
+            return profile_skills[slot]
         learned = self.data.get("companion_skill")
-        if learned is None or learned["slot"] != CONTENT.get("companion_skill_slot"):
+        if learned is None or learned["slot"] != slot:
             return None
         if "companion_type" in learned:
             return learned if learned["companion_type"] == COMPANION["id"] else None
@@ -1590,7 +1594,9 @@ class Campaign:
         self.data["companion_rank"] = rank + 1
 
     def learn_companion_skill(self, target):
-        """Spend one compatible book to fill the role's companion skill slot.
+        """Spend one compatible book to fill the current companion profile's slot.
+
+        Skills from other profiles stay saved and do not occupy this slot.
 
         Args:
             target: Item identifier for the book in the tutorial catalog.
@@ -1603,13 +1609,11 @@ class Campaign:
         require(book is not None and slot is not None, "companion_book_not_found", 404)
         require(self.companion_rank is not None, "companion_not_owned")
         require(book["companion_type"] == COMPANION["id"], "companion_book_incompatible")
-        require("companion_skill" not in self.data, "companion_skill_slot_occupied")
+        require(self.current_companion_skill is None, "companion_skill_slot_occupied")
         require(self.data["items"].get(target, 0) > 0, "companion_book_missing")
         self.change_item(target, -1)
-        self.data["companion_skill"] = {
-            "id": book["id"], "slot": slot, "companion_type": book["companion_type"],
-            "gather_reach_bonus": book["gather_reach_bonus"],
-        }
+        profile_skills = self.data.setdefault("companion_skills", {}).setdefault(COMPANION["id"], {})
+        profile_skills[slot] = {"id": book["id"], "slot": slot, "gather_reach_bonus": book["gather_reach_bonus"]}
 
     def companion_view(self):
         """Report companion ownership and availability for the selected character.

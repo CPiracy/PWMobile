@@ -144,6 +144,106 @@ class GlobalPracticeTest(unittest.TestCase):
                 role_view = next(body for message, body in packets if message == 10333)
                 self.assertEqual(dict(scalar_fields(dict(scalar_fields(role_view))[1]))[104], 20)
 
+    def test_practice_breakthrough_is_separate_atomic_and_restored(self):
+        """Check breakthrough eligibility, wire state and persistence over TCP."""
+        stage, cost = 67, 19
+        requested = integer(1, stage)
+        closed = blob(1, requested + integer(2, 0) + integer(3, 0) + integer(4, 0))
+        opened = blob(1, requested + integer(2, 1) + integer(3, 0) + integer(4, 100))
+        completed = blob(1, requested + integer(2, 1) + integer(3, 1) + integer(4, 0))
+        success = requested + integer(2, 2) + integer(3, 0) + integer(4, NODE)
+        profile = PROFILE | {"breakthrough": {"stage": stage, "silver_cost": cost}}
+        serve = partial(self.serve, starting_stats=STATS, game_factory=partial(GlobalGameServer, practice=profile))
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, ticket) as client, closing(web.connect()) as database:
+                self.take(client, 10003)
+                role = self.create(client, "PracticeThreshold")
+                self.take(client, 12035)
+                self.assertEqual(self.take_body(client, 11515), b"")
+                self.assertEqual(self.take_body(client, 10698), closed)
+                self.read_scene(client, role, include_config=False)
+                database.execute("INSERT INTO global_wallet VALUES (?, 0, 100)", (role,))
+                database.execute("UPDATE global_role_stats SET level = 4, luck = 7 WHERE character_id = ?", (role,))
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [(10615, b""), (12261, b"")])
+                client.send(10276, integer(1, 1))
+                self.check_balance_and_luck(self.replies(client), role, 100, 7)
+
+                before = tuple(database.iterdump())
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(tuple(database.iterdump()), before)
+                client.send(11710, UPGRADE)
+                replies = self.replies(client)
+                self.assertEqual([(message, body) for message, body in replies if message in (10377, 10481, 12955)],
+                                 [(10377, PROMOTED), (10481, opened)])
+                self.check_balance_and_luck(replies, role, 63, 20)
+
+                database.execute("UPDATE global_wallet SET balance = ? WHERE character_id = ?", (cost - 1, role))
+                before = tuple(database.iterdump())
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(tuple(database.iterdump()), before)
+                database.execute("UPDATE global_wallet SET balance = 63 WHERE character_id = ?", (role,))
+                before = tuple(database.iterdump())
+                for bad_request in (UPGRADE, integer(1, stage + 1), requested * 2, b"\x08", blob(1, b"x")):
+                    with self.subTest(payload=bad_request):
+                        client.send(10393, bad_request)
+                        self.assertEqual(self.replies(client), [])
+                        self.assertEqual(tuple(database.iterdump()), before)
+
+                database.execute("""
+                    CREATE TRIGGER reject_breakthrough BEFORE INSERT ON global_practice_breakthroughs
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                before = tuple(database.iterdump())
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(tuple(database.iterdump()), before)
+                database.execute("DROP TRIGGER reject_breakthrough")
+
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [
+                    (12432, integer(1, role) + integer(10, 63 - cost)), (10481, completed), (12955, success),
+                ])
+                self.assertEqual(tuple(database.execute("SELECT balance FROM global_wallet").fetchone()), (44,))
+                self.assertEqual([tuple(row) for row in database.execute("SELECT * FROM global_practice_ranks")],
+                                 [(role, NODE)])
+                committed = tuple(database.iterdump())
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(tuple(database.iterdump()), committed)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.take(client, 12035)
+                self.assertEqual(self.take_body(client, 11515), blob(1, PROMOTED))
+                self.assertEqual(self.take_body(client, 10698), completed)
+                self.read_scene(client, role, level=4, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.check_balance_and_luck(self.replies(client), role, 44, 20)
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [])
+
+            _, ticket = self.ticket(web, fixture.OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                other = self.create(client, "PracticeVisitor")
+                self.take(client, 12035)
+                self.assertEqual(self.take_body(client, 11515), b"")
+                self.assertEqual(self.take_body(client, 10698), closed)
+                self.read_scene(client, other, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(10393, requested)
+                self.assertEqual(self.replies(client), [])
+
     def test_unconfigured_server_ignores_practice_packet(self):
         """Verify the same wire request leaves an ordinary profile unchanged."""
         with self.serve(starting_stats=STATS) as (web, game):
@@ -155,7 +255,9 @@ class GlobalPracticeTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 startup = self.replies(client)
                 self.assertNotIn(11515, [message for message, _ in startup])
+                self.assertNotIn(10698, [message for message, _ in startup])
                 before = tuple(database.iterdump())
-                client.send(11710, UPGRADE)
-                self.assertEqual(self.replies(client), [])
-                self.assertEqual(tuple(database.iterdump()), before)
+                for message, payload in ((11710, UPGRADE), (10393, integer(1, 67))):
+                    client.send(message, payload)
+                    self.assertEqual(self.replies(client), [])
+                    self.assertEqual(tuple(database.iterdump()), before)

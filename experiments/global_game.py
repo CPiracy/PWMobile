@@ -1606,6 +1606,11 @@ class GameHandler(BaseRequestHandler):
             if self.server.practice is not None and self.scene_acknowledged and not self.role_selection_pending:
                 self.upgrade_practice(transform(body, self.nonce))
             return
+        if message == global_practice.BREAKTHROUGH_REQUEST:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.practice is not None and self.server.practice.breakthrough is not None):
+                self.break_practice(transform(body, self.nonce))
+            return
         if message in (global_meridians.ACTIVATE, global_meridians.MANUAL_OPERATION) and self.server.meridians is not None:
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.active_handler(self.account, self.role_id) is self):
@@ -3612,6 +3617,34 @@ class GameHandler(BaseRequestHandler):
         self.reply(global_practice.UPGRADE_RESPONSE, practice.rank_payload())
         self.publish_wallet({SILVER_COIN: balance})
         self.sync_attributes(role)
+        if (breakthrough := practice.breakthrough) is not None:
+            self.reply(global_practice.BREAKTHROUGH_UPDATE, breakthrough.state_payload(learned=True, completed=False))
+
+    def break_practice(self, payload):
+        """Complete an eligible Practice breakthrough and publish its result.
+
+        Args:
+            payload: Encoded request containing the selected cultivation stage.
+        """
+        practice = self.server.practice
+        breakthrough = practice.breakthrough
+        if payload != integer(1, breakthrough.stage):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                balance = practice.purchase_breakthrough(database, role, self.server.wallet_defaults[SILVER_COIN])
+                if balance is None:
+                    return
+        except sqlite3.IntegrityError:
+            record("game_practice_breakthrough_write_rejected", role_id=self.role_id)
+            return
+        self.publish_wallet({SILVER_COIN: balance})
+        self.reply(global_practice.BREAKTHROUGH_UPDATE, breakthrough.state_payload(learned=True, completed=True))
+        self.reply(global_practice.BREAKTHROUGH_RESULT, breakthrough.result_payload(practice.node_id))
 
     def sync_practice_life_state(self, role):
         """Publish the saved life state for an authored recovery scene.
@@ -5031,14 +5064,20 @@ class GameHandler(BaseRequestHandler):
         frame = None
         practice = self.server.practice if destination is None else None
         practice_state = b""
+        breakthrough_state = None
         with closing(self.server.world.connect()) as database:
             titles = load_titles(database, role["id"])
             title_id = selected_title(database, role["id"], titles)
             membership = local_party.party_for(database, role["id"])
             if destination is None and self.server.chat_frame:
                 frame = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
-            if practice is not None and practice.learned(database, self.role_id):
-                practice_state = blob(1, practice.rank_payload())
+            if practice is not None:
+                learned = practice.learned(database, self.role_id)
+                if learned:
+                    practice_state = blob(1, practice.rank_payload())
+                if (breakthrough := practice.breakthrough) is not None:
+                    completed = breakthrough.completed(database, self.role_id, practice.node_id)
+                    breakthrough_state = breakthrough.state_payload(learned=learned, completed=completed)
             if copy_quest is not None and copy_quest.copy_scene.announce_first_event_on_assignment:
                 if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
                     early_event = copy_quest.copy_scene.events[0].start
@@ -5100,6 +5139,8 @@ class GameHandler(BaseRequestHandler):
             self.mission_list_sent = False
         if practice is not None:
             self.reply(global_practice.SYNC_PRACTICE, practice_state)
+        if breakthrough_state is not None:
+            self.reply(global_practice.BREAKTHROUGH_SYNC, breakthrough_state)
         self.reply(ENTER_SCENE, scene_message(scene, role))
         visual = self.server.weapon_visual(role["id"])
         self.reply(CREATE_PLAYER, player_message(
@@ -5905,6 +5946,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(limited_shop.PURCHASE_SCHEMA)
             if self.practice is not None:
                 database.execute(global_practice.PRACTICE_SCHEMA)
+                if self.practice.breakthrough is not None:
+                    database.execute(global_practice.BREAKTHROUGH_SCHEMA)
             if self.test_bid_credits is not None:
                 local_auction_bid.initialize(database)
             if self.vouchers is not None:

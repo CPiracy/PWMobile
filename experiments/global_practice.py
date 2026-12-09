@@ -5,12 +5,16 @@ from sqlite3 import IntegrityError
 
 from global_inventory import positive_item_integer
 from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
-from global_wire import integer, scalar_fields
+from global_wire import blob, integer, scalar_fields
 
 
 UPGRADE_REQUEST = 11710
 UPGRADE_RESPONSE = 10377
 SYNC_PRACTICE = 11515
+BREAKTHROUGH_REQUEST = 10393
+BREAKTHROUGH_UPDATE = 10481
+BREAKTHROUGH_SYNC = 10698
+BREAKTHROUGH_RESULT = 12955
 PRACTICE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_ranks (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -18,6 +22,79 @@ PRACTICE_SCHEMA = """
         PRIMARY KEY (character_id, node_id)
     )
 """
+BREAKTHROUGH_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_breakthroughs (
+        character_id INTEGER NOT NULL,
+        node_id INTEGER NOT NULL,
+        stage INTEGER NOT NULL CHECK (stage BETWEEN 1 AND 2147483647),
+        PRIMARY KEY (character_id, node_id, stage),
+        FOREIGN KEY (character_id, node_id) REFERENCES global_practice_ranks (character_id, node_id)
+            ON DELETE CASCADE
+    )
+"""
+
+
+@dataclass(frozen=True)
+class Breakthrough:
+    """Define one authored breakthrough for a learned Practice node."""
+
+    stage: int
+    silver_cost: int
+
+    @classmethod
+    def parse(cls, config):
+        """Validate the optional stage selector and separate price.
+
+        Args:
+            config: Mapping with the cultivation stage and silver cost, or None.
+        Returns:
+            The configured breakthrough, or None if disabled.
+        Raises:
+            ValueError: The stage or price is invalid.
+        """
+        if config is None:
+            return None
+        if (not isinstance(config, dict) or config.keys() != {"stage", "silver_cost"}
+                or not positive_item_integer(config["stage"])
+                or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE):
+            raise ValueError("Invalid Practice breakthrough stage or silver cost")
+        return cls(**config)
+
+    def completed(self, database, role_id, node_id):
+        """Check the selected character's saved breakthrough.
+
+        Args:
+            database: Open game database connection.
+            role_id: Character whose Practice state is requested.
+            node_id: Authored Practice node.
+        Returns:
+            Whether the breakthrough for this stage and node is saved.
+        """
+        return database.execute("""
+            SELECT 1 FROM global_practice_breakthroughs WHERE character_id = ? AND node_id = ? AND stage = ?
+        """, (role_id, node_id, self.stage)).fetchone() is not None
+
+    def state_payload(self, *, learned, completed):
+        """Encode one breakthrough row for the full snapshot or update.
+
+        Args:
+            learned: Whether the character has the ordinary Practice rank.
+            completed: Whether the character has completed this breakthrough.
+        Returns:
+            The protobuf list containing the stage's breakthrough state.
+        """
+        success_rate = 100 if learned and not completed else 0
+        return blob(1, integer(1, self.stage) + integer(2, learned) + integer(3, completed) + integer(4, success_rate))
+
+    def result_payload(self, node_id):
+        """Encode a successful ordinary breakthrough result.
+
+        Args:
+            node_id: Practice node associated with the successful stage.
+        Returns:
+            The protobuf result for the ordinary breakthrough operation.
+        """
+        return integer(1, self.stage) + integer(2, 2) + integer(3, 0) + integer(4, node_id)
 
 
 @dataclass(frozen=True)
@@ -28,6 +105,7 @@ class Practice:
     min_level: int
     silver_cost: int
     luck_bonus: int
+    breakthrough: Breakthrough | None = None
 
     @classmethod
     def parse(cls, config):
@@ -35,7 +113,7 @@ class Practice:
 
         Args:
             config: Mapping with the node ID, minimum role level, silver cost,
-                and luck bonus, or None to disable Practice.
+                luck bonus and optional breakthrough, or None to disable Practice.
 
         Returns:
             The configured node, or None when disabled.
@@ -46,11 +124,12 @@ class Practice:
         if config is None:
             return None
         fields = {"node_id", "min_level", "silver_cost", "luck_bonus"}
-        if (not isinstance(config, dict) or config.keys() != fields
+        if (not isinstance(config, dict) or config.keys() - {"breakthrough"} != fields
                 or not all(positive_item_integer(config[field]) for field in fields - {"silver_cost"})
                 or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE):
             raise ValueError("Invalid Practice node, level, silver cost or luck bonus")
-        return cls(**config)
+        return cls(**{field: config[field] for field in fields},
+                   breakthrough=Breakthrough.parse(config.get("breakthrough")))
 
     def learned(self, database, role_id):
         """Check whether the character has purchased this node's rank.
@@ -99,6 +178,34 @@ class Practice:
         """, (role["id"], self.node_id))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save Practice rank")
+        return remaining
+
+    def purchase_breakthrough(self, database, role, starting_silver):
+        """Complete the authored breakthrough within the caller's write transaction.
+
+        Args:
+            database: Connection holding the game database write transaction.
+            role: Authenticated character read in the current transaction.
+            starting_silver: Balance to use before a wallet row has been saved.
+        Returns:
+            The new silver balance, or None when the request is ineligible.
+        Raises:
+            IntegrityError: A wallet or breakthrough write was rejected.
+        """
+        breakthrough = self.breakthrough
+        role_id = role["id"]
+        if (breakthrough is None or not role["hp"] or role["level"] < self.min_level
+                or not self.learned(database, role_id) or breakthrough.completed(database, role_id, self.node_id)):
+            return None
+        remaining = wallet_balance(database, role_id, SILVER_COIN, starting_silver) - breakthrough.silver_cost
+        if remaining < 0:
+            return None
+        save_wallet_balance(database, role_id, SILVER_COIN, remaining)
+        saved = database.execute("""
+            INSERT INTO global_practice_breakthroughs (character_id, node_id, stage) VALUES (?, ?, ?)
+        """, (role_id, self.node_id, breakthrough.stage))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save Practice breakthrough")
         return remaining
 
 

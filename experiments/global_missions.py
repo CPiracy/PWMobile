@@ -173,6 +173,12 @@ class MissionCopyScene:
                 and not any(mission_stage(database, role["id"], mission_id) is not None
                             for mission_id in self.excluded_missions))
 
+    def visible_npc_ids(self, phase):
+        """Return the actors in the saved event or the following battle."""
+        if phase < len(self.events):
+            return self.events[phase].npc_ids
+        return self.defeat_targets if phase == len(self.events) else ()
+
 
 @dataclass(frozen=True)
 class MissionClientAccept:
@@ -502,8 +508,10 @@ def parse_mission(profile, previous_mission_id):
                 or len(defeat_targets) != len(set(defeat_targets))):
             raise ValueError("Invalid mission copy scene defeat targets")
         events = parse_copy_events(values["events"]) if "events" in values else ()
-        if events and ("return_position" not in values or defeat_targets):
-            raise ValueError("Scripted mission copies require a return position and cannot use defeat targets")
+        if events and "return_position" not in values:
+            raise ValueError("Scripted mission copies require a return position")
+        if set(defeat_targets).intersection(npc_id for event in events for npc_id in event.npc_ids):
+            raise ValueError("A scripted mission copy's final battle targets must follow its events")
         announce_first = values.get("announce_first_event_on_assignment", False)
         if type(announce_first) is not bool or (announce_first and (not events or events[0].start is None)):
             raise ValueError("Early announcement requires a boolean setting and a first event with a start message")

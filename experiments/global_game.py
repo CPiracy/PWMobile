@@ -1478,9 +1478,9 @@ class GameHandler(BaseRequestHandler):
                         with closing(self.server.world.connect()) as database:
                             phase = current_copy_event(database, self.role_id, copy_quest.mission_id)
                         copy = copy_quest.copy_scene
-                        if phase is not None and phase < len(copy.events):
+                        if phase is not None:
                             early_announcement = phase == 0 and copy.announce_first_event_on_assignment
-                            self.publish_copy_event(copy.events[phase], include_start=not early_announcement)
+                            self.publish_copy_event(copy, phase, include_start=not early_announcement)
                     environment_id = self.scene.environment_id
                     if environment_id is not None:
                         self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
@@ -1867,7 +1867,7 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         (impacts, direction, position, progress, activeness, unlocked,
-         return_scene, award, changed_role, effect, buff) = result
+         return_route, award, changed_role, effect, buff) = result
         buff_start_ms = None
         if buff is not None:
             now_ms = int(self.server.world.clock() * 1000)
@@ -1917,8 +1917,9 @@ class GameHandler(BaseRequestHandler):
                 self.sync_practice_life_state(changed_role)
         if buff_start_ms is not None:
             self.sync_practice_counter_buff(buff_start_ms)
-        if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
-            self.enter_scene(role, destination=return_scene)
+        if return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
+            return_scene, return_position = return_route
+            self.enter_scene(role, destination=return_scene, entry_position=return_position)
 
     def publish_skill_animation(self, animation, completed):
         """Queue both animation events for peers that can see the acting role.
@@ -3113,25 +3114,27 @@ class GameHandler(BaseRequestHandler):
                 return
         self.enter_scene(role, destination=self.server.scenes[quest.copy_scene.scene_class], copy_mission_id=mission_id)
 
-    def publish_copy_event(self, event, previous_npc_ids=(), *, include_start=True):
-        """Publish the scripted actor changes and, when needed, the event start.
+    def publish_copy_event(self, copy, phase, previous_npc_ids=(), *, include_start=True):
+        """Publish the active actors and, when needed, the event start.
 
         Args:
-            event: The scripted event now pending for the selected role.
+            copy: The scripted mission copy for the selected role.
+            phase: Index of the pending event or the battle after the events.
             previous_npc_ids: Actor IDs already visible in the previous event.
             include_start: Whether to send the start message with the actor changes.
 
         Raises:
             OSError: An update could not be sent to the client.
         """
-        new_npc_ids = set(event.npc_ids).difference(previous_npc_ids)
+        npc_ids = copy.visible_npc_ids(phase)
+        new_npc_ids = set(npc_ids).difference(previous_npc_ids)
         if new_npc_ids:
             self.publish_scene_npcs(npc_ids=new_npc_ids)
         for npc_id in previous_npc_ids:
-            if npc_id not in event.npc_ids:
+            if npc_id not in npc_ids:
                 self.reply(DELETE_OBJECT, integer(1, npc_id))
-        if include_start and event.start is not None:
-            self.reply(*event.start)
+        if include_start and phase < len(copy.events) and (start := copy.events[phase].start) is not None:
+            self.reply(*start)
 
     def advance_copy_event(self, message, payload):
         quest = self.server.copy_event_quests.get(self.scene.class_id)
@@ -3145,7 +3148,7 @@ class GameHandler(BaseRequestHandler):
         record("game_copy_event", role_id=self.role_id, mission_id=quest.mission_id,
                scene=self.scene.class_id, phase=phase, message=message)
         if role is None:
-            self.publish_copy_event(copy.events[phase + 1], copy.events[phase].npc_ids)
+            self.publish_copy_event(copy, phase + 1, copy.visible_npc_ids(phase))
         else:
             self.publish_completed_mission(quest.mission_id)
             self.enter_scene(role, destination=self.server.scenes[self.scene.exit_to],
@@ -5250,10 +5253,9 @@ class GlobalGameServer(ThreadingTCPServer):
             scene_npcs = scene.npcs
             if (quest := self.copy_event_quests.get(scene.class_id)) is not None:
                 phase = current_copy_event(database, role_id, quest.mission_id)
-                events = quest.copy_scene.events
-                if phase is None or phase >= len(events) or target_id not in events[phase].npc_ids:
+                visible_ids = quest.copy_scene.visible_npc_ids(phase) if phase is not None else ()
+                if target_id not in visible_ids:
                     return None
-                visible_ids = events[phase].npc_ids
                 scene_npcs = tuple(actor for actor in scene_npcs if actor.server_id in visible_ids)
             attack = self.basic_attack_for(role)
             if attack is None:
@@ -5345,7 +5347,7 @@ class GlobalGameServer(ThreadingTCPServer):
             progress = []
             activeness = None
             unlocked = []
-            return_scene = None
+            return_route = None
             for actor in defeated:
                 if actor.server_id in shared:
                     continue
@@ -5371,13 +5373,16 @@ class GlobalGameServer(ThreadingTCPServer):
                             and all(health.get(actor) == 0 for actor in copy.defeat_targets)
                             and quest.advance(database, role_id, ACCEPTED, COMPLETED)):
                         return_scene = self.scenes[scene.exit_to]
+                        return_position = copy.return_position if copy.events else None
+                        return_route = return_scene, return_position
                         arriving_role = award[0] if award is not None else role
-                        self.save_copy_position(database, account_id, arriving_role, return_scene)
+                        self.save_copy_position(database, account_id, arriving_role, return_scene,
+                                                position=return_position)
                         progress.append((quest.mission_id, None, COMPLETED))
             direction = tuple((end - start) / distance if distance else 0.0
                               for start, end in zip(position, npc.position))
             return (impacts, direction, npc.position, progress, activeness, unlocked,
-                    return_scene, award, changed_role, effect, buff)
+                    return_route, award, changed_role, effect, buff)
 
     def scene_entry_flight(self, role, scene, *, transfer):
         """Return the aircraft to restore and whether to discard an invalid flight."""
@@ -6210,7 +6215,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["scene_class"] != copy.scene_class:
                 return None
-            if phase + 1 == len(copy.events):
+            if phase + 1 == len(copy.events) and not copy.defeat_targets:
                 quest.advance(database, role_id, ACCEPTED, COMPLETED)
                 returned = self.save_copy_position(database, account_id, role, self.scenes[quest.copy_source_scene_class],
                                                    position=copy.return_position)

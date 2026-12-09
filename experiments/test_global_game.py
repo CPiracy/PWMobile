@@ -11666,6 +11666,110 @@ class GlobalGameTest(unittest.TestCase):
                         cooldown = database.execute("SELECT ready_at FROM global_combat_cooldowns").fetchone()[0]
                     self.assertEqual(cooldown, 6000)
 
+    def test_one_rank_two_cast_is_shared_but_resources_are_personal(self):
+        """Share an upgraded cast and target HP while keeping costs private."""
+        target = 2006667
+        combat = {
+            "attacks": [{"profession": 4, "skill_id": 42001, "min_level": 1,
+                         "damage": 5, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 6, "server_id": target, "hp": 120,
+                         "shared_respawn_ms": 300_000}],
+            "skill_bar": [{
+                "profession": 4, "known_skills": [41101], "editable_slots": [1, 2],
+                "attack_skills": {"41101": {"damage": 11, "radius": 4, "cooldown_ms": 2000, "mana_cost": 3}},
+                "practice_upgrades": {"41101": {
+                    "silver_cost": 143, "spirit_cost": 525, "rank_two_skill_id": 41102,
+                    "effect": {"damage": 21, "radius": 4, "cooldown_ms": 4500, "mana_cost": 7},
+                }},
+            }],
+        }
+        scene = Scene(6, (0, 0, 0), npcs=(SceneNpc(target, 22964, (1, 0, 0), 1, 2),))
+        starting_stats = {"4:0": LAB_STARTING_STATS["1:0"]}
+        factory = partial(GlobalGameServer, scene_players=True)
+
+        def updates(client, *required):
+            """Collect one copy of each event expected after the cast.
+
+            Presence updates and heartbeats can arrive alongside cast events.
+            Read until all expected events have arrived so those background
+            messages cannot affect the comparison between connections.
+
+            Args:
+                client: Connected test client receiving the events.
+                *required: Protocol message IDs expected for that client.
+
+            Returns:
+                Decoded event fields keyed by message ID.
+            """
+            messages = {}
+            pending = set(required)
+            while pending:
+                opcode, payload = client.receive()
+                if opcode == 1:
+                    client.send(2)
+                elif opcode != 10615:
+                    self.assertIn(opcode, pending)
+                    pending.remove(opcode)
+                    messages[opcode] = dict(scalar_fields(payload))
+            return messages
+
+        with patch("global_game.time_ns", return_value=100_000_000_000), self.serve(
+            scene, combat=combat, game_factory=factory, starting_stats=starting_stats,
+        ) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, watcher_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, watcher_ticket) as watcher:
+                self.take(owner, 10003)
+                owner_id = self.create(owner, "TigerMawCaster", profession=4)
+                self.read_scene(owner, owner_id, class_id=scene.class_id)
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_practice_skill_ranks VALUES (?, 41101, 2)", (owner_id,))
+                    database.execute("INSERT INTO global_skill_bar VALUES (?, 2, 41101)", (owner_id,))
+                owner.send(10276, integer(1, 1))
+                known = self.take(owner, 11754, repeated=True)
+                self.assertEqual([value for field, value in known if field == 1], [42001, 41102])
+                self.assertEqual([value for field, value in known if field in (7, 11)], [1, 1, 2, 2])
+                self.assertEqual(self.take(owner, 12914, repeated=True)[2], (1, 41102))
+                for message in (12432, 12432):
+                    self.take(owner, message)
+                npc = dict(scalar_fields(self.take(owner, 10870)[1]))
+                self.assertEqual((npc[1], npc[12], npc[15]), (target, 120, 120))
+
+                self.take(watcher, 10003)
+                watcher_id = self.create(watcher, "TigerMawWatcher", profession=4)
+                self.read_scene(watcher, watcher_id, class_id=scene.class_id)
+                watcher.send(10276, integer(1, 1))
+                for message in (11754, 12914, 12432, 12432):
+                    self.take(watcher, message)
+                self.assertEqual(dict(scalar_fields(self.take(watcher, 10870)[1])), npc)
+                self.assertEqual(self.take(owner, 12507)[4], watcher_id)
+                self.assertEqual(self.take(watcher, 12507)[4], owner_id)
+
+                owner.send(12890, integer(1, 41102) + integer(2, target))
+                owner_updates = updates(owner, 10639, 10672, 10708, 10937, 12432)
+                watcher_updates = updates(watcher, 10639, 10672, 10937)
+                self.assertEqual(watcher_updates, {message: owner_updates[message] for message in watcher_updates})
+                self.assertEqual(tuple(owner_updates[10639][field] for field in (1, 2, 3)),
+                                 (41102, owner_id, target))
+                self.assertEqual(owner_updates[10937], {1: owner_id, 2: 2, 3: 41102})
+                self.assertEqual(owner_updates[10672], {1: target, 2: 99})
+                self.assertEqual(owner_updates[10708], {1: target, 2: 7, 3: 21})
+                self.assertEqual((owner_updates[12432][1], owner_updates[12432][3]), (owner_id, 54))
+                self.flush_commands(owner)
+                self.flush_commands(watcher)
+
+                with closing(web.connect()) as database:
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT character_id, mp FROM global_role_stats ORDER BY character_id"
+                    )], [(owner_id, 54), (watcher_id, 61)])
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT character_id, ready_at FROM global_combat_cooldowns"
+                    )], [(owner_id, 104500)])
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT actor_id, hp, max_hp FROM global_shared_combat_spawns"
+                    )], [(target, 99, 120)])
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_combat_targets").fetchone()[0], 0)
+
     def test_authored_practice_rank_spends_silver_and_spirit_atomically(self):
         """Spend both configured resources only for a saved upgrade."""
         skill, target = 876501, 806501

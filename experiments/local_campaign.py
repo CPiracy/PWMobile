@@ -580,6 +580,11 @@ class Campaign:
             if npc is None or distance(position, npc) > NPC_REACH:
                 self.data.pop("dialogue")
 
+    def portal_phase_open(self, portal):
+        """Check the phase of a portal's current active instance."""
+        instance = self.data["instance"]
+        return bool(instance and instance["status"] == "active" and instance["phase"] == portal["instance_phase"])
+
     def travel(self, target):
         """Use a portal, closing dialogue and interrupting a displaced charge.
 
@@ -597,6 +602,7 @@ class Campaign:
         self.reach(portal["at"], 1, "portal_out_of_range")
         require("quest" not in portal or self.quest_status(portal["quest"]) in {"active", "complete"},
                 "portal_locked")
+        require("instance_phase" not in portal or self.portal_phase_open(portal), "portal_locked")
         if portal.get("return_to_entry"):
             require(self.data["instance"] is not None, "not_in_instance")
             self.return_from_instance("abandoned")
@@ -1895,7 +1901,9 @@ class Campaign:
                 for name, node in scene.get("nodes", {}).items()
             ],
             "portals": [
-                {"id": name, "position": world_position(portal["at"])} for name, portal in scene["portals"].items()
+                {"id": name, "position": world_position(portal["at"]),
+                 **({"phase_open": self.portal_phase_open(portal)} if "instance_phase" in portal else {})}
+                for name, portal in scene["portals"].items()
             ],
             "instance": self.instance_view(),
             "skill_bar": skill_bar.view(self.data),
@@ -2071,6 +2079,10 @@ def initialize(database):
     for scene, profile in CONTENT["scenes"].items():
         if "allow_flight" in profile and type(profile["allow_flight"]) is not bool:
             raise ValueError(f"Scene {scene}: allow_flight must be a boolean")
+        phases = ("entry", "warden") if "sentinel" in INSTANCES.get(scene, {}) else ("warden",)
+        for portal in profile.get("portals", {}).values():
+            if "instance_phase" in portal and (scene not in INSTANCES or portal["instance_phase"] not in phases):
+                raise ValueError(f"Scene {scene}: portal instance_phase requires a supported instance phase")
     reset = CONTENT.get("skill_reset")
     if reset is not None and (
         not isinstance(reset, dict) or reset.keys() != {"requires"} or not isinstance(reset["requires"], str)

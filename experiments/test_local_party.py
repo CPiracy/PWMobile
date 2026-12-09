@@ -7,6 +7,7 @@ from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
+from local_campaign import CONTENT
 from local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
@@ -1854,6 +1855,46 @@ class PartyTest(unittest.TestCase):
             denied = self.command("west", "party_travel", "vault-gate", status=409)
             self.assertEqual(denied, {"error": "party_too_small"})
             self.assertIsNone(self.world("west")["instance"])
+
+    def test_two_portals_switch_with_the_shared_phase_and_keep_their_state_after_restart(self):
+        """Use a teammate's phase transition to change two authored portal routes."""
+        early, late = "survey-path", "service-path"
+        vault = CONTENT["scenes"]["lab-vault"]
+        portals = vault["portals"] | {
+            early: {"at": [0, 0], "scene": "lab-vault", "arrival": [1, 0], "instance_phase": "entry"},
+            late: {"at": [0, 0], "scene": "lab-vault", "arrival": [0, 1], "instance_phase": "warden"},
+        }
+        profile = {"scenes": CONTENT["scenes"] | {"lab-vault": vault | {"portals": portals}}}
+        with patch.dict(CONTENT, profile):
+            with self.serve():
+                for player in ("north", "west"):
+                    self.reach_vault(player, "study-gate")
+                self.join_party("north", "west")
+                original = self.command("north", "party_travel", "study-gate")["instance"]
+                state = self.command("west", "party_travel", "study-gate")
+                self.assertEqual(self.command("west", "travel", late, status=409), {"error": "portal_locked"})
+                self.assertEqual(self.world("west")["position"], state["position"])
+                gates = {portal["id"]: portal for portal in state["portals"]}
+                self.assertTrue(gates[early]["phase_open"])
+                self.assertFalse(gates[late]["phase_open"])
+                self.assertNotIn("phase_open", gates["vault-exit"])
+                self.assertEqual(self.command("west", "travel", early)["position"], [1, 0, 0])
+                self.command("north", "equip", "copper-tool")
+                for x in (1, 2):
+                    self.command("north", "move", [x, 0, 0])
+                changed = self.command("north", "use_skill", "vault-sentinel", skill="strike")
+                self.assertEqual(changed["instance"]["phase"], "warden")
+
+            with self.serve():
+                restored = self.enter("west")["campaign"]
+                self.assertEqual(restored["instance"]["id"], original["id"])
+                self.assertEqual(restored["instance"]["phase"], "warden")
+                gates = {portal["id"]: portal for portal in restored["portals"]}
+                self.assertFalse(gates[early]["phase_open"])
+                self.assertTrue(gates[late]["phase_open"])
+                self.assertEqual(self.command("west", "travel", early, status=409), {"error": "portal_locked"})
+                self.assertEqual(self.world("west")["position"], restored["position"])
+                self.assertEqual(self.command("west", "travel", late)["position"], [0, 0, 1])
 
     def test_vault_shares_damage_phase_and_objective_across_two_entrances(self):
         """Restore the shared victory and grant each eligible survivor one quest reward."""

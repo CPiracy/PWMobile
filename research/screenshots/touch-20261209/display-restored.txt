@@ -1,0 +1,6 @@
+Time 2026-12-09T03:15:29.1096687+03:00
+Physical size: 540x960
+Physical density: 240
+free
+1
+0

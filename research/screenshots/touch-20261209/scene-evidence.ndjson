@@ -1,0 +1,12 @@
+{"time": "2026-12-09T00:05:39+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 93, "instance": 1, "position": [256.0, 300.36, 280.0]}
+{"time": "2026-12-09T00:05:47+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T00:17:25+00:00", "event": "game_position_saved", "role_id": 1, "scene": 93, "position": [256.4569396972656, 300.3599853515625, 280.2750549316406]}
+{"time": "2026-12-09T00:17:26+00:00", "event": "game_position_saved", "role_id": 1, "scene": 93, "position": [256.9367370605469, 300.3599853515625, 280.5638427734375]}
+{"time": "2026-12-09T00:17:26+00:00", "event": "game_position_saved", "role_id": 1, "scene": 93, "position": [257.5964660644531, 300.3599853515625, 280.9609069824219]}
+{"time": "2026-12-09T00:17:41+00:00", "event": "game_role_returned_to_list", "role_id": 1}
+{"time": "2026-12-09T00:18:32+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-09T00:18:32+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 93, "instance": 1, "position": [257.5964660644531, 300.3599853515625, 280.9609069824219]}
+{"time": "2026-12-09T00:19:01+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T00:19:41+00:00", "event": "game_position_saved", "role_id": 1, "scene": 93, "position": [257.9228210449219, 300.3599853515625, 281.2944641113281]}
+{"time": "2026-12-09T00:19:41+00:00", "event": "game_position_saved", "role_id": 1, "scene": 93, "position": [258.2491760253906, 300.3599853515625, 281.6280212402344]}
+{"time": "2026-12-09T00:19:42+00:00", "event": "game_position_saved", "role_id": 1, "scene": 93, "position": [258.6163330078125, 300.3599853515625, 282.0032653808594]}

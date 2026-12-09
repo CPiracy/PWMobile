@@ -757,7 +757,7 @@ class Campaign:
             target: Recipe identifier from the tutorial catalog.
 
         Raises:
-            RuleError: The recipe is unknown, inaccessible, or missing materials.
+            RuleError: The recipe is unknown, inaccessible, missing materials, or would exceed the bag limit.
         """
         recipe = self.configured_recipe(target)
         require("learning_cost" not in recipe or target in self.data.get("learned_recipes", ()),
@@ -765,8 +765,13 @@ class Campaign:
         craft = self.craft_view
         require(craft["rank"] >= recipe.get("min_rank", 1), "recipe_rank_required")
         materials = recipe["materials"]
-        require(all(self.data["items"].get(item, 0) >= amount for item, amount in materials.items()),
+        items = self.data["items"]
+        require(all(items.get(item, 0) >= amount for item, amount in materials.items()),
                 "recipe_materials_missing")
+        if (capacity := CRAFT_TRAINING.get("bag_item_kinds")) is not None:
+            spent = {item for item, amount in materials.items() if items[item] == amount}
+            remaining = items.keys() - spent
+            require(len(remaining | {recipe["item"]}) <= capacity, "recipe_bag_full")
         for item, amount in materials.items():
             self.change_item(item, -amount)
         self.change_item(recipe["item"], recipe["quantity"])
@@ -1937,14 +1942,18 @@ def parse_command(body, *, story_timing=None):
 
 
 def initialize(database):
-    """Validate authored movement, skill, and reward rules before creating campaign storage.
+    """Validate authored campaign rules before creating campaign storage.
 
     Args:
         database: Connection used to initialize the campaign schema.
 
     Raises:
-        ValueError: A flight flag, skill release window, reset requirement, or reward choice is invalid.
+        ValueError: A movement, crafting, skill, or reward rule is invalid.
     """
+    if "bag_item_kinds" in CRAFT_TRAINING:
+        capacity = CRAFT_TRAINING["bag_item_kinds"]
+        if type(capacity) is not int or capacity <= 0:
+            raise ValueError("Craft training bag_item_kinds must be a positive integer")
     for scene, profile in CONTENT["scenes"].items():
         if "allow_flight" in profile and type(profile["allow_flight"]) is not bool:
             raise ValueError(f"Scene {scene}: allow_flight must be a boolean")

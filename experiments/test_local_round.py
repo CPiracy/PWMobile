@@ -371,6 +371,38 @@ class LocalRoundTest(unittest.TestCase):
                 self.enter(player, role)
                 self.assertEqual(self.rounds(player), [finished, timed_out])
 
+    def test_profiled_team_match_publishes_one_goal_to_both_roles_and_resets_ball(self):
+        """Publish the same profiled team score and reset after one goal."""
+        profile = {"location": "training-field", "teams": ["red", "blue"]}
+        with self.serve():
+            roles = {player: self.enter(player) for player in ("first", "second")}
+            target = roles["second"]["id"]
+            for mode, invalid in ((None, profile), ("ball", {"location": "field", "teams": ["red", "red"]})):
+                self.assertEqual(self.act("first", "invite", target=target, mode=mode,
+                                          match_profile=invalid, status=400), {"error": "invalid_round_mode"})
+            self.assertEqual(self.rounds("first"), [])
+            invited = self.act("first", "invite", target=target, mode="ball", match_profile=profile,
+                               target_score=2, status=201)["round"]
+            started = self.act("second", "accept", round_id=invited["id"])["round"]
+            self.assertEqual(started["match"]["teams"], [{"name": "red", "score": 0}, {"name": "blue", "score": 0}])
+            for version, player in enumerate(("first", "second", "first")):
+                result = self.act(player, "move_ball", round_id=invited["id"], direction=1,
+                                  version=version)["round"]
+            self.assertEqual(result["match"], {
+                "location": "training-field",
+                "teams": [{"name": "red", "score": 1}, {"name": "blue", "score": 0}],
+            })
+            self.assertEqual(result["ball"]["position"], 0)
+            self.assertEqual(self.rounds("first"), self.rounds("second"))
+
+        with self.serve():
+            for player, role in roles.items():
+                self.enter(player, role)
+            self.assertEqual(self.rounds("first"), [result])
+            self.assertEqual(self.rounds("second"), [result])
+            self.assertEqual(self.act("first", "move_ball", round_id=invited["id"], direction=1,
+                                      version=2, status=409), {"error": "round_ball_stale"})
+
     def test_ball_respects_deadline_and_preserves_a_legacy_marker_invitation(self):
         """Migrate older rounds and prevent a ball move at the exact deadline."""
         with self.serve():

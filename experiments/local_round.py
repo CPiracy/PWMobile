@@ -133,6 +133,7 @@ def initialize(database):
             ball_version INTEGER CHECK (ball_version >= 0),
             ball_position {BALL_POSITION_SQL},
             ball_goals TEXT,
+            match_profile TEXT,
             CHECK (first_id <> second_id),
             CHECK (deadline IS NOT NULL OR (first_score = 0 AND second_score = 0 AND finished = 0))
         );
@@ -167,6 +168,8 @@ def initialize(database):
             database.execute(f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
         if "ball_goals" not in columns:
             database.execute("ALTER TABLE local_rounds ADD COLUMN ball_goals TEXT")
+        if "match_profile" not in columns:
+            database.execute("ALTER TABLE local_rounds ADD COLUMN match_profile TEXT")
         if "preparation_seconds" not in columns:
             database.execute(f"""
                 ALTER TABLE local_rounds ADD COLUMN preparation_seconds INTEGER NOT NULL DEFAULT 0
@@ -213,6 +216,25 @@ def ball_scores(row):
     return None, row["first_score"], row["second_score"]
 
 
+def validate_ball_match_profile(profile, mode):
+    """Validate the display details proposed with a private ball invitation.
+
+    Args:
+        profile: Optional location and two team names chosen for this match.
+        mode: Round mode selected by the inviter.
+
+    Raises:
+        RuleError: The profile does not describe a valid ball match.
+    """
+    require(mode == "ball" and isinstance(profile, dict) and profile.keys() == {"location", "teams"},
+            "invalid_round_mode", 400)
+    location, teams = profile["location"], profile["teams"]
+    require(isinstance(location, str) and location.strip() and len(location) <= 64
+            and isinstance(teams, list) and len(teams) == 2, "invalid_round_mode", 400)
+    require(all(isinstance(name, str) and name.strip() and len(name) <= 32 for name in teams)
+            and teams[0] != teams[1], "invalid_round_mode", 400)
+
+
 def view(row, now):
     """Report the time, server-owned marker, scores and final outcome.
 
@@ -229,6 +251,7 @@ def view(row, now):
     deadline = row["deadline"]
     starts_at = row["starts_at"]
     target_score, first, second = ball_scores(row)
+    match = json.loads(row["match_profile"]) if row["match_profile"] is not None else None
     status = "pending" if deadline is None else "active"
     remaining = None if deadline is None else max(0, deadline - now)
     if starts_at is not None and now < starts_at:
@@ -251,6 +274,10 @@ def view(row, now):
         "result": result,
         **ball_snapshot(row, status),
         **({"target_score": target_score} if target_score is not None else {}),
+        **({"match": {"location": match["location"], "teams": [
+            {"name": match["teams"][0], "score": first},
+            {"name": match["teams"][1], "score": second},
+        ]}} if match is not None else {}),
         **({"finish_on_marker": True} if row["finish_on_marker"] else {}),
         **({"season_id": row["season_id"]} if row["season_id"] is not None else {}),
         **({"preparation_seconds": row["preparation_seconds"], "starts_at": starts_at}
@@ -506,7 +533,10 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         finish_on_marker = body.get("finish_on_marker", False)
         seasonal = body.get("seasonal", False)
         target_score = body.get("target_score")
+        match_profile = body.get("match_profile")
         preparation = body.get("preparation_seconds", 0)
+        if match_profile is not None:
+            validate_ball_match_profile(match_profile, mode)
         require(type(finish_on_marker) is bool and type(seasonal) is bool and mode in (None, "ball")
                 and type(preparation) is int and 0 <= preparation <= MAX_PREPARATION_SECONDS
                 and not (mode == "ball" and finish_on_marker)
@@ -522,11 +552,13 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         require(not seasonal or season is not None, "round_season_unavailable")
         round_id = database.execute("""
             INSERT INTO local_rounds
-                (first_id, second_id, finish_on_marker, season_id, ball_version, ball_goals, preparation_seconds)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (first_id, second_id, finish_on_marker, season_id, ball_version, ball_goals, preparation_seconds,
+                 match_profile)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (character_id, target, finish_on_marker, season.id if season is not None else None,
               0 if mode == "ball" else None,
-              json.dumps([target_score, 0, 0]) if target_score is not None else None, preparation)).lastrowid
+              json.dumps([target_score, 0, 0]) if target_score is not None else None, preparation,
+              json.dumps(match_profile) if match_profile is not None else None)).lastrowid
         return 201, {"round": view(owned_round(database, character_id, round_id), now)}
 
     round_id = body.get("round_id")

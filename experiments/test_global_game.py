@@ -9746,6 +9746,70 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(request(web.server_port, "GET", path, token), (200, saved))
             self.assertEqual(request(web.server_port, "POST", path, token, {}), (200, saved | {"level": 2}))
 
+    def test_native_refinement_transfer_updates_both_backpack_items(self):
+        """Publish the moved rank after commit and restore both slots after restart."""
+        item, material = 73191, 73192
+        bag = {
+            "slots": 4,
+            "items": {str(kind): {"max_stack": 1, "bound": True} for kind in (item, material)},
+            "refinement": {"item_id": item, "material_id": material, "material_quantity": 1, "min_level": 1,
+                           "allow_transfer": True},
+        }
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        def inherit(source, destination, *, pack=0, missing=0):
+            """Encode the bag-to-bag request using its main and source GUIDs."""
+            return integer(1, pack) + integer(2, destination) + integer(3, source) + integer(4, missing)
+
+        def slots_with_rank(client):
+            """Read the two changed backpack slots and their explicit ranks."""
+            changes = {}
+            for _ in range(2):
+                fields = self.take(client, 10408)
+                self.assertEqual(fields[1], 0)
+                stack = dict(scalar_fields(fields[3]))
+                changes[fields[2]] = (stack[2], stack[4], stack[14])
+            return changes
+
+        with serve() as (web, game):
+            role = game.create_role("local", "Test Transfer", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, item, 2))
+            self.assertTrue(game.grant_item("local", role, material, 1))
+            with closing(web.connect()) as database, database:
+                first, second = [guid for guid, in database.execute(
+                    "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = ? ORDER BY slot", (role, item)
+                )]
+                database.execute("INSERT INTO lab_item_refinements (guid, level) VALUES (?, 1)", (first,))
+            with self.gem_socket_client(web, game, role) as (_, client, slots):
+                self.assertEqual(slots[0, 0][14], 1)
+                self.assertNotIn(14, slots[0, 1])
+                for payload in (inherit(first, first), inherit(first, second, pack=1),
+                                inherit(first, second, missing=1), inherit(second, first)):
+                    client.send(12392, payload)
+                    self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("CREATE TRIGGER skip_transfer BEFORE UPDATE ON lab_item_refinements "
+                                     "BEGIN SELECT RAISE(IGNORE); END")
+                    client.send(12392, inherit(first, second))
+                    self.flush_commands(client)
+                    self.assertEqual([tuple(row) for row in database.execute(
+                        "SELECT guid, level FROM lab_item_refinements"
+                    )], [(first, 1)])
+                    database.execute("DROP TRIGGER skip_transfer")
+                client.send(12392, inherit(first, second))
+                client.send(1)
+                self.assertEqual(slots_with_rank(client), {0: (first, 1, 0), 1: (second, 1, 1)})
+                self.take(client, 2)
+                client.send(12392, inherit(first, second))
+                self.flush_commands(client)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+            self.assertEqual((slots[0, 0][2], slots[0, 0].get(14, 0)), (first, 0))
+            self.assertEqual((slots[0, 1][2], slots[0, 1][14]), (second, 1))
+            self.assertEqual((slots[0, 2][1], slots[0, 2][4]), (material, 1))
+            client.send(12392, inherit(second, first))
+            self.assertEqual(slots_with_rank(client), {0: (first, 1, 1), 1: (second, 1, 0)})
+
     def test_refinement_transfer_replays_the_receipt_after_restart_and_later_moves(self):
         """Move a migrated rank and prevent a stale request from moving a new rank."""
         item, material = 76151, 76152

@@ -505,21 +505,21 @@ def resize_message(slots, *, pack_type=BACKPACK):
     return integer(1, 0) + integer(2, slots) + integer(3, pack_type)
 
 
-def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=0):
+def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None):
     """Encode a slot update with the optional authored refinement level.
 
     Args:
         slot: Zero-based slot in the pack.
         stack: Occupied item stack, or None to clear the slot.
         pack_type: Client pack identifier.
-        refinement_level: Saved rank, or zero for an unrefined item.
+        refinement_level: Rank to send, including zero to clear an existing rank.
 
     Returns:
         Serialized item update payload.
     """
     item = stack if stack is not None else Stack(-1, 0, False, 0)
     payload = item.packet()
-    if stack is not None and refinement_level:
+    if stack is not None and refinement_level is not None:
         payload += integer(14, refinement_level)
     return integer(1, pack_type) + integer(2, slot) + blob(3, payload) + integer(4, 0)
 

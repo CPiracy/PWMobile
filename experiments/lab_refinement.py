@@ -12,6 +12,7 @@ from local_rules import RuleError, require
 
 REFINE_EQUIPMENT = 10180
 REFINE_RESULT = 10171
+INHERIT_REFINEMENT = 12392
 UNSPECIFIED_NPC = 2**64 - 1
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS lab_item_refinements (
@@ -88,6 +89,60 @@ def refinement_levels(database, role_id, item_id):
     """, {"role_id": role_id, "item_id": item_id}))
 
 
+def inherit_request(payload):
+    """Read the supported backpack-to-backpack inheritance request.
+
+    The wire form identifies the destination first. The local profile only
+    supports the basic route without a request to cover a material shortfall.
+
+    Args:
+        payload: Protobuf fields from the client request.
+    Returns:
+        Source and destination GUIDs, or None for an unsupported form.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    destination, source = values.get(2, 0), values.get(3, 0)
+    if (len(fields) == len(values) and values.get(1) == BACKPACK and values.get(4, 0) == 0
+            and 0 < source <= MAX_BAG_GUID and 0 < destination <= MAX_BAG_GUID and source != destination):
+        return source, destination
+
+
+def move_refinement(database, role_id, source_guid, destination_guid, rule):
+    """Move a rank between two eligible backpack items of the same role.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Authorized owner of the source and destination.
+        source_guid: GUID of the ranked item.
+        destination_guid: GUID of the distinct unranked item.
+        rule: Authored refinement profile supplying the eligible item ID.
+    Returns:
+        The rank saved on the destination item.
+    Raises:
+        local_rules.RuleError: The items or ranks are ineligible.
+        IntegrityError: The rank write was skipped.
+    """
+    ranks = dict(database.execute("""
+        SELECT guid, level FROM global_bag LEFT JOIN lab_item_refinements USING (guid)
+        WHERE character_id = ? AND item_id = ? AND bound = 1 AND quantity = 1 AND guid IN (?, ?)
+    """, (role_id, rule.item_id, source_guid, destination_guid)))
+    require(ranks.keys() == {source_guid, destination_guid}, "refinement_item_unavailable", 404)
+    level = ranks[source_guid]
+    require(level is not None, "refinement_source_unranked")
+    require(ranks[destination_guid] is None, "refinement_destination_ranked")
+
+    moved = database.execute(
+        "UPDATE lab_item_refinements SET guid = ? WHERE guid = ?", (destination_guid, source_guid),
+    )
+    if moved.rowcount != 1:
+        raise IntegrityError("Could not move refinement")
+    return level
+
+
 def transfer_refinement(database, role_id, source_guid, destination_guid, rule, request_id):
     """Move a saved rank and record the result in the caller's write transaction.
 
@@ -118,20 +173,7 @@ def transfer_refinement(database, role_id, source_guid, destination_guid, rule, 
         require(receipt[0] == command, "request_id_reused")
         return json.loads(receipt[1])
 
-    ranks = dict(database.execute("""
-        SELECT guid, level FROM global_bag LEFT JOIN lab_item_refinements USING (guid)
-        WHERE character_id = ? AND item_id = ? AND bound = 1 AND quantity = 1 AND guid IN (?, ?)
-    """, (role_id, rule.item_id, source_guid, destination_guid)))
-    require(ranks.keys() == {source_guid, destination_guid}, "refinement_item_unavailable", 404)
-    level = ranks[source_guid]
-    require(level is not None, "refinement_source_unranked")
-    require(ranks[destination_guid] is None, "refinement_destination_ranked")
-
-    moved = database.execute(
-        "UPDATE lab_item_refinements SET guid = ? WHERE guid = ?", (destination_guid, source_guid),
-    )
-    if moved.rowcount != 1:
-        raise IntegrityError("Could not move refinement")
+    level = move_refinement(database, role_id, source_guid, destination_guid, rule)
     result = {"source_guid": source_guid, "destination_guid": destination_guid, "item_id": rule.item_id, "level": level}
     recorded = database.execute("""
         INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)

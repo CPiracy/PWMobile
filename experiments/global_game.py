@@ -1516,7 +1516,8 @@ class GameHandler(BaseRequestHandler):
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
-            EQUIP_ITEM, UNEQUIP_ITEM, lab_refinement.REFINE_EQUIPMENT, lab_gem_socket.OPERATE_GEM,
+            EQUIP_ITEM, UNEQUIP_ITEM, lab_refinement.REFINE_EQUIPMENT, lab_refinement.INHERIT_REFINEMENT,
+            lab_gem_socket.OPERATE_GEM,
         ):
             return
         payload = transform(body, self.nonce)
@@ -1655,6 +1656,8 @@ class GameHandler(BaseRequestHandler):
             self.change_equipment(payload, equip=message == EQUIP_ITEM)
         elif message == lab_refinement.REFINE_EQUIPMENT and self.scene_acknowledged and self.server.bag is not None:
             self.refine_equipment(payload)
+        elif message == lab_refinement.INHERIT_REFINEMENT and self.scene_acknowledged and self.server.bag is not None:
+            self.inherit_refinement(payload)
         elif message == lab_gem_socket.OPERATE_GEM and self.scene_acknowledged and self.server.native_role_socket:
             self.inlay_role_gem(payload)
 
@@ -2659,7 +2662,7 @@ class GameHandler(BaseRequestHandler):
         if refinement_levels is None:
             refinement_levels = {} if kitbag else self.refinement_levels(slots.values())
         for slot, stack in sorted(slots.items()):
-            level = refinement_levels.get(stack.guid, 0) if stack is not None else 0
+            level = refinement_levels.get(stack.guid) if stack is not None else None
             self.reply(UPDATE_ITEM, item_message(offset + slot, stack, refinement_level=level))
             if stack is None:
                 occupied.discard(slot)
@@ -2674,7 +2677,9 @@ class GameHandler(BaseRequestHandler):
             stack: Equipped item or None to clear the slot.
             refinement_level: Saved rank, or zero for an unrefined item.
         """
-        self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=EQUIPMENT_PACK, refinement_level=refinement_level))
+        self.reply(UPDATE_ITEM, item_message(
+            slot, stack, pack_type=EQUIPMENT_PACK, refinement_level=refinement_level or None,
+        ))
         if stack is None:
             self.equipment_slots.discard(slot)
         else:
@@ -2800,6 +2805,33 @@ class GameHandler(BaseRequestHandler):
             return
         with suppress(RuleError):
             self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)
+
+    def inherit_refinement(self, payload):
+        """Publish both backpack ranks after an authored transfer commits.
+
+        The request has no receipt identifier. Repeating the same request
+        after a successful transfer finds an unranked source and does nothing.
+
+        Args:
+            payload: Encoded backpack destination and source GUIDs.
+        """
+        rule = self.server.bag.refinement
+        if rule is None or not rule.allow_transfer or (request := lab_refinement.inherit_request(payload)) is None:
+            return
+        source, destination = request
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                if database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone() is None:
+                    return
+                level = lab_refinement.move_refinement(database, self.role_id, source, destination, rule)
+                slots = dict(owned_bag_stack(database, self.role_id, guid) for guid in request)
+        except RuleError:
+            return
+        except sqlite3.Error:
+            record("game_refinement_transfer_write_rejected", role_id=self.role_id)
+            return
+        self.publish_bag_slots(slots, refinement_levels={source: 0, destination: level})
 
     def inlay_role_gem(self, payload):
         """Publish the new weapon gem only after its material and slot commit together.

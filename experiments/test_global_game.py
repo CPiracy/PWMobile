@@ -16988,6 +16988,146 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(dict(restored)[1], dict(roster)[1])
             self.assertEqual([value for field, value in restored if field == 12], [1, 7])
 
+    def test_authored_group_copy_reward_is_private_atomic_and_one_per_role(self):
+        """Award one cleared-copy reward per authored role through HTTP.
+
+        Verify the readiness gate, admission list, full-bag retry, failed-write
+        rollback, unique receipts, and replay after server restart.
+        """
+        scene_id, target = 861301, 8677121
+        item_id, filler_id = 8677201, 8677202
+        deadline = 1_800_700_125
+        visitor_key = "third-account-test-key-for-copy-reward"
+        accounts = ACCOUNTS | {"visitor": visitor_key}
+        landing = Scene(861302, (3, 0, 0))
+        copy = Scene(scene_id, (0, 0, 0), exit_to=landing.class_id,
+                     copy_deadline=deadline, copy_progress=True,
+                     copy_reward={"role_ids": [1, 2], "item_id": item_id, "quantity": 1},
+                     npcs=(SceneNpc(target, 8677131, (1, 0, 0), 1, 2),))
+        bag = {"slots": 1, "items": {
+            str(item_id): {"max_stack": 10, "bound": False},
+            str(filler_id): {"max_stack": 10, "bound": False},
+        }}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 8677301, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": target, "hp": 1,
+                         "shared_respawn_ms": 60_000}],
+        }
+        serve = partial(self.serve, copy, extra_scenes=(landing,), accounts=accounts, combat=combat, bag=bag,
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+
+        with serve() as (web, game):
+            tokens = {name: self.ticket(web, key)[0] for name, key in accounts.items()}
+            roles = [game.create_role(account, name, {2: 0, 3: 1}, [])["id"]
+                     for account, name in (("local", "RewardFirst"), ("second", "RewardSecond"),
+                                           ("visitor", "RewardVisitor"))]
+            first, second, visitor = roles
+            with closing(web.connect()) as database, database:
+                database.executemany("UPDATE global_roles SET scene_instance = 1 WHERE character_id = ?",
+                                     ((role,) for role in roles))
+                database.execute("""
+                    INSERT INTO global_shared_combat_spawns
+                        (scene_class, scene_instance, actor_id, hp, max_hp, generation, respawn_at_ms)
+                    VALUES (?, 1, ?, 1, 1, 1, NULL)
+                """, (scene_id, target))
+                database.execute("""
+                    INSERT INTO global_bag (character_id, slot, item_id, bound, quantity)
+                    VALUES (?, 0, ?, 0, 1)
+                """, (second, filler_id))
+
+            def claim(token, role):
+                """Send the authenticated role's empty reward claim.
+
+                Args:
+                    token: Session token for the role's owner.
+                    role: Character ID attempting the claim.
+
+                Returns:
+                    HTTP status and JSON response.
+                """
+                return request(web.server_port, "POST", f"/characters/{role}/group-copy/reward", token, {})
+
+            self.assertEqual(claim(tokens["local"], first), (409, {"error": "group_copy_reward_not_ready"}))
+            with closing(web.connect()) as database, database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_group_copy_reward_receipts")
+                                 .fetchone()[0], 0)
+                database.execute("UPDATE global_shared_combat_spawns SET generation = 2 WHERE actor_id = ?",
+                                 (target,))
+
+            expected_result = {
+                "scene_class": scene_id, "instance": 1, "deadline": deadline,
+                "total": 1, "cleared": 1, "status": "cleared",
+            }
+            self.assertEqual(request(web.server_port, "GET", f"/characters/{first}/group-copy",
+                                     tokens["local"]), (200, expected_result))
+            self.assertEqual(request(web.server_port, "GET", f"/characters/{second}/group-copy",
+                                     tokens["second"]), (200, expected_result))
+
+            self.assertEqual(claim(tokens["visitor"], visitor), (404, {"error": "group_copy_reward_unavailable"}))
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_group_copy_reward_receipts")
+                                 .fetchone()[0], 0)
+            self.assertEqual(claim(tokens["second"], second), (409, {"error": "group_copy_reward_bag_full"}))
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT item_id FROM global_bag WHERE character_id = ?", (second,)
+                )], [(filler_id,)])
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_group_copy_reward_receipts")
+                                 .fetchone()[0], 0)
+
+                database.execute("""
+                    CREATE TRIGGER skip_copy_reward BEFORE INSERT ON global_bag
+                    WHEN NEW.character_id = 1 AND NEW.item_id = 8677201
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(claim(tokens["local"], first), (503, {"error": "storage_unavailable"}))
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?",
+                                                  (first,)).fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_group_copy_reward_receipts")
+                                 .fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_copy_reward")
+                database.execute("DELETE FROM global_bag WHERE character_id = ?", (second,))
+                database.execute("""
+                    CREATE TRIGGER skip_copy_reward_receipt BEFORE INSERT ON global_group_copy_reward_receipts
+                    WHEN NEW.character_id = 1
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+
+            self.assertEqual(claim(tokens["local"], first), (503, {"error": "storage_unavailable"}))
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?",
+                                                  (first,)).fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_group_copy_reward_receipts")
+                                 .fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_copy_reward_receipt")
+
+            self.assertEqual(claim(tokens["local"], first)[0], 201)
+            self.assertEqual(claim(tokens["second"], second)[0], 201)
+            self.assertEqual(claim(tokens["local"], first), (409, {"error": "group_copy_reward_claimed"}))
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT character_id, item_id, quantity FROM global_bag ORDER BY character_id"
+                )], [(first, item_id, 1), (second, item_id, 1)])
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT character_id, item_id, quantity FROM global_group_copy_reward_receipts ORDER BY id"
+                )], [(first, item_id, 1), (second, item_id, 1)])
+
+        with serve() as (web, game):
+            token = self.ticket(web, TEST_KEY)[0]
+            second_token = self.ticket(web, OTHER_KEY)[0]
+            self.assertEqual(request(web.server_port, "GET", f"/characters/{first}/group-copy",
+                                     token), (200, expected_result))
+            self.assertEqual(request(web.server_port, "GET", f"/characters/{second}/group-copy",
+                                     second_token), (200, expected_result))
+            self.assertEqual(claim(token, first), (409, {"error": "group_copy_reward_claimed"}))
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_group_copy_reward_receipts")
+                                 .fetchone()[0], 2)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag WHERE item_id = ?",
+                                                  (item_id,)).fetchone()[0], 2)
+
     def test_authored_group_copy_counts_each_shared_target_once(self):
         """Publish shared copy progress and restore one outcome after reentry."""
         scene_id, first, second, skill = 851301, 8577121, 8577122, 8577123

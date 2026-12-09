@@ -194,6 +194,17 @@ PRACTICE_BATTLE_REWARD_SCHEMA = """
         PRIMARY KEY (scene_class, scene_instance, start_at)
     )
 """
+GROUP_COPY_REWARD_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_group_copy_reward_receipts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scene_class INTEGER NOT NULL,
+        scene_instance INTEGER NOT NULL,
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        item_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        UNIQUE (scene_class, scene_instance, character_id)
+    )
+"""
 CREATE_PET = 11851
 PET_SUMMON_REQUEST = 10990
 PET_SUMMON_RESULT = 11872
@@ -670,6 +681,7 @@ class Scene:
     party_ground_loot: bool = False
     copy_deadline: int | None = None
     copy_progress: bool = False
+    copy_reward: dict[str, object] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -722,6 +734,17 @@ class Scene:
             raise ValueError("A copy deadline requires a positive epoch second and an exit destination")
         if type(self.copy_progress) is not bool or (self.copy_progress and self.copy_deadline is None):
             raise ValueError("Copy progress requires a configured copy deadline")
+        if self.copy_reward is not None:
+            reward = self.copy_reward
+            if (not self.copy_progress or not isinstance(reward, dict)
+                    or reward.keys() != {"role_ids", "item_id", "quantity"}
+                    or not isinstance(reward["role_ids"], (list, tuple)) or len(reward["role_ids"]) != 2
+                    or not all(positive_item_integer(role_id) for role_id in reward["role_ids"])
+                    or reward["role_ids"][0] == reward["role_ids"][1]
+                    or not positive_item_integer(reward["item_id"])
+                    or not positive_item_integer(reward["quantity"])):
+                raise ValueError("A copy reward requires two distinct roles and a positive item grant")
+            object.__setattr__(self, "copy_reward", {**reward, "role_ids": tuple(reward["role_ids"])})
         if self.environment_id is not None and (
             type(self.environment_id) is not int or not (self.environment_id == -1 or 0 < self.environment_id < 2**31)
         ):
@@ -5925,6 +5948,9 @@ class GlobalGameServer(ThreadingTCPServer):
                         if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None]
         self.has_practice_tames = bool(tame_targets)
         self.scenes = {profile.class_id: profile for profile in profiles}
+        if any(profile.copy_reward is not None and (self.bag is None
+               or profile.copy_reward["item_id"] not in self.bag.items) for profile in profiles):
+            raise ValueError("Group-copy rewards require items configured for the backpack")
         if home_min_level is not None and (home_scene is None or not positive_item_integer(home_min_level)):
             raise ValueError("Personal home level requires a private scene and a positive level")
         if home_scene is not None and (
@@ -6167,6 +6193,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(GROUPED_COMBAT_COOLDOWN_SCHEMA)
             if self.shared_targets:
                 initialize_shared_spawns(database)
+            if any(profile.copy_reward is not None for profile in self.scenes.values()):
+                database.execute(GROUP_COPY_REWARD_SCHEMA)
             if self.skill_bars:
                 database.execute(SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:
@@ -7108,16 +7136,77 @@ class GlobalGameServer(ThreadingTCPServer):
             scene = self.scenes.get(role["scene_class"]) if role is not None else None
             if scene is None or not scene.copy_progress or role["scene_instance"] != scene.instance:
                 return None
-            targets = self.shared_targets[scene.class_id]
-            saved = load_shared_spawns(database, scene.class_id, scene.instance)
-            cleared = shared_defeat_count(saved[actor_id] for actor_id in targets.keys() & saved.keys())
-            status = "active"
-            if cleared == len(targets):
-                status = "cleared"
-            elif self.world.clock() >= scene.copy_deadline:
-                status = "timeout"
-            return {"scene_class": scene.class_id, "instance": scene.instance, "deadline": scene.copy_deadline,
-                    "total": len(targets), "cleared": cleared, "status": status}
+            return self._group_copy_progress(database, scene)
+
+    def _group_copy_progress(self, database, scene):
+        """Calculate the shared outcome used by result views and reward claims.
+
+        Args:
+            database: Connection holding the caller's transaction.
+            scene: Authored instance that defines the targets and deadline.
+
+        Returns:
+            The instance's target counts, deadline and status.
+        """
+        targets = self.shared_targets[scene.class_id]
+        saved = load_shared_spawns(database, scene.class_id, scene.instance)
+        cleared = shared_defeat_count(saved[actor_id] for actor_id in targets.keys() & saved.keys())
+        status = "active"
+        if targets and cleared == len(targets):
+            status = "cleared"
+        elif self.world.clock() >= scene.copy_deadline:
+            status = "timeout"
+        return {"scene_class": scene.class_id, "instance": scene.instance, "deadline": scene.copy_deadline,
+                "total": len(targets), "cleared": cleared, "status": status}
+
+    def claim_group_copy_reward(self, account_id, role_id):
+        """Grant the saved result reward to one of its authored participants.
+
+        The result check, backpack write, and unique receipt share one SQLite
+        transaction so a failed grant cannot consume the participant's claim.
+
+        Args:
+            account_id: Authenticated owner of the selected role.
+            role_id: Role requesting its reward.
+
+        Returns:
+            An HTTP status and JSON-ready claim result.
+
+        Raises:
+            sqlite3.Error: The result or reward transaction could not be saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            scene = self.scenes.get(role["scene_class"]) if role is not None else None
+            reward = scene.copy_reward if scene is not None else None
+            if (reward is None or role["scene_instance"] != scene.instance
+                    or role_id not in reward["role_ids"]):
+                return 404, {"error": "group_copy_reward_unavailable"}
+
+            if self._group_copy_progress(database, scene)["status"] != "cleared":
+                return 409, {"error": "group_copy_reward_not_ready"}
+
+            receipt = database.execute("""
+                SELECT id FROM global_group_copy_reward_receipts
+                WHERE scene_class = ? AND scene_instance = ? AND character_id = ?
+            """, (scene.class_id, scene.instance, role_id)).fetchone()
+            if receipt is not None:
+                return 409, {"error": "group_copy_reward_claimed"}
+
+            slots = add_items(database, role_id, self.bag, reward["item_id"], reward["quantity"])
+            if slots is None:
+                return 409, {"error": "group_copy_reward_bag_full"}
+            receipt = database.execute("""
+                INSERT INTO global_group_copy_reward_receipts
+                    (scene_class, scene_instance, character_id, item_id, quantity)
+                VALUES (?, ?, ?, ?, ?)
+            """, (scene.class_id, scene.instance, role_id, reward["item_id"], reward["quantity"]))
+            if receipt.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save group-copy reward receipt")
+            receipt_id = receipt.lastrowid
+        return 201, {"receipt_id": receipt_id, "scene_class": scene.class_id,
+                     "instance": scene.instance, "item_id": reward["item_id"], "quantity": reward["quantity"]}
 
     def server_close(self):
         """Close active game sessions before releasing the listening socket."""

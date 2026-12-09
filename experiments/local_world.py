@@ -533,6 +533,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/mail/send", self.path):
             self.send_mail_attachment(int(match[1]))
             return
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/group-copy/reward", self.path):
+            self.group_copy_reward(int(match[1]))
+            return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/buyout", self.path):
             self.buy_out_auction(int(match[1]))
             return
@@ -650,6 +653,35 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(404, {"error": "group_copy_unavailable"})
             else:
                 self.reply(200, result)
+
+    def group_copy_reward(self, role_id):
+        """Claim the selected role's completed authored-copy reward.
+
+        The game checks the authored participant list and saved shared result
+        before committing the backpack item and claim receipt together.
+
+        Args:
+            role_id: Character used to resolve the saved room assignment.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            body = self.read_body()
+            if body is None:
+                return
+            if body:
+                self.reply(400, {"error": "invalid_group_copy_reward_request"})
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "group_copy_reward_unavailable"})
+                return
+            try:
+                status, result = game.claim_group_copy_reward(account.id, role_id)
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            self.reply(status, result)
 
     def account_storage(self, role_id, *, write=False):
         """Serve an authenticated storage snapshot or stack transfer.

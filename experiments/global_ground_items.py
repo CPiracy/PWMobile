@@ -1,4 +1,4 @@
-"""Persistent personal ground items and the Global pickup wire format."""
+"""Persistent ground items and the Global pickup wire format."""
 
 from dataclasses import dataclass
 from math import dist
@@ -18,6 +18,7 @@ GROUND_DROP_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_ground_drops (
         obj_id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (obj_id BETWEEN 1 AND 2147483647),
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE,
         scene_class INTEGER NOT NULL,
         scene_instance INTEGER NOT NULL,
         item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
@@ -38,6 +39,7 @@ class GroundDrop:
     bound: bool
     quantity: int
     position: tuple[float, float, float]
+    party_id: int | None = None
 
     def packet(self):
         return (integer(1, self.obj_id) + integer(2, self.role_id) + integer(3, self.item_id)
@@ -57,28 +59,41 @@ def pickup_object_id(payload):
     return None
 
 
-def load_ground_drops(database, role_id, scene, *, obj_id=None):
+def initialize_ground_drops(database):
+    """Keep old ground items personal when enabling the party scope column."""
+    database.execute(GROUND_DROP_SCHEMA)
+    if not any(row[1] == "party_id" for row in database.execute("PRAGMA table_info(global_ground_drops)")):
+        database.execute("ALTER TABLE global_ground_drops ADD COLUMN party_id INTEGER "
+                         "REFERENCES parties (id) ON DELETE CASCADE")
+
+
+def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False):
+    """Read private drops or the current party's drops for this recipient."""
     rows = database.execute("""
-        SELECT obj_id, item_id, bound, quantity, x, y, z
+        SELECT obj_id, item_id, bound, quantity, x, y, z, party_id
         FROM global_ground_drops
-        WHERE character_id = ? AND scene_class = ? AND scene_instance = ?
-            AND (? IS NULL OR obj_id = ?)
+        WHERE scene_class = :scene_class AND scene_instance = :scene_instance
+            AND (:obj_id IS NULL OR obj_id = :obj_id)
+            AND ((NOT :party AND party_id IS NULL AND character_id = :role_id)
+                 OR (:party AND party_id = (SELECT party_id FROM party_members WHERE character_id = :role_id)))
         ORDER BY obj_id
-    """, (role_id, scene.class_id, scene.instance, obj_id, obj_id))
-    return [GroundDrop(row[0], role_id, row[1], bool(row[2]), row[3], tuple(row[4:])) for row in rows]
+    """, {"scene_class": scene.class_id, "scene_instance": scene.instance, "obj_id": obj_id,
+          "party": party, "role_id": role_id})
+    return [GroundDrop(row[0], role_id, row[1], bool(row[2]), row[3], tuple(row[4:7]), row[7]) for row in rows]
 
 
-def place_ground_drop(database, role_id, scene, item_id, bound, quantity, position):
-    """Persist a personal drop in the caller's transaction.
+def place_ground_drop(database, role_id, scene, item_id, bound, quantity, position, *, party_id=None):
+    """Persist one personal or party drop in the caller's transaction.
 
     Args:
         database: SQLite connection in the caller's write transaction.
-        role_id: Character that owns the drop.
+        role_id: Character that owns or places the drop.
         scene: Scene and instance where the drop is placed.
         item_id: Configured bag item.
         bound: Binding to apply on pickup.
         quantity: Number of items in the drop.
         position: Drop coordinates in the scene.
+        party_id: Party whose current members can claim the shared drop.
 
     Returns:
         The saved drop, or None if no positive object ID is available.
@@ -93,17 +108,17 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
     if not positive_item_integer(obj_id):
         return None
     saved = database.execute("""
-        INSERT INTO global_ground_drops (obj_id, character_id, scene_class, scene_instance,
+        INSERT INTO global_ground_drops (obj_id, character_id, party_id, scene_class, scene_instance,
                                          item_id, bound, quantity, x, y, z)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (obj_id, role_id, scene.class_id, scene.instance, item_id, bound, quantity, *position))
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (obj_id, role_id, party_id, scene.class_id, scene.instance, item_id, bound, quantity, *position))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the ground drop")
-    return GroundDrop(obj_id, role_id, item_id, bound, quantity, position)
+    return GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id)
 
 
 def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, kitbag_items=None):
-    """Move a nearby drop into one of its owner's containers.
+    """Move a nearby eligible drop into the claiming role's inventory.
 
     Assign a complete drop to Knapsack when it fits, then try the Bag.
     Require removal of the source row before the caller commits the transfer.
@@ -118,13 +133,15 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
         kitbag_items: Optional set of item IDs eligible for Knapsack.
 
     Returns:
-        The changed slots and whether they belong to Knapsack, or None when
-        the drop cannot be picked up.
+        The changed slots, whether they belong to Knapsack and whether the
+        drop belongs to a party, or None when it cannot be picked up.
 
     Raises:
         IntegrityError: The transfer could not delete the source drop row.
     """
     drops = load_ground_drops(database, role_id, scene, obj_id=obj_id)
+    if not drops and scene.party_ground_loot:
+        drops = load_ground_drops(database, role_id, scene, obj_id=obj_id, party=True)
     if not drops:
         return None
     drop = drops[0]
@@ -141,4 +158,4 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     removed = database.execute("DELETE FROM global_ground_drops WHERE obj_id = ?", (obj_id,))
     if removed.rowcount != 1:
         raise IntegrityError("Could not remove the picked-up ground item")
-    return slots, in_kitbag
+    return slots, in_kitbag, drop.party_id is not None

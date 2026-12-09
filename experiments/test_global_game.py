@@ -7693,6 +7693,121 @@ class GlobalGameTest(unittest.TestCase):
         items = {str(item): {"bound": False} for item in (5000, 6000, 36179)}
         return backpack_from_tables(self.directory, {"slots": slots, "items": items})
 
+    def test_authored_party_ground_lot_is_claimed_by_one_member(self):
+        """Keep a shared lot through refusals and settle two eligible requests once."""
+        from global_inventory import BagItem, BagProfile
+
+        scene = Scene(851401, (23, 0, 17), instance=42, party_ground_loot=True)
+        item, filler = 8577201, 8577202
+        bag = BagProfile(1, {item: BagItem(5, False, pickup_bound=True), filler: BagItem(1, False, discardable=True)})
+        visitor_key = "third-account-test-key-for-shared-ground-lot"
+        keys = (TEST_KEY, OTHER_KEY, visitor_key)
+        serve = partial(self.serve, scene, bag=bag, accounts=ACCOUNTS | {"visitor": visitor_key},
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+
+        def claim_refused(client, obj_id):
+            """Check that a rejected pickup sends only the pickup result."""
+            client.send(10483, integer(1, obj_id))
+            self.assertEqual(self.take(client, 12749), {1: obj_id, 2: 1})
+            self.flush_commands(client)
+
+        with serve() as (web, game), ExitStack() as stack:
+            clients = [stack.enter_context(self.connect(game, self.ticket(web, key)[1])) for key in keys]
+            leader, member, visitor = clients
+            roles = []
+            for index, (client, name) in enumerate(zip(clients, ("CopperLeader", "CopperMember", "CopperVisitor"))):
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for peer in clients[:index]:
+                    self.take(client, 12507)
+                    self.assertEqual(self.take(peer, 12507)[4], role)
+                self.flush_commands(client)
+
+            leader.send(11649, integer(1, roles[1]))
+            invite = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, roles[0]) + integer(5, invite[3]))
+            roster = self.take(leader, 11665, repeated=True)
+            self.assertEqual([value for field, value in roster if field == 5], roles[:2])
+            self.assertEqual(self.take(member, 11665, repeated=True), roster)
+            self.take(member, 10936)
+
+            self.assertTrue(game.grant_item("local", roles[0], filler, 1))
+            filler_guid = dict(scalar_fields(self.take(leader, 10408)[3]))[2]
+            self.assertIsNone(game.spawn_bag_drop("visitor", roles[2], item, 2, party=True))
+            obj_id = game.spawn_bag_drop("local", roles[0], item, 2, party=True)
+            for client, role in zip(clients[:2], roles):
+                drop = self.take(client, 11292)
+                self.assertEqual((drop[1], drop[2], drop[3], drop[7], drop[8]), (obj_id, role, item, 1, 2))
+            self.flush_commands(visitor)
+            claim_refused(visitor, obj_id)
+            claim_refused(leader, obj_id)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id = ?",
+                                                  (obj_id,)).fetchone()[0], 2)
+
+            leader.send(10310, integer(1, filler_guid))
+            self.take(leader, 10408)
+            start = Barrier(2)
+
+            def compete(client):
+                """Send the same pickup request and read removal and result in either order."""
+                start.wait(timeout=3)
+                client.send(10483, integer(1, obj_id))
+                seen = {}
+                while not {10528, 12749}.issubset(seen):
+                    message, body = client.receive()
+                    if message == 1:
+                        client.send(2)
+                        continue
+                    self.assertIn(message, (10408, 10528, 12749))
+                    self.assertNotIn(message, seen)
+                    seen[message] = dict(scalar_fields(body))
+                return seen
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes = list(pool.map(compete, clients[:2]))
+            self.assertEqual(sorted(outcome[12749][2] for outcome in outcomes), [0, 1])
+            winner = None
+            for client, role, outcome in zip(clients[:2], roles, outcomes):
+                self.assertEqual((outcome[12749][1], outcome[10528]), (obj_id, {1: obj_id}))
+                if outcome[12749][2] == 0:
+                    winner = role
+                    self.assertEqual(dict(scalar_fields(outcome[10408][3]))[1], item)
+                else:
+                    self.assertNotIn(10408, outcome)
+                claim_refused(client, obj_id)
+            self.flush_commands(visitor)
+
+            retained_id = game.spawn_bag_drop("local", roles[0], item, 1, party=True)
+            for client in (leader, member):
+                self.assertEqual(self.take(client, 11292)[1], retained_id)
+            member.send(10775)
+            self.assertEqual(self.take(member, 11665)[1], 2**64 - 1)
+            self.assertEqual(self.take(member, 10528), {1: retained_id})
+            self.take(leader, 11665)
+            claim_refused(member, retained_id)
+
+        with serve() as (web, game), closing(web.connect()) as database:
+            drops = database.execute("SELECT obj_id, quantity FROM global_ground_drops").fetchall()
+            self.assertEqual([tuple(drop) for drop in drops], [(retained_id, 1)])
+            rows = database.execute("SELECT character_id, item_id, bound, quantity FROM global_bag").fetchall()
+            self.assertEqual([tuple(row) for row in rows], [(winner, item, 1, 2)])
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as leader:
+                self.take(leader, 10003)
+                leader.send(11271, integer(1, roles[0]))
+                self.assertEqual(self.take(leader, 12354), {1: 0, 2: roles[0]})
+                self.read_scene(leader, roles[0], class_id=scene.class_id)
+                leader.send(10276, integer(1, 1))
+                self.take(leader, 11606)
+                if winner == roles[0]:
+                    self.take(leader, 10408)
+                retained = self.take(leader, 11292)
+                self.assertEqual((retained[1], retained[2], retained[8]), (retained_id, roles[0], 1))
+
     def test_private_drop_pickup_retries_after_full_bag_and_disconnect(self):
         bag = self.pickup_bag_from_tables()
         ground = (SPAWN[0] + 6, SPAWN[1], SPAWN[2])

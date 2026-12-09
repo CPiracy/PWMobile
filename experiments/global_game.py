@@ -86,7 +86,7 @@ from global_equipment import (
 )
 from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
 from global_ground_items import (
-    DROP_ITEM_INFO, GROUND_DROP_SCHEMA, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, load_ground_drops,
+    DROP_ITEM_INFO, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, initialize_ground_drops, load_ground_drops,
     pickup_object_id, place_ground_drop,
 )
 from global_homestead import (
@@ -631,6 +631,7 @@ class Scene:
     practice_flight: PracticeFlight | dict[str, int] | None = None
     practice_pet: PracticePet | dict[str, int | str] | None = None
     practice_admission: PracticeAdmission | dict[str, object] | None = None
+    party_ground_loot: bool = False
     copy_deadline: int | None = None
     copy_progress: bool = False
     ground_profile: str | None = field(init=False, default=None, repr=False)
@@ -643,6 +644,8 @@ class Scene:
             raise ValueError("Invalid scene spawn")
         if len({npc.server_id for npc in self.npcs}) != len(self.npcs):
             raise ValueError("Duplicate NPC ID in scene profile")
+        if type(self.party_ground_loot) is not bool:
+            raise ValueError("Party ground loot must be explicitly enabled")
         if self.practice_pet is not None and not isinstance(self.practice_pet, PracticePet):
             object.__setattr__(self, "practice_pet", PracticePet(**self.practice_pet))
         if self.practice_admission is not None and not isinstance(self.practice_admission, PracticeAdmission):
@@ -1045,6 +1048,7 @@ class GameHandler(BaseRequestHandler):
         self.scene_move_serial = 0
         self.visible_scene_players = {}
         self.visible_shared_targets = {}
+        self.visible_party_drops = set()
         self.visible_copy_progress = None
         self.scene_update_condition = Condition()
         self.scene_updates_closed = False
@@ -1205,6 +1209,8 @@ class GameHandler(BaseRequestHandler):
                     self.write_reply(DELETE_OBJECT, integer(1, role_id))
             if room[0] in self.server.shared_targets:
                 self.sync_shared_targets_locked(peers.keys() | {self.role_id})
+            if self.scene.party_ground_loot:
+                self.sync_party_drops_locked()
             newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
             if newcomers:
                 with closing(self.server.world.connect()) as database:
@@ -1319,6 +1325,7 @@ class GameHandler(BaseRequestHandler):
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
+                                        DROP_ITEM_INFO,
                                         COPY_SCENE_PROGRESS,
                                         PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_START,
                                         PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT,
@@ -1381,6 +1388,8 @@ class GameHandler(BaseRequestHandler):
                 self.sync_daily_sign_in(effect_time)
                 if self.server.scene_players:
                     self.server.refresh_team_invite(self)
+                if self.scene.party_ground_loot:
+                    self.queue_scene_update(refresh=True)
             self.reply(HEARTBEAT, integer(1, wall_time))
 
     def publish_scene_movement(self):
@@ -2086,6 +2095,19 @@ class GameHandler(BaseRequestHandler):
                 body = (integer(1, cleared) + integer(2, len(targets)) + integer(3, self.scene.class_id)
                         + integer(4, self.scene.copy_deadline) + integer(5, 0))
                 self.write_reply(COPY_SCENE_PROGRESS, body, expected_player=player)
+
+    def sync_party_drops_locked(self):
+        """Reconcile shared ground objects for the current entry and membership."""
+        player = self.scene_player
+        with closing(self.server.world.connect()) as database:
+            drops = load_ground_drops(database, self.role_id, self.scene, party=True)
+        current = {drop.obj_id for drop in drops}
+        for obj_id in sorted(self.visible_party_drops - current):
+            self.write_reply(DELETE_OBJECT, integer(1, obj_id), expected_player=player)
+        for drop in drops:
+            if drop.obj_id not in self.visible_party_drops:
+                self.write_reply(DROP_ITEM_INFO, drop.packet(), expected_player=player)
+        self.visible_party_drops = current
 
     def sync_practice_battle(self, role):
         """Send the active battle snapshot for a match without scoring.
@@ -3870,10 +3892,12 @@ class GameHandler(BaseRequestHandler):
                 pickup = claim_ground_drop(database, self.role_id, self.scene, self.position, self.server.bag,
                                            obj_id, kitbag_items=self.server.kitbag_items)
         if pickup is not None:
-            slots, kitbag = pickup
+            slots, kitbag, party = pickup
             record("game_bag_drop_picked_up", role_id=self.role_id, obj_id=obj_id, slots=sorted(slots), kitbag=kitbag)
             self.publish_bag_slots(slots, kitbag=kitbag)
         self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, pickup is None))
+        if pickup is not None and party:
+            self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
 
     def sync_mount_wardrobe(self, now):
         """Publish the active wardrobe and track the next mount expiration.
@@ -5013,6 +5037,7 @@ class GameHandler(BaseRequestHandler):
             self.scene_acknowledged = False
             self.star_shift_draft = None
             self.visible_shared_targets.clear()
+            self.visible_party_drops.clear()
             self.visible_copy_progress = None
             self.clear_visible_practice_pet()
             with self.scene_update_condition:
@@ -5646,6 +5671,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_horn = guild_horn
         self.homestead_map = homestead_map
         profiles = (scene, *extra_scenes)
+        if any(profile.party_ground_loot for profile in profiles) and (self.bag is None or not scene_players):
+            raise ValueError("Party ground loot requires a Bag and scene players")
         self.has_duels = any(profile.duel is not None for profile in profiles)
         if self.has_duels and not scene_players:
             raise ValueError("Global duels require scene players")
@@ -5663,6 +5690,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if home_scene is not None and (
             not isinstance(home_scene, Scene) or home_scene.class_id in self.scenes
             or (home_scene.exit_to is not None and home_scene.exit_to not in self.scenes)
+            or home_scene.party_ground_loot
             or any((home_scene.practice_recovery, home_scene.practice_flight, home_scene.practice_pet, home_scene.duel))
             or home_scene.copy_deadline is not None
         ):
@@ -5907,7 +5935,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         database.execute(STAR_SHIFT_SCHEMA)
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
                 database.execute(COOLDOWN_SCHEMA)
-                database.execute(GROUND_DROP_SCHEMA)
+                initialize_ground_drops(database)
                 database.execute(EQUIPMENT_SCHEMA)
                 database.execute(EQUIPPED_CONTAINER_SCHEMA)
                 if self.bag.refinement is not None:
@@ -6251,6 +6279,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if role_id in peers:
                 peer, player = peers[role_id]
                 peer.write_reply(message, body, expected_player=player)
+                if message == global_party.SYNC_TEAM and player.scene.party_ground_loot:
+                    peer.queue_scene_update(refresh=True)
 
     def refresh_team(self, role_id):
         with self.team_lock:
@@ -7925,8 +7955,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         pass
         return True
 
-    def spawn_bag_drop(self, account_id, role_id, item_id, quantity, *, position=None):
-        """Place an owned ground item from server code and return its object ID."""
+    def spawn_bag_drop(self, account_id, role_id, item_id, quantity, *, position=None, party=False):
+        """Place a personal or explicitly scoped party item from server code."""
         if not all(map(positive_item_integer, (role_id, item_id, quantity))):
             raise ValueError("Invalid role, item or quantity")
         if position is not None and not valid_position(position):
@@ -7945,14 +7975,24 @@ class GlobalGameServer(ThreadingTCPServer):
                 drop_position = tuple(role[axis] for axis in "xyz") if position is None else tuple(position)
                 if scene is None or not scene.accepts_saved_position(drop_position, scene.ground_profile):
                     return None
-                drop = place_ground_drop(database, role_id, scene, item_id, item.pickup_bound, quantity, drop_position)
+                party_id = None
+                if party:
+                    handler = self.active_handler(account, role_id) if account is not None else None
+                    if (not scene.party_ground_loot or handler is None or handler.scene is not scene
+                            or (membership := local_party.party_for(database, role_id)) is None):
+                        return None
+                    party_id = membership["id"]
+                drop = place_ground_drop(database, role_id, scene, item_id, item.pickup_bound, quantity, drop_position,
+                                         party_id=party_id)
                 if drop is None:
                     return None
-            if account is not None and (handler := self.active_handler(account, role_id)) is not None:
+            if not party and account is not None and (handler := self.active_handler(account, role_id)) is not None:
                 try:
                     handler.reply(DROP_ITEM_INFO, drop.packet())
                 except OSError:
                     pass
+        if party:
+            self.refresh_shared_rooms({(scene.class_id, scene.instance)})
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id
 

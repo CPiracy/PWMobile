@@ -61,6 +61,12 @@ Global 1.799.0 (17990) показывает `Merge` в подсказке пре
 
 В режиме склада отдельный `Click_Item_BelongStoragePack` (`0x32BEC1C`) проверяет `Item.CanStorage`, выбирает допустимый склад и передаёт GUID стака. Поэтому известный ручной перенос между Bag и Depot проверяется отдельно от перемещения внутри Bag. Для Move и Split остаётся найти штатный способ вызова вне уже проверенных веток или подтвердить недоступность для целевого профиля. [Склад](inventory.md#вход-в-ручной-depot-через-bank-clerk) · [IFix](android-release-study.md#сохранённые-обновления-ifix) · [#2](https://github.com/CPiracy/PWMobile/issues/2)
 
+## Merge, Sort и Use с одним GUID
+
+9 декабря, Global AppGallery 17990 / ASTC 3715, Windows WHPX и SwiftShader. У учебной роли PhaseWest Merge `12172` объединил привязанный ×3 и непривязанный ×1. Привязанная стопка с GUID 1 осталась в ячейке 2, ячейка 7 освободилась. Sort `10562` переместил тот же стак в ячейку 0. Use `10894` оставил три таблетки, восстановил 342/342 HP с 12/342 и включил перезарядку. Новый вход сохранил ячейку, GUID, привязку, остаток, здоровье и срок перезарядки. [Подтверждение Merge](screenshots/inventory/bag-sequence-20261209/06-merge-confirmation.png) · [Sort](screenshots/inventory/bag-sequence-20261209/08-sorted.png) · [Use](screenshots/inventory/bag-sequence-20261209/10-used.png) · [Bag после входа](screenshots/inventory/bag-sequence-20261209/12-reentry-bag.png) · [HP после входа](screenshots/inventory/bag-sequence-20261209/12-reentry-hp.png) · [События и SQLite](screenshots/inventory/bag-sequence-20261209/acceptance.jsonl)
+
+В той же роли перетаскивание и удержание сохранили исходное размещение. В карточке были Use, Quick-Equip, Merge и Sell. Основание для штатной операции Move или Split пока открыто. [Критерии #2](https://github.com/CPiracy/PWMobile/issues/2)
+
 ## Применение после переноса на локальном стенде
 
 В сквозной регрессии HTTP переносит привязанный учебный стак ×3 в другую ячейку с тем же GUID. После перезапуска локальный игровой клиент получает новую ячейку и применяет одну единицу через `10894`. Обновление показывает две единицы в той же ячейке, здоровье повышается с 10 до 30 и включается перезарядка. Повтор HTTP-запроса возвращает квитанцию со снимком ×3 на момент переноса. Текущее чтение HTTP и следующий TCP-вход показывают ×2, а здоровье и перезарядка сохраняются. Штатные пути Move и Split в APK остаются открыты. [TCP и HTTP в одном тесте](../experiments/test_global_game.py) · [#2](https://github.com/CPiracy/PWMobile/issues/2)

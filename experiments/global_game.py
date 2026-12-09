@@ -4612,7 +4612,7 @@ class GlobalGameServer(ThreadingTCPServer):
         return receipt
 
     def apply_test_recharge(self, account, role_id, body):
-        """Apply one local checkout action and notify the role after a new credit.
+        """Apply one local checkout action and publish any committed wallet change.
 
         Args:
             account: Authenticated account with its session lock held by the caller.
@@ -4632,13 +4632,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, account.id, role_id, body, self.test_recharges, self.wallet_defaults[BOUND_INGOTS],
             )
         if changed:
-            self.publish_test_wallet_credit(account, role_id, receipt["balance_after"])
+            balance = receipt.get("balance_after_refund", receipt["balance_after"])
+            self.publish_test_wallet_credit(account, role_id, balance)
         return receipt
 
     def publish_test_wallet_credit(self, account, role_id, balance):
-        """Notify the current role about a committed test wallet credit.
+        """Notify the current role about a committed test wallet change.
 
-        The stored credit remains available on the next login if delivery fails.
+        The committed balance is available on the next login if delivery fails.
 
         Args:
             account: Authenticated owner of the updated wallet.

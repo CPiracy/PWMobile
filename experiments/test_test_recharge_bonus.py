@@ -163,11 +163,66 @@ class TestRechargeBonusTest(unittest.TestCase):
                 columns = {row["name"] for row in database.execute("PRAGMA table_info(lab_test_recharges)")}
                 if "first_bonus" in columns:
                     database.execute("ALTER TABLE lab_test_recharges DROP COLUMN first_bonus")
+                if "balance_after_refund" in columns:
+                    database.execute("ALTER TABLE lab_test_recharges DROP COLUMN balance_after_refund")
 
         with self.serve(PROFILE) as (world, _):
             owner, other = self.token(world), self.token(world, "other")
             self.assertEqual(self.order(world, owner, prior, "confirm", "paper-order"), (200, legacy))
+            refunded = legacy | {"state": "refunded", "balance_after_refund": 0}
+            self.assertEqual(self.order(world, owner, prior, "refund", "paper-order"), (200, refunded))
+            self.assertEqual(self.order(world, owner, prior, "refund", "paper-order"), (200, refunded))
             self.assertEqual(self.order(world, owner, sibling, "start", "paper-order")[0], 200)
             self.assertEqual(self.order(world, owner, sibling, "confirm", "paper-order"), (200, legacy))
             self.assertEqual(self.order(world, other, fresh, "confirm", "paper-order"),
                              (200, legacy | {"first_bonus": 9, "balance_after": 26}))
+
+    def test_refund_reverses_the_original_grant_once_and_keeps_confirmation_history(self):
+        """Reverse the saved credit and bonus atomically through the private HTTP route."""
+        with self.serve(PROFILE) as (world, game):
+            owner, foreign = self.token(world), self.token(world, "other")
+            first = game.create_role("local", "Refund Receiver", {2: 0, 3: 1}, ())["id"]
+            second = game.create_role("local", "Later Receiver", {2: 0, 3: 1}, ())["id"]
+            self.assertEqual(self.order(world, owner, first, "start", "paper-order")[0], 200)
+            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"),
+                             (409, {"error": "test_recharge_not_confirmed"}))
+            confirmed = {"order_id": "paper-order", "product": "paper-pack", "amount": 17,
+                         "state": "confirmed", "first_bonus": 9, "balance_after": 26}
+            self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"), (200, confirmed))
+            self.assertEqual(self.order(world, foreign, first, "refund", "paper-order")[0], 404)
+            with closing(world.connect()) as database, database:
+                save_wallet_balance(database, first, BOUND_INGOTS, 25)
+            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"),
+                             (409, {"error": "insufficient_test_recharge_balance"}))
+            self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, confirmed))
+            with closing(world.connect()) as database, database:
+                self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 25)
+                save_wallet_balance(database, first, BOUND_INGOTS, 31)
+
+        with self.serve({"products": {}, "first_bonus": 13}) as (world, _):
+            owner = self.token(world)
+            refunded = confirmed | {"state": "refunded", "balance_after_refund": 5}
+            with closing(world.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_refund BEFORE UPDATE OF balance_after_refund ON lab_test_recharges
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"),
+                             (503, {"error": "storage_unavailable"}))
+            with closing(world.connect()) as database, database:
+                self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 31)
+                database.execute("DROP TRIGGER skip_refund")
+            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"), (200, refunded))
+
+        with self.serve(PROFILE) as (world, _):
+            owner = self.token(world)
+            self.assertEqual(self.order(world, owner, first, "refund", "paper-order"), (200, refunded))
+            self.assertEqual(self.order(world, owner, first, "confirm", "paper-order"), (200, confirmed))
+            self.assertEqual(self.order(world, owner, first, "start", "paper-order"), (200, refunded))
+            self.assertEqual(self.order(world, owner, second, "start", "later-order")[0], 200)
+            ordinary = {"order_id": "later-order", "product": "paper-pack", "amount": 17,
+                        "state": "confirmed", "balance_after": 17}
+            self.assertEqual(self.order(world, owner, second, "confirm", "later-order"), (200, ordinary))
+            with closing(world.connect()) as database:
+                self.assertEqual(wallet_balance(database, first, BOUND_INGOTS, 0), 5)
+                self.assertEqual(wallet_balance(database, second, BOUND_INGOTS, 0), 17)

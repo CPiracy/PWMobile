@@ -18,6 +18,9 @@ TEST_RECHARGE_SCHEMA = """
         state TEXT NOT NULL CHECK (state IN ('pending', 'cancelled', 'confirmed')),
         balance_after INTEGER CHECK (balance_after >= amount),
         first_bonus INTEGER NOT NULL DEFAULT 0 CHECK (first_bonus >= 0),
+        balance_after_refund INTEGER CHECK (
+            balance_after_refund IS NULL OR (balance_after_refund >= 0 AND state = 'confirmed')
+        ),
         PRIMARY KEY (character_id, order_id),
         CHECK ((state = 'confirmed') = (balance_after IS NOT NULL))
     )
@@ -37,9 +40,15 @@ def create_test_recharge_schema(database):
         database: SQLite connection in the caller's schema transaction.
     """
     database.execute(TEST_RECHARGE_SCHEMA)
-    if "first_bonus" not in {row[1] for row in database.execute("PRAGMA table_info(lab_test_recharges)")}:
+    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_test_recharges)")}
+    if "first_bonus" not in columns:
         database.execute("""
             ALTER TABLE lab_test_recharges ADD COLUMN first_bonus INTEGER NOT NULL DEFAULT 0 CHECK (first_bonus >= 0)
+        """)
+    if "balance_after_refund" not in columns:
+        database.execute("""
+            ALTER TABLE lab_test_recharges ADD COLUMN balance_after_refund INTEGER
+                CHECK (balance_after_refund IS NULL OR (balance_after_refund >= 0 AND state = 'confirmed'))
         """)
 
 
@@ -81,8 +90,42 @@ def parse_test_recharges(config):
     return TestRechargeCatalog(dict(products), bonus)
 
 
+def refund_test_recharge(database, role_id, order, receipt, initial):
+    """Reverse a confirmed test order once while preserving its original receipt.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Character whose wallet received the order.
+        order: Stored checkout row with the original credit and bonus.
+        receipt: Original order receipt to include in the refund response.
+        initial: Default wallet balance before the role receives a credit.
+
+    Returns:
+        The refund receipt and whether the wallet changed.
+
+    Raises:
+        RuleError: The order was never confirmed or the balance cannot cover it.
+        IntegrityError: A required order or wallet write did not affect one row.
+    """
+    require(order["state"] == "confirmed", "test_recharge_not_confirmed")
+    balance = order["balance_after_refund"]
+    if balance is not None:
+        return receipt | {"state": "refunded", "balance_after_refund": balance}, False
+
+    balance = wallet_balance(database, role_id, BOUND_INGOTS, initial) - order["amount"] - order["first_bonus"]
+    require(balance >= 0, "insufficient_test_recharge_balance")
+    save_wallet_balance(database, role_id, BOUND_INGOTS, balance)
+    updated = database.execute("""
+        UPDATE lab_test_recharges SET balance_after_refund = ?
+        WHERE character_id = ? AND order_id = ? AND state = 'confirmed' AND balance_after_refund IS NULL
+    """, (balance, role_id, order["order_id"]))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not save test recharge refund")
+    return receipt | {"state": "refunded", "balance_after_refund": balance}, True
+
+
 def apply_test_recharge(database, account_id, role_id, request, catalog, initial):
-    """Start, cancel or complete an order for the role's test wallet.
+    """Start, cancel, confirm or refund an order for the role's test wallet.
 
     Record the product credit at order creation so catalog changes do not
     affect in-flight orders. Evaluate the configured first bonus when the
@@ -98,7 +141,7 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
         initial: Default wallet balance before the role receives a credit.
 
     Returns:
-        The visible order state and whether a new wallet credit was applied.
+        The visible order state and whether the wallet changed.
 
     Raises:
         RuleError: The request, order, role, or balance is ineligible.
@@ -106,7 +149,7 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     """
     action, order_id, product = request.get("action"), request.get("order_id"), request.get("product")
     expected = {"action", "order_id", "product"} if action == "start" else {"action", "order_id"}
-    require(action in ("start", "cancel", "confirm") and request.keys() == expected
+    require(action in ("start", "cancel", "confirm", "refund") and request.keys() == expected
             and isinstance(order_id, str) and IDENTIFIER.fullmatch(order_id), "invalid_test_recharge", 400)
     if action == "start":
         require(isinstance(product, str) and IDENTIFIER.fullmatch(product), "invalid_test_recharge", 400)
@@ -116,7 +159,7 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     """, (role_id, account_id)).fetchone() is not None, "character_not_found", 404)
 
     order = database.execute("""
-        SELECT order_id, product, amount, state, balance_after, first_bonus FROM lab_test_recharges
+        SELECT order_id, product, amount, state, balance_after, first_bonus, balance_after_refund FROM lab_test_recharges
         WHERE character_id = ? AND order_id = ?
     """, (role_id, order_id)).fetchone()
     if order is None:
@@ -139,7 +182,11 @@ def apply_test_recharge(database, account_id, role_id, request, catalog, initial
     if order["first_bonus"]:
         receipt["first_bonus"] = order["first_bonus"]
     if action == "start":
+        if order["balance_after_refund"] is not None:
+            return receipt | {"state": "refunded", "balance_after_refund": order["balance_after_refund"]}, False
         return receipt, False
+    if action == "refund":
+        return refund_test_recharge(database, role_id, order, receipt, initial)
 
     state = "confirmed" if action == "confirm" else "cancelled"
     require(order["state"] in ("pending", state), "test_recharge_already_finalized")

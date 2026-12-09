@@ -17243,6 +17243,11 @@ class GlobalGameTest(unittest.TestCase):
             self.flush_commands(visitor)
 
             now += 2
+            game.advance_shared_respawns()
+            for client in (one, two):
+                self.assertEqual(self.take(client, 10528), {1: first})
+                self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[12], 5)
+                self.flush_commands(client)
             use_skill(one, two, second, 2)
             use_skill(two, one, second, 0)
             for client in (one, two):

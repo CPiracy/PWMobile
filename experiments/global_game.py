@@ -206,6 +206,7 @@ FACE_DIRECTION = 10534
 SCENE_NOTICE = 10111
 EXIT_COPY_ENVIRONMENT = 10167
 COPY_SCENE_LEFT_TIME = 11461
+COPY_SCENE_PROGRESS = 11038
 SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
 QUIT_GAME = 11386
@@ -631,6 +632,7 @@ class Scene:
     practice_pet: PracticePet | dict[str, int | str] | None = None
     practice_admission: PracticeAdmission | dict[str, object] | None = None
     copy_deadline: int | None = None
+    copy_progress: bool = False
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -679,6 +681,8 @@ class Scene:
             raise ValueError("Invalid scene exit destination")
         if self.copy_deadline is not None and (not positive_item_integer(self.copy_deadline) or self.exit_to is None):
             raise ValueError("A copy deadline requires a positive epoch second and an exit destination")
+        if type(self.copy_progress) is not bool or (self.copy_progress and self.copy_deadline is None):
+            raise ValueError("Copy progress requires a configured copy deadline")
         if self.environment_id is not None and (
             type(self.environment_id) is not int or not (self.environment_id == -1 or 0 < self.environment_id < 2**31)
         ):
@@ -1041,6 +1045,7 @@ class GameHandler(BaseRequestHandler):
         self.scene_move_serial = 0
         self.visible_scene_players = {}
         self.visible_shared_targets = {}
+        self.visible_copy_progress = None
         self.scene_update_condition = Condition()
         self.scene_updates_closed = False
         self.scene_refresh_pending = False
@@ -1314,6 +1319,7 @@ class GameHandler(BaseRequestHandler):
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
+                                        COPY_SCENE_PROGRESS,
                                         PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_START,
                                         PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT,
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
@@ -2045,7 +2051,8 @@ class GameHandler(BaseRequestHandler):
             occupied_ids: Live player IDs in this room, including the receiver.
         """
         player = self.scene_player
-        for npc, current in self.server.shared_target_snapshot(self.scene):
+        targets = self.server.shared_target_snapshot(self.scene)
+        for npc, current in targets:
             previous = self.visible_shared_targets.get(npc.server_id)
             was_visible = previous is not None and previous.visible
             if npc.server_id in occupied_ids:
@@ -2066,6 +2073,13 @@ class GameHandler(BaseRequestHandler):
                     state = npc_message(npc, hp=current.hp, max_hp=current.max_hp)
                     self.write_reply(CREATE_NPC, state, expected_player=player)
             self.visible_shared_targets[npc.server_id] = current
+        if self.scene.copy_progress:
+            cleared = sum(state.hp == 0 or state.generation > 1 for _, state in targets)
+            if cleared != self.visible_copy_progress:
+                self.visible_copy_progress = cleared
+                body = (integer(1, cleared) + integer(2, len(targets)) + integer(3, self.scene.class_id)
+                        + integer(4, self.scene.copy_deadline) + integer(5, 0))
+                self.write_reply(COPY_SCENE_PROGRESS, body, expected_player=player)
 
     def sync_practice_battle(self, role):
         """Send the active battle snapshot for a match without scoring.
@@ -4964,6 +4978,7 @@ class GameHandler(BaseRequestHandler):
             self.scene_acknowledged = False
             self.star_shift_draft = None
             self.visible_shared_targets.clear()
+            self.visible_copy_progress = None
             self.clear_visible_practice_pet()
             with self.scene_update_condition:
                 previous_peers = sorted(self.visible_scene_players)

@@ -16456,6 +16456,118 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(dict(restored)[1], dict(roster)[1])
             self.assertEqual([value for field, value in restored if field == 12], [1, 7])
 
+    def test_authored_group_copy_counts_each_shared_target_once(self):
+        """Publish committed room progress after defeat, respawn and reentry."""
+        scene_id, first, second, skill = 851301, 8577121, 8577122, 8577123
+        now = 1_800_700_125
+        deadline = now + 90
+        self.enterContext(patch("global_game.time_ns", side_effect=lambda: now * 1_000_000_000))
+        landing = Scene(851302, (4, 0, 3))
+        scene = Scene(scene_id, (0, 0, 0), instance=35, exit_to=landing.class_id,
+                      copy_deadline=deadline, copy_progress=True, npcs=(
+                          SceneNpc(first, 8577131, (1, 0, 0), 1, 2), SceneNpc(second, 8577132, (2, 0, 0), 1, 2),
+                      ))
+        separate = Scene(scene_id, scene.spawn, instance=36, npcs=scene.npcs)
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 3, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 5,
+                         "shared_corpse_ms": 1000, "shared_respawn_ms": 1000} for actor in (first, second)],
+        }
+        visitor_key = "third-account-test-key-for-shared-copy-progress"
+        serve = partial(self.serve, scene, extra_scenes=(landing,), combat=combat, starting_stats=LAB_STARTING_STATS,
+                        accounts=ACCOUNTS | {"visitor": visitor_key},
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+
+        def progress(client, cleared):
+            """Check the shared progress and its authored deadline."""
+            expected = (integer(1, cleared) + integer(2, 2) + integer(3, scene_id)
+                        + integer(4, deadline) + integer(5, 0))
+            self.assertEqual(self.take_body(client, 11038), expected)
+
+        def acknowledge(client, first_hp, second_hp, cleared=None):
+            """Confirm the assigned room and read its actors and optional progress."""
+            self.flush_commands(client)
+            client.send(10276, integer(1, 1))
+            if cleared is not None:
+                self.assertEqual(self.take(client, 11461), {1: deadline})
+            for message in (11754, 12914, 12432):
+                self.take(client, message)
+            for actor_id, hp in ((first, first_hp), (second, second_hp)):
+                npc = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((npc[1], npc[12]), (actor_id, hp))
+            if cleared is not None:
+                progress(client, cleared)
+
+        def use_skill(attacker, observer, actor, hp):
+            """Send a normal attack and check the health seen by both roles."""
+            attacker.send(12890, integer(1, skill) + integer(2, actor))
+            for client, events in ((attacker, (10639, 10708, 10937)), (observer, (10639, 10937))):
+                for message in events:
+                    self.take(client, message)
+                self.assertEqual(self.take(client, 10672), {1: actor, 2: hp})
+
+        with serve() as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
+            visitor, one, two = (stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                                 for key in (visitor_key, TEST_KEY, OTHER_KEY))
+            self.take(visitor, 10003)
+            visitor_id = self.create(visitor, "QuartzVisitor")
+            self.read_scene(visitor, visitor_id, class_id=scene_id)
+            acknowledge(visitor, 5, 5, 0)
+            account = web.account_for_session("visitor")
+            with account.lock:
+                handler = game.active_handler(account, visitor_id)
+                handler.enter_scene(game.role(account.id, visitor_id), destination=separate)
+            self.assertEqual(self.take(visitor, 10954)[2], separate.instance)
+            self.assertEqual(self.take(visitor, 12507)[2], separate.instance)
+            acknowledge(visitor, 5, 5)
+            self.flush_commands(visitor)
+
+            roles = []
+            for client, name in ((one, "QuartzWest"), (two, "QuartzEast")):
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role, class_id=scene_id)
+                acknowledge(client, 5, 5, 0)
+            self.assertEqual(self.take(one, 12507)[4], roles[1])
+            self.assertEqual(self.take(two, 12507)[4], roles[0])
+
+            use_skill(one, two, first, 2)
+            self.flush_commands(one)
+            self.flush_commands(two)
+            use_skill(two, one, first, 0)
+            progress(one, 1)
+            progress(two, 1)
+            one.send(12890, integer(1, skill) + integer(2, first))
+            self.flush_commands(one)
+            self.flush_commands(two)
+            self.flush_commands(visitor)
+
+            now += 3
+            game.advance_shared_respawns()
+            for client in (one, two):
+                self.assertEqual(self.take(client, 10528), {1: first})
+                self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[12], 5)
+                self.flush_commands(client)
+            use_skill(one, two, first, 2)
+            use_skill(two, one, first, 0)
+            self.flush_commands(one)
+            self.flush_commands(two)
+            self.flush_commands(visitor)
+
+        now += 3
+        with serve() as (web, game):
+            web.clock = lambda: now
+            game.advance_shared_respawns()
+            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, roles[1]))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: roles[1]})
+                self.read_scene(client, roles[1], class_id=scene_id)
+                acknowledge(client, 5, 5, 1)
+
     def test_shared_target_yields_its_id_to_a_live_player_in_the_same_room(self):
         """Hide a colliding actor before publishing the joining player object."""
         scene_id, actor_id, skill_id = 1201, 2, 77022

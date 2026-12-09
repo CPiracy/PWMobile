@@ -1313,6 +1313,50 @@ class CampaignTest(unittest.TestCase):
             })
             self.assertEqual(self.command("summon_companion", companion)["companion_progress"]["gather_reach"], 3)
 
+    def test_companion_dismissal_survives_profile_switch_for_second_role(self):
+        """Restore each role's own companion only in the matching profile."""
+        from local_campaign import COMPANION
+
+        scout, shoal = "field-scout", "shoal-guide"
+        with self.serve():
+            owner, second = (self.create(name) for name in ("Meadow Scout", "Meadow Guide"))
+            for role in (owner, second):
+                self.enter(role)
+                self.command("talk", "lab-guide")
+                self.command("claim_companion", scout)
+            scout_active = self.command("summon_companion", scout)["companion"]
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    UPDATE campaign_state
+                    SET state = json_set(json_remove(state, '$.companion_activations'),
+                                         '$.companion_active', json('true'))
+                    WHERE character_id = ?
+                """, (second,))
+
+        shoal_profile = patch("local_campaign.COMPANION", COMPANION | {"id": shoal})
+        with shoal_profile, self.serve():
+            unclaimed = COMPANION | {"id": shoal, "claimable": True, "owned": False, "active": False}
+            self.assertEqual(self.enter(second)["companion"], unclaimed)
+            self.assertEqual(self.command("summon_companion", shoal, status=409), {"error": "companion_not_owned"})
+            self.assertEqual(self.enter(second)["companion"], unclaimed)
+            self.command("claim_companion", shoal)
+            self.command("summon_companion", shoal)
+            self.assertEqual(self.enter(owner)["companion"], unclaimed)
+            self.command("claim_companion", shoal)
+            shoal_active = self.command("summon_companion", shoal)["companion"]
+            self.assertEqual(self.enter(second)["companion"], shoal_active)
+            dismissed = self.command("dismiss_companion", shoal)["companion"]
+            self.assertEqual(dismissed, shoal_active | {"active": False})
+
+        with self.serve():
+            self.assertEqual(self.enter(second)["companion"], scout_active)
+            self.assertEqual(self.enter(owner)["companion"], scout_active | {"active": False})
+
+        with shoal_profile, self.serve():
+            self.assertEqual(self.enter(owner)["companion"], shoal_active)
+            self.assertEqual(self.enter(second)["companion"], dismissed)
+            self.assertEqual(self.command("summon_companion", shoal)["companion"], shoal_active)
+
     def test_saved_companion_skill_only_applies_to_its_original_profile(self):
         """Keep a learned skill dormant for a different configured companion."""
         from local_campaign import COMPANION
@@ -1330,7 +1374,9 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(learned["gather_reach"], 2)
 
         with patch("local_campaign.COMPANION", COMPANION | {"id": "shoal-guide"}), self.serve():
-            switched = self.enter(owner)
+            self.enter(owner)
+            self.command("claim_companion", "shoal-guide")
+            switched = self.command("summon_companion", "shoal-guide")
             self.assertEqual(switched["companion"]["id"], "shoal-guide")
             self.assertEqual(switched["companion_progress"], {"rank": 1, "gather_reach": 1})
             self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
@@ -1378,8 +1424,10 @@ class CampaignTest(unittest.TestCase):
 
         shoal_profile = patch("local_campaign.COMPANION", COMPANION | {"id": shoal})
         with shoal_profile, self.serve():
-            self.assertEqual(self.enter(legacy)["companion_progress"], first)
-            self.assertEqual(self.enter(owner)["companion_progress"], first)
+            for role in (legacy, owner):
+                self.enter(role)
+                self.command("claim_companion", shoal)
+                self.assertEqual(self.command("summon_companion", shoal)["companion_progress"], first)
             self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
             trained = self.command("train_companion", shoal, key="train-shoal")
             self.assertEqual(trained["companion_progress"], second)
@@ -1426,7 +1474,9 @@ class CampaignTest(unittest.TestCase):
         with shoal_profile, self.serve():
             for owner in owners:
                 with self.subTest(owner=owner):
-                    before = self.enter(owner)
+                    self.enter(owner)
+                    self.command("claim_companion", "shoal-guide")
+                    before = self.command("summon_companion", "shoal-guide")
                     self.assertEqual(before["companion_progress"], {"rank": 1, "gather_reach": 1})
                     learned = self.command("learn_companion_skill", "shoal-fieldbook", key="learn-shoal")
                     self.assertEqual(learned["companion_progress"], shoal_progress)

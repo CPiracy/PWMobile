@@ -1516,9 +1516,31 @@ class Campaign:
         return self.scene.get("allow_companion", True)
 
     @property
+    def saved_companion_activation(self):
+        """Return the configured companion's saved activation.
+
+        Older untyped activations belong to the original Field Scout profile.
+
+        Returns:
+            True if summoned, False if dismissed, or None if unowned.
+        """
+        companion_type = COMPANION["id"]
+        legacy = self.data.get("companion_active") if companion_type == "field-scout" else None
+        return self.data.get("companion_activations", {}).get(companion_type, legacy)
+
+    @saved_companion_activation.setter
+    def saved_companion_activation(self, active):
+        """Save the configured companion's activation.
+
+        Args:
+            active: Whether the owned companion is summoned.
+        """
+        self.data.setdefault("companion_activations", {})[COMPANION["id"]] = active
+
+    @property
     def companion_active(self):
         """Expose an active companion only where it is allowed."""
-        return self.data.get("companion_active") is True and self.companion_summon_allowed
+        return self.saved_companion_activation is True and self.companion_summon_allowed
 
     def reconcile_companion(self):
         """Dismiss a saved activation when the scene disallows companions.
@@ -1529,8 +1551,8 @@ class Campaign:
         Returns:
             Whether the saved activation changed.
         """
-        if self.data.get("companion_active") is True and not self.companion_summon_allowed:
-            self.data["companion_active"] = False
+        if self.saved_companion_activation is True and not self.companion_summon_allowed:
+            self.saved_companion_activation = False
             return True
         return False
 
@@ -1543,7 +1565,7 @@ class Campaign:
         Returns:
             The companion's earned rank, one if untrained, or None if unowned.
         """
-        if self.data.get("companion_active") is None:
+        if self.saved_companion_activation is None:
             return None
         companion_type = COMPANION["id"]
         legacy_rank = self.data.get("companion_rank", 1) if companion_type == "field-scout" else 1
@@ -1594,7 +1616,7 @@ class Campaign:
         require(target == COMPANION["id"], "companion_not_found", 404)
         rank = self.companion_rank
         require(rank is not None, "companion_not_owned")
-        require(self.data["companion_active"] is True, "companion_not_active")
+        require(self.companion_active, "companion_not_active")
         require(rank < COMPANION_TRAINING["max_rank"], "companion_rank_cap")
         material, quantity = COMPANION_TRAINING["material"], COMPANION_TRAINING["quantity"]
         require(self.data["items"].get(material, 0) >= quantity, "companion_material_missing")
@@ -1632,7 +1654,7 @@ class Campaign:
         Returns:
             The configured companion and its claimable, owned, and active states.
         """
-        active = self.data.get("companion_active")
+        active = self.saved_companion_activation
         return COMPANION | {
             "claimable": (active is None and self.data["health"] > 0
                           and self.quest_status(COMPANION["requires"]) == "complete"),
@@ -1651,7 +1673,7 @@ class Campaign:
             RuleError: The companion is unknown, locked, or lacks the required ownership state.
         """
         require(target == COMPANION["id"], "companion_not_found", 404)
-        active = self.data.get("companion_active")
+        active = self.saved_companion_activation
         if action == "claim_companion":
             require(self.quest_status(COMPANION["requires"]) == "complete", "companion_locked")
             require(active is None, "companion_already_claimed")
@@ -1659,7 +1681,7 @@ class Campaign:
             require(active is not None, "companion_not_owned")
         if action == "summon_companion":
             require(self.companion_summon_allowed, "companion_scene_unavailable")
-        self.data["companion_active"] = action == "summon_companion"
+        self.saved_companion_activation = action == "summon_companion"
 
     @property
     def plot_unlocked(self):

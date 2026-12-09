@@ -627,6 +627,14 @@ TCP-тест пропускает запись смертельного урон
 
 В штатном APK наблюдателя сохранялась собственная цель. Имя соседней роли появлялось, а её модель и движение умения в записи уверенно распознать не удалось. На SwiftShader часть ландшафта отображалась чёрным. В [#3](https://github.com/CPiracy/PWMobile/issues/3) остаются проверка анимации действующей роли и реакции цели на втором клиенте, а также изучение, повышение и расход отдельного активного умения. [Кадр наблюдателя](screenshots/skill-bar/tellus-two-apk/peer-during-hit.png)
 
+#### Один Tiger Maw второго ранга в двух Windows APK
+
+9 декабря `LabRankMaw` и `LabRankWatch` уровня 55 вошли в Archosaur City `6/1` на Global 17990 / ASTC 3715. Windows `emulator-5582` и `emulator-5584` использовали Google SwiftShader 4.0.0.1. В 17:46:50 МСК одно нажатие ячейки 2 отправило `12890` с `41102` на общую цель `2006667`. Владелец показал позу и эффект атаки, число 21 и расход `61 → 54 MP`. Наблюдатель сохранил `61 MP`. Сервер отправил обеим ролям `10639`, `10937` и `10672`. SQLite записала `120 → 99 HP` одной цели и один таймер владельца на 4500 мс. Числа задаёт авторский профиль. [Анимация владельца](screenshots/skill-bar/windows-tiger-maw-20261209/a-cast-05.png) · [Урон и расход](screenshots/skill-bar/windows-tiger-maw-20261209/a-cast-06.png) · [События](screenshots/skill-bar/windows-tiger-maw-20261209/events.ndjson)
+
+Полоска HP выбранной цели сократилась с 62 до 51 красного пикселя на обоих экранах, что соответствует `99/120`. У наблюдателя было видно имя владельца, а модель и анимацию умения распознать не удалось. `Other Players’ SFX` был включён. После проверки повышение `SFX Quality` и `View Distance` до H также оставило модель владельца невидимой на наблюдаемом ракурсе. Отдельный числовой отсчёт перезарядки у владельца в кадры не попал. Второй критерий [#3](https://github.com/CPiracy/PWMobile/issues/3) остаётся открыт по анимации на втором APK. [Цель у наблюдателя до](screenshots/skill-bar/windows-tiger-maw-20261209/b-cast-04.png) · [После](screenshots/skill-bar/windows-tiger-maw-20261209/b-cast-07.png) · [Ширина полосок](screenshots/skill-bar/windows-tiger-maw-20261209/health-bar-widths.tsv) · [Контроль видимости](screenshots/skill-bar/windows-tiger-maw-20261209/b-observer-high-visible.png)
+
+При повторном входе в 17:51:35 МСК владелец снова получил `41102`, ячейку 2, `54/61 MP` и цель с `99/120 HP`. Состояние ролей, цели и записанный срок таймера совпали со снимком после удара. К повторному входу срок перезарядки прошёл. [После входа](screenshots/skill-bar/windows-tiger-maw-20261209/a-reentry-restored.png) · [Снимки SQLite](screenshots/skill-bar/windows-tiger-maw-20261209/state.ndjson)
+
 ### Вход от Forger в Global 17990
 
 В таблицах Global JD `SceneNpc[6627]` размещает Forger (`NpcAttr[22505]`)

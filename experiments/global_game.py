@@ -185,6 +185,7 @@ ENTER_SCENE_OK = 10276
 PRACTICE_ADMISSION_REQUEST = 11449
 PRACTICE_BATTLE_START = 11155
 PRACTICE_BATTLE_SCORE = 13057
+PRACTICE_BATTLE_RESULT = 10943
 PRACTICE_BATTLE_SECONDS = 900
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
@@ -1054,6 +1055,7 @@ class GameHandler(BaseRequestHandler):
         self.attack_sequence = None
         self.pending_cast = None
         self.practice_score_snapshot = None
+        self.practice_result_player = None
         self.airbus_boarded = False
         self.store_trade_sequence = None
         self.craft_sequence = None
@@ -1302,7 +1304,8 @@ class GameHandler(BaseRequestHandler):
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
-                                        PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_SCORE,
+                                        PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_START,
+                                        PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT,
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
                                     )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
@@ -1352,6 +1355,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_missions()
                 if self.practice_counter_buff_due(effect_time):
                     self.sync_practice_counter_buff(int(effect_time * 1000))
+                if self.practice_result_due(effect_time):
+                    self.server.publish_practice_score(self.scene, listener=self)
                 if self.next_mount_skin_deadline is not None and effect_time >= self.next_mount_skin_deadline:
                     self.sync_mount_wardrobe(int(effect_time))
                 self.expire_mail(wall_time)
@@ -2033,17 +2038,36 @@ class GameHandler(BaseRequestHandler):
             self.visible_shared_targets[npc.server_id] = current
 
     def sync_practice_battle(self, role):
-        """Send the active battle snapshot to an acknowledged participant.
+        """Send the active battle snapshot for a match without scoring.
+
+        Scored matches synchronize their start, score and result together.
 
         Args:
             role: Authenticated role with its saved scene.
         """
         admission = self.server.practice_battles.get(self.scene.class_id)
         if (admission is not None and role["id"] in admission.role_ids
+                and admission.battle.score_target is None
                 and role["scene_class"] == self.scene.class_id):
             now = int(self.server.world.clock())
             if 0 <= now < admission.battle.deadline:
                 self.reply(PRACTICE_BATTLE_START, admission.battle.packet(now))
+
+    def practice_result_due(self, now):
+        """Check whether the current entry needs a finished match snapshot.
+
+        Args:
+            now: World clock in seconds.
+
+        Returns:
+            Whether an invited scene player has reached the scoring deadline.
+        """
+        player = self.scene_player
+        if player is None or player is self.practice_result_player or not self.scene_acknowledged:
+            return False
+        admission = self.server.practice_scoring.get(player.scene.class_id)
+        return (admission is not None and player.role["id"] in admission.role_ids
+                and now >= admission.battle.deadline)
 
     def sync_combat_skills(self, role):
         """Publish learned skills and panel bindings with their active IDs.
@@ -5876,25 +5900,31 @@ class GlobalGameServer(ThreadingTCPServer):
                     if (player := peer.scene_player) is not None and peer.owns_scene_player(player)}
 
     def publish_practice_score(self, scene, *, listener=None):
-        """Publish the latest committed points to ready match participants.
+        """Publish committed points and a decisive result to ready participants.
 
         Derive points from saved target HP. Serialize reads and enqueueing so
         simultaneous defeats cannot deliver an older score after a newer one.
+        At the deadline wait for combat transactions already in progress.
+        A late entry with a decisive score needs side IDs before the result.
 
         Args:
             scene: The scene and instance whose target defeats count.
-            listener: A newly confirmed session to synchronize, or None to
-                publish the update to both participants.
+            listener: A confirmed session requesting its snapshot, or None to
+                publish the live score update to both participants.
         """
         admission = self.practice_scoring.get(scene.class_id)
-        if admission is None or (listener is not None and (
-            listener.role_id not in admission.role_ids or self.world.clock() >= admission.battle.deadline
-        )):
+        if admission is None or (listener is not None and listener.role_id not in admission.role_ids):
             return
         with self.practice_score_lock:
+            now = int(self.world.clock())
+            finished = now >= admission.battle.deadline
+            if now < 0 or (finished and (listener is None or not listener.practice_result_due(now))):
+                return
             try:
                 with closing(self.world.connect()) as database:
-                    winners = {role_id for role_id, in database.execute("""
+                    if finished:
+                        database.execute("BEGIN IMMEDIATE")
+                    scorers = {role_id for role_id, in database.execute("""
                         SELECT character_id FROM global_combat_targets
                         WHERE scene_class = ? AND scene_instance = ? AND server_id = ? AND hp = 0
                             AND character_id IN (?, ?)
@@ -5903,16 +5933,29 @@ class GlobalGameServer(ThreadingTCPServer):
                 return
             army_a, army_b = admission.battle.armies
             role_a, role_b = admission.role_ids
-            body = (integer(1, army_a.id) + integer(2, role_a in winners)
-                    + integer(3, army_b.id) + integer(4, role_b in winners))
+            points_a, points_b = int(role_a in scorers), int(role_b in scorers)
+            body = integer(1, army_a.id) + integer(2, points_a) + integer(3, army_b.id) + integer(4, points_b)
+            winner = None
+            if points_a != points_b:
+                winner = army_a if points_a > points_b else army_b
             peers = self.team_peers()
             for role_id in peers.keys() & set(admission.role_ids):
                 peer, player = peers[role_id]
-                if (player.scene is not scene or (listener is not None and peer is not listener)
-                        or peer.practice_score_snapshot == (player, body)):
+                if player.scene is not scene or (listener is not None and peer is not listener):
                     continue
-                peer.practice_score_snapshot = player, body
-                peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)
+                previous = peer.practice_score_snapshot
+                new_entry = previous is None or previous[0] is not player
+                if finished:
+                    peer.practice_result_player = player
+                    if winner is None and new_entry:
+                        continue
+                if new_entry:
+                    peer.write_reply(PRACTICE_BATTLE_START, admission.battle.packet(now), expected_player=player)
+                if previous != (player, body):
+                    peer.practice_score_snapshot = player, body
+                    peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)
+                if finished and winner is not None:
+                    peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, winner.id), expected_player=player)
 
     def nearby_chat_audience(self, account):
         """Find the role and peers within reach in the confirmed TCP scene.
@@ -6356,13 +6399,13 @@ class GlobalGameServer(ThreadingTCPServer):
     def service_actions(self):
         """Advance each live session's timers and heartbeat independently.
 
-        Check mission and combat deadlines between normal heartbeats.
+        Check mission, combat and scored match deadlines between heartbeats.
         """
         if self.shared_targets:
             self.advance_shared_respawns()
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
-        has_timers = self.has_mission_timers or self.has_practice_counter_buffs
+        has_timers = self.has_mission_timers or self.has_practice_counter_buffs or bool(self.practice_scoring)
         if not heartbeat_due and not has_timers:
             return
         if heartbeat_due:
@@ -6378,6 +6421,7 @@ class GlobalGameServer(ThreadingTCPServer):
         for handler in connections:
             if not heartbeat_due and not (
                 handler.mission_timer_due(wall_time) or handler.practice_counter_buff_due(wall_time)
+                or handler.practice_result_due(wall_time)
             ):
                 continue
             if self.scene_players:

@@ -479,7 +479,19 @@ class GlobalGameTest(unittest.TestCase):
             acknowledge(clients[0])
 
     def test_authored_match_scores_one_committed_defeat_for_its_participants(self):
-        """Check scoped score snapshots, combat eligibility and persistence through TCP."""
+        """Check scoped score snapshots, the deadline result and TCP restoration."""
+        self.check_authored_match_result(tie=False)
+
+    def test_authored_match_with_equal_scores_does_not_report_a_winner(self):
+        """Check that the result packet does not turn a tie into a defeat."""
+        self.check_authored_match_result(tie=True)
+
+    def check_authored_match_result(self, *, tie):
+        """Exercise an authored battle over TCP and repeat entry after restart.
+
+        Args:
+            tie: Whether the second participant also earns a point.
+        """
         initial = 1_800_200_000
         now = initial - 1
         army_a, army_b, target, skill = 229411, 229412, 229501, 229601
@@ -553,6 +565,26 @@ class GlobalGameTest(unittest.TestCase):
                 messages = [message for message, _ in packets]
                 self.assertLess(messages.index(11155), messages.index(13057))
 
+        def verify_finished_entry(client, *, invited):
+            """Check the wire sequence after acknowledging a finished match.
+
+            Args:
+                client: Connected TCP client.
+                invited: Whether the role participated in this match.
+            """
+            client.send(10276, integer(1, 1))
+            packets = [(message, body) for message, body in commands(client)
+                       if message in (11155, 13057, 10943)]
+            if not invited or tie:
+                self.assertEqual(packets, [])
+                return
+            self.assertEqual([message for message, _ in packets], [11155, 13057, 10943])
+            start = dict(scalar_fields(packets[0][1]))
+            self.assertEqual({tag: start[tag] for tag in range(1, 5)},
+                             {1: army_a, 2: army_b, 3: initial, 4: now})
+            self.assertEqual(scores(packets), [one])
+            self.assertEqual(packets[2][1], integer(1, army_a))
+
         factory = partial(GlobalGameServer, scene_players=True)
         serve = partial(self.serve, lobby, extra_scenes=(match,), accounts=accounts, combat=combat,
                         starting_stats=LAB_STARTING_STATS, game_factory=factory)
@@ -608,26 +640,55 @@ class GlobalGameTest(unittest.TestCase):
                 first.send(12890, attack)
                 self.assertFalse(any(message in (10672, 13057) for message, _ in commands(first)))
                 self.assertEqual(scores(commands(second)), [])
+                if tie:
+                    second.send(12890, attack)
+                    self.assertEqual(scores(commands(second)), [])
+                    combat_clock.return_value += 500_000_000
+                    second.send(12890, attack)
+                    self.assertEqual(scores(commands(second)), [one | {4: 1}])
+                    self.assertEqual(scores(commands(first)), [one | {4: 1}])
+                now = initial + 899
+                for client in clients:
+                    self.assertFalse(any(message == 10943 for message, _ in commands(client)))
+
+                now = initial + 900
+                if tie:
+                    game.next_heartbeat = 0
+                for client in (first, second):
+                    if tie:
+                        self.take(client, 1)
+                        client.send(2)
+                    else:
+                        self.assertEqual(self.take(client, 10943), {1: army_a})
+                    client.send(10276, integer(1, 1))
+                    self.assertFalse(any(message in (11155, 13057, 10943) for message, _ in commands(client)))
+                self.assertFalse(any(message in (11155, 13057, 10943) for message, _ in commands(visitor)))
+                second.send(12890, attack)
+                self.assertFalse(any(message in (10672, 13057, 10943) for message, _ in commands(second)))
+                first.send(11386, integer(1, 2))
+                self.assertEqual(self.take(first, 12737), {1: 2})
+                first.send(11271, integer(1, roles[0]))
+                self.assertEqual(self.take(first, 12354), {1: 0, 2: roles[0]})
+                self.read_scene(first, roles[0], class_id=match.class_id)
+                verify_finished_entry(first, invited=True)
                 with closing(web.connect()) as database:
                     rows = database.execute("""
                         SELECT character_id, hp FROM global_combat_targets WHERE server_id = ?
+                        ORDER BY character_id
                     """, (target,)).fetchall()
-                    self.assertEqual([tuple(row) for row in rows], [(roles[0], 0)])
+                    self.assertEqual([tuple(row) for row in rows], [(role, 0) for role in roles[:2 if tie else 1]])
 
             with serve() as (web, game), ExitStack() as stack:
+                now += 2
                 web.clock = lambda: now
-                for key, role in zip(keys[:2], roles):
+                for key, role in zip(keys, roles):
                     _, ticket = self.ticket(web, key)
                     client = stack.enter_context(self.connect(game, ticket))
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                     self.read_scene(client, role, class_id=match.class_id)
-                    client.send(10276, integer(1, 1))
-                    self.assertEqual(scores(commands(client)), [one])
-                now = initial + 900
-                client.send(12890, attack)
-                self.assertFalse(any(message in (10672, 13057) for message, _ in commands(client)))
+                    verify_finished_entry(client, invited=role in roles[:2])
 
     def test_match_admission_request_has_no_effect_without_a_scene_profile(self):
         """Keep the request inactive in scenes with no authored admission."""

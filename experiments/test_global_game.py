@@ -11903,6 +11903,110 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([body for message, body in defeated if message == 11468], [{1: 2}])
                 self.assertEqual(game.role("second", second_role)["experience"], 4)
 
+    def test_shared_target_awards_one_winner_when_two_roles_finish_it_after_restart(self):
+        """Resume a wounded target and grant its defeat to one of two competing roles."""
+        scene_id, actor_id, skill_id = 1201, 77021, 77022
+        scene = Scene(scene_id, (0, 0, 0), npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor_id, "hp": 5,
+                         "experience": 2, "shared_respawn_ms": 60_000}],
+        }
+        serve = partial(self.serve, scene, combat=combat, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+        attack = integer(1, skill_id) + integer(2, actor_id)
+        now = 100
+
+        def enter(client, role, hp, *, name=None):
+            """Select and acknowledge the scene, checking the target's visible health.
+
+            Args:
+                client: Connected TCP client.
+                role: Existing role ID, or None to create a role.
+                hp: Expected target health, including zero for an absent target.
+                name: Name to use when creating a role.
+
+            Returns:
+                The role ID after selection or creation.
+            """
+            self.take(client, 10003)
+            if role is None:
+                role = self.create(client, name)
+            else:
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+            self.read_scene(client, role, class_id=scene_id)
+            client.send(10276, integer(1, 1))
+            for message in (11754, 12914, 12432):
+                self.take(client, message)
+            if hp:
+                npc = dict(scalar_fields(self.take(client, 10870)[1]))
+                self.assertEqual((npc[1], npc[12], npc[15]), (actor_id, hp, 5))
+            return role
+
+        with (patch("local_world.time", lambda: now),
+              patch("global_game.time_ns", side_effect=lambda: now * 1_000_000_000)):
+            with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as first:
+                first_role = enter(first, None, 5, name="MeadowNorth")
+                first.send(12890, attack)
+                for message in (10639, 10708, 10937):
+                    self.take(first, message)
+                self.assertEqual(self.take(first, 10672), {1: actor_id, 2: 2})
+
+            now = 101
+            with serve() as (web, game), ExitStack() as stack:
+                first = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+                enter(first, first_role, 2)
+                second = stack.enter_context(self.connect(game, self.ticket(web, OTHER_KEY)[1]))
+                second_role = enter(second, None, 2, name="MeadowWest")
+                self.assertEqual(self.take(first, 12507)[4], second_role)
+                self.assertEqual(self.take(second, 12507)[4], first_role)
+                barrier = Barrier(2, timeout=5)
+
+                def finish(client):
+                    """Send a lethal strike alongside the other role and wait for its result.
+
+                    Args:
+                        client: TCP client for one contender.
+
+                    Returns:
+                        The packets processed before the command barrier reply.
+                    """
+                    barrier.wait()
+                    client.send(12890, attack)
+                    client.send(1)
+                    messages = []
+                    while (message := client.receive()[0]) != 2:
+                        if message == 1:
+                            client.send(2)
+                        messages.append(message)
+                    return messages
+
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    results = list(workers.map(finish, (first, second)))
+                self.assertCountEqual([(messages.count(10708), messages.count(11468)) for messages in results],
+                                      [(1, 1), (0, 0)])
+                winner = first_role if 11468 in results[0] else second_role
+                with closing(web.connect()) as database:
+                    saved = database.execute(
+                        "SELECT hp, generation, respawn_at_ms FROM global_shared_combat_spawns",
+                    ).fetchone()
+                    self.assertEqual(tuple(saved), (0, 1, 161_000))
+                    cooldowns = dict(database.execute(
+                        "SELECT character_id, ready_at FROM global_combat_cooldowns",
+                    ))
+                    expected = {first_role: 101_000, winner: 102_000}
+                    self.assertEqual(cooldowns, expected)
+
+            now = 160
+            with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as first:
+                enter(first, first_role, 0)
+                first.send(12890, attack)
+                self.flush_commands(first)
+                for role, account in ((first_role, "local"), (second_role, "second")):
+                    self.assertEqual(game.role(account, role)["experience"], 2 if role == winner else 0)
+
     def test_shared_target_snapshot_is_isolated_across_active_scene_transfers(self):
         scene_id, actor_id, skill_id = 1201, 77021, 77022
         scene = Scene(scene_id, (0, 0, 0), instance=1, npcs=(SceneNpc(actor_id, 77023, (1, 0, 0), 1, 2),))

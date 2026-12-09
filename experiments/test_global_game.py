@@ -8020,6 +8020,79 @@ class GlobalGameTest(unittest.TestCase):
         }}
         return backpack_from_tables(self.directory, selection)
 
+    def test_authored_starplate_selects_one_eligible_trait_and_restores_it(self):
+        """Check guarded selection, replacement, cancellation, and reconnect."""
+        from dataclasses import replace
+
+        from global_inventory import EquipmentRule, parse_bag
+
+        plate = 73121
+        bag = parse_bag({"slots": 2, "items": {str(plate): {"max_stack": 1, "bound": True}}})
+        bag = replace(bag, equipment={plate: EquipmentRule(16, 1, 10, 1)})
+        rules = {"item_id": plate, "min_star_level": 3, "stars": {"701": 3, "702": 4, "703": 2}}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, starplate=rules))
+
+        def verify_state(client, *, opened, active=0, sync_type=0):
+            """Expect the active selection and configured stars on the wire."""
+            fields = self.take(client, 11980, repeated=True)
+            self.assertEqual({tag: value for tag, value in fields if tag != 1},
+                             {2: opened, 3: 0, 4: active, 5: sync_type, 6: 1, 7: 0})
+            levels = [(701, 3), (702, 4), (703, 2)] if opened else []
+            self.assertEqual([dict(scalar_fields(value)) for tag, value in fields if tag == 1],
+                             [{1: star, 2: level, 3: 0, 4: 0} for star, level in levels])
+
+        def change(client, star, operation, *, parameter=0):
+            """Send the observed three-field request form."""
+            client.send(10309, integer(1, star) + integer(2, operation) + integer(3, parameter))
+
+        with serve() as (web, game):
+            role = game.create_role("local", "Test Constellation", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, plate, 1))
+            with self.gem_socket_client(web, game, role) as (_, client, slots):
+                verify_state(client, opened=0)
+                change(client, 701, 2)
+                self.flush_commands(client)
+                guid = slots[0, 0][2]
+                client.send(11816, integer(1, guid))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                verify_state(client, opened=1)
+                for star, operation, parameter in ((703, 2, 0), (999, 2, 0), (701, 2, 1), (701, 0, 0)):
+                    change(client, star, operation, parameter=parameter)
+                    self.flush_commands(client)
+                for star in (701, 701, 702):
+                    change(client, star, 2)
+                    verify_state(client, opened=1, active=star, sync_type=3)
+                change(client, 701, 3)
+                self.flush_commands(client)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+            self.assertEqual(slots[1, 16][2], guid)
+            verify_state(client, opened=1, active=702)
+            client.send(10657, integer(1, guid))
+            self.take(client, 10408)
+            self.take(client, 10408)
+            verify_state(client, opened=0)
+            client.send(11816, integer(1, guid))
+            self.take(client, 10408)
+            self.take(client, 10408)
+            verify_state(client, opened=1, active=702)
+            change(client, 702, 3)
+            verify_state(client, opened=1, sync_type=3)
+            client.send(10657, integer(1, guid))
+            self.take(client, 10408)
+            self.take(client, 10408)
+            verify_state(client, opened=0)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+            verify_state(client, opened=0)
+            self.assertEqual(slots[0, 0][2], guid)
+            client.send(11816, integer(1, guid))
+            self.take(client, 10408)
+            self.take(client, 10408)
+            verify_state(client, opened=1)
+
     def test_authored_physical_attack_tracks_the_private_equipped_weapon(self):
         """Restore the same weapon and exact derived range on reconnect."""
         from global_item_data import backpack_from_tables

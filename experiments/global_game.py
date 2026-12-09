@@ -20,6 +20,7 @@ import global_chat_frames
 import global_daily_sign_in
 import global_duels
 import global_party
+import global_starplate
 import lab_gem_socket
 import lab_refinement
 import lab_test_recharges
@@ -1428,6 +1429,10 @@ class GameHandler(BaseRequestHandler):
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
             self.assign_skill_bar(transform(body, self.nonce))
             return
+        if (message == global_starplate.CHANGE_STARPLATE_TRAIT and self.server.starplate is not None
+                and self.scene_acknowledged):
+            self.change_starplate_trait(transform(body, self.nonce))
+            return
         if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
             self.upgrade_practice_skill(transform(body, self.nonce))
             return
@@ -1535,6 +1540,8 @@ class GameHandler(BaseRequestHandler):
                 self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
             self.sync_attributes(role)
             if first_ack and role is not None:
+                if self.server.starplate is not None:
+                    self.sync_starplate(role)
                 self.sync_practice_life_state(role)
                 if self.server.has_practice_counter_buffs:
                     self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
@@ -1837,6 +1844,39 @@ class GameHandler(BaseRequestHandler):
                     raise sqlite3.IntegrityError("Could not save the skill bar assignment")
                 bar[slot] = skill_id
         self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
+
+    def sync_starplate(self, role):
+        """Publish the trait panel state after entering or changing equipment.
+
+        Keep the saved trait when its item is unequipped. A closed panel does
+        not expose the unavailable selection.
+
+        Args:
+            role: Authenticated character receiving the snapshot.
+        """
+        profile = self.server.starplate
+        with closing(self.server.world.connect()) as database:
+            opened = profile.equipped(database, role["id"])
+            active = profile.selected(database, role["id"]) if opened else 0
+        self.reply(global_starplate.SYNC_STARPLATE, profile.packet(role["profession"], opened=opened, active=active))
+
+    def change_starplate_trait(self, payload):
+        """Apply and acknowledge a trait selection after its transaction commits.
+
+        Args:
+            payload: Encoded request containing a star and operation.
+        """
+        profile = self.server.starplate
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            active = profile.change_selection(database, self.role_id, payload)
+        if active is not None:
+            self.reply(global_starplate.SYNC_STARPLATE, profile.packet(
+                role["profession"], opened=True, active=active, sync_type=global_starplate.TRAIT_CHANGED,
+            ))
 
     def use_skill(self, payload, sequence):
         """Resolve one selected role's attack and publish its committed effects.
@@ -2640,6 +2680,9 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots({source: replaced}, refinement_levels=refinement_levels)
         if equip_slot == WEAPON_SLOT and self.server.has_fixed_weapon_attack:
             self.sync_attributes(self.server.role(self.account.id, self.role_id))
+        if equip_slot == global_starplate.STARPLATE_SLOT and self.server.starplate is not None:
+            if (role := self.server.role(self.account.id, self.role_id)) is not None:
+                self.sync_starplate(role)
 
     def refine_equipment(self, payload):
         """Handle an authored refinement step at its configured NPC.
@@ -4131,7 +4174,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  daily_sign_in=False,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
-                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None):
+                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
+                 starplate=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4175,6 +4219,7 @@ class GlobalGameServer(ThreadingTCPServer):
             test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
+            starplate: Optional equipment-gated trait selection profile.
 
         Raises:
             ValueError: A profile conflicts with the active maps or rules.
@@ -4213,6 +4258,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        self.starplate = global_starplate.Starplate.parse(starplate, self.bag)
         if daily_sign_in and (self.bag is None or global_daily_sign_in.FIRST_REWARD not in self.bag.items):
             raise ValueError("Daily sign-in requires item 807 in the authored Bag")
         self.daily_sign_in = daily_sign_in
@@ -4515,6 +4561,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(lab_gem_socket.ROLE_SCHEMA if self.native_role_socket else lab_gem_socket.SCHEMA)
                 if self.bag.mount_skins_enabled:
                     create_mount_skin_schema(database)
+            if self.starplate is not None:
+                database.execute(global_starplate.STARPLATE_SCHEMA)
             if self.kitbag_items is not None:
                 oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
                                              (MAX_BACKPACK_SLOTS_WITH_KITBAG,)).fetchone()

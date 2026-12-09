@@ -172,6 +172,8 @@ PRACTICE_TAME_SKILL = 51301
 PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
 PRACTICE_ADMISSION_REQUEST = 11449
+PRACTICE_BATTLE_START = 11155
+PRACTICE_BATTLE_SECONDS = 900
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
 AUTO_COMBAT_UPDATE = 11214
@@ -494,20 +496,77 @@ class PracticePet:
 
 
 @dataclass(frozen=True)
+class PracticeArmy:
+    """Define one authored side and the home position sent to the client."""
+
+    id: int
+    name: str
+    home: tuple[float, float, float]
+
+    def __post_init__(self):
+        """Validate the side identity and fix its position."""
+        if (not positive_item_integer(self.id) or not isinstance(self.name, str) or not self.name.strip()
+                or not valid_position(self.home)):
+            raise ValueError("Invalid practice army")
+        self.name.encode("utf-8")
+        object.__setattr__(self, "home", tuple(self.home))
+
+
+@dataclass(frozen=True)
+class PracticeBattle:
+    """Keep the schedule and sides shared by both invited roles."""
+
+    start_at: int
+    armies: tuple[PracticeArmy | dict[str, object], PracticeArmy | dict[str, object]]
+
+    def __post_init__(self):
+        """Validate the wire time range and the two distinct sides."""
+        if (not positive_item_integer(self.start_at) or self.deadline >= 2**31
+                or not isinstance(self.armies, (list, tuple)) or len(self.armies) != 2):
+            raise ValueError("A practice battle requires a valid start time and two armies")
+        armies = tuple(army if isinstance(army, PracticeArmy) else PracticeArmy(**army) for army in self.armies)
+        if armies[0].id == armies[1].id:
+            raise ValueError("Practice battle army IDs must differ")
+        object.__setattr__(self, "armies", armies)
+
+    @property
+    def deadline(self):
+        """Return the end time derived by the ordinary client handler."""
+        return self.start_at + PRACTICE_BATTLE_SECONDS
+
+    def packet(self, now):
+        """Encode the battle start and the current server time.
+
+        Args:
+            now: Current server epoch time in whole seconds.
+
+        Returns:
+            The battle-start payload with each side's identity and home position.
+        """
+        first, second = self.armies
+        return (integer(1, first.id) + integer(2, second.id) + integer(3, self.start_at) + integer(4, now)
+                + blob(5, first.name.encode("utf-8")) + blob(6, second.name.encode("utf-8"))
+                + b"".join(real(tag, value) for tag, value in enumerate((*first.home, *second.home), 7)))
+
+
+@dataclass(frozen=True)
 class PracticeAdmission:
     """Configure one match destination and its two invited roles."""
 
     scene_class: int
     role_ids: tuple[int, int]
+    battle: PracticeBattle | dict[str, object] | None = None
 
     def __post_init__(self):
-        """Validate the destination and freeze two distinct role IDs."""
+        """Validate the destination, invited roles and optional battle."""
         if (not positive_item_integer(self.scene_class)
                 or not isinstance(self.role_ids, (list, tuple))
                 or len(self.role_ids) != 2 or not all(positive_item_integer(role_id) for role_id in self.role_ids)
                 or self.role_ids[0] == self.role_ids[1]):
             raise ValueError("Practice admission requires a destination and two distinct role IDs")
         object.__setattr__(self, "role_ids", tuple(self.role_ids))
+        if self.battle is not None and not isinstance(self.battle, PracticeBattle):
+            object.__setattr__(self, "battle", PracticeBattle(**self.battle))
 
 
 @dataclass(frozen=True)
@@ -527,7 +586,7 @@ class Scene:
     practice_recovery: bool = False
     practice_flight: PracticeFlight | dict[str, int] | None = None
     practice_pet: PracticePet | dict[str, int | str] | None = None
-    practice_admission: PracticeAdmission | dict[str, int | list[int]] | None = None
+    practice_admission: PracticeAdmission | dict[str, object] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1412,7 +1471,8 @@ class GameHandler(BaseRequestHandler):
         if message == PRACTICE_ADMISSION_REQUEST:
             if (not body and self.scene_acknowledged and not self.role_selection_pending
                     and (admission := self.scene.practice_admission) is not None
-                    and self.role_id in admission.role_ids):
+                    and self.role_id in admission.role_ids
+                    and (admission.battle is None or self.server.world.clock() < admission.battle.deadline)):
                 role = self.server.role(self.account.id, self.role_id)
                 if role is not None and role["scene_class"] == self.scene.class_id:
                     self.enter_scene(role, destination=self.server.scenes[admission.scene_class])
@@ -1654,6 +1714,7 @@ class GameHandler(BaseRequestHandler):
                         for stall in stalls:
                             self.publish_market_stall(stall)
                     if role is not None:
+                        self.sync_practice_battle(role)
                         self.sync_combat_skills(role)
                     if self.server.bag is not None:
                         self.sync_bag()
@@ -1832,6 +1893,19 @@ class GameHandler(BaseRequestHandler):
                     state = npc_message(npc, hp=current.hp, max_hp=current.max_hp)
                     self.write_reply(CREATE_NPC, state, expected_player=player)
             self.visible_shared_targets[npc.server_id] = current
+
+    def sync_practice_battle(self, role):
+        """Send the active battle snapshot to an acknowledged participant.
+
+        Args:
+            role: Authenticated role with its saved scene.
+        """
+        admission = self.server.practice_battles.get(self.scene.class_id)
+        if (admission is not None and role["id"] in admission.role_ids
+                and role["scene_class"] == self.scene.class_id):
+            now = int(self.server.world.clock())
+            if 0 <= now < admission.battle.deadline:
+                self.reply(PRACTICE_BATTLE_START, admission.battle.packet(now))
 
     def sync_combat_skills(self, role):
         """Publish learned skills and panel bindings with their active IDs.
@@ -4973,11 +5047,16 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Duplicate scene class")
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
             raise ValueError("Scene exit destination is missing from the game profiles")
-        if any(
-            admission.scene_class == profile.class_id or admission.scene_class not in self.scenes
-            for profile in profiles if (admission := profile.practice_admission) is not None
-        ):
+        admissions = {profile.class_id: profile.practice_admission for profile in profiles
+                      if profile.practice_admission is not None}
+        if any(admission.scene_class == origin or admission.scene_class not in self.scenes
+               for origin, admission in admissions.items()):
             raise ValueError("Practice admission requires a different registered destination scene")
+        self.practice_battles = {admission.scene_class: admission for admission in admissions.values()
+                                 if admission.battle is not None}
+        admission_counts = Counter(admission.scene_class for admission in admissions.values())
+        if any(admission_counts[scene_class] != 1 for scene_class in self.practice_battles):
+            raise ValueError("A practice battle requires a dedicated destination scene")
         if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
         self.copy_event_quests = {}

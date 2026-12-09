@@ -372,6 +372,112 @@ class GlobalGameTest(unittest.TestCase):
                     player.send(10276, integer(1, 1))
                     self.flush_commands(player)
 
+    def test_authored_match_snapshot_is_shared_until_its_deadline(self):
+        """Publish the same private snapshot to both participants after scene acknowledgement."""
+        initial = 1_800_100_000
+        deadline = initial + 900
+        now = initial - 11
+        army_a = {"id": 228411, "name": "Cedar Torch", "home": (51, 0, 62)}
+        army_b = {"id": 228412, "name": "River Pine", "home": (73, 0, 36)}
+        match = Scene(228402, (58, 0, 49), instance=62)
+        lobby_path = self.directory / "battle-lobby.json"
+        lobby_path.write_text(json.dumps({
+            "class_id": 228401, "spawn": (24, 0, 39),
+            "practice_admission": {"scene_class": match.class_id, "role_ids": [1, 2],
+                                   "battle": {"start_at": initial, "armies": [army_a, army_b]}},
+        }), encoding="utf-8")
+        lobby = load_scene(lobby_path)
+        accounts = ACCOUNTS | {"visitor": "visitor-account-test-key-for-practice-battle"}
+        keys = (TEST_KEY, OTHER_KEY, accounts["visitor"])
+        roles = []
+
+        def acknowledge(client, *, expect_snapshot=False):
+            """Acknowledge the scene and verify the exact snapshot and packet boundary.
+
+            Args:
+                client: Connected TCP client.
+                expect_snapshot: Whether synchronization owes this role a battle snapshot.
+            """
+            client.send(10276, integer(1, 1))
+            if expect_snapshot:
+                fixed = position(army_a["home"], 7) + position(army_b["home"], 10)
+                self.assertEqual(self.take(client, 11155), {
+                    1: army_a["id"], 2: army_b["id"], 3: initial, 4: now,
+                    5: b"Cedar Torch", 6: b"River Pine", **dict(scalar_fields(fixed)),
+                })
+            self.flush_commands(client)
+
+        def arrival(client, role, scene):
+            """Read the scene and actor assignment after a transfer.
+
+            Args:
+                client: Connected TCP client.
+                role: Role expected at the destination.
+                scene: Expected destination scene.
+            """
+            fields = self.take(client, 10954)
+            self.assertEqual((fields[1], fields[2], fields[5]), (scene.class_id, scene.instance, role))
+            self.assertEqual(self.take(client, 12507)[4], role)
+            self.flush_commands(client)
+
+        serve = partial(self.serve, lobby, extra_scenes=(match,), accounts=accounts)
+        with serve() as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
+            clients = []
+            for key, name in zip(keys, ("CedarWitness", "RiverWitness", "HillVisitor")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                clients.append(client)
+                self.read_scene(client, role, class_id=lobby.class_id)
+                acknowledge(client)
+
+            for role, client in zip(roles[:2], clients):
+                client.send(11449)
+                arrival(client, role, match)
+            for client in clients[:2]:
+                acknowledge(client, expect_snapshot=True)
+                acknowledge(client)
+
+            visitor = clients[2]
+            visitor.send(11449)
+            self.flush_commands(visitor)
+            self.assertTrue(game.transfer_role("visitor", roles[2], match.class_id))
+            arrival(visitor, roles[2], match)
+            acknowledge(visitor)
+
+        with serve() as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
+            now = deadline - 1
+            clients = []
+            for key, role in zip(keys, roles):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, class_id=match.class_id)
+                self.flush_commands(client)
+                acknowledge(client, expect_snapshot=role in roles[:2])
+                clients.append(client)
+
+            now = deadline
+            self.assertTrue(game.transfer_role("second", roles[1], lobby.class_id))
+            arrival(clients[1], roles[1], lobby)
+            acknowledge(clients[1])
+            clients[1].send(11449)
+            self.flush_commands(clients[1])
+            self.assertEqual(game.role("second", roles[1])["scene_class"], lobby.class_id)
+
+            clients[0].send(11386, integer(1, 2))
+            self.assertEqual(self.take(clients[0], 12737), {1: 2})
+            clients[0].send(11271, integer(1, roles[0]))
+            self.assertEqual(self.take(clients[0], 12354), {1: 0, 2: roles[0]})
+            self.read_scene(clients[0], roles[0], class_id=match.class_id)
+            acknowledge(clients[0])
+
     def test_match_admission_request_has_no_effect_without_a_scene_profile(self):
         """Keep the request inactive in scenes with no authored admission."""
         lobby = Scene(82101, (16, 0, 24))

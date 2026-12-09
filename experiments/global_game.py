@@ -1322,7 +1322,7 @@ class GameHandler(BaseRequestHandler):
             self.scene_update_condition.notify()
 
     def send_scene_updates(self):
-        """Publish scene updates and validate queued private chat before delivery."""
+        """Publish queued scene updates while the recipient still has access."""
         try:
             while True:
                 with self.scene_update_condition:
@@ -1381,6 +1381,7 @@ class GameHandler(BaseRequestHandler):
                                         BROADCAST_ATTRIBUTES,
                                         DROP_ITEM_INFO,
                                         COPY_SCENE_PROGRESS,
+                                        SCENE_BUILDING_UPDATE,
                                         PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_START,
                                         PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT,
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
@@ -1396,6 +1397,11 @@ class GameHandler(BaseRequestHandler):
                             expected_player, dict(scalar_fields(body))[3],
                         ):
                             continue
+                        if message == SCENE_BUILDING_UPDATE and expected_player is not None:
+                            with closing(self.server.world.connect()) as database:
+                                if not can_visit_home(database, expected_player.scene.instance, self.role_id,
+                                                      int(self.server.world.clock())):
+                                    continue
                         self.write_wire_frame(*frame)
                     if echo is not None:
                         sender.write_reply(*frame, expected_player=sender_player)
@@ -5111,6 +5117,8 @@ class GameHandler(BaseRequestHandler):
             record("game_home_layout_unavailable", role_id=self.role_id)
             return
         self.reply(message, payload)
+        if edit is not None:
+            self.server.broadcast_home_building_update(self, owner, payload)
 
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.
@@ -6312,6 +6320,39 @@ class GlobalGameServer(ThreadingTCPServer):
                 peer.reply(DELETE_GATHER, source.point_packet())
             except OSError:
                 pass
+
+    def broadcast_home_building_update(self, author, owner_id, payload):
+        """Send a committed home edit to active guests who may enter the home.
+
+        Queue the edit against the guest's confirmed scene entry so a change
+        of role, room, or guest permission can invalidate it before delivery.
+
+        Args:
+            author: Handler that committed the building edit.
+            owner_id: Owner whose home instance contains the edit.
+            payload: Encoded building update to publish.
+        """
+        with self.connections_lock:
+            peers = tuple(self.connections)
+        try:
+            with closing(self.world.connect()) as database:
+                if personal_home(database, owner_id) is None:
+                    return
+                now = int(self.world.clock())
+                for peer in peers:
+                    try:
+                        with peer.send_lock:
+                            if (peer is author or peer.role_id in (None, owner_id) or peer.role_selection_pending
+                                    or not peer.scene_acknowledged or peer.scene.class_id != self.home_scene.class_id
+                                    or peer.scene.instance != owner_id or peer.request is not peer.account.game_socket
+                                    or not self.session_valid(peer.account, peer.token)
+                                    or not can_visit_home(database, owner_id, peer.role_id, now)):
+                                continue
+                            peer.write_reply(SCENE_BUILDING_UPDATE, payload, expected_player=peer.scene_player)
+                    except OSError:
+                        pass
+        except sqlite3.Error:
+            record("game_home_layout_unavailable", role_id=author.role_id)
 
     def broadcast_market_stall(self, scene, market, *, opened):
         with self.connections_lock:

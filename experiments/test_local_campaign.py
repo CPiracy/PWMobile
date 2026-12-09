@@ -1313,6 +1313,66 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(owner)["companion_progress"], learned)
             self.assertEqual(self.command("gather", "reed-bank")["items"]["reed"], 1)
 
+    def test_companion_training_ranks_are_independent_by_profile_and_role(self):
+        """Keep earned and legacy ranks on their own companions across restarts."""
+        from local_campaign import COMPANION
+
+        scout, shoal = "field-scout", "shoal-guide"
+        first = {"rank": 1, "gather_reach": 1}
+        second = {"rank": 2, "gather_reach": 2}
+        with self.serve():
+            owner, legacy = (self.create(name) for name in ("Profile Trainer", "Legacy Trainer"))
+            self.enter(legacy)
+            self.command("talk", "lab-guide")
+            self.command("claim_companion", scout)
+            self.command("summon_companion", scout)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    UPDATE campaign_state SET state = json_set(state, '$.companion_rank', 2)
+                    WHERE character_id = ?
+                """, (legacy,))
+
+            self.enter(owner)
+            self.command("talk", "lab-guide")
+            self.command("claim_companion", scout)
+            self.command("summon_companion", scout)
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            for attempt in range(2):
+                if attempt:
+                    self.now += 8
+                self.walk(1, 2)
+                self.command("use_skill", "field-mote", skill="spark")
+                self.walk(3)
+                self.command("use_skill", "field-mote", skill="strike")
+                self.walk(2, 1, 0)
+            trained = self.command("train_companion", scout)
+            self.assertEqual(trained["companion_progress"], second)
+            self.assertEqual(trained["items"]["fiber"], 1)
+
+        shoal_profile = patch("local_campaign.COMPANION", COMPANION | {"id": shoal})
+        with shoal_profile, self.serve():
+            self.assertEqual(self.enter(legacy)["companion_progress"], first)
+            self.assertEqual(self.enter(owner)["companion_progress"], first)
+            self.assertEqual(self.command("gather", "reed-bank", status=409), {"error": "node_out_of_range"})
+            trained = self.command("train_companion", shoal, key="train-shoal")
+            self.assertEqual(trained["companion_progress"], second)
+            self.assertNotIn("fiber", trained["items"])
+            self.assertEqual(self.command("gather", "reed-bank")["items"]["reed"], 1)
+            self.assertEqual(self.enter(legacy)["companion_progress"], first)
+
+        with self.serve():
+            self.assertEqual(self.enter(owner)["companion_progress"], second)
+            self.assertEqual(self.enter(legacy)["companion_progress"], second)
+
+        with shoal_profile, self.serve():
+            before = self.enter(owner)
+            self.assertEqual(before["companion_progress"], second)
+            self.assertEqual(self.command("train_companion", shoal, key="train-shoal"), trained)
+            self.assertEqual(self.command("train_companion", shoal, status=409), {"error": "companion_rank_cap"})
+            self.assertEqual(self.enter(owner), before)
+            self.assertEqual(self.enter(legacy)["companion_progress"], first)
+
     def test_companion_skill_slots_are_independent_across_profiles(self):
         """Learn a compatible skill while another profile's saved skill is dormant."""
         from local_campaign import COMPANION

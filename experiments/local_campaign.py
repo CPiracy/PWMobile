@@ -1536,10 +1536,18 @@ class Campaign:
 
     @property
     def companion_rank(self):
-        """Return the owned companion's rank, starting at one for older saves."""
+        """Return the saved rank of the current companion type.
+
+        The old untyped rank belongs to the original Field Scout profile.
+
+        Returns:
+            The companion's earned rank, one if untrained, or None if unowned.
+        """
         if self.data.get("companion_active") is None:
             return None
-        return self.data.get("companion_rank", 1)
+        companion_type = COMPANION["id"]
+        legacy_rank = self.data.get("companion_rank", 1) if companion_type == "field-scout" else 1
+        return self.data.get("companion_ranks", {}).get(companion_type, legacy_rank)
 
     @property
     def gather_reach(self):
@@ -1575,7 +1583,7 @@ class Campaign:
         return learned if types == {COMPANION["id"]} else None
 
     def train_companion(self, target):
-        """Spend the configured material to train the role's active companion.
+        """Spend the configured material to raise the active companion type's rank.
 
         Args:
             target: Companion identifier from the tutorial catalog.
@@ -1591,7 +1599,7 @@ class Campaign:
         material, quantity = COMPANION_TRAINING["material"], COMPANION_TRAINING["quantity"]
         require(self.data["items"].get(material, 0) >= quantity, "companion_material_missing")
         self.change_item(material, -quantity)
-        self.data["companion_rank"] = rank + 1
+        self.data.setdefault("companion_ranks", {})[target] = rank + 1
 
     def learn_companion_skill(self, target):
         """Spend one compatible book to fill the current companion profile's slot.

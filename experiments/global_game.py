@@ -231,6 +231,8 @@ TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
 GUILD_HORN_CHANNEL = 17
 GUILD_INFO = 11279
+GUILD_ALLIANCE_RESPONSE = 12136
+ACCEPT_GUILD_ALLIANCE = 0
 NO_GUILD = 2**64 - 1
 NEARBY_CHAT_CHANNEL = 0
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
@@ -1484,6 +1486,11 @@ class GameHandler(BaseRequestHandler):
                         self.reply(global_guild_training.TRAINING_RESULT, result)
                 elif not payload:
                     self.publish_current_guild()
+            return
+        if message == GUILD_ALLIANCE_RESPONSE and self.server.guild_alliance_accept:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.server.accept_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
             return
         if message == PRACTICE_ADMISSION_REQUEST:
             if (not body and self.scene_acknowledged and not self.role_selection_pending
@@ -4896,7 +4903,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
-                 guild_horn=False):
+                 guild_horn=False, guild_alliance_accept=False):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -4945,6 +4952,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
+            guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
             sacred_books: Authored first-rank activations keyed by book ID.
@@ -4973,6 +4981,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world = world
         self.scene = scene
         self.scene_players = scene_players
+        self.guild_alliance_accept = guild_alliance_accept
         self.nearby_chat_radius = nearby_chat_radius
         self.scene_connections_closed = False
         self.automatic_progression = None
@@ -5865,6 +5874,42 @@ class GlobalGameServer(ThreadingTCPServer):
             if handler is not None and not handler.role_selection_pending:
                 with suppress(OSError):
                     handler.publish_guild_chat_membership(guild_id)
+
+    def accept_guild_alliance(self, account_id, role_id, payload):
+        """Accept a pending authored alliance through the existing guild rules.
+
+        The TCP request names the proposing guild. Resolve its current pending
+        relation while holding the same write transaction as acceptance.
+
+        Args:
+            account_id: Account expected to own the selected role.
+            role_id: Current role responding to the proposal.
+            payload: Protobuf body with the proposer GUID and operation.
+        """
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+        except (IndexError, ValueError):
+            return
+        values = dict(fields)
+        proposer = values.get(1, 0)
+        if len(fields) != 2 or not 0 < proposer < 2**63 or values.get(2) != ACCEPT_GUILD_ALLIANCE:
+            return
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+                return
+            current = local_guild.membership(database, role_id)
+            if current is None or current["id"] == proposer:
+                return
+            pair = sorted((current["id"], proposer))
+            proposal = database.execute("""
+                SELECT id FROM local_guild_pacts
+                WHERE first_guild_id = ? AND second_guild_id = ? AND proposed_by = ?
+                    AND kind = 'pact' AND status = 'pending'
+            """, (*pair, proposer)).fetchone()
+            if proposal is not None:
+                with suppress(RuleError):
+                    local_guild.apply(database, role_id, account_id, {"action": "accept_pact", "target": proposal["id"]})
 
     def has_guild_membership(self, role_id, guild_id):
         """Check the recipient's current membership before sending queued chat.

@@ -1,5 +1,7 @@
 """Persist consent and exclusive partnerships in the tutorial world."""
 
+import json
+import re
 from sqlite3 import IntegrityError
 
 from local_rules import require
@@ -38,6 +40,15 @@ def initialize(database):
                 ends_at INTEGER NOT NULL CHECK (ends_at > starts_at)
             )
         """)
+        database.execute("""
+            CREATE TABLE IF NOT EXISTS local_partnership_appointment_receipts (
+                character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+                request_id TEXT NOT NULL,
+                guest_id INTEGER NOT NULL,
+                response TEXT NOT NULL,
+                PRIMARY KEY (character_id, request_id)
+            )
+        """)
 
 
 def configure_appointment(slot):
@@ -62,51 +73,78 @@ def appointment(database, character_id, now, slot, body=None):
         WHERE ends_at > ?
     """, (now,)).fetchone()
     if body is not None:
-        current = change_appointment(database, now, slot, pair, current, body)
+        if body.get("action") == "reserve":
+            return reserve_appointment(database, character_id, now, slot, pair, current, body)
+        target = body.get("reservation_id")
+        require(body.get("action") == "cancel" and body.keys() == {"action", "reservation_id"}
+                and type(target) is int and 0 < target < 2**63, "invalid_appointment_action", 400)
+        require(current is not None and pair is not None and current["partnership_id"] == pair["id"]
+                and current["id"] == target, "appointment_not_found", 404)
+        removed = database.execute("DELETE FROM local_partnership_appointments WHERE id = ?", (target,))
+        if removed.rowcount != 1:
+            raise IntegrityError("Could not cancel partnership appointment")
+        current = None
     if current is None:
         if pair is not None and now < slot["starts_at"]:
             return {**slot, "reservation_id": None, "guest_id": None, "can_enter": False}
     elif character_id == current["guest_id"] or (pair is not None and pair["id"] == current["partnership_id"]):
-        return {
-            "reservation_id": current["id"], "guest_id": current["guest_id"],
-            "starts_at": current["starts_at"], "ends_at": current["ends_at"],
-            "can_enter": current["starts_at"] <= now < current["ends_at"],
-        }
+        return appointment_view(current, now)
     return None
 
 
-def change_appointment(database, now, slot, pair, current, body):
-    """Reserve or cancel the calendar slot inside an immediate transaction."""
-    action = body.get("action")
-    field = "guest_id" if action == "reserve" else "reservation_id"
-    target = body.get(field)
-    require(action in ("reserve", "cancel") and body.keys() == {"action", field}
-            and type(target) is int and 0 < target < 2**63, "invalid_appointment_action", 400)
-    owns_reservation = current is not None and pair is not None and current["partnership_id"] == pair["id"]
-    if action == "cancel":
-        require(owns_reservation and current["id"] == target, "appointment_not_found", 404)
-        removed = database.execute("DELETE FROM local_partnership_appointments WHERE id = ?", (target,))
-        if removed.rowcount != 1:
-            raise IntegrityError("Could not cancel partnership appointment")
-        return None
+def appointment_view(current, now):
+    """Return the reservation and its access state at the given server time."""
+    return {
+        "reservation_id": current["id"], "guest_id": current["guest_id"],
+        "starts_at": current["starts_at"], "ends_at": current["ends_at"],
+        "can_enter": current["starts_at"] <= now < current["ends_at"],
+    }
+
+
+def reserve_appointment(database, character_id, now, slot, pair, current, body):
+    """Save one reservation receipt for the selected role in the current transaction."""
+    guest_id, request_id = body.get("guest_id"), body.get("request_id")
+    require(body.keys() == {"action", "guest_id", "request_id"}
+            and type(guest_id) is int and 0 < guest_id < 2**63
+            and isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id),
+            "invalid_appointment_action", 400)
+    previous = database.execute("""
+        SELECT guest_id, response FROM local_partnership_appointment_receipts
+        WHERE character_id = ? AND request_id = ?
+    """, (character_id, request_id)).fetchone()
+    if previous is not None:
+        require(previous["guest_id"] == guest_id, "request_id_reused")
+        return json.loads(previous["response"])
 
     require(pair is not None, "accepted_partnership_required", 403)
     if current is not None:
-        require(owns_reservation and current["guest_id"] == target, "appointment_unavailable")
-        return current
+        require(current["partnership_id"] == pair["id"] and current["guest_id"] == guest_id, "appointment_unavailable")
+    else:
+        current = create_appointment(database, now, slot, pair, guest_id)
+    response = appointment_view(current, now)
+    receipt = database.execute("""
+        INSERT INTO local_partnership_appointment_receipts (character_id, request_id, guest_id, response)
+        VALUES (?, ?, ?, ?)
+    """, (character_id, request_id, guest_id, json.dumps(response)))
+    if receipt.rowcount != 1:
+        raise IntegrityError("Could not save appointment receipt")
+    return response
 
+
+def create_appointment(database, now, slot, pair, guest_id):
+    """Reserve the configured future slot and clear expired reservations."""
     require(now < slot["starts_at"], "appointment_unavailable")
-    require(target not in (pair["proposer_id"], pair["recipient_id"]), "invalid_appointment_guest", 400)
-    guest = database.execute("SELECT 1 FROM characters WHERE id = ?", (target,)).fetchone()
+    require(guest_id not in (pair["proposer_id"], pair["recipient_id"]), "invalid_appointment_guest", 400)
+    guest = database.execute("SELECT 1 FROM characters WHERE id = ?", (guest_id,)).fetchone()
     require(guest is not None, "character_not_found", 404)
     database.execute("DELETE FROM local_partnership_appointments WHERE ends_at <= ?", (now,))
     saved = database.execute("""
         INSERT INTO local_partnership_appointments (partnership_id, guest_id, starts_at, ends_at)
         VALUES (?, ?, ?, ?)
-    """, (pair["id"], target, slot["starts_at"], slot["ends_at"]))
+    """, (pair["id"], guest_id, slot["starts_at"], slot["ends_at"]))
     if saved.rowcount != 1:
         raise IntegrityError("Could not reserve partnership appointment")
-    return {**slot, "id": saved.lastrowid, "partnership_id": pair["id"], "guest_id": target}
+    return {**slot, "id": saved.lastrowid, "guest_id": guest_id}
 
 
 def snapshot(database, character_id, now):

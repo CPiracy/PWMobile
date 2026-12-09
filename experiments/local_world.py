@@ -246,6 +246,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.account_storage(int(match[1]))
         elif match := EQUIPPED_CONTAINER_ROUTE.fullmatch(self.path):
             self.equipped_container(int(match[1]))
+        elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/group-copy", self.path):
+            self.group_copy(int(match[1]))
         elif match := REFINEMENT_ROUTE.fullmatch(self.path):
             self.refinement(int(match[1]), int(match[2]))
         elif match := GEM_SOCKET_ROUTE.fullmatch(self.path):
@@ -628,6 +630,26 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(503, {"error": "storage_unavailable"})
             else:
                 self.reply(200, state)
+
+    def group_copy(self, role_id):
+        """Return the authored shared-copy outcome for an owned role.
+
+        Args:
+            role_id: Character used to resolve the saved room assignment.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            try:
+                result = game.group_copy_result(account.id, role_id) if game is not None else None
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            if result is None:
+                self.reply(404, {"error": "group_copy_unavailable"})
+            else:
+                self.reply(200, result)
 
     def account_storage(self, role_id, *, write=False):
         """Serve an authenticated storage snapshot or stack transfer.

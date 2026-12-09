@@ -828,6 +828,18 @@ def load_shared_spawns(database, scene_class, scene_instance):
     return {actor: SharedSpawn(*state) for actor, *state in rows}
 
 
+def shared_defeat_count(spawns):
+    """Count distinct targets defeated at least once, including respawned ones.
+
+    Args:
+        spawns: Current states of the eligible targets in one shared room.
+
+    Returns:
+        Number of targets with no health or a later generation.
+    """
+    return sum(state.hp == 0 or state.generation > 1 for state in spawns)
+
+
 def damage_shared_spawn(database, key, *, max_hp, expected_generation, damage, now_ms, respawn_ms, corpse_ms=0):
     """Apply one hit and set the corpse and respawn deadlines on a killing blow.
 

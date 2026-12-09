@@ -67,7 +67,7 @@ from global_combat import (
     initialize_shared_spawns, known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health,
     parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, reset_practice_skill_ranks,
     restore_due_shared_spawns,
-    save_practice_skill_learn, save_practice_skill_rank, shared_spawn_rooms_due,
+    save_practice_skill_learn, save_practice_skill_rank, shared_defeat_count, shared_spawn_rooms_due,
     skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message,
 )
 from global_craft import (
@@ -2157,7 +2157,7 @@ class GameHandler(BaseRequestHandler):
                     self.write_reply(CREATE_NPC, state, expected_player=player)
             self.visible_shared_targets[npc.server_id] = current
         if self.scene.copy_progress:
-            cleared = sum(state.hp == 0 or state.generation > 1 for _, state in targets)
+            cleared = shared_defeat_count(state for _, state in targets)
             if cleared != self.visible_copy_progress:
                 self.visible_copy_progress = cleared
                 body = (integer(1, cleared) + integer(2, len(targets)) + integer(3, self.scene.class_id)
@@ -5203,7 +5203,8 @@ class GameHandler(BaseRequestHandler):
         position = tuple(role[axis] for axis in "xyz")
         aircraft, clear_flight = self.server.scene_entry_flight(role, scene, transfer=destination is not None)
         wrong_scene = saved_class is not None and saved_class != scene.class_id
-        already_at_destination = saved_class == scene.class_id and position == tuple(arrival)
+        already_at_destination = (saved_class == scene.class_id and role["scene_instance"] == scene.instance
+                                  and position == tuple(arrival))
         position_to_save = None
         previous_position = None
         if (destination is None and saved_class == scene.class_id and role["ground_profile"] is None
@@ -5215,6 +5216,8 @@ class GameHandler(BaseRequestHandler):
             previous_position = position
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
+        elif scene.copy_progress and role["scene_instance"] != scene.instance:
+            position_to_save = position
         selected_mount_skin = self.server.persist_scene_entry(
             self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
         )
@@ -6961,6 +6964,40 @@ class GlobalGameServer(ThreadingTCPServer):
             saved = load_shared_spawns(database, scene.class_id, scene.instance)
         return [(npc, saved.get(npc.server_id, SharedSpawn(entry.hp, 1, None, entry.hp)))
                 for npc in scene.npcs if (entry := entries.get(npc.server_id)) is not None]
+
+    def group_copy_result(self, account_id, role_id):
+        """Read the outcome of the role's assigned authored group copy.
+
+        An authored progress profile succeeds when every configured target has
+        been defeated before attacks close at the deadline. Committed target
+        generations preserve the outcome across respawn and server restart.
+
+        Args:
+            account_id: Authenticated owner of the selected role.
+            role_id: Role whose current saved instance is requested.
+
+        Returns:
+            The shared outcome, or None when this role has no matching copy.
+
+        Raises:
+            sqlite3.Error: The saved assignment or progress could not be read.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            scene = self.scenes.get(role["scene_class"]) if role is not None else None
+            if scene is None or not scene.copy_progress or role["scene_instance"] != scene.instance:
+                return None
+            targets = self.shared_targets[scene.class_id]
+            saved = load_shared_spawns(database, scene.class_id, scene.instance)
+            cleared = shared_defeat_count(saved[actor_id] for actor_id in targets.keys() & saved.keys())
+            status = "active"
+            if cleared == len(targets):
+                status = "cleared"
+            elif self.world.clock() >= scene.copy_deadline:
+                status = "timeout"
+            return {"scene_class": scene.class_id, "instance": scene.instance, "deadline": scene.copy_deadline,
+                    "total": len(targets), "cleared": cleared, "status": status}
 
     def server_close(self):
         """Close active game sessions before releasing the listening socket."""

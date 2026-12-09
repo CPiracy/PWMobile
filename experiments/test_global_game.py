@@ -16854,7 +16854,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual([value for field, value in restored if field == 12], [1, 7])
 
     def test_authored_group_copy_counts_each_shared_target_once(self):
-        """Publish committed room progress after defeat, respawn and reentry."""
+        """Publish shared copy progress and restore one outcome after reentry."""
         scene_id, first, second, skill = 851301, 8577121, 8577122, 8577123
         now = 1_800_700_125
         deadline = now + 90
@@ -16882,6 +16882,12 @@ class GlobalGameTest(unittest.TestCase):
                         + integer(4, deadline) + integer(5, 0))
             self.assertEqual(self.take_body(client, 11038), expected)
 
+        def result(web, token, role):
+            """Read the authorized result of the role's assigned copy."""
+            return request(web.server_port, "GET", f"/characters/{role}/group-copy", token)
+
+        expected = {"scene_class": scene_id, "instance": scene.instance, "deadline": deadline, "total": 2}
+
         def acknowledge(client, first_hp, second_hp, cleared=None):
             """Confirm the assigned room and read its actors and optional progress."""
             self.flush_commands(client)
@@ -16906,8 +16912,9 @@ class GlobalGameTest(unittest.TestCase):
 
         with serve() as (web, game), ExitStack() as stack:
             web.clock = lambda: now
-            visitor, one, two = (stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
-                                 for key in (visitor_key, TEST_KEY, OTHER_KEY))
+            tickets = [self.ticket(web, key) for key in (visitor_key, TEST_KEY, OTHER_KEY)]
+            tokens = [token for token, _ in tickets]
+            visitor, one, two = (stack.enter_context(self.connect(game, ticket)) for _, ticket in tickets)
             self.take(visitor, 10003)
             visitor_id = self.create(visitor, "QuartzVisitor")
             self.read_scene(visitor, visitor_id, class_id=scene_id)
@@ -16930,6 +16937,10 @@ class GlobalGameTest(unittest.TestCase):
                 acknowledge(client, 5, 5, 0)
             self.assertEqual(self.take(one, 12507)[4], roles[1])
             self.assertEqual(self.take(two, 12507)[4], roles[0])
+            for token, role in zip(tokens[1:], roles):
+                self.assertEqual(result(web, token, role), (200, expected | {"status": "active", "cleared": 0}))
+            self.assertEqual(result(web, tokens[0], visitor_id)[0], 404)
+            self.assertEqual(result(web, tokens[0], roles[0])[0], 404)
 
             use_skill(one, two, first, 2)
             self.flush_commands(one)
@@ -16954,16 +16965,37 @@ class GlobalGameTest(unittest.TestCase):
             self.flush_commands(two)
             self.flush_commands(visitor)
 
-        now += 3
+            now += 2
+            use_skill(one, two, second, 2)
+            use_skill(two, one, second, 0)
+            for client in (one, two):
+                progress(client, 2)
+            for token, role in zip(tokens[1:], roles):
+                self.assertEqual(result(web, token, role), (200, expected | {"status": "cleared", "cleared": 2}))
+
+        now = deadline + 1
         with serve() as (web, game):
             web.clock = lambda: now
             game.advance_shared_respawns()
-            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
+            token, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 client.send(11271, integer(1, roles[1]))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: roles[1]})
                 self.read_scene(client, roles[1], class_id=scene_id)
-                acknowledge(client, 5, 5, 1)
+                acknowledge(client, 5, 5, 2)
+                self.assertEqual(result(web, token, roles[1]), (200, expected | {"status": "cleared", "cleared": 2}))
+
+        self.database = self.directory / "expired-copy.sqlite3"
+        with serve() as (web, game):
+            web.clock = lambda: now
+            token, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "QuartzLate")
+                self.read_scene(client, role, class_id=scene_id)
+                acknowledge(client, 5, 5, 0)
+                self.assertEqual(result(web, token, role), (200, expected | {"status": "timeout", "cleared": 0}))
 
     def test_shared_target_yields_its_id_to_a_live_player_in_the_same_room(self):
         """Hide a colliding actor before publishing the joining player object."""

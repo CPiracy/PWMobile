@@ -1,0 +1,4 @@
+{"time": "2026-12-09T03:20:41+00:00", "event": "lab_autobattle_fixture", "target": 2212101, "skill": null}
+{"time": "2026-12-09T03:20:41+00:00", "event": "game_auto_probe_state", "role_id": 1, "active": true}
+{"time": "2026-12-09T03:20:53+00:00", "event": "game_auto_probe_state", "role_id": 1, "active": false}
+{"time": "2026-12-09T03:21:28.202390+00:00", "event": "lab_trace_observation_end"}

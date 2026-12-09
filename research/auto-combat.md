@@ -102,7 +102,25 @@ python3 -B experiments/verify_auto_battle_archive.py --live autorun
 python3 -B experiments/verify_auto_battle_archive.py --live research/screenshots/auto-combat/live-20261209
 ```
 
-После прогона временный AVD и сервер остановлены. Порты прогона освобождены, а SHA-256 исходных образа AVD, SQLite и APK совпали до и после. Отдельный проход Forge Store подтвердил отрицательный код, повторный вход с прежним балансом и завершение временного устройства. В #121 остаётся расхождение запросов Auto после Stop. [Восстановление Forge Store](ui-acceptance.md#отказ-записи-в-forge-store) · [#121](https://github.com/CPiracy/PWMobile/issues/121)
+После прогона временный AVD и сервер остановлены. Порты прогона освобождены, а SHA-256 исходных образа AVD, SQLite и APK совпали до и после. Отдельный проход Forge Store подтвердил отрицательный код, повторный вход с прежним балансом и завершение временного устройства. Тогда в #121 осталось расхождение запросов Auto после Stop. [Восстановление Forge Store](ui-acceptance.md#отказ-записи-в-forge-store) · [#121](https://github.com/CPiracy/PWMobile/issues/121)
+
+### Строгий повтор трёх сценариев Auto
+
+9 декабря на штатном Global 17990 / ASTC 3715 выполнили три новых входа с независимыми SQLite на изолированном Windows AVD. Каждая роль отдельно подтвердила сцену 11. В двух сценариях умение 42001 было доступно. Цель 2212101 размещалась рядом с ролью только в положительном контроле и опыте без доступного умения. В опыте без цели та же цель существовала только в другой сцене. Таймер Auto не управлялся сервером. В журнал вошли все запросы Auto от тестовой роли, включая отказы.
+
+| Условия | Auto → Stop, МСК | Запросы 12890 до / между / после | Наблюдение после Stop | Материалы |
+| --- | --- | --- | --- | --- |
+| Цель и умение | 06:11:06 → 06:11:18 | 0 / 21 / 0 | 34,411 с | [Трасса](screenshots/auto-combat/strict-20261209/with_target.jsonl) · [Auto](screenshots/auto-combat/strict-20261209/with_target-active.png) · [Stop](screenshots/auto-combat/strict-20261209/with_target-stopped.png) · [Попадания](screenshots/auto-combat/strict-20261209/target-hits.ndjson) |
+| Без цели | 06:15:30 → 06:15:42 | 0 / 0 / 0 | 34,962 с | [Трасса](screenshots/auto-combat/strict-20261209/without_target.jsonl) · [Auto](screenshots/auto-combat/strict-20261209/without_target-active.png) · [Stop](screenshots/auto-combat/strict-20261209/without_target-stopped.png) |
+| Без навыка | 06:20:41 → 06:20:53 | 0 / 0 / 0 | 35,202 с | [Трасса](screenshots/auto-combat/strict-20261209/without_skill.jsonl) · [Auto](screenshots/auto-combat/strict-20261209/without_skill-active.png) · [Stop](screenshots/auto-combat/strict-20261209/without_skill-stopped.png) |
+
+В положительном контроле сервер принял семь попаданий, HP цели снизились с 200 до 193. В обоих отрицательных контролях запросов не было. Строгая проверка трёх полных трасс возвратила код 0. Критерий прежний. Проверка отклоняет любой запрос вне интервала Auto, включая запрос после Stop в ту же секунду журнала. Архив первого опыта с двумя поздними запросами сохраняется. [Результат проверки](screenshots/auto-combat/strict-20261209/verification.json) · [Правила проверки](../experiments/verify_auto_battle_archive.py) · [#121](https://github.com/CPiracy/PWMobile/issues/121)
+
+```sh
+python3 -B experiments/verify_auto_battle_archive.py --live research/screenshots/auto-combat/strict-20261209
+```
+
+После прогона в 06:23:13 МСК выделенные AVD, локальная служба, пробросы и ADB остановлены. Хэши исходной SQLite, базового диска и проверяющего инструмента совпали до и после. [Журнал завершения](screenshots/auto-combat/strict-20261209/cleanup.txt)
 
 ## Прибытие и бой по трекеру 321
 

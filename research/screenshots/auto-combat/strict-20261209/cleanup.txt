@@ -1,0 +1,16 @@
+Before cleanup: 2026-12-09T06:22:00.5535908+03:00
+AVD: PWMAuto121-5580
+APK SHA-256: 7125a4187f1121c89169ad8f193b37870883e5fa0e1ccd753d8becd7b1f04d93
+Reverses: 443, 8061, 3345
+Physical size: 540x960
+Physical density: 240
+accelerometer_rotation=1
+user_rotation=0
+Synthetic app stopped; reverses removed and list empty.
+OK: killing emulator, bye bye
+
+OK
+
+2026-12-09T06:23:13.9792985+03:00 only original 127.0.0.1:5037/PID 11548 remained. Own AVD, service, ADB 5047, reverse and Android/TLS runtime released. Free disk: 33.87 GiB.
+SHA-256 unchanged: base userdata, source SQLite, strict checker and all frozen runners.
+Runtime databases, credentials and raw live logs removed from this lab.

@@ -1,0 +1,7 @@
+{"time":"2026-12-09T03:11:06+00:00","event":"game_skill_hit","role_id":1,"skill_id":42001,"target_id":2212101,"hp":199,"damage":1}
+{"time":"2026-12-09T03:11:07+00:00","event":"game_skill_hit","role_id":1,"skill_id":42001,"target_id":2212101,"hp":198,"damage":1}
+{"time":"2026-12-09T03:11:09+00:00","event":"game_skill_hit","role_id":1,"skill_id":42001,"target_id":2212101,"hp":197,"damage":1}
+{"time":"2026-12-09T03:11:11+00:00","event":"game_skill_hit","role_id":1,"skill_id":42001,"target_id":2212101,"hp":196,"damage":1}
+{"time":"2026-12-09T03:11:13+00:00","event":"game_skill_hit","role_id":1,"skill_id":42001,"target_id":2212101,"hp":195,"damage":1}
+{"time":"2026-12-09T03:11:15+00:00","event":"game_skill_hit","role_id":1,"skill_id":42001,"target_id":2212101,"hp":194,"damage":1}
+{"time":"2026-12-09T03:11:16+00:00","event":"game_skill_hit","role_id":1,"skill_id":42001,"target_id":2212101,"hp":193,"damage":1}

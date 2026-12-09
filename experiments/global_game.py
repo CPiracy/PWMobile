@@ -34,7 +34,7 @@ from global_activeness import (
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
 from global_combat import (
     ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH, SHOW_DAMAGE,
-    SKILL_BAR_SCHEMA, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP,
+    SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR, TARGET_DAMAGE_FROM_PLAYER, TARGET_HP,
     USE_SKILL, USE_SKILL_RESULT, apply_attack, attack_arguments, known_skill_message, load_target_health,
     parse_combat, skill_bar_arguments, skill_bar_slots, skill_result_message,
 )
@@ -137,6 +137,7 @@ ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
 CREATE_NPC = 10870
 ENTER_SCENE_OK = 10276
+AUTO_COMBAT_UPDATE = 11214
 LEAVE_COPY_SCENE = 10449
 ENTER_COPY_ENVIRONMENT = 12908
 BUFF_CLEAR = 10272
@@ -1090,6 +1091,14 @@ class GameHandler(BaseRequestHandler):
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
             return
+        if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
+            if message == AUTO_COMBAT_UPDATE:
+                self.journal_auto_state(transform(body, self.nonce))
+                return
+            if message == USE_SKILL:
+                arguments = attack_arguments(transform(body, self.nonce))
+                record("game_auto_probe_attack_attempt", role_id=self.role_id,
+                       target_id=arguments[1] if arguments is not None else None)
         if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None):
             payload = transform(body, self.nonce)
             if self.server.scene_players and (tell := tell_chat_request(payload)) is not None:
@@ -1351,6 +1360,10 @@ class GameHandler(BaseRequestHandler):
                 self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp))
 
     def sync_combat_skills(self, role):
+        if role["id"] == self.server.empty_probe_skills_role_id:
+            self.reply(SYNC_SKILLS, b"")
+            self.reply(SYNC_SKILL_BAR, integer(1, -1) * SKILL_BAR_SIZE)
+            return
         attack = self.server.basic_attack_for(role)
         profile = self.server.skill_bars.get(role["profession"])
         basic_skill = attack.skill_id if attack is not None else -1
@@ -1371,6 +1384,16 @@ class GameHandler(BaseRequestHandler):
                                         for index, (skill, level) in enumerate(known_skills)))
         self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 
+    def journal_auto_state(self, payload):
+        """Record the selected probe role's reported Auto state."""
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+        except (IndexError, ValueError):
+            return
+        values = dict(fields)
+        if len(values) == len(fields) and 1 in values and all(value in (0, 1) for value in values.values()):
+            record("game_auto_probe_state", role_id=self.role_id, active=bool(values[1]))
+
     def assign_skill_bar(self, payload):
         """Assign or move a known skill to an empty editable slot.
 
@@ -1384,6 +1407,8 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.IntegrityError: The new assignment was not saved.
         """
+        if self.role_id == self.server.empty_probe_skills_role_id:
+            return
         arguments = skill_bar_arguments(payload)
         if arguments is None:
             return
@@ -3661,6 +3686,16 @@ class GlobalGameServer(ThreadingTCPServer):
             market_scene = self.scenes.get(self.market.scene_class)
             if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
                 raise ValueError("Market entrance NPC is missing from the game scene")
+        self.auto_probe_role_id = self.empty_probe_skills_role_id = None
+        if isinstance(combat, dict) and "auto_probe" in combat:
+            probe = combat["auto_probe"]
+            if (not isinstance(probe, dict) or probe.keys() != {"role_id", "empty_skills"}
+                    or not positive_item_integer(probe["role_id"]) or type(probe["empty_skills"]) is not bool):
+                raise ValueError("An Auto probe requires an authored role_id and an empty_skills boolean")
+            self.auto_probe_role_id = probe["role_id"]
+            if probe["empty_skills"]:
+                self.empty_probe_skills_role_id = self.auto_probe_role_id
+            combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
         for quest in self.missions.values():
             copy = quest.copy_scene
@@ -4196,6 +4231,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
     def basic_attack_for(self, role):
+        if role["id"] == self.empty_probe_skills_role_id:
+            return None
         attack = self.attacks.get(role["profession"])
         return attack if attack is not None and role["level"] >= attack.min_level else None
 

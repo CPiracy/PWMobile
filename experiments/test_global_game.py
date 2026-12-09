@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext, redirect_stdout
 from functools import partial
+from io import StringIO
 import json
 from pathlib import Path
 import socket
@@ -9855,6 +9856,66 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11306, repeated=True), [(2, flag) for flag in done_flags])
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
+
+    def test_auto_probe_clears_skills_and_journals_rejected_attempts_for_one_role(self):
+        """Use a synthetic encounter to observe the authored Auto probe journal."""
+        target, skill = 8001, 77001
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 2001, (1, 0, 0), 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": target, "hp": 10}],
+            "auto_probe": {"role_id": 1, "empty_skills": True},
+        }
+        enabled = integer(1, 1) + integer(2, 1)
+        stopped = integer(1, 0) + integer(2, 0)
+        attack = integer(1, skill) + integer(2, target)
+        output = StringIO()
+        with redirect_stdout(output), self.serve(scene, combat=combat, starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Probe Role")
+                self.assertEqual(role, 1)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(12890, attack)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.assertEqual(self.take_body(client, 11754), b"")
+                self.assertEqual(self.take(client, 12914, repeated=True), [(1, 2**64 - 1)] * 28)
+                self.take(client, 12432)
+                client.send(11214, enabled)
+                client.send(12890, attack)
+                client.send(12890, b"")
+                client.send(11214, stopped)
+                self.flush_commands(client)
+
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                other = self.create(client, "Other Role")
+                self.read_scene(client, other, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.assertEqual(self.take(client, 11754)[1], skill)
+                self.assertEqual(self.take(client, 12914)[1], skill)
+                self.take(client, 12432)
+                client.send(11214, enabled)
+                client.send(12890, attack)
+                self.take(client, 10639)
+                self.assertEqual(self.take(client, 10672), {1: target, 2: 7})
+
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        probe = [event for event in events if event["event"].startswith("game_auto_probe_")]
+        self.assertTrue(all(isinstance(event.pop("time"), str) for event in probe))
+        self.assertTrue(all(type(event["active"]) is bool for event in probe if "active" in event))
+        self.assertEqual(probe, [
+            {"event": "game_auto_probe_attack_attempt", "role_id": role, "target_id": target},
+            {"event": "game_auto_probe_state", "role_id": role, "active": True},
+            {"event": "game_auto_probe_attack_attempt", "role_id": role, "target_id": target},
+            {"event": "game_auto_probe_attack_attempt", "role_id": role, "target_id": None},
+            {"event": "game_auto_probe_state", "role_id": role, "active": False},
+        ])
 
     def test_combat_skill_bar_requires_an_available_basic_attack(self):
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))

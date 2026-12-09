@@ -547,6 +547,74 @@ class LocalAccountTest(unittest.TestCase):
                              {"owner_id": owner["id"], "size": [3, 2], "objects": []})
             self.assertEqual(self.call("POST", path, token, {}, status=404), {"error": "public_parcel_not_found"})
 
+    def test_plot_claim_is_explicit_and_preserves_a_legacy_layout_and_guest(self):
+        """Issue one personal plot after the authored quest and retain old access."""
+        build = {"kind": "waypost", "cell": [1, 0]}
+        with self.serve():
+            first, second = self.sign_in_both()
+            owner, legacy = (self.create(first, name) for name in ("New Plot Owner", "Old Plot Owner"))
+            guest = self.create(second, "Plot Visitor")
+            self.assertNotIn("plot_unlocked", self.enter(first, owner)["campaign"])
+            self.action(first, owner, "claim-disabled", "plot_claim", None, status=400)
+            self.enter(first, legacy)
+            self.action(first, legacy, "build-legacy", "plot_place", build)
+            grant = {"role_id": guest["id"], "allowed": True}
+            self.action(first, legacy, "share-legacy", "plot_guest", grant)
+            legacy_path = f"/world/plots/{legacy['id']}"
+            saved = self.call("GET", legacy_path, first)
+
+        owner_path = f"/world/plots/{owner['id']}"
+        rule = {"plot": CONTENT["plot"] | {"requires": "lab-meet-guide"}}
+        with patch.dict(CONTENT, rule), self.serve():
+            first, second = self.sign_in_both()
+            self.enter(second, guest)
+            self.assertEqual(self.call("GET", legacy_path, second), saved)
+            self.assertEqual(self.action(second, guest, "legacy-visit", "plot_enter", legacy["id"])["event"],
+                             "plot_enter")
+            old_state = self.enter(first, legacy)["campaign"]
+            initial = self.enter(first, owner)["campaign"]
+            locked = {"error": "plot_locked"}
+            self.assertEqual(self.call("GET", owner_path, first, status=409), locked)
+            self.assertTrue(old_state["plot_unlocked"])
+            self.assertFalse(initial["plot_unlocked"])
+            self.assertEqual(self.call("GET", owner_path, second, status=404), {"error": "plot_not_found"})
+            for action, target in (("plot_place", build), ("plot_enter", owner["id"]), ("plot_guest", grant)):
+                self.assertEqual(self.action(first, owner, action, action, target, status=409), locked)
+            self.assertEqual(self.action(first, owner, "claim", "plot_claim", None, status=409),
+                             {"error": "prerequisite_missing"})
+            self.assertEqual(self.enter(first, owner)["campaign"], initial)
+
+            guided = self.action(first, owner, "greet", "talk", "lab-guide")["campaign"]
+            self.assertFalse(guided["plot_unlocked"])
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_plot_claim_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'claim' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.action(first, owner, "claim", "plot_claim", None, status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual(self.enter(first, owner)["campaign"], guided)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_plot_claim_receipt")
+            receipt = self.action(first, owner, "claim", "plot_claim", None)
+            self.assertTrue(receipt["campaign"]["plot_unlocked"])
+            self.assertEqual(receipt["campaign"]["coins"], guided["coins"])
+            self.assertEqual(self.call("GET", owner_path, first),
+                             {"owner_id": owner["id"], "size": [3, 2], "objects": []})
+            self.action(first, owner, "plot_place", "plot_place", build)
+            self.action(first, owner, "plot_enter", "plot_enter", owner["id"])
+            built = self.call("GET", "/world/plots/current", first)
+            self.assertEqual(built["objects"], [build | {"level": 1}])
+
+        with patch.dict(CONTENT, rule), self.serve():
+            first, second = self.sign_in_both()
+            self.assertFalse(self.enter(second, guest)["campaign"]["plot_unlocked"])
+            self.assertTrue(self.enter(first, owner)["campaign"]["plot_unlocked"])
+            self.assertEqual(self.action(first, owner, "claim", "plot_claim", None), receipt)
+            self.assertEqual(self.action(first, owner, "fresh-claim", "plot_claim", None, status=409),
+                             {"error": "plot_already_claimed"})
+            self.assertEqual(self.call("GET", "/world/plots/current", first), built)
+
     def test_plot_placement_and_upgrade_spend_coins_once_and_restore(self):
         """Build and upgrade on a saved role's plot using its existing coins."""
         with self.serve():

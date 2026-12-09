@@ -1543,6 +1543,28 @@ class Campaign:
             require(active is not None, "companion_not_owned")
         self.data["companion_active"] = action == "summon_companion"
 
+    @property
+    def plot_unlocked(self):
+        """Report whether the role can use its personal plot.
+
+        Reuse the saved plot as the unlock marker so older layouts and guest
+        invitations remain valid when a profile enables an explicit claim.
+        """
+        return "requires" not in CONTENT.get("plot", {}) or "plot" in self.data
+
+    def plot_claim(self):
+        """Grant an empty personal plot after the configured quest is complete.
+
+        The campaign persists the layout with the action receipt, so retries
+        do not reopen or reset an existing plot.
+
+        Raises:
+            RuleError: The role already owns a plot or has not completed the quest.
+        """
+        require("plot" not in self.data, "plot_already_claimed")
+        require(self.quest_status(CONTENT["plot"]["requires"]) == "complete", "prerequisite_missing")
+        self.data["plot"] = {}
+
     def plot_view(self, owner_id, viewer_id):
         """Return the plot layout for the owner or an allowed role.
 
@@ -1560,6 +1582,7 @@ class Campaign:
         """
         plot = self.data.get("plot", {})
         require(owner_id == viewer_id or viewer_id in plot.get("guests", ()), "plot_not_found", 404)
+        require(self.plot_unlocked, "plot_locked")
         return {"owner_id": owner_id, "size": CONTENT["plot"]["size"], "objects": plot.get("objects", [])}
 
     @staticmethod
@@ -1706,6 +1729,8 @@ class Campaign:
             self.dialogue_close()
         elif action == "plot_leave":
             self.plot_leave()
+        elif action == "plot_claim":
+            self.plot_claim()
         elif action == "unequip_costume":
             self.unequip_costume()
         elif action in PLOT_BUILD_ACTIONS:
@@ -1818,6 +1843,7 @@ class Campaign:
                and self.data.get("dialogue") == STORY_PROMPT_DIALOGUE and self.data["health"] > 0 else {}),
             **({"pending_cast": pending} if (pending := self.pending_cast) is not None else {}),
             **({"plot_visit": {"owner_id": plot_owner}} if plot_owner is not None else {}),
+            **({"plot_unlocked": self.plot_unlocked} if "requires" in CONTENT.get("plot", {}) else {}),
             "state_version": self.state_version,
             "companion": self.companion_view(),
             "companion_progress": companion_progress,
@@ -1873,7 +1899,8 @@ NO_TARGET_ACTIONS = {
 }
 FOLLOW_ACTIONS = {"follow_start", "follow_step", "follow_stop"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
-PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_enter"}
+PLOT_EDIT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move"}
+PLOT_ACTIONS = PLOT_EDIT_ACTIONS | {"plot_enter"}
 
 
 def parse_plot_target(action, target):
@@ -1942,6 +1969,8 @@ def parse_command(body, *, story_timing=None, party_follow=False):
         supported_actions.add("story_respond")
     if party_follow:
         supported_actions.update(FOLLOW_ACTIONS)
+    if "requires" in CONTENT.get("plot", {}):
+        supported_actions.add("plot_claim")
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
         target = parse_plot_target(action, target)
@@ -2012,6 +2041,10 @@ def initialize(database):
         or (reset["requires"] != INTRO_QUEST_ID and reset["requires"] not in CONTENT["quests"])
     ):
         raise ValueError("Skill reset requires an authored quest")
+    if "requires" in CONTENT.get("plot", {}):
+        quest_id = CONTENT["plot"]["requires"]
+        if not isinstance(quest_id, str) or (quest_id != INTRO_QUEST_ID and quest_id not in CONTENT["quests"]):
+            raise ValueError("Personal plot claim requires an authored quest")
     for skill, profile in CONTENT["skills"].items():
         for rank in (profile, *profile.get("upgrades", ())):
             if "release_window_seconds" in rank:
@@ -2367,6 +2400,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         training_hall_id = None
         current_version = campaign.state_version + int(changed)
         require(expected_version is None or expected_version == current_version, "stale_world_state")
+        if action in PLOT_EDIT_ACTIONS:
+            require(campaign.plot_unlocked, "plot_locked")
         if action == "plot_guest":
             guest_id, _ = target
             require(guest_id != character_id, "plot_guest_is_owner")

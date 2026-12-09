@@ -9,6 +9,7 @@ from global_wire import blob, integer, scalar_fields
 
 ACTIVATE = 12272
 MANUAL_OPERATION = 12836
+LEARN = 1
 UPGRADE = 2
 SYNC = 10236
 INITIAL_SYNC = 1
@@ -31,6 +32,13 @@ MANUAL_RANK_SCHEMA = """
         PRIMARY KEY (character_id, manual_id)
     )
 """
+MANUAL_LEARNING_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_meridian_manual_learned (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        manual_id INTEGER NOT NULL,
+        PRIMARY KEY (character_id, manual_id)
+    )
+"""
 
 
 @dataclass(frozen=True)
@@ -41,6 +49,7 @@ class MeridianProfile:
     material_id: int
     nodes: dict[int, tuple[int, int | None]]
     upgrade_cost: int | None = None
+    learn_material_id: int | None = None
 
 
 def parse_profile(raw, bag):
@@ -62,13 +71,18 @@ def parse_profile(raw, bag):
     if raw is None:
         return None
     numeric = {"manual_id", "manual_level", "min_role_level", "material_id"}
-    if (not isinstance(raw, dict) or raw.keys() - {"upgrade_cost"} != numeric | {"nodes"}
+    if (not isinstance(raw, dict) or raw.keys() - {"upgrade_cost", "learn_material_id"} != numeric | {"nodes"}
             or not all(positive_item_integer(raw[key]) for key in numeric)
             or bag is None or raw["material_id"] not in bag.items
             or not isinstance(raw["nodes"], list) or not raw["nodes"]):
         raise ValueError("Meridians require a manual, levels, backpack material, and nodes")
     if "upgrade_cost" in raw and (not positive_item_integer(raw["upgrade_cost"]) or raw["manual_level"] >= 5):
         raise ValueError("A manual upgrade requires a positive cost and a starting level below five")
+    if "learn_material_id" in raw:
+        material = raw["learn_material_id"]
+        if (not positive_item_integer(material) or material not in bag.items
+                or material == raw["material_id"] or raw["manual_level"] != 1):
+            raise ValueError("Learning a manual requires a distinct backpack material and starting level one")
     nodes = {}
     for node in raw["nodes"]:
         if (not isinstance(node, dict) or node.keys() - {"requires"} != {"slot_id", "cost"}
@@ -103,23 +117,29 @@ def request_slot(payload, profile):
     return values[2]
 
 
-def requests_upgrade(payload, profile):
-    """Check the manual-level operation for the configured manual.
+def request_manual_operation(payload, profile):
+    """Read an enabled operation for the configured manual.
 
     Args:
         payload: Protobuf body carrying the operation and manual identifier.
         profile: Enabled authored meridian catalog.
 
     Returns:
-        True when the material-funded upgrade can be attempted.
+        The requested operation, or None when unsupported.
     """
-    if profile.upgrade_cost is None:
-        return False
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
     except (IndexError, ValueError):
-        return False
-    return len(fields) == 2 and dict(fields) == {1: UPGRADE, 2: profile.manual_id}
+        return None
+    values = dict(fields)
+    if len(fields) != 2 or values.get(2) != profile.manual_id:
+        return None
+    operation = values.get(1)
+    if operation == LEARN and profile.learn_material_id is not None:
+        return LEARN
+    if operation == UPGRADE and profile.upgrade_cost is not None:
+        return UPGRADE
+    return None
 
 
 def manual_level(database, role_id, profile):
@@ -131,14 +151,24 @@ def manual_level(database, role_id, profile):
         profile: Enabled authored meridian catalog.
 
     Returns:
-        The current level, with the configured starting level as a lower bound.
+        The current level, or zero when a manual that requires learning is absent.
     """
-    if profile.upgrade_cost is None:
+    if profile.upgrade_cost is None and profile.learn_material_id is None:
         return profile.manual_level
     saved = database.execute("""
         SELECT level FROM global_meridian_manual_ranks WHERE character_id = ? AND manual_id = ?
     """, (role_id, profile.manual_id)).fetchone()
-    return profile.manual_level if saved is None else max(profile.manual_level, saved[0])
+    if saved is not None:
+        return max(profile.manual_level, saved[0])
+    if profile.learn_material_id is None:
+        return profile.manual_level
+    learned = database.execute("""
+        SELECT 1 FROM global_meridian_manual_learned WHERE character_id = ? AND manual_id = ?
+        UNION ALL
+        SELECT 1 FROM global_meridian_nodes WHERE character_id = ? AND manual_id = ?
+        LIMIT 1
+    """, (role_id, profile.manual_id, role_id, profile.manual_id)).fetchone()
+    return profile.manual_level if learned is not None else 0
 
 
 def active_slots(database, role_id, profile):
@@ -193,10 +223,13 @@ def activate_node(database, role_id, profile, slot_id):
         IntegrityError: A validated write did not affect the required row.
     """
     cost, prerequisite = profile.nodes[slot_id]
+    level = manual_level(database, role_id, profile)
+    if not level:
+        return None
     slots = active_slots(database, role_id, profile)
     if slot_id in slots or (prerequisite is not None and prerequisite not in slots):
         return None
-    changed = spend_material(database, role_id, profile, cost)
+    changed = spend_material(database, role_id, profile.material_id, cost)
     if changed is None:
         return None
     written = database.execute("""
@@ -205,8 +238,34 @@ def activate_node(database, role_id, profile, slot_id):
     if written.rowcount != 1:
         raise IntegrityError("Could not save the validated meridian activation")
     slots.add(slot_id)
-    level = manual_level(database, role_id, profile)
     return changed, sync_payload(profile, slots, sync_type=MANUAL_UPDATE, level=level)
+
+
+def learn_manual(database, role_id, profile):
+    """Spend one authored teaching material and save the learned manual.
+
+    Args:
+        database: Connection in the transaction that validated role ownership.
+        role_id: Character learning a manual for the first time.
+        profile: Enabled catalog with a distinct teaching material.
+
+    Returns:
+        Changed backpack slots and the new manual update, or None if refused.
+
+    Raises:
+        IntegrityError: A validated write did not affect the required row.
+    """
+    if manual_level(database, role_id, profile):
+        return None
+    changed = spend_material(database, role_id, profile.learn_material_id, 1)
+    if changed is None:
+        return None
+    written = database.execute("""
+        INSERT INTO global_meridian_manual_learned (character_id, manual_id) VALUES (?, ?)
+    """, (role_id, profile.manual_id))
+    if written.rowcount != 1:
+        raise IntegrityError("Could not save the learned meridian manual")
+    return changed, sync_payload(profile, sync_type=MANUAL_UPDATE)
 
 
 def upgrade_manual(database, role_id, profile):
@@ -225,7 +284,7 @@ def upgrade_manual(database, role_id, profile):
     """
     if manual_level(database, role_id, profile) != profile.manual_level:
         return None
-    changed = spend_material(database, role_id, profile, profile.upgrade_cost)
+    changed = spend_material(database, role_id, profile.material_id, profile.upgrade_cost)
     if changed is None:
         return None
     level = profile.manual_level + 1
@@ -239,13 +298,13 @@ def upgrade_manual(database, role_id, profile):
     return changed, sync_payload(profile, slots, sync_type=MANUAL_UPDATE, level=level)
 
 
-def spend_material(database, role_id, profile, cost):
+def spend_material(database, role_id, item_id, cost):
     """Spend the profile's material without committing the caller's transaction.
 
     Args:
         database: World database in the caller's write transaction.
         role_id: Character whose backpack is charged.
-        profile: Enabled catalog containing the material identifier.
+        item_id: Configured material identifier.
         cost: Required positive quantity.
 
     Returns:
@@ -255,7 +314,7 @@ def spend_material(database, role_id, profile, cost):
         IntegrityError: A validated material spend was not saved.
     """
     stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
-              if stack.item_id == profile.material_id]
+              if stack.item_id == item_id]
     if sum(stack.quantity for _, stack in stacks) < cost:
         return None
     changed = {}

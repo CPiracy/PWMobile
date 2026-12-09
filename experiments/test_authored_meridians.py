@@ -11,6 +11,7 @@ import test_global_game as game_tests
 
 MANUAL = 731087
 MATERIAL = 731088
+LEARN_MATERIAL = 731090
 ROOT = 4
 CHILD = 9
 MIN_LEVEL = 7
@@ -85,12 +86,13 @@ class AuthoredMeridianTest(unittest.TestCase):
         with closing(game.world.connect()) as database:
             database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (level, role))
 
-    def balance(self, game, role):
+    def balance(self, game, role, item=MATERIAL):
         """Read the authored material quantity across all of the role's stacks.
 
         Args:
             game: Open local game service.
             role: Character whose backpack is being checked.
+            item: Material whose balance is expected.
 
         Returns:
             Total material quantity in the regular backpack.
@@ -98,7 +100,7 @@ class AuthoredMeridianTest(unittest.TestCase):
         with closing(game.world.connect()) as database:
             return database.execute("""
                 SELECT COALESCE(SUM(quantity), 0) FROM global_bag WHERE character_id = ? AND item_id = ?
-            """, (role, MATERIAL)).fetchone()[0]
+            """, (role, item)).fetchone()[0]
 
     def test_material_spend_dependency_and_reentry(self):
         """Reject early and unaffordable requests, then restore both saved nodes."""
@@ -231,6 +233,100 @@ class AuthoredMeridianTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.assert_snapshot(self.replies(client), ROOT, CHILD, manual_level=3)
                 self.assertEqual(self.balance(game, role), 1)
+
+    def test_manual_can_be_learned_once_before_meridian_nodes_can_activate(self):
+        """Spend the distinct teaching material and resume the learned manual after restart."""
+        bag = BAG | {"items": BAG["items"] | {str(LEARN_MATERIAL): {"max_stack": 4, "bound": True}}}
+        profile = PROFILE | {"manual_level": 1, "learn_material_id": LEARN_MATERIAL, "upgrade_cost": 2}
+        serve = partial(self.serve, SCENE, bag=bag, starting_stats=game_tests.LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, meridians=profile))
+        learn = integer(1, 1) + integer(2, MANUAL)
+        upgrade = integer(1, 2) + integer(2, MANUAL)
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Copper Tern")
+                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.set_level(game, role, MIN_LEVEL)
+                self.assertTrue(game.grant_item("local", role, MATERIAL, 5))
+                client.send(10276, integer(1, 1))
+                self.assertIn((10236, EMPTY_SYNC), self.replies(client))
+                for message, payload in ((12836, learn), (12836, upgrade), (12272, self.request(ROOT))):
+                    client.send(message, payload)
+                    self.assertEqual(self.replies(client), [])
+                self.assertEqual(self.balance(game, role), 5)
+                self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 0)
+                self.assertTrue(game.grant_item("local", role, LEARN_MATERIAL, 2))
+                self.replies(client)
+                for invalid in (learn[:-1], learn + integer(1, 1), learn + integer(3, 1),
+                                integer(1, 1) + integer(2, MANUAL + 1)):
+                    client.send(12836, invalid)
+                    self.assertEqual(self.replies(client), [])
+                with closing(game.world.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_manual_learning BEFORE INSERT ON global_meridian_manual_learned
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    client.send(12836, learn)
+                    self.assertIsNone(client.receive_before_disconnect())
+                    self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 2)
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_meridian_manual_learned")
+                                     .fetchone()[0], 0)
+                    database.execute("DROP TRIGGER reject_manual_learning")
+
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role)
+                client.send(10276, integer(1, 1))
+                self.assertIn((10236, EMPTY_SYNC), self.replies(client))
+                client.send(12836, learn)
+                client.send(1)
+                self.take(client, 10408)
+                self.assert_snapshot([(10236, self.take_body(client, 10236))], sync_type=2, manual_level=1)
+                self.assertEqual(self.take(client, 2), {})
+                client.send(12836, learn)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 1)
+                self.assertEqual(self.balance(game, role), 5)
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), manual_level=1)
+                client.send(12272, self.request(ROOT))
+                self.assert_snapshot(self.replies(client), ROOT, sync_type=2, manual_level=1)
+                client.send(12836, upgrade)
+                self.assert_snapshot(self.replies(client), ROOT, sync_type=2, manual_level=2)
+                self.assertEqual(self.balance(game, role), 0)
+                self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 1)
+
+    def test_existing_active_meridian_can_opt_in_without_relearning(self):
+        """Restore a previously used manual without charging a new teaching material."""
+        bag = BAG | {"items": BAG["items"] | {str(LEARN_MATERIAL): {"max_stack": 4, "bound": True}}}
+        profile = PROFILE | {"manual_level": 1}
+        serve = partial(self.serve, SCENE, bag=bag, starting_stats=game_tests.LAB_STARTING_STATS)
+        with serve(game_factory=partial(GlobalGameServer, meridians=profile)) as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "River Silhouette")
+                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.set_level(game, role, MIN_LEVEL)
+                self.assertTrue(game.grant_item("local", role, MATERIAL, 3))
+                self.assertTrue(game.grant_item("local", role, LEARN_MATERIAL, 1))
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), manual_level=1)
+                client.send(12272, self.request(ROOT))
+                self.assert_snapshot(self.replies(client), ROOT, sync_type=2, manual_level=1)
+
+        opted_in = profile | {"learn_material_id": LEARN_MATERIAL}
+        with serve(game_factory=partial(GlobalGameServer, meridians=opted_in)) as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), ROOT, manual_level=1)
+                client.send(12836, integer(1, 1) + integer(2, MANUAL))
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 1)
 
     def test_failed_activation_write_restores_spent_material(self):
         """Keep material and the node unchanged when its insert aborts."""

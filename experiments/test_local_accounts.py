@@ -1040,6 +1040,60 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(self.call("GET", path, first),
                              upgraded | {"presence": {"guest_role_ids": []}})
 
+    def test_plot_presence_drops_only_the_expired_guest_and_restores_the_visit(self):
+        """Share an upgrade with two guests and preserve visits across session expiry."""
+        third_key = "third-plot-presence-test-account-key"
+        current = "/world/plots/current"
+        build = {"kind": "waypost", "cell": [1, 0]}
+        start = 100
+        clock = start
+        with self.serve(accounts=ACCOUNTS | {"third": third_key}, plot_presence=True), patch(
+                "local_world.monotonic", lambda: clock):
+            first = self.login(OTHER_KEY, "second")
+            first_guest = self.create(first, "First Visitor")
+            self.enter(first, first_guest)
+
+            clock += 10
+            owner_token = self.login(TEST_KEY, "local")
+            owner = self.create(owner_token, "Hosting Owner")
+            self.enter(owner_token, owner)
+            second = self.login(third_key, "third")
+            second_guest = self.create(second, "Second Visitor")
+            self.enter(second, second_guest)
+            path = f"/world/plots/{owner['id']}"
+            self.action(owner_token, owner, "place", "plot_place", build)
+            for token, guest in ((first, first_guest), (second, second_guest)):
+                self.assertEqual(self.call("GET", path, token, status=404), {"error": "plot_not_found"})
+                self.action(owner_token, owner, f"invite-{guest['id']}", "plot_guest",
+                            {"role_id": guest["id"], "allowed": True})
+                self.action(token, guest, "visit", "plot_enter", owner["id"])
+
+            clock = start + SESSION_SECONDS - 1
+            guests = {"guest_role_ids": [first_guest["id"], second_guest["id"]]}
+            hosts_view = self.call("GET", path, owner_token)
+            self.assertEqual(hosts_view["presence"], guests)
+            self.assertEqual(self.call("GET", current, first), hosts_view)
+            self.assertEqual(self.call("GET", current, second), hosts_view)
+
+            clock += 1
+            self.assertEqual(self.call("GET", current, first, status=401), {"error": "session_required"})
+            spent = self.action(owner_token, owner, "upgrade", "plot_upgrade", build)["campaign"]
+            self.assertEqual(spent["coins"], 0)
+            upgraded = hosts_view | {"objects": [build | {"level": 2}],
+                                    "presence": {"guest_role_ids": [second_guest["id"]]}}
+            self.assertEqual(self.call("GET", path, owner_token), upgraded)
+            self.assertEqual(self.call("GET", current, second), upgraded)
+
+            first = self.login(OTHER_KEY, "second")
+            self.assertEqual(self.call("GET", current, first, status=409), {"error": "enter_world_first"})
+            state = self.enter(first, first_guest)["campaign"]
+            self.assertEqual(state["plot_visit"], {"owner_id": owner["id"]})
+            self.assertEqual(state["coins"], 5)
+            returned = upgraded | {"presence": guests}
+            self.assertEqual(self.call("GET", path, owner_token), returned)
+            self.assertEqual(self.call("GET", current, first), returned)
+            self.assertEqual(self.call("GET", current, second), returned)
+
     def test_plot_presence_cli_is_opt_in(self):
         """Keep the original plot response when the launcher flag is absent."""
         credentials = self.directory / "accounts.json"

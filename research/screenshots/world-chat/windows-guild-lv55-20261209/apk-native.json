@@ -1,0 +1,5 @@
+{
+  "abi": "arm64-v8a",
+  "base_apk_sha256": "7125a4187f1121c89169ad8f193b37870883e5fa0e1ccd753d8becd7b1f04d93",
+  "libil2cpp_sha256": "73e7165c0e4fd4f12fe324f46e025334ab12e031da2e4ce348c70afc8517b6bf"
+}

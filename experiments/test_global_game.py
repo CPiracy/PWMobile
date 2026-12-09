@@ -17847,7 +17847,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.flush_commands(a)
                     client.send(10276, integer(1, 1))
                     if client is a:
-                        self.assertEqual(self.take(a, 10123), {1: guild_id})
+                        self.assertEqual(self.take(a, 11279), {1: guild_id})
                     for peer, peer_id in zip(peers[:index], roles):
                         self.assertEqual(self.take(client, 12507)[4], peer_id)
                         self.assertEqual(self.take(peer, 12507)[4], role)
@@ -17862,7 +17862,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(b)
                 self.flush_commands(a)
                 guild_action(web, member, "accept", guild_id=guild_id)
-                self.assertEqual(self.take(b, 10123), {1: guild_id})
+                self.assertEqual(self.take(b, 11279), {1: guild_id})
 
                 exchange(a, "Привет гильдии", owner_actor, (a, b))
                 exchange(b, "Reply to guild", member_actor, (b, a))
@@ -17893,7 +17893,7 @@ class GlobalGameTest(unittest.TestCase):
                         guild_action(web, member, "leave")
                     finally:
                         release_delivery.set()
-                    self.assertEqual(self.take(b, 10123), {1: 2**64 - 1})
+                    self.assertEqual(self.take(b, 11279), {1: 2**64 - 1})
                     self.flush_commands(b)
                 exchange(a, "Only the owner remains", owner_actor, (a,))
                 self.flush_commands(b)
@@ -17903,7 +17903,7 @@ class GlobalGameTest(unittest.TestCase):
 
                 guild_action(web, owner, "invite", target=member_id)
                 guild_action(web, member, "accept", guild_id=guild_id)
-                self.assertEqual(self.take(b, 10123), {1: guild_id})
+                self.assertEqual(self.take(b, 11279), {1: guild_id})
                 exchange(b, "Back in the guild", member_actor, (b, a))
                 self.flush_commands(c)
 
@@ -17918,7 +17918,7 @@ class GlobalGameTest(unittest.TestCase):
                 for peer, role_id in ((a, owner_id), (c, roles[2])):
                     self.assertEqual(self.take(b, 12507)[4], role_id)
                     self.assertEqual(self.take(peer, 12507)[4], sibling)
-                self.assertEqual(self.take(b, 10123), {1: 2**64 - 1})
+                self.assertEqual(self.take(b, 11279), {1: 2**64 - 1})
                 b.send(10879, text(1, "A different role on the same account") + channel)
                 for client in (a, b, c):
                     self.flush_commands(client)

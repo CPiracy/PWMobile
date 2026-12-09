@@ -1,0 +1,13 @@
+{
+  "role": {
+    "id": 1,
+    "name": "LabActivity",
+    "profession": 4,
+    "level": 15,
+    "scene_class": 93,
+    "skill_soul": 5060
+  },
+  "silver": 150,
+  "practice_ranks": [],
+  "panel": []
+}

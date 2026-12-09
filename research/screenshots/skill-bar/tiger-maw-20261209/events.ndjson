@@ -1,0 +1,21 @@
+{"time": "2026-12-09T09:08:41+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 93, "instance": 1, "position": [256.0, 300.36, 280.0]}
+{"time": "2026-12-09T09:08:54+00:00", "event": "skill3_client_request", "role_id": 1, "message_id": 10276, "fields": {"1": 1}}
+{"time": "2026-12-09T09:08:54+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T09:08:55+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 11754, "fields": [[1, 42001], [7, 1], [11, 1], [1, 41101], [7, 1], [11, 1]]}
+{"time": "2026-12-09T09:08:55+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12914, "fields": {"0": 42001}}
+{"time": "2026-12-09T09:08:55+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12432, "fields": {"10": 150}}
+{"time": "2026-12-09T09:08:55+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12432, "fields": {"15": 5060}}
+{"time": "2026-12-09T09:10:32+00:00", "event": "skill3_client_request", "role_id": 1, "message_id": 10579, "fields": {"1": 1, "2": 41101}}
+{"time": "2026-12-09T09:10:32+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12914, "fields": {"0": 42001, "1": 41101}}
+{"time": "2026-12-09T09:11:01+00:00", "event": "skill3_client_request", "role_id": 1, "message_id": 11967, "fields": {"1": 41101, "2": 0}}
+{"time": "2026-12-09T09:11:01+00:00", "event": "game_practice_skill_upgraded", "role_id": 1, "skill_id": 41101, "rank": 2}
+{"time": "2026-12-09T09:11:01+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12432, "fields": {"10": 7, "15": 4535}}
+{"time": "2026-12-09T09:11:01+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 11754, "fields": [[1, 42001], [7, 1], [11, 1], [1, 41101], [7, 2], [11, 2]]}
+{"time": "2026-12-09T09:11:01+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12914, "fields": {"0": 42001, "1": 41101}}
+{"time": "2026-12-09T09:13:37+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 93, "instance": 1, "position": [256.0, 300.36, 280.0]}
+{"time": "2026-12-09T09:13:46+00:00", "event": "skill3_client_request", "role_id": 1, "message_id": 10276, "fields": {"1": 1}}
+{"time": "2026-12-09T09:13:46+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T09:13:46+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 11754, "fields": [[1, 42001], [7, 1], [11, 1], [1, 41101], [7, 2], [11, 2]]}
+{"time": "2026-12-09T09:13:46+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12914, "fields": {"0": 42001, "1": 41101}}
+{"time": "2026-12-09T09:13:46+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12432, "fields": {"10": 7}}
+{"time": "2026-12-09T09:13:46+00:00", "event": "skill3_server_reply", "role_id": 1, "message_id": 12432, "fields": {"15": 4535}}

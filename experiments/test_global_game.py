@@ -11405,6 +11405,82 @@ class GlobalGameTest(unittest.TestCase):
                         cooldown = database.execute("SELECT ready_at FROM global_combat_cooldowns").fetchone()[0]
                     self.assertEqual(cooldown, 6000)
 
+    def test_authored_practice_rank_spends_silver_and_spirit_atomically(self):
+        """Spend both configured resources only for a saved upgrade."""
+        skill, target = 876501, 806501
+        scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))
+        effect = {"damage": 3, "radius": 2.5, "cooldown_ms": 1000}
+        combat = {
+            "attacks": [dict(effect, profession=1, skill_id=876601, min_level=1)],
+            "targets": [{"scene_class": 41, "server_id": target, "hp": 30}],
+            "skill_bar": [{
+                "profession": 1, "known_skills": [skill], "editable_slots": [1],
+                "default_slots": {"1": skill}, "attack_skills": {str(skill): effect},
+                "practice_upgrades": {str(skill): {"silver_cost": 7, "spirit_cost": 5,
+                                                  "effect": dict(effect, damage=7)}},
+            }],
+        }
+        serve = partial(self.serve, scene, combat=combat, starting_stats=LAB_STARTING_STATS)
+        upgrade = integer(1, skill) + integer(2, 0)
+        role = None
+
+        def skill_state(client, rank):
+            self.assertEqual([value for field, value in self.take(client, 11754, repeated=True) if field == 7],
+                             [1, rank])
+            self.assertEqual(self.take(client, 12914, repeated=True)[1], (1, skill))
+
+        @contextmanager
+        def entered(web, game, *, rank, silver, spirit=None):
+            nonlocal role
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                if role is None:
+                    role = self.create(client, "SpiritPractice")
+                else:
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                skill_state(client, rank)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: silver})
+                self.assertEqual(self.take(client, 12432).get(15), spirit)
+                yield client
+
+        with serve() as (web, game):
+            with entered(web, game, rank=1, silver=0) as client:
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_wallet VALUES (?, 0, 13)", (role,))
+                    database.execute("UPDATE global_roles SET skill_soul=4 WHERE character_id=?", (role,))
+                client.send(11967, upgrade)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 13)
+                    self.assertEqual(database.execute("SELECT skill_soul FROM global_roles").fetchone()[0], 4)
+                    database.execute("UPDATE global_roles SET skill_soul=10 WHERE character_id=?", (role,))
+                    database.execute("""
+                        CREATE TRIGGER skip_spirit BEFORE UPDATE OF skill_soul ON global_roles
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(11967, upgrade)
+                self.assertIsNone(client.receive_before_disconnect())
+            with closing(web.connect()) as database, database:
+                self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 13)
+                self.assertEqual(database.execute("SELECT skill_soul FROM global_roles").fetchone()[0], 10)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_practice_skill_ranks").fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_spirit")
+            with entered(web, game, rank=1, silver=13, spirit=10) as client:
+                client.send(11967, upgrade)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 6, 15: 5})
+                skill_state(client, 2)
+                client.send(11967, upgrade)
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            with entered(web, game, rank=2, silver=6, spirit=5):
+                pass
+
     def test_normal_skill_profile_does_not_enable_practice_rank(self):
         skill, target = 876501, 806501
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(target, 206501, (1, 0, 0), 1, 2),))

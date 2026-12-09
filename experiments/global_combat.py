@@ -100,6 +100,7 @@ class BasicAttack:
 class PracticeSkillUpgrade:
     silver_cost: int
     effect: AttackEffect
+    spirit_cost: int = 0
 
 
 @dataclass(frozen=True)
@@ -306,10 +307,14 @@ def parse_skill_bars(entries, attacks, missions):
         for skill, upgrade in upgrades.items():
             skill_id = int(skill)
             if (levels[skill_id] != 1 or not isinstance(upgrade, dict)
-                    or upgrade.keys() != {"silver_cost", "effect"} or not positive_item_integer(upgrade["silver_cost"])):
+                    or upgrade.keys() - {"spirit_cost"} != {"silver_cost", "effect"}
+                    or not positive_item_integer(upgrade["silver_cost"])):
                 raise ValueError("A practice upgrade requires a rank-one skill and a positive silver cost")
+            spirit_cost = upgrade.get("spirit_cost", 0)
+            if type(spirit_cost) is not int or not 0 <= spirit_cost <= MAX_ITEM_INTEGER:
+                raise ValueError("Practice upgrade Spirit cost must be a non-negative integer")
             practice_upgrades[skill_id] = PracticeSkillUpgrade(
-                upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]),
+                upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]), spirit_cost,
             )
         bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
                                     unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},

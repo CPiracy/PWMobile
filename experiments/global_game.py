@@ -1461,7 +1461,17 @@ class GameHandler(BaseRequestHandler):
         self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
 
     def upgrade_practice_skill(self, payload):
-        """Buy the second rank of an explicitly configured local skill."""
+        """Buy the second rank of an explicitly configured local skill.
+
+        The rank and its configured costs are saved before publishing either
+        the new skill state or the resulting balances.
+
+        Args:
+            payload: Encoded request containing the skill ID and active form.
+
+        Raises:
+            sqlite3.IntegrityError: A balance or the new rank could not be saved.
+        """
         skill = practice_skill_upgrade_argument(payload)
         if skill is None or self.role_id == self.server.empty_probe_skills_role_id:
             return
@@ -1482,11 +1492,24 @@ class GameHandler(BaseRequestHandler):
                 record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
                        reason="insufficient_silver")
                 return
+            spirit = (role["skill_soul"] or 0) - upgrade.spirit_cost
+            if spirit < 0:
+                record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
+                       reason="insufficient_spirit")
+                return
             remaining = balance - upgrade.silver_cost
             save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
+            if upgrade.spirit_cost:
+                saved = database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
+                                         (spirit, self.role_id))
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save practice skill Spirit cost")
             save_practice_skill_rank(database, self.role_id, skill)
         record("game_practice_skill_upgraded", role_id=self.role_id, skill_id=skill, rank=2)
-        self.publish_wallet({SILVER_COIN: remaining})
+        attributes = {1: self.role_id, WALLET_FIELDS[SILVER_COIN]: remaining}
+        if upgrade.spirit_cost:
+            attributes[SKILL_SOUL_FIELD] = spirit
+        self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
         self.sync_combat_skills(role)
 
     def journal_auto_state(self, payload):

@@ -5526,6 +5526,150 @@ class GlobalGameTest(unittest.TestCase):
             owner, _ = self.ticket(web, TEST_KEY)
             self.assertEqual([storage(web, owner, role)[1] for role in (first, second)], bags)
 
+    def test_native_depot_and_account_storage_keep_separate_owners_and_counts(self):
+        """Preserve private Depot rows while two roles race for an account stack."""
+        from global_depot import DepotProfile, load_depot
+
+        bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
+        archosaur = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
+        item_id = 6000
+        bag = {"slots": 2, "items": {str(item_id): {"max_stack": 10, "bound": False}}}
+        depot = DepotProfile(2, frozenset({item_id}), {3419: 2})
+        factory = partial(GlobalGameServer, depot=depot, account_storage_slots=2)
+        run = partial(self.serve, archosaur, bag=bag, game_factory=factory)
+        storage = self.account_storage_request
+        empty = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+
+        def acknowledge(client):
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], bank.server_id)
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 0})
+            self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 3})
+
+        def update(client, pack):
+            packet = self.take(client, 10408)
+            self.assertEqual((packet[1], packet[2], packet[4]), (pack, 0, 0))
+            return dict(scalar_fields(packet[3]))
+
+        def deposit_private(web, game, account, key, name, quantity):
+            _, ticket = self.ticket(web, key)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, class_id=archosaur.class_id)
+                acknowledge(client)
+                self.assertTrue(game.grant_item(account, role, item_id, quantity))
+                item = update(client, 0)
+                self.assertEqual((item[1], item[4]), (item_id, quantity))
+                client.send(10404, integer(1, item[2]))
+                self.assertEqual(update(client, 0), empty)
+                self.assertEqual(update(client, 3), item)
+                return role, item
+
+        def deposit_shared(web, game, account, role, token, quantity):
+            self.assertTrue(game.grant_item(account, role, item_id, quantity))
+            status, state = storage(web, token, role)
+            self.assertEqual(status, 200)
+            stack, = state["bag"]["items"]
+            self.assertEqual((stack["item_id"], stack["quantity"], stack["bound"]),
+                             (item_id, quantity, False))
+            status, moved = storage(web, token, role, {"action": "deposit", "guid": stack["guid"]})
+            self.assertEqual(status, 200)
+            self.assertEqual(moved["bag"]["items"], [])
+            self.assertEqual(moved["storage"]["items"], [stack])
+            return stack
+
+        def select(client, role, expected):
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, class_id=archosaur.class_id)
+            acknowledge(client)
+            self.assertEqual(update(client, 3), expected)
+            self.flush_commands(client)
+
+        def private_rows(web):
+            with closing(web.connect()) as database:
+                return [load_depot(database, role) for role in (first, second, foreign)]
+
+        with run() as (web, game):
+            first, private_first = deposit_private(web, game, "local", TEST_KEY, "DepotFirst", 2)
+            second, private_second = deposit_private(web, game, "local", TEST_KEY, "DepotSecond", 3)
+            foreign, private_foreign = deposit_private(web, game, "second", OTHER_KEY, "DepotForeign", 1)
+            owner, _ = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            original_private = private_rows(web)
+            shared = deposit_shared(web, game, "local", first, owner, 4)
+            foreign_shared = deposit_shared(web, game, "second", foreign, other, 2)
+            withdraw = {"action": "withdraw", "guid": shared["guid"]}
+            self.assertEqual(storage(web, owner, second)[1]["storage"]["items"], [shared])
+            self.assertEqual(storage(web, other, foreign)[1]["storage"]["items"], [foreign_shared])
+            self.assertEqual(storage(web, other, first, withdraw)[0], 404)
+            self.assertEqual(storage(web, other, foreign, withdraw)[0], 409)
+            self.assertEqual(storage(web, owner, second, withdraw | {"guid": private_first[2]})[0], 409)
+            self.assertEqual(private_rows(web), original_private)
+
+            for role in (second, first):
+                status, received = storage(web, owner, role, withdraw)
+                self.assertEqual(status, 200)
+                self.assertEqual(received["bag"]["items"], [shared])
+                self.assertEqual(received["storage"]["items"], [])
+                status, redeposited = storage(web, owner, role, withdraw | {"action": "deposit"})
+                self.assertEqual(status, 200)
+                self.assertEqual(redeposited["bag"]["items"], [])
+                self.assertEqual(redeposited["storage"]["items"], [shared])
+
+        with run() as (web, game):
+            owner, owner_ticket = self.ticket(web, TEST_KEY)
+            other, other_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as client, self.connect(game, other_ticket) as guest:
+                self.take(client, 10003)
+                self.take(guest, 10003)
+                select(client, first, private_first)
+                for guid in (shared["guid"], private_second[2]):
+                    client.send(12535, integer(1, guid))
+                    self.flush_commands(client)
+                select(client, second, private_second)
+                select(guest, foreign, private_foreign)
+                guest.send(12535, integer(1, private_first[2]))
+                self.flush_commands(guest)
+            self.assertEqual(private_rows(web), original_private)
+            self.assertEqual(storage(web, other, foreign)[1]["storage"]["items"], [foreign_shared])
+            self.assertEqual(storage(web, owner, first)[1]["storage"]["items"], [shared])
+
+            arrivals = Barrier(2)
+
+            def withdraw_together(role):
+                arrivals.wait(timeout=5)
+                return storage(web, owner, role, withdraw)[0]
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                statuses = list(workers.map(withdraw_together, (first, second)))
+            self.assertEqual(sorted(statuses), [200, 409])
+            after = [storage(web, owner, role)[1] for role in (first, second)]
+            self.assertEqual([state["bag"]["items"] for state in after],
+                             [[shared] if status == 200 else [] for status in statuses])
+            self.assertTrue(all(not state["storage"]["items"] for state in after))
+
+        with run() as (web, game):
+            owner, owner_ticket = self.ticket(web, TEST_KEY)
+            other, _ = self.ticket(web, OTHER_KEY)
+            self.assertEqual([storage(web, owner, role)[1] for role in (first, second)], after)
+            self.assertEqual(storage(web, other, foreign)[1]["storage"]["items"], [foreign_shared])
+            self.assertEqual(private_rows(web), original_private)
+
+            loser = statuses.index(409)
+            role, item = ((first, private_first), (second, private_second))[loser]
+            with self.connect(game, owner_ticket) as client:
+                self.take(client, 10003)
+                select(client, role, item)
+                client.send(12535, integer(1, item[2]))
+                self.assertEqual(update(client, 3), empty)
+                self.assertEqual(update(client, 0), item)
+                self.flush_commands(client)
+            expected_private = original_private.copy()
+            expected_private[loser] = {}
+            self.assertEqual(private_rows(web), expected_private)
+
     def test_account_storage_failed_transfers_keep_their_source_stacks(self):
         """Keep both packs intact when full or when a storage write is skipped."""
         bag = {"slots": 1, "items": {"71001": {"max_stack": 10, "bound": False}}}

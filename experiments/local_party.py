@@ -595,14 +595,16 @@ def leave(database, character_id, party_id, membership_id):
 
     Raises:
         local_rules.RuleError: The membership is invalid or has changed.
-        sqlite3.IntegrityError: The leadership change or party deletion was not recorded.
+        sqlite3.IntegrityError: The membership removal, leadership change, or party deletion was not recorded.
     """
     require(isinstance(membership_id, str) and re.fullmatch(r"[a-f0-9]{32}", membership_id),
             "invalid_membership_id", 400)
     party = party_for(database, character_id)
     require(party is not None and party["id"] == party_id and party["membership_id"] == membership_id,
             "party_changed")
-    database.execute("DELETE FROM party_members WHERE character_id = ?", (character_id,))
+    removed = database.execute("DELETE FROM party_members WHERE character_id = ?", (character_id,))
+    if removed.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not remove the current party membership")
     if party["leader_id"] == character_id:
         remaining = members(database, party_id)
         if remaining:

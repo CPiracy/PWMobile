@@ -2076,6 +2076,49 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(self.world("west")["position"], restored["position"])
                 self.assertEqual(self.command("west", "travel", late)["position"], [0, 0, 1])
 
+    def test_failed_party_leave_preserves_active_vault_until_member_retries(self):
+        """Keep the shared phase and roster when a membership removal is skipped."""
+        with self.serve():
+            self.reach_vault("north", "study-gate")
+            self.reach_vault("west", "vault-gate")
+            party = self.join_party("north", "west")
+            self.command("north", "party_travel", "study-gate")
+            self.command("west", "party_travel", "vault-gate")
+            self.command("north", "equip", "copper-tool")
+            for x in (1, 2):
+                self.command("north", "move", [x, 0, 0])
+            self.command("north", "use_skill", "vault-sentinel", skill="strike")
+            self.enter("south")
+            self.act("north", "invite", self.roles["south"])
+            before = {player: (self.party(player), self.world(player)) for player in ("north", "west")}
+            self.assertEqual(before["west"][1]["instance"]["phase"], "warden")
+
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_party_leave BEFORE DELETE ON party_members
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            for player in ("west", "north"):
+                with self.subTest(player=player):
+                    self.assertEqual(self.leave(player, party, status=503), {"error": "storage_unavailable"})
+                    self.assertEqual({name: (self.party(name), self.world(name)) for name in before}, before)
+
+        with self.serve():
+            for player, (membership, state) in before.items():
+                self.assertEqual(self.enter(player)["campaign"], state)
+                self.assertEqual(self.party(player), membership)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_party_leave")
+
+            self.assertEqual(self.leave("west", party), {"party": None, "invitations": []})
+            returned = self.world("west")
+            self.assertEqual((returned["scene"], returned["position"], returned["instance"]),
+                             ("lab-field", [6, 0, 0], None))
+            self.assertEqual(self.party("north")["party"]["leader_id"], self.roles["north"])
+            self.assertEqual(self.world("north"), before["north"][1])
+            self.assertEqual(self.command("west", "party_travel", "vault-gate", status=409),
+                             {"error": "party_required"})
+
     def test_former_leader_can_reenter_after_accepting_a_fresh_membership(self):
         """Recover shared progress through a fresh portal without restoring the old membership."""
         with self.serve():

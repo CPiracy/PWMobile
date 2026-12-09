@@ -7160,6 +7160,60 @@ class GlobalGameTest(unittest.TestCase):
                             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                         self.read_scene(client, role, class_id=scene.class_id, config=expected)
 
+    def test_filled_native_sack_refuses_unequip_and_replacement(self):
+        """Keep a filled native Sack equipped and its contents after restart."""
+        sack_id, item_id = 962563, 962564
+        bag = {
+            "slots": 3,
+            "container": {"item_id": sack_id, "slots": 1, "native_sack_slot": True},
+            "items": {
+                str(sack_id): {"max_stack": 1, "bound": True},
+                str(item_id): {"max_stack": 10, "bound": False},
+            },
+        }
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            role = game.create_role(
+                "local", "FilledNativeSack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131],
+            )["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 109 WHERE character_id = ?", (role,))
+            self.assertTrue(game.grant_item("local", role, sack_id, 2))
+            self.assertTrue(game.grant_item("local", role, item_id, 1))
+            token, _ = self.ticket(web, TEST_KEY)
+            path = f"/characters/{role}/equipped-container"
+            status, state = request(web.server_port, "GET", path, token)
+            self.assertEqual(status, 200)
+            first_sack, second_sack, item = state["bag"]["items"]
+
+            equip = {"action": "equip", "guid": first_sack["guid"]}
+            self.assertEqual(request(web.server_port, "POST", path, token, equip)[0], 200)
+            deposit = {"action": "deposit", "guid": item["guid"]}
+            status, loaded = request(web.server_port, "POST", path, token, deposit)
+            self.assertEqual(status, 200)
+            self.assertEqual(loaded["container"]["items"], [item | {"slot": 0}])
+
+            self.assertEqual(request(web.server_port, "POST", path, token,
+                                     {"action": "unequip", "guid": first_sack["guid"]})[0], 409)
+            self.assertEqual(request(web.server_port, "POST", path, token,
+                                     {"action": "equip", "guid": second_sack["guid"]})[0], 409)
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, loaded))
+
+            with self.gem_socket_client(web, game, role, level=109) as (_, client, slots):
+                self.assertEqual(slots[1, 14][2], first_sack["guid"])
+                client.send(10657, integer(1, first_sack["guid"]))
+                self.flush_commands(client)
+                client.send(11816, integer(1, second_sack["guid"]) + integer(2, 0))
+                self.flush_commands(client)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role, level=109) as (_, _, slots):
+            self.assertEqual(slots[1, 14][2], first_sack["guid"])
+            token, _ = self.ticket(web, TEST_KEY)
+            status, state = request(web.server_port, "GET", path, token)
+            self.assertEqual(status, 200)
+            self.assertEqual(state["container"]["guid"], first_sack["guid"])
+            self.assertEqual(state["container"]["items"], [item | {"slot": 0}])
+
     def test_authored_sack_equipment_uses_native_slot_and_survives_restart(self):
         """Publish the equipped Sack using the client slot across entry and removal."""
         sack_id = 962563

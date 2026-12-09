@@ -200,6 +200,7 @@ class Campaign:
         self.data["scene"] = scene
         self.data["position"] = position
         self.reconcile_flight()
+        self.reconcile_companion()
         self.data.pop("dialogue", None)
         self.data.pop("pending_cast", None)
         self.data["gathered"] = []
@@ -1487,6 +1488,30 @@ class Campaign:
         self.data["claimed_achievement"] = target
 
     @property
+    def companion_summon_allowed(self):
+        """Use the authored restriction, with older scenes allowing companions."""
+        return self.scene.get("allow_companion", True)
+
+    @property
+    def companion_active(self):
+        """Expose an active companion only where it is allowed."""
+        return self.data.get("companion_active") is True and self.companion_summon_allowed
+
+    def reconcile_companion(self):
+        """Dismiss a saved activation when the scene disallows companions.
+
+        The role keeps the owned companion and its progress. Clearing activation
+        prevents a legacy save from restoring the effect on departure.
+
+        Returns:
+            Whether the saved activation changed.
+        """
+        if self.data.get("companion_active") is True and not self.companion_summon_allowed:
+            self.data["companion_active"] = False
+            return True
+        return False
+
+    @property
     def companion_rank(self):
         """Return the owned companion's rank, starting at one for older saves."""
         if self.data.get("companion_active") is None:
@@ -1496,7 +1521,7 @@ class Campaign:
     @property
     def gather_reach(self):
         """Return gathering reach with the active companion's earned bonuses."""
-        if self.data.get("companion_active") is not True:
+        if not self.companion_active:
             return 1
         training = (self.companion_rank - 1) * COMPANION_TRAINING["gather_reach_bonus_per_rank"]
         learned = self.current_companion_skill
@@ -1577,7 +1602,7 @@ class Campaign:
             "claimable": (active is None and self.data["health"] > 0
                           and self.quest_status(COMPANION["requires"]) == "complete"),
             "owned": active is not None,
-            "active": active is True,
+            "active": self.companion_active,
         }
 
     def change_companion(self, action, target):
@@ -1597,6 +1622,8 @@ class Campaign:
             require(active is None, "companion_already_claimed")
         else:
             require(active is not None, "companion_not_owned")
+        if action == "summon_companion":
+            require(self.companion_summon_allowed, "companion_scene_unavailable")
         self.data["companion_active"] = action == "summon_companion"
 
     @property
@@ -2148,6 +2175,8 @@ def initialize(database):
         if type(capacity) is not int or capacity <= 0:
             raise ValueError("Craft training bag_item_kinds must be a positive integer")
     for scene, profile in CONTENT["scenes"].items():
+        if "allow_companion" in profile and type(profile["allow_companion"]) is not bool:
+            raise ValueError(f"Scene {scene}: allow_companion must be a boolean")
         if "allow_flight" in profile and type(profile["allow_flight"]) is not bool:
             raise ValueError(f"Scene {scene}: allow_flight must be a boolean")
         if "region_boundary" in profile:
@@ -2274,6 +2303,7 @@ def refresh(database, character_id, now, *, story_timing=None):
     game = load(database, character_id, now, story_timing=story_timing)
     changed = game.expire_scheduled_quests()
     changed = game.reconcile_flight() or changed
+    changed = game.reconcile_companion() or changed
     changed = game.clamp_resources() or changed
     changed = shared_instance.synchronize(database, character_id, game) or changed
     changed = game.respawn_due_monsters() or changed
@@ -2305,7 +2335,7 @@ def party_companions(database, character_id, game):
             continue
         peer = load(database, owner_id, game.now)
         location = peer.data["instance"]
-        if (peer.data.get("companion_active") is True and peer.data["health"] > 0
+        if (peer.companion_active and peer.data["health"] > 0
                 and peer.data["scene"] == game.data["scene"] and location and location["status"] == "active"
                 and location["id"] == instance["id"] and location.get("party_id") == instance["party_id"]):
             visible.append({"owner_id": owner_id, "companion_id": COMPANION["id"], "active": True})
@@ -2565,6 +2595,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     campaign = load(database, character_id, now, story_timing=story_timing)
     changed = campaign.expire_scheduled_quests()
     changed = campaign.reconcile_flight() or changed
+    changed = campaign.reconcile_companion() or changed
     changed = shared_instance.synchronize(database, character_id, campaign) or changed
     changed = campaign.respawn_due_monsters() or changed
     expired = campaign.expire()

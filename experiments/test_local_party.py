@@ -1434,6 +1434,46 @@ class PartyTest(unittest.TestCase):
             self.assertNotIn("party_companions", self.world("west"))
             self.assertNotIn("party_companions", self.world("north"))
 
+    def test_scene_restriction_dismisses_an_owned_companion_without_losing_its_rank(self):
+        """Keep the old save and hide its active companion read under a restricted scene."""
+        scout = "field-scout"
+        with self.serve():
+            self.begin_annex_survey()
+            self.command("north", "claim_companion", scout)
+            self.command("north", "summon_companion", scout)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    UPDATE campaign_state SET state = json_set(state, '$.companion_rank', 2)
+                    WHERE character_id = ?
+                """, (self.roles["north"],))
+            self.assertEqual(self.world("north")["companion_progress"], {"rank": 2, "gather_reach": 2})
+            visible = self.world("west")["party_companions"]
+
+        restricted = CONTENT["scenes"]["lab-annex"]
+        with patch.dict(restricted, allow_companion=False), self.serve():
+            self.enter("west")
+            restored = self.enter("north")["campaign"]
+            self.assertTrue(restored["companion"]["owned"])
+            self.assertFalse(restored["companion"]["active"])
+            self.assertEqual(restored["companion_progress"], {"rank": 2, "gather_reach": 1})
+            self.assertNotIn("party_companions", self.world("west"))
+            self.assertEqual(self.command("north", "summon_companion", scout, status=409),
+                             {"error": "companion_scene_unavailable"})
+            self.command("north", "travel", "annex-exit")
+            active = self.command("north", "summon_companion", scout)
+            self.assertEqual(active["companion_progress"], {"rank": 2, "gather_reach": 2})
+            arrived = self.command("north", "party_travel", "annex-gate")
+            self.assertFalse(arrived["companion"]["active"])
+            self.assertEqual(arrived["companion_progress"], {"rank": 2, "gather_reach": 1})
+
+        with self.serve():
+            self.enter("west")
+            self.assertFalse(self.enter("north")["campaign"]["companion"]["active"])
+            self.assertNotIn("party_companions", self.world("west"))
+            resumed = self.command("north", "summon_companion", scout)
+            self.assertEqual(resumed["companion_progress"], {"rank": 2, "gather_reach": 2})
+            self.assertEqual(self.world("west")["party_companions"], visible)
+
     def test_companion_visibility_cannot_pair_old_membership_with_new_presence(self):
         """Hide a companion whose owner enters only after the viewer leaves."""
         with self.serve():

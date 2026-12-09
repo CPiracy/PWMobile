@@ -412,6 +412,97 @@ class GlobalGameTest(unittest.TestCase):
                     spawned(first, second_role, "SecondNearby", 4, 8, SPAWN)
                     spawned(second, first_role, "FirstNearby", 1, 2, first_position)
 
+    def test_tame_practice_pet_is_owned_by_the_role_and_survives_restart(self):
+        """Award an authored pet once through the real skill request and restore its roster."""
+        scene_id, target_id, data_id = 970_707, 2_707_001, 970_001
+        name = "Copperwing"
+        spawn = (1.5, 2.0, 3.25)
+        profile = self.directory / "tame-scene.json"
+        profile.write_text(json.dumps({
+            "class_id": scene_id, "spawn": spawn,
+            "npcs": [{"server_id": target_id, "data_id": 970_002, "position": spawn, "level": 1, "force": 0}],
+            "practice_pet": {"role_id": 1, "data_id": data_id, "name": name, "tame_target_id": target_id},
+        }), encoding="utf-8")
+        scene = load_scene(profile)
+        factory = partial(GlobalGameServer, scene_players=True)
+        tame = integer(1, 51301) + integer(2, target_id)
+        active = integer(1, 1)
+        config = {587: 0, 682: 513, 687: 511}
+
+        with self.serve(scene, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.take(owner, 10003)
+                owner_id = self.create(owner, "CopperwingKeeper")
+                self.assertEqual(owner_id, 1)
+                self.read_scene(owner, owner_id, class_id=scene_id, config=config)
+                self.assertEqual(self.take(owner, 12852), {2: 0, 3: 1})
+                owner.send(12890, tame)
+                self.flush_commands(owner)
+                owner.send(10276, active)
+                self.take(owner, 10870)
+                owner.send(10990, active)
+                owner.send(12890, integer(1, 51302) + integer(2, target_id))
+                owner.send(12890, integer(1, 51301) + integer(2, target_id + 1))
+                owner.send(12890, tame + integer(2, target_id))
+                owner.send(13032, position((spawn[0] + 20, *spawn[1:])))
+                owner.send(12890, tame)
+                self.flush_commands(owner)
+                owner.send(13032, position(spawn))
+                owner.send(12890, tame)
+                owner.send(1)
+                roster = self.take(owner, 12852)
+                self.assertEqual({tag: value for tag, value in roster.items() if tag != 1}, {2: 0, 3: 1})
+                pet = dict(scalar_fields(roster[1]))
+                self.assertEqual({tag: pet[tag] for tag in (1, 2, 3, 4)}, {
+                    1: data_id, 2: 0, 3: 0, 4: name.encode(),
+                })
+                self.assertGreater(pet[5], 0)
+                self.assertEqual(self.take(owner, 10662), {1: data_id})
+                self.assertEqual(self.take(owner, 2), {})
+                owner.send(12890, tame)
+                self.flush_commands(owner)
+
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as visitor:
+                self.take(visitor, 10003)
+                visitor.send(11271, integer(1, owner_id))
+                self.assertEqual(self.take(visitor, 12354), {1: 1})
+                visitor_id = self.create(visitor, "CopperwingVisitor")
+                self.read_scene(visitor, visitor_id, class_id=scene_id, config=config)
+                self.assertEqual(self.take(visitor, 12852), {2: 0, 3: 1})
+                visitor.send(10276, active)
+                self.take(visitor, 10870)
+                visitor.send(12890, tame)
+                visitor.send(10990, active)
+                self.flush_commands(visitor)
+
+        with self.serve(scene, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.take(owner, 10003)
+                owner.send(11271, integer(1, owner_id))
+                self.assertEqual(self.take(owner, 12354), {1: 0, 2: owner_id})
+                self.read_scene(owner, owner_id, class_id=scene_id, config=config)
+                self.assertEqual(self.take(owner, 12852), roster)
+                owner.send(10276, active)
+                self.take(owner, 10870)
+                owner.send(12890, tame)
+                self.flush_commands(owner)
+                owner.send(10990, active)
+                summon = self.take(owner, 11851)
+                self.assertEqual(summon[2], owner_id)
+                attributes = dict(scalar_fields(summon[1]))
+                self.assertEqual((attributes[2], attributes[7]), (data_id, name.encode()))
+                object_id = attributes[1]
+                self.assertEqual(self.take(owner, 11872), {1: 1, 2: object_id})
+                owner.send(10990, integer(1, 0))
+                self.assertEqual(self.take(owner, 10528), {1: object_id})
+                self.assertEqual(self.take(owner, 11872), {1: 0, 2: object_id})
+                sibling_id = self.create(owner, "CopperwingSibling")
+                self.read_scene(owner, sibling_id, class_id=scene_id, config=config)
+                self.assertEqual(self.take(owner, 12852), {2: 0, 3: 1})
+
     def test_practice_pet_appears_and_is_recalled_on_reusable_scene_sockets(self):
         """Publish the owner's pet only to ready peers sharing the same instance."""
         profile = self.directory / "pet-scene.json"

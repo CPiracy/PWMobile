@@ -150,6 +150,14 @@ CREATE_NPC = 10870
 CREATE_PET = 11851
 PET_SUMMON_REQUEST = 10990
 PET_SUMMON_RESULT = 11872
+PET_TAME_NOTICE = 10662
+PET_BASE_INFO = 12852
+PET_TAME_SKILL_BASE = 513
+PET_SUMMON_SKILL_BASE = 511
+PET_TAME_SKILL_BASE_FIELD = 682
+PET_SUMMON_SKILL_BASE_FIELD = 687
+PRACTICE_TAME_SKILL = 51301
+PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
@@ -436,16 +444,18 @@ class SceneNpc:
 
 @dataclass(frozen=True)
 class PracticePet:
-    """Describe one scene-local pet made available to a configured role."""
+    """Describe one scene-local pet and its optional tame target."""
 
     role_id: int
     data_id: int
     name: str
+    tame_target_id: int | None = None
 
     def __post_init__(self):
-        """Validate the authored owner, model identifier, and display name."""
+        """Validate the identifiers and display name of the authored pet."""
         if (not all(positive_item_integer(value) for value in (self.role_id, self.data_id))
-                or not isinstance(self.name, str) or not self.name.strip()):
+                or not isinstance(self.name, str) or not self.name.strip()
+                or (self.tame_target_id is not None and not positive_item_integer(self.tame_target_id))):
             raise ValueError("Invalid practice pet profile")
 
     @property
@@ -489,6 +499,7 @@ class Scene:
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
+        """Normalize scene profiles and check that authored actors exist in the scene."""
         if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
             raise ValueError("Invalid scene class or instance")
         if not valid_position(self.spawn):
@@ -497,6 +508,9 @@ class Scene:
             raise ValueError("Duplicate NPC ID in scene profile")
         if self.practice_pet is not None and not isinstance(self.practice_pet, PracticePet):
             object.__setattr__(self, "practice_pet", PracticePet(**self.practice_pet))
+        if (self.practice_pet is not None and self.practice_pet.tame_target_id is not None
+                and all(npc.server_id != self.practice_pet.tame_target_id for npc in self.npcs)):
+            raise ValueError("Practice pet tame target is missing from the scene")
         if not isinstance(self.player_data_ids, dict) or not all(
             type(value) is int and 0 <= value < 2**31 for value in self.player_data_ids.values()
         ):
@@ -1149,6 +1163,7 @@ class GameHandler(BaseRequestHandler):
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
+                                        PET_BASE_INFO, PET_TAME_NOTICE,
                                     )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
@@ -1266,6 +1281,10 @@ class GameHandler(BaseRequestHandler):
                     or (pet := player.scene.practice_pet) is None or pet.role_id != self.role_id
                     or self.practice_pet_active == summoned):
                 return
+            if summoned and pet.tame_target_id is not None:
+                owned = self.server.tamed_practice_pet(self.account.id, self.role_id)
+                if owned is None or owned["data_id"] != pet.data_id:
+                    return
             self.practice_pet_active = summoned
             listeners = [peer for peer in self.server.connections if peer is not self
                          and peer.scene_player is not None and peer.scene_player.room == player.room]
@@ -1277,6 +1296,38 @@ class GameHandler(BaseRequestHandler):
                              expected_player=player)
         for peer in listeners:
             peer.queue_scene_update(refresh=True)
+
+    def tame_practice_pet(self, pet, target_id):
+        """Award one authored companion and then publish its roster and notice.
+
+        Args:
+            pet: The capture profile in the role's current scene.
+            target_id: The NPC ID from the skill request.
+        """
+        player = self.scene_player
+        if (player is None or self.role_selection_pending or self.role_id != pet.role_id
+                or target_id != pet.tame_target_id):
+            return
+        target = next(npc for npc in player.scene.npcs if npc.server_id == target_id)
+        if math.dist(self.position, target.position) > PRACTICE_TAME_RADIUS:
+            return
+        if self.server.grant_practice_tame(self.account.id, pet):
+            self.sync_practice_pet_roster(expected_player=player)
+            self.write_reply(PET_TAME_NOTICE, integer(1, pet.data_id), expected_player=player)
+
+    def sync_practice_pet_roster(self, *, expected_player=None):
+        """Send the authenticated role's one-slot authored pet roster.
+
+        Args:
+            expected_player: The acknowledged scene player that must still own
+                the connection when a capture update is delivered, if any.
+        """
+        pet = self.server.tamed_practice_pet(self.account.id, self.role_id)
+        body = b""
+        if pet is not None:
+            body = blob(1, integer(1, pet["data_id"]) + integer(2, 0) + integer(3, 0)
+                        + blob(4, pet["name"].encode()) + integer(5, self.role_id))
+        self.write_reply(PET_BASE_INFO, body + integer(2, 0) + integer(3, 1), expected_player=expected_player)
 
     def login(self, frame):
         if frame is None or frame[0] != LOGIN:
@@ -1424,7 +1475,8 @@ class GameHandler(BaseRequestHandler):
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
             self.update_mailbox(transform(body, self.nonce))
             return
-        if message == USE_SKILL and self.server.attacks and self.scene_acknowledged:
+        if (message == USE_SKILL and self.scene_acknowledged
+                and (self.server.attacks or self.server.has_practice_tames)):
             self.use_skill(transform(body, self.nonce), sequence)
             return
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
@@ -1894,6 +1946,12 @@ class GameHandler(BaseRequestHandler):
         if (arguments := attack_arguments(payload)) is None:
             return
         skill_id, target_id = arguments
+        if (skill_id == PRACTICE_TAME_SKILL and (pet := self.scene.practice_pet) is not None
+                and pet.tame_target_id is not None):
+            self.tame_practice_pet(pet, target_id)
+            return
+        if not self.server.attacks:
+            return
         shared = self.server.shared_targets.get(self.scene.class_id, {})
         seen = None
         if shared:
@@ -4027,6 +4085,9 @@ class GameHandler(BaseRequestHandler):
             if self.server.native_role_socket:
                 config += (integer(lab_gem_socket.OPEN_GEM, 1)
                            + integer(lab_gem_socket.GEM_MIN_LEVEL, self.server.gem_socket.min_level))
+            if self.server.has_practice_tames:
+                config += (integer(PET_TAME_SKILL_BASE_FIELD, PET_TAME_SKILL_BASE)
+                           + integer(PET_SUMMON_SKILL_BASE_FIELD, PET_SUMMON_SKILL_BASE))
             self.reply(GAME_CONFIG, config)
             if self.server.native_role_socket:
                 with closing(self.server.world.connect()) as database:
@@ -4042,6 +4103,8 @@ class GameHandler(BaseRequestHandler):
             scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
             mount_skin=self.selected_mount_skin,
         ))
+        if self.server.has_practice_tames:
+            self.sync_practice_pet_roster()
         if frame is not None:
             self.reply(global_chat_frames.SYNC_CHAT_FRAME, global_chat_frames.server_chat_frame_info(*frame))
         if early_event is not None:
@@ -4146,6 +4209,14 @@ SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z,
 FROM characters c JOIN global_roles g ON c.id = g.character_id
 LEFT JOIN global_role_stats s ON c.id = s.character_id
 WHERE c.account_id = ?
+"""
+
+PRACTICE_TAME_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_tames (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        data_id INTEGER NOT NULL CHECK (data_id BETWEEN 1 AND 2147483647),
+        name TEXT NOT NULL
+    )
 """
 
 
@@ -4405,6 +4476,9 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Global duels require scene players")
         if not scene_players and any(profile.practice_pet is not None for profile in profiles):
             raise ValueError("Practice pets require scene players")
+        tame_targets = [(profile.class_id, pet.tame_target_id) for profile in profiles
+                        if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None]
+        self.has_practice_tames = bool(tame_targets)
         self.scenes = {profile.class_id: profile for profile in profiles}
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
         if len(self.scenes) != len(profiles):
@@ -4469,6 +4543,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.empty_probe_skills_role_id = self.auto_probe_role_id
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        if any(scene_class in self.copy_event_quests or (scene_class, target_id) in self.combat_targets
+               for scene_class, target_id in tame_targets):
+            raise ValueError("Practice pet tame targets must be static scene NPCs")
         self.has_practice_counter_buffs = any(target.practice_counter_buff for target in self.combat_targets.values())
         self.has_practice_upgrades = any(bar.practice_upgrades for bar in self.skill_bars.values())
         if self.has_practice_upgrades:
@@ -4583,6 +4660,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(PRACTICE_SKILL_LEARN_SCHEMA)
             if self.has_practice_flight:
                 database.execute(FLIGHT_SCHEMA)
+            if self.has_practice_tames:
+                database.execute(PRACTICE_TAME_SCHEMA)
             self.has_flight_table = database.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_practice_flights'"
             ).fetchone() is not None
@@ -5285,6 +5364,43 @@ class GlobalGameServer(ThreadingTCPServer):
     def role(self, account_id, role_id):
         with closing(self.world.connect()) as database:
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def tamed_practice_pet(self, account_id, role_id):
+        """Read the acquired pet for the specified role and account.
+
+        Args:
+            account_id: Account expected to own the role.
+            role_id: Character whose pet roster is requested.
+
+        Returns:
+            The saved pet data ID and name, or None if the role has no pet.
+        """
+        with closing(self.world.connect()) as database:
+            return database.execute("""
+                SELECT p.data_id, p.name FROM global_practice_tames p
+                JOIN characters c ON c.id = p.character_id
+                WHERE c.id = ? AND c.account_id = ?
+            """, (role_id, account_id)).fetchone()
+
+    def grant_practice_tame(self, account_id, pet):
+        """Commit the role's first authored pet for an eligible account.
+
+        Args:
+            account_id: Account expected to own the configured role.
+            pet: The scene's authored capture profile.
+
+        Returns:
+            Whether this request inserted a new row.
+        """
+        with closing(self.world.connect()) as database:
+            return database.execute("""
+                INSERT INTO global_practice_tames (character_id, data_id, name)
+                SELECT c.id, ?, ? FROM characters c
+                JOIN global_roles g ON c.id = g.character_id
+                LEFT JOIN global_role_stats s ON c.id = s.character_id
+                WHERE c.id = ? AND c.account_id = ? AND g.profession = 1 AND COALESCE(s.hp, 1) > 0
+                ON CONFLICT(character_id) DO NOTHING
+            """, (pet.data_id, pet.name, pet.role_id, account_id)).rowcount == 1
 
     def basic_attack_for(self, role):
         if role["id"] == self.empty_probe_skills_role_id:

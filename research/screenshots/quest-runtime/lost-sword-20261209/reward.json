@@ -1,0 +1,95 @@
+{
+  "stage": "reward",
+  "role_id": 2,
+  "scene": 11,
+  "level": 2,
+  "experience": 2,
+  "position": [
+    109.6198959350586,
+    299.0854187011719,
+    43.7723274230957
+  ],
+  "missions": [
+    [
+      2447,
+      3
+    ],
+    [
+      2448,
+      3
+    ],
+    [
+      2449,
+      3
+    ]
+  ],
+  "bag": [
+    [
+      5,
+      2000,
+      1,
+      1
+    ]
+  ],
+  "position_save_count": 1337,
+  "mission_actions": [
+    {
+      "time": "2026-12-09T01:46:22+00:00",
+      "event": "quest110_request",
+      "role_id": 2,
+      "message_id": 12895,
+      "fields": {
+        "1": 2447
+      }
+    },
+    {
+      "time": "2026-12-09T01:47:03+00:00",
+      "event": "quest110_request",
+      "role_id": 2,
+      "message_id": 11257,
+      "fields": {
+        "1": 2448
+      }
+    },
+    {
+      "time": "2026-12-09T01:48:18+00:00",
+      "event": "quest110_request",
+      "role_id": 2,
+      "message_id": 12040,
+      "fields": {
+        "1": 2448,
+        "2": 0,
+        "3": 2
+      }
+    },
+    {
+      "time": "2026-12-09T01:48:41+00:00",
+      "event": "quest110_request",
+      "role_id": 2,
+      "message_id": 12895,
+      "fields": {
+        "1": 2448
+      }
+    },
+    {
+      "time": "2026-12-09T01:50:25+00:00",
+      "event": "quest110_request",
+      "role_id": 2,
+      "message_id": 12895,
+      "fields": {
+        "1": 2449
+      }
+    }
+  ],
+  "outbound_xp": [],
+  "latest_position_saved": {
+    "utc": "2026-12-09T01:49:50+00:00",
+    "xyz": [
+      109.6198959350586,
+      299.0854187011719,
+      43.7723274230957
+    ],
+    "distance_3d_m": 147.13351276273391,
+    "distance_xz_m": 147.0934003764714
+  }
+}

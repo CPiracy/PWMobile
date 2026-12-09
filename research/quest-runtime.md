@@ -967,6 +967,19 @@ EXP и повторный вход. Все три `MisBonus` задают 0 EXP.
 задаёт `Refine Material`, класс 2, подкласс 1, минимальный уровень 7 и `CanSell=0`. Среди строк `UsableItem` ID 2000 отсутствует.
 [Шаблон Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskTempl.h#L2489) · [Сдача Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskServer.cpp#L782) · [Проверка сумки Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskProcess.cpp#L893)
 
+### Награда Lost Sword на одной роли
+
+9 декабря 2026 года LabChain ID 2 прошла 2447 → 2448 → 2449 в Global AppGallery 17990 / ASTC 3715 на локальном стенде. Сохранение продолжило штатное принятие 2447 у NPC 6386 от 5 декабря на той же роли. Совпали ID, сцена, координаты, опыт и стадии заданий. Первое принятие было из сохранённой точки у меча, на высоте POLE. [Проход 5 декабря](#lost-sword-на-labchain) · [Сверка двух снимков и записи действия](screenshots/quest-runtime/lost-sword-20261209/source-linkage.json)
+
+| Шаг | Что подтверждено |
+|---|---|
+| Ford Crosser | Автопуть привёл к 6387. Клиент сдал 2447 через `12895`, получил `12550 {2447,1}` и принял 2448 в продолжении диалога. |
+| Меч под водой | Клиент штатным автопутём погрузился с Y=298 до Y=296,47. В заданной на стенде зоне он выполнил `12040 {2448,0,2}`, сдал 2448 у меча и получил 2449. [Завершённое действие](screenshots/quest-runtime/lost-sword-20261209/sword-2448-complete.png) · [Снимок действия](screenshots/quest-runtime/lost-sword-20261209/sword-complete.json) |
+| Сдача 2449 | Сумка до сдачи была пустой. В диалоге у Ford клиент отправил `12895 {2449}`, получил `12550 {2449,1}` и обновление сумки `10408`. В Bag появился один привязанный Mirage Stone, в SQLite предмет 2000, GUID 5, количество 1. EXP остался 2. [До сдачи](screenshots/quest-runtime/lost-sword-20261209/bag-2449-before.png) · [Диалог](screenshots/quest-runtime/lost-sword-20261209/ford-dialog-2449.png) · [Награда](screenshots/quest-runtime/lost-sword-20261209/bag-reward.png) · [SQLite до](screenshots/quest-runtime/lost-sword-20261209/before-reward.json) · [SQLite после](screenshots/quest-runtime/lost-sword-20261209/reward.json) |
+| Повторный вход | Settings → Characters → Enter дала новый ACK для LabChain ID 2 в сцене 11. Secondary пуст, все три стадии 3. Сохранился Mirage Stone ×1 с тем же GUID. В двух входах зарегистрирована одна выдача. [Secondary после входа](screenshots/quest-runtime/lost-sword-20261209/secondary-reentry.png) · [Предмет после входа](screenshots/quest-runtime/lost-sword-20261209/mirage-stone-reentry.png) · [Снимок после входа](screenshots/quest-runtime/lost-sword-20261209/final.json) |
+
+Результат совпал с `MisBonus[2449]`, где `ToolID=2000`, `ToolNum=1` и `Exp=0`. У предмета в `CommonItem[2000]` и в подсказке указан уровень 7. В этом проходе роль уровня 2 получила его в сумку, применение отдельно не проверялось. Зоны зачёта у Ford заданы лабораторным профилем. В исходной игре ещё не установлен точный триггер доставки 2449. [Данные и зоны](#tcp-продолжение-lost-sword) · [Очищенная трасса](screenshots/quest-runtime/lost-sword-20261209/native-trace.ndjson) · [Тикет #110](https://github.com/CPiracy/PWMobile/issues/110)
+
 ## Aura of Artifact после Earthguard Chief
 
 В сохранённой трассе Global AppGallery 17990 / ASTC 3715 Blade Soul сдала 5604 и отправила 11257 для 5605. Сервер подтвердил принятие через 10482 и стадию 1 через 11827. Запись `MisLimit[5605]` требует уровень 1, расу Earthguard и сдачу 5604. Лабораторный профиль охватывает подтверждённую профессию Blade Soul.

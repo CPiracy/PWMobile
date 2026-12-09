@@ -1,0 +1,66 @@
+{
+  "archived": {
+    "sqlite_sha256": "47fb214b1704cde5eed0f7def4fef24ad9a75ce7073da750e31699fc5934717d",
+    "role": [
+      2,
+      "LabChain",
+      4,
+      11,
+      2,
+      2,
+      256.69,
+      295.65,
+      46.39
+    ],
+    "mission_stages": [
+      [
+        105,
+        3
+      ],
+      [
+        254,
+        3
+      ],
+      [
+        2447,
+        1
+      ]
+    ]
+  },
+  "prepared": {
+    "sqlite_sha256": "07fe866d1a73711fcc21f30e3e5437f72df1314f47adc4654ee7b70ca1fec884",
+    "role": [
+      2,
+      "LabChain",
+      4,
+      11,
+      2,
+      2,
+      256.69,
+      295.65,
+      46.39
+    ],
+    "mission_stages": [
+      [
+        105,
+        3
+      ],
+      [
+        254,
+        3
+      ],
+      [
+        2447,
+        1
+      ]
+    ]
+  },
+  "prior_native_acceptance": {
+    "time": "2026-12-05T17:30:45+00:00",
+    "event": "game_mission_accepted",
+    "role_id": 2,
+    "mission_id": 2447,
+    "npc_data_id": 6386
+  },
+  "prior_observations_sha256": "0cce835533280f2741957aa46ed12d232dda5b9e49d54d2acf5d0c34ac4d9be8"
+}

@@ -18,7 +18,7 @@ import zlib
 import local_friends
 import local_party
 from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
-from global_game import GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
+from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
 from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer, WorldHandler
@@ -19235,6 +19235,152 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in database.execute(
                     "SELECT party_id, character_id FROM party_members"
                 )], [(winning_team, target_id)])
+
+    def test_native_member_authority(self):
+        """Grant and revoke the Member JOIN bit without changing the guild roster."""
+        from guild_authority_fixture import OPEN_GUILD, GuildAuthorityServer
+
+        third_key = "outside-guild-rights-test-key-for-client-c"
+        accounts = ACCOUNTS | {"third": third_key}
+        factory = partial(GuildAuthorityServer, scene_players=True, guild_menu=True)
+        guild_route = "/world/guild"
+        config = {587: 0, OPEN_GUILD: 1}
+
+        def verify_authority(client, expected):
+            """Read the complete guild mask list for the current member."""
+            snapshot = self.take(client, 12526, repeated=True)
+            self.assertEqual(snapshot, [(1, guild_id), *((2, mask) for mask in (1, 0, 0, 0, expected, 0))])
+
+        def verify_roster(client):
+            """Check the real accepted roles and their authored positions."""
+            client.send(12274)
+            snapshot = self.take(client, 12572, repeated=True)
+            self.assertEqual(snapshot[0], (1, guild_id))
+            members = [dict(scalar_fields(entry)) for tag, entry in snapshot[1:] if tag == 2]
+            self.assertEqual({(entry[1], entry[9]) for entry in members}, {(roles[0], 0), (roles[1], 4)})
+
+        def invite_result(token, status):
+            """Ask the existing author operation to enforce the saved right."""
+            actual, result = request(web.server_port, "POST", guild_route, token,
+                                     {"action": "invite", "target": roles[2]})
+            self.assertEqual(actual, status, result)
+            if status == 403:
+                self.assertEqual(result, {"error": "guild_invite_permission_required"})
+
+        def database_state():
+            """Snapshot the entire database around rejected native actions."""
+            with closing(web.connect()) as database:
+                return tuple(database.iterdump())
+
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            identities = [self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY, third_key)]
+            roles, clients = [], []
+            for index, (identity, name) in enumerate(zip(identities, ("GuildChief", "GuildMember", "OutsideGuild"))):
+                client = stack.enter_context(self.connect(game, identity[1]))
+                self.take(client, 10003)
+                roles.append(self.create(client, name))
+                self.read_scene(client, roles[-1], config=config)
+                self.assertEqual(request(web.server_port, "POST", "/world/enter", identity[0],
+                                         {"character_id": roles[-1], "locale": "EN"})[0], 200)
+                client.send(10276, integer(1, 1))
+                for _ in range(index):
+                    self.take(client, 12507)
+                self.flush_commands(client)
+                for previous in clients:
+                    self.take(previous, 12507)
+                clients.append(client)
+            a, b, outsider = clients
+            token_a, token_b, _ = [token for token, _ in identities]
+            result, _ = request(web.server_port, "POST", guild_route, token_a,
+                                {"action": "create", "name": "Authority Laboratory"})
+            self.assertEqual(result, 200)
+            guild_id = self.take(a, 11279)[1]
+            self.assertEqual(request(web.server_port, "POST", guild_route, token_a,
+                                     {"action": "invite", "target": roles[1]})[0], 200)
+            self.assertEqual(request(web.server_port, "POST", guild_route, token_b,
+                                     {"action": "accept", "guild_id": guild_id})[0], 200)
+            self.assertEqual(self.take(b, 11279)[1], guild_id)
+            invite_result(token_b, 403)
+
+            def payload(allowed):
+                """Encode the Member job and its complete supported mask."""
+                return integer(1, 4) + integer(2, allowed)
+
+            a.send(12551, payload(1))
+            for member in (a, b):
+                verify_authority(member, 1)
+            self.flush_commands(outsider)
+            invite_result(token_b, 200)
+
+            before = database_state()
+            b.send(12551, payload(0))
+            outsider.send(12551, payload(0))
+            a.send(12551, integer(1, 3) + integer(2, 1))
+            a.send(12551, payload(2))
+            outsider.send(12274)
+            outsider.send(11369)
+            for client in clients:
+                self.flush_commands(client)
+            self.assertEqual(database_state(), before)
+            verify_roster(a)
+            verify_roster(b)
+
+            b.send(11369)
+            info = self.take(b, 11279, repeated=True)
+            self.assertEqual(dict(info)[3], roles[0])
+            self.assertEqual([mask for tag, mask in info if tag == 10], [1, 0, 0, 0, 1, 0])
+            self.assertEqual({dict(scalar_fields(member))[1] for tag, member in info if tag == 47}, set(roles[:2]))
+            a.send(12551, payload(0))
+            for member in (a, b):
+                verify_authority(member, 0)
+            self.flush_commands(outsider)
+            invite_result(token_b, 403)
+            verify_roster(a)
+
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            clients = []
+            for key, role in zip((OTHER_KEY, TEST_KEY), reversed(roles[:2])):
+                token, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                if clients:
+                    self.take(client, 12507)
+                snapshot = self.take(client, 11279, repeated=True)
+                self.assertEqual([mask for tag, mask in snapshot if tag == 10], [1, 0, 0, 0, 0, 0])
+                clients.append(client)
+                if role == roles[1]:
+                    member_token = token
+            member, chief = clients
+            self.take(member, 12507)
+            verify_roster(member)
+            self.assertEqual(request(web.server_port, "POST", "/world/enter", member_token,
+                                     {"character_id": roles[1], "locale": "EN"})[0], 200)
+            pending, resume = Event(), Event()
+            handler = game.RequestHandlerClass
+            write = handler.write_wire_frame
+
+            def pause_member_authority(receiver, message, body):
+                """Pause the outgoing grant while the recipient leaves through HTTP."""
+                if receiver.role_id == roles[1] and getattr(message, "wire_id", message) == 12526:
+                    pending.set()
+                    self.assertTrue(resume.wait(5))
+                return write(receiver, message, body)
+
+            with patch.object(handler, "write_wire_frame", pause_member_authority):
+                chief.send(12551, payload(1))
+                try:
+                    self.assertTrue(pending.wait(3))
+                    self.assertEqual(request(web.server_port, "POST", guild_route, member_token,
+                                             {"action": "leave"})[0], 200)
+                finally:
+                    resume.set()
+                verify_authority(chief, 1)
+                self.assertEqual(self.take(member, 11279), {1: NO_GUILD})
+                self.flush_commands(member)
 
     def test_native_guild_chat_follows_local_membership_after_leaving_and_rejoining(self):
         """Synchronize confirmed HTTP membership before exchanging Guild text over TCP."""

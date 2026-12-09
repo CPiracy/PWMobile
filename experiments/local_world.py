@@ -1146,10 +1146,12 @@ class WorldHandler(BaseHTTPRequestHandler):
             body = self.read_body() if update else {}
             if body is None:
                 return
-            enabled = body.get("enabled")
+            receive_only = (self.path == GROUP_SIGNAL_ROUTE and body.keys() == {"receive_only"}
+                            and body["receive_only"] is True)
+            enabled = True if receive_only else body.get("enabled")
             samples = body.get("samples")
             if update and not (
-                body.keys() == {"enabled"} and type(enabled) is bool
+                receive_only or body.keys() == {"enabled"} and type(enabled) is bool
                 or body.keys() == {"samples"} and isinstance(samples, list)
                 and len(samples) == GROUP_SIGNAL_LENGTH and all(type(value) is int and 0 <= value <= 255
                                                                 for value in samples)
@@ -1168,7 +1170,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                         membership = party.party_for(database, account.character_id)
                         campaign.require(membership is not None, "party_membership_required", 403)
                     result = self.server.exchange_group_signal(database, account, membership, self.path,
-                                                               enabled, samples)
+                                                               enabled, samples, receive_only=receive_only)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1667,7 +1669,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         campaign.require(character_id in admitted, "active_party_instance_required")
         return admitted
 
-    def exchange_group_signal(self, database, account, membership, route, enabled, samples):
+    def exchange_group_signal(self, database, account, membership, route, enabled, samples, *, receive_only):
         """Scope a temporary signal to the current members and opt-in sessions.
 
         Recheck the recorded audience on read. A changed membership or opt-in
@@ -1680,6 +1682,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             route: Group-wide, shared-instance, or guild signal route.
             enabled: New opt-in state, or None to leave it unchanged.
             samples: Validated PCM samples to publish, or None to read.
+            receive_only: When enabling, subscribe without permission to send.
 
         Returns:
             The send acknowledgement or the caller's opt-in and buffered signals.
@@ -1703,25 +1706,29 @@ class LocalWorldServer(ThreadingHTTPServer):
             now = monotonic()
             identity = members[account.character_id]
             selection = account.signal_selections.get(route)
-            if enabled is False or (selection is not None and selection[0] != identity):
+            if enabled is False or (selection is not None and selection["identity"] != identity):
                 account.signal_selections.pop(route, None)
                 selection = None
-            if enabled is True and selection is None:
-                selection = (identity, secrets.token_hex(16))
-                account.signal_selections[route] = selection
-            active = {entry for peer in self.accounts.values()
+            if enabled is True:
+                if selection is None:
+                    selection = {"identity": identity, "token": secrets.token_hex(16)}
+                    account.signal_selections[route] = selection
+                selection["receive_only"] = receive_only
+            token = selection["token"] if selection is not None else None
+            active = {entry["token"] for peer in self.accounts.values()
                       if (entry := peer.signal_selections.get(route)) is not None and now < peer.deadline
-                      and members.get(peer.character_id) == entry[0]}
+                      and members.get(peer.character_id) == entry["identity"]}
             history = self.signal_histories[route]
             while history and history[0][0] <= now:
                 history.popleft()
             if samples is not None:
                 campaign.require(selection is not None, "group_signal_disabled")
+                campaign.require(not selection["receive_only"], "group_signal_receive_only")
                 message = {"sender_id": account.character_id, "samples": samples}
-                history.append((now + GROUP_SIGNAL_SECONDS, selection, active - {selection}, message))
+                history.append((now + GROUP_SIGNAL_SECONDS, token, active - {token}, message))
                 return {"status": "sent"}
             return {"enabled": selection is not None, "samples": [
-                message for _, source, audience, message in history if selection in audience and source in active
+                message for _, source, audience, message in history if token in audience and source in active
             ]}
 
     def online_role_ids(self):

@@ -213,6 +213,43 @@ class PartyTest(unittest.TestCase):
             self.enter("west")
             self.assertEqual(self.call("west", "GET", path), empty)
 
+    def test_group_signal_receive_only_changes_sending_without_dropping_the_subscription(self):
+        """Listen, switch to sending, mute the sender, and retain the common expiry."""
+        path = "/world/party/signal"
+        full = {"enabled": True}
+        receive_only = {"receive_only": True}
+        ready = full | {"samples": []}
+        empty = {"enabled": False, "samples": []}
+        sample = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
+        reply = {"samples": [128, 148] * 32}
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+            for player in ("north", "west"):
+                self.enter(player)
+            self.join_party("north", "west")
+            self.assertEqual(self.call("north", "POST", path, full), ready)
+            self.assertEqual(self.call("west", "POST", path, receive_only), ready)
+            self.call("north", "POST", path, sample, status=201)
+            received = full | {"samples": [sample | {"sender_id": self.roles["north"]}]}
+            self.assertEqual(self.call("west", "GET", path), received)
+            self.assertEqual(self.call("west", "POST", path, reply, status=409), {"error": "group_signal_receive_only"})
+            self.assertEqual(self.call("north", "GET", path), ready)
+
+            self.assertEqual(self.call("west", "POST", path, full), received)
+            self.call("west", "POST", path, reply, status=201)
+            sent = full | {"samples": [reply | {"sender_id": self.roles["west"]}]}
+            self.assertEqual(self.call("north", "GET", path), sent)
+            self.assertEqual(self.call("west", "POST", path, receive_only), received)
+            self.assertEqual(self.call("west", "POST", path, reply, status=409), {"error": "group_signal_receive_only"})
+            self.assertEqual(self.call("north", "GET", path), sent)
+
+            self.now += 3
+            self.assertEqual(self.call("west", "GET", path), ready)
+            self.assertEqual(self.call("north", "GET", path), ready)
+            self.assertEqual(self.call("west", "POST", path, {"enabled": False}), empty)
+            self.call("north", "POST", path, sample, status=201)
+            self.assertEqual(self.call("west", "GET", path), empty)
+            self.assertEqual(self.call("west", "POST", path, receive_only), ready)
+
     def test_instance_signal_requires_current_admission_and_fresh_entry(self):
         """Keep synthetic signals inside an active shared copy, including after reentry."""
         path, group = "/world/party/instance/signal", "/world/party/signal"

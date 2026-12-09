@@ -619,6 +619,73 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(group["party"]["leader_id"], self.roles["north"])
             self.assertEqual(len(group["party"]["members"]), 2)
 
+    def test_explicit_signout_withdraws_ready_offer_but_reauthentication_keeps_it(self):
+        """Invalidate both sides of a signed-out role's offer without changing FIFO."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        with self.serve():
+            for name in ACCOUNTS:
+                self.enter(name)
+            self.call("north", "POST", path, join)
+            offer = self.call("west", "POST", path, join)
+            self.assertEqual(offer["status"], "confirming")
+            ready = {"action": "ready", "proposal_id": offer["proposal_id"]}
+            confirmed = self.call("north", "POST", path, ready)
+            self.assertTrue(confirmed["confirmed"])
+            waiting = self.call("south", "POST", path, join)
+            self.assertEqual(waiting["status"], "waiting")
+
+            old_token = self.tokens["north"]
+            status, new_session = request(self.port, "POST", "/session", ACCOUNTS["north"])
+            self.assertEqual(status, 201, new_session)
+            self.tokens["north"] = new_session["token"]
+            self.assertEqual(request(self.port, "GET", path, old_token)[0], 401)
+            self.enter("north")
+            self.assertEqual(self.call("north", "GET", path), confirmed)
+            self.assertEqual(self.call("west", "GET", path), offer)
+
+            self.assertEqual(self.call("north", "DELETE", "/session"), {"status": "signed_out"})
+            self.call("north", "GET", path, status=401)
+            self.assertEqual(self.call("west", "GET", path), {"status": "idle"})
+            self.assertEqual(self.call("west", "POST", path, ready, status=409),
+                             {"error": "match_proposal_unavailable"})
+            self.assertEqual(self.call("south", "GET", path), waiting)
+            status, new_session = request(self.port, "POST", "/session", ACCOUNTS["north"])
+            self.assertEqual(status, 201, new_session)
+            self.tokens["north"] = new_session["token"]
+            self.enter("north")
+            self.assertEqual(self.call("north", "GET", path), {"status": "idle"})
+            self.assertEqual(self.call("north", "POST", path, ready, status=409),
+                             {"error": "match_proposal_unavailable"})
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 0)
+
+            self.now += 1
+            replacement = self.call("west", "POST", path, join)
+            self.assertEqual(replacement["status"], "confirming")
+            self.assertNotEqual(replacement["proposal_id"], offer["proposal_id"])
+            self.assertEqual(self.call("south", "GET", path), replacement)
+            new_ready = {"action": "ready", "proposal_id": replacement["proposal_id"]}
+            self.assertTrue(self.call("west", "POST", path, new_ready)["confirmed"])
+            grouped = self.call("south", "POST", path, new_ready)
+            self.assertEqual(grouped["status"], "grouped")
+            self.assertEqual(grouped["party"]["leader_id"], self.roles["south"])
+            self.assertEqual(self.call("west", "GET", path), grouped)
+            self.assertCountEqual([member["id"] for member in grouped["party"]["members"]],
+                                  [self.roles["west"], self.roles["south"]])
+
+    def test_explicit_signout_removes_waiting_role_before_the_next_match(self):
+        """Exclude an unmatched role from later immediate matchmaking after sign-out."""
+        path = "/world/matchmaking"
+        join = {"action": "join"}
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
+            self.assertEqual(self.call("north", "DELETE", "/session"), {"status": "signed_out"})
+            self.assertEqual(self.call("west", "POST", path, join)["status"], "waiting")
+            self.assertIsNone(self.party("west")["party"])
+
     def test_matchmaking_discards_pending_roles_and_confirmation_on_restart(self):
         """Discard waiting and confirming entries, and reject the previous proposal ID."""
         path = "/world/matchmaking"

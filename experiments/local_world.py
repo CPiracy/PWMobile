@@ -507,11 +507,15 @@ class WorldHandler(BaseHTTPRequestHandler):
         self.reply(201, {"account_id": account_id})
 
     def do_DELETE(self):
+        """Sign out the current session and withdraw its selected role from matchmaking."""
         if self.path != "/session":
             self.reply(404, {"error": "unknown_route"})
             return
         with self.account_session() as account:
             if account is not None:
+                if (role_id := account.character_id) is not None:
+                    with self.server.team_lock:
+                        party.cancel_matchmaking(self.server.matchmaking_queue, role_id)
                 self.server.select_online_role(account, None)
                 account.clear_session()
                 self.reply(200, {"status": "signed_out"})

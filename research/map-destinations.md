@@ -95,11 +95,19 @@
 
 В 185 кнопка маунта показала `Unable to use mount in the current scene`. Нового `12826` сервер не получил. `Leave` отправил `10449` и вернул роль в Etherblade 11 с сохранённым выбором маунта 14 и без активной езды. Сценарий проверен на Windows SwiftShader. Отрисовка земли и ограничения в бою и полёте остаются отдельными проверками.
 
+#### Переход из авто-боя через трекер
+
+9 декабря в Global 17990 / ASTC 3715 использовали тот же авторский маршрут 11 → 185. После контрольного перехода пешком подняли роль с 3 до 7 в копии базы, чтобы штатная кнопка Auto-combat стала доступна. До боя роль вернулась к Guide на `120,25 / 299,48 / 72,34`. Windows AVD `emulator-5586` использовал Google SwiftShader 4.0.0.1, OpenGL ES 3.0. [Эффект атаки и Auto](screenshots/world/windows-combat-transition-20261209/active-auto-seven.png)
+
+В Etherblade авто-бой уменьшил HP отдельной учебной цели с 120 до 20. При продолжающихся запросах атаки нажатие Dedicated Practice открыло Guide. Через 15 секунд после последнего боевого запроса в исходной сцене APK отправил `11385`. Сервер назначил 185/1 в `112,60 / 299,31 / 67,38`, APK подтвердил вход. Внутри копии Auto остался включён и клиент снова отправил запросы атаки. После выключения Auto `Leave` вернул роль к Guide в прежнюю точку. HP 49/49, MP 61/61 и выбранный маунт 14 сохранились. Наличие серверного боевого эффекта в момент `11385` отдельно не измерялось. [Диалог](screenshots/world/windows-combat-transition-20261209/tracker-from-auto.png) · [Auto в копии](screenshots/world/windows-combat-transition-20261209/continue-from-auto.png) · [Возврат](screenshots/world/windows-combat-transition-20261209/return-from-combat-copy.png) · [События](screenshots/world/windows-combat-transition-20261209/events.ndjson) · [Состояние в копии](screenshots/world/windows-combat-transition-20261209/combat-copy.json) · [Состояние после возврата](screenshots/world/windows-combat-transition-20261209/combat-return.json)
+
 #### Правила полёта на маршруте 11 → 185
 
 В таблицах JD и HJ из Global AppGallery 17990 обе сцены используют ресурс 23. `SceneClass[11].SceneRuleID = 0`, `SceneClass[185].SceneRuleID = 23`. У обоих правил `IsCanFly = 1` и `IsCanLand = 1`. Поле `IsCanMount` равно 1 для 11 и 0 для 185, что согласуется с отказом кнопки маунта в сохранённом прогоне. Чтение сверено с `SceneClass_JD` из Global ASTC 3715 и метаданными этой сборки. [Чтение таблиц](../experiments/inspect_dungeon_catalog.py) · [Клиентские команды полёта](ui-acceptance.md#штатные-команды-полёта)
 
 Для приёмки нужно сравнить фактический режим и XYZ на той же роли. Сначала штатно взлететь в 11, затем проверить вход по `11385` и выход `10449 → 10954` при активном полёте. Записать `10721`, если сервер его отправляет, и позицию после перехода. Так можно отличить сохранение полёта, посадку и отказ. Отдельно нужен тот же маршрут из активного боя. [#52](https://github.com/CPiracy/PWMobile/issues/52)
+
+Текущий локальный профиль допускает учебный полёт в отдельной сцене. Две проверки конфигурации отклонили его совместное включение с допуском к езде и подключение полёта к этому квестовому маршруту после отключения маунта. Тест полёта между сценами в отдельном учебном HTTP-профиле прошёл. Полёт на маршруте 11 → 185 в APK остаётся открытым. [Ограничения учебного режима](../experiments/README.md#учебный-взлёт-и-посадка-через-tcp) · [#52](https://github.com/CPiracy/PWMobile/issues/52)
 
 [Маунт в Etherblade](screenshots/batch-2026-12-07-late/mounted-etherblade.png) · [Запрет посадки в 185](screenshots/batch-2026-12-07-late/copy-mount-request.png)
 

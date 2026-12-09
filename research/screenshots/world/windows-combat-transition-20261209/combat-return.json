@@ -1,0 +1,21 @@
+{
+  "role": {
+    "scene_class": 11,
+    "x": 120.25,
+    "y": 299.4800109863281,
+    "z": 72.33999633789062
+  },
+  "stats": {
+    "level": 7,
+    "hp": 49,
+    "mp": 61
+  },
+  "mission": {
+    "stage": 1
+  },
+  "mount": {
+    "fashion_id": 91,
+    "auto_mount_id": 14,
+    "riding": 0
+  }
+}

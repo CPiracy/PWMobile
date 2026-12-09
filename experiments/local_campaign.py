@@ -1277,7 +1277,8 @@ class Campaign:
         item, quantity = (target, 1) if isinstance(target, str) else target
         self.reach_npc("field-merchant")
         price = CONTENT["items"].get(item, {}).get("sell")
-        require(price and self.data["items"].get(item, 0) >= quantity and not self.is_equipped(item),
+        require(type(price) is int and price > 0 and self.data["items"].get(item, 0) >= quantity
+                and not self.is_equipped(item),
                 "item_not_sellable")
         self.change_item(item, -quantity)
         self.data["coins"] += price * quantity

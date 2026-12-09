@@ -1482,6 +1482,22 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(healed["items"]["tonic"], 1)
             self.assertEqual(self.command("wait")["energy"], hurt["energy"] + 1)
 
+    def test_merchant_rejects_bulk_sales_with_invalid_catalog_prices(self):
+        """Leave both owned items and coins intact when the price is invalid."""
+        with self.serve():
+            role = self.create("Price Tester")
+            self.enter(role)
+            self.walk(1, 2, 3, 4)
+            self.command("travel", "field-path")
+            before = self.command("buy", "tonic")
+            self.assertEqual((before["items"]["tonic"], before["coins"]), (2, 2))
+            target = {"item": "tonic", "quantity": 2}
+            for price in (-5, True, "5"):
+                items = CONTENT["items"] | {"tonic": CONTENT["items"]["tonic"] | {"sell": price}}
+                with self.subTest(price=price), patch.dict(CONTENT, {"items": items}):
+                    self.assertEqual(self.command("sell", target, status=409), {"error": "item_not_sellable"})
+                    self.assertEqual(self.enter(role), before)
+
     def test_merchant_sells_part_of_one_stack_and_replays_its_receipt_after_restart(self):
         """Use the same merchant, wallet, and receipt for a partial stack sale."""
         single = {"item": "tonic", "quantity": 1}

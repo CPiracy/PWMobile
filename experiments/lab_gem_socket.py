@@ -16,11 +16,12 @@ SCHEMA = """
 """
 
 
-def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot):
+def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot, role_level):
     """Read or fill one socket, preserving the original order for replay.
 
-    The target can be read in either pack. Installation requires the current
-    configured equipment slot and consumes one gem in the same transaction.
+    The target can be read in either pack. A new installation requires the
+    configured equipment slot and minimum role level, and consumes one gem
+    in the same transaction.
 
     Args:
         database: Connection in the caller's read or write transaction.
@@ -29,6 +30,7 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot)
         rule: Authored target item, gem and bonus.
         gem_guid: Selected source stack GUID, or None to read the socket.
         equipment_slot: Current worn slot from the target item's equipment rule.
+        role_level: Saved character level read in the current transaction.
     Returns:
         The slot state and any changed backpack slot.
     Raises:
@@ -54,6 +56,7 @@ def gem_socket_state(database, role_id, guid, rule, gem_guid, *, equipment_slot)
         return state, {}
 
     require(target["equipped_slot"] == equipment_slot, "gem_socket_equipment_required")
+    require(role_level >= rule.min_level, "gem_socket_level_required")
     source = owned_bag_stack(database, role_id, gem_guid)
     require(source is not None and source[1].bound and source[1].item_id == rule.gem_id,
             "gem_socket_gem_unavailable")

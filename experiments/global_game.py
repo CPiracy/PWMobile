@@ -5899,11 +5899,12 @@ class GlobalGameServer(ThreadingTCPServer):
             raise RuleError("invalid_gem_socket_request", 400)
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE" if gem_guid is not None else "BEGIN")
-            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
+            if role is None:
                 raise RuleError("character_not_found", 404)
             state, changes = lab_gem_socket.gem_socket_state(
                 database, role_id, guid, self.gem_socket, gem_guid,
-                equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
+                equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot, role_level=role["level"],
             )
         if changes and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):

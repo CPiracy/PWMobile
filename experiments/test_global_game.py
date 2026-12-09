@@ -7824,9 +7824,9 @@ class GlobalGameTest(unittest.TestCase):
         (self.directory / "CommonItem_JD.txt").write_text(
             "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
             "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tUniqueEquip\n"
-            "830201\t1\t0\t1\t9\t-1\t0\t-1\t-1\t1\t1\t1\t0\n"
-            "830202\t2\t0\t1\t9\t-1\t0\t-1\t-1\t2\t1\t1\t0\n"
-            "830203\t1\t0\t1\t9\t-1\t0\t-1\t-1\t1\t1\t0\t0\n",
+            "830201\t1\t0\t1\t99\t-1\t0\t-1\t-1\t1\t1\t1\t0\n"
+            "830202\t2\t0\t1\t99\t-1\t0\t-1\t-1\t2\t1\t1\t0\n"
+            "830203\t1\t0\t1\t99\t-1\t0\t-1\t-1\t1\t1\t0\t0\n",
             encoding="utf-8",
         )
         (self.directory / "UsableItem_JD.txt").write_text(
@@ -7842,13 +7842,14 @@ class GlobalGameTest(unittest.TestCase):
     def test_authored_gem_socket_rejects_invalid_profile_options(self):
         """Refuse a socket without a compatible bound item and positive bonus."""
         for overrides in ({"item_id": 830203}, {"gem_id": 830201}, {"gem_id": 830203},
-                          {"gem_id": 999999}, {"strength_bonus": True}, {"slot_count": 2}):
+                          {"gem_id": 999999}, {"strength_bonus": True}, {"slot_count": 2},
+                          {"min_level": True}, {"min_level": -1}, {"min_level": 2**31}):
             with self.subTest(overrides=overrides):
                 with self.assertRaisesRegex(ValueError, "Gem socket|gem socket"):
                     self.gem_socket_profile(**overrides)
 
     @contextmanager
-    def gem_socket_client(self, web, game, role, *, expected_live=None):
+    def gem_socket_client(self, web, game, role, *, expected_live=None, level=1):
         """Enter the scene with a new session and read the complete inventory.
 
         Args:
@@ -7856,6 +7857,7 @@ class GlobalGameTest(unittest.TestCase):
             game: Local game server.
             role: Authenticated character to select.
             expected_live: Optional field values in the initial attribute update.
+            level: Expected level in the role's scene spawn.
 
         Yields:
             The bearer token, connected client, and bag-and-equipment snapshots.
@@ -7867,7 +7869,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-            self.read_scene(client, role)
+            self.read_scene(client, role, level)
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             slots = {}
@@ -7982,6 +7984,77 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10408)
                 self.assertEqual(send("GET", path, token), (200, occupied))
                 self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
+
+    def test_authored_gem_socket_requires_level_before_spending_and_survives_restart(self):
+        """Keep worn equipment and materials on refusal and restore a valid installation."""
+        from dataclasses import replace
+
+        item_id, gem_id, higher_level_id = 830201, 830202, 830203
+        bag = self.gem_socket_profile(min_level=15)
+        higher_level = replace(bag.equipment[higher_level_id], min_level=15)
+        bag = replace(bag, equipment=bag.equipment | {higher_level_id: higher_level})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            role = game.create_role("local", "Socket Gate", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 14 WHERE character_id = ?", (role,))
+            for item, amount in ((item_id, 1), (gem_id, 2), (higher_level_id, 1)):
+                self.assertTrue(game.grant_item("local", role, item, amount))
+
+            with self.gem_socket_client(web, game, role, level=14) as (token, client, slots):
+                guids = {stack[1]: stack[2] for stack in slots.values()}
+                weapon, gem, higher_level_guid = (guids[item] for item in (item_id, gem_id, higher_level_id))
+                socket_path = f"/characters/{role}/gem-socket/{weapon}"
+                inventory_path = f"/characters/{role}/inventory"
+                empty = {"guid": weapon, "item_id": item_id, "gem_item_id": None}
+                order = {"gem_guid": gem}
+
+                client.send(11816, integer(1, weapon))
+                cleared = self.take(client, 10408)
+                self.assertEqual((cleared[1], cleared[2], dict(scalar_fields(cleared[3]))[2]), (0, 0, 0))
+                equipped = self.take(client, 10408)
+                self.assertEqual((equipped[1], equipped[2], dict(scalar_fields(equipped[3]))[2]), (1, 0, weapon))
+                client.send(11816, integer(1, higher_level_guid))
+                self.flush_commands(client)
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 9)
+
+                before = request(web.server_port, "GET", inventory_path, token)
+                self.assertEqual(before[0], 200)
+                self.assertEqual([(stack["guid"], stack["quantity"]) for stack in before[1]["items"]],
+                                 [(gem, 2), (higher_level_guid, 1)])
+                self.assertEqual(request(web.server_port, "POST", socket_path, token, order),
+                                 (409, {"error": "gem_socket_level_required"}))
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "GET", inventory_path, token), before)
+                self.assertEqual(request(web.server_port, "GET", socket_path, token), (200, empty))
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 9)
+
+        with serve() as (web, game):
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id = ?", (role,))
+            with self.gem_socket_client(web, game, role, level=15) as (token, client, slots):
+                self.assertEqual(slots[1, 0][2], weapon)
+                self.assertEqual(request(web.server_port, "GET", inventory_path, token), before)
+                self.assertEqual(request(web.server_port, "GET", socket_path, token), (200, empty))
+                occupied = (200, empty | {"gem_item_id": gem_id})
+                self.assertEqual(request(web.server_port, "POST", socket_path, token, order), occupied)
+                update = self.take(client, 10408)
+                self.assertEqual((update[1], update[2], dict(scalar_fields(update[3]))),
+                                 (0, 1, {1: gem_id, 2: gem, 3: 1, 4: 1}))
+                self.assertEqual(self.gem_socket_strength(web, role, token, client), 14)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role, level=15) as (token, client, slots):
+            self.assertEqual((slots[1, 0][2], slots[0, 1][2], slots[0, 1][4]), (weapon, gem, 1))
+            self.assertEqual(request(web.server_port, "POST", socket_path, token, order), occupied)
+            self.flush_commands(client)
+            self.assertEqual(self.gem_socket_strength(web, role, token, client), 14)
+            client.send(10657, integer(1, weapon))
+            cleared = self.take(client, 10408)
+            self.assertEqual((cleared[1], cleared[2], dict(scalar_fields(cleared[3]))[2]), (1, 0, 0))
+            returned = self.take(client, 10408)
+            self.assertEqual((returned[1], returned[2], dict(scalar_fields(returned[3]))[2]), (0, 0, weapon))
+            self.assertEqual(request(web.server_port, "GET", socket_path, token), occupied)
+            self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
 
     def test_authored_gem_socket_follows_the_current_profile_equipment_slot(self):
         """Keep socket identity across a slot change and block a premature installation."""

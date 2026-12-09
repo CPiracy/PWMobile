@@ -11,6 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from capture_global_map_views import PointDeclined, capture, capture_points, copy_exit_result, events_since, main
+from check_lab_space import GIB
 
 
 class ScreenshotEvidenceTest(unittest.TestCase):
@@ -51,6 +52,7 @@ class ScreenshotEvidenceTest(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 0, stdout=replies[tuple(command[3:])])
 
                 with patch.object(sys, "argv", argv), \
+                        patch("check_lab_space.disk_usage", return_value=(8 * GIB, GIB, 7 * GIB)), \
                         patch("capture_global_map_views.place", return_value=0), \
                         patch.object(subprocess, "run", side_effect=adb_reply):
                     main()
@@ -116,6 +118,7 @@ class EntryTimelineTest(unittest.TestCase):
                     "--server-log", str(log), "--out", str(output), "--role", "2",
                     "--serial", "emulator-5554", "--sample-at", "2", "4", "--settle-seconds", "5"]
             with patch.object(sys, "argv", argv), \
+                    patch("check_lab_space.disk_usage", return_value=(8 * GIB, GIB, 7 * GIB)), \
                     patch("capture_global_map_views.monotonic", side_effect=lambda: clock), \
                     patch("capture_global_map_views.sleep", side_effect=wait), \
                     patch("capture_global_map_views.read_device", return_value="emulator-5554"), \

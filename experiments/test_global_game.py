@@ -193,7 +193,7 @@ class GlobalGameTest(unittest.TestCase):
                 yield client
 
     def take_body(self, client, message):
-        """Read the expected body among heartbeats and empty friend snapshots.
+        """Read the expected body among heartbeats and empty relationship snapshots.
 
         Args:
             client: Connected TCP test client.
@@ -206,7 +206,7 @@ class GlobalGameTest(unittest.TestCase):
         while packet is not None and packet[0] != message:
             if packet[0] == 1:
                 client.send(2)
-            elif packet != (10615, b""):
+            elif packet not in ((10615, b""), (12261, b"")):
                 break
             packet = client.receive()
         self.assertIsNotNone(packet)
@@ -10100,6 +10100,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                 self.assertEqual(self.read_scene(client, role), destination)
                 self.assertEqual(self.take_body(client, 10615), b"")
+                self.assertEqual(self.take_body(client, 12261), b"")
                 game.shutdown()
                 game.server_close()
                 client.socket.settimeout(1)
@@ -17677,6 +17678,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, selected)
                 client.send(1)
                 self.assertEqual(self.take_body(client, 10615), b"")
+                self.assertEqual(self.take_body(client, 12261), b"")
                 self.assertEqual(client.receive(), (2, b""))
                 alternate = self.create(client, "FriendListEmpty", profession=4)
                 self.read_scene(client, alternate)
@@ -17707,6 +17709,7 @@ class GlobalGameTest(unittest.TestCase):
                     (1, {1: accepted, 2: b"FriendListKnown", 3: 1, 4: 4, 6: 0, 12: 0, 18: integer(1, 0)}),
                     (1, {1: web_friend["id"], 2: b"FriendListWeb", 6: 0, 18: integer(1, 0)}),
                 ])
+                self.assertEqual(self.take_body(client, 12261), b"")
                 self.assertEqual(client.receive(), (2, b""))
                 client.send(10276, integer(1, 1))
                 self.flush_commands(client)
@@ -17715,6 +17718,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: alternate})
                 self.read_scene(client, alternate)
                 self.assertEqual(self.take_body(client, 10615), b"")
+                self.assertEqual(self.take_body(client, 12261), b"")
                 client.send(10276, integer(1, 1))
                 client.send(1)
                 self.assertEqual(client.receive(), (2, b""))
@@ -17814,6 +17818,7 @@ class GlobalGameTest(unittest.TestCase):
                 role = self.create(client, name)
                 self.read_scene(client, role)
                 self.assertEqual(self.take_body(client, 10615), b"")
+                self.assertEqual(self.take_body(client, 12261), b"")
                 peers.append((client, role))
             (observer, observer_role), (friend, friend_role) = peers
             with closing(web.connect()) as database, database:
@@ -18100,7 +18105,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.flush_commands(client)
 
     def test_private_chat_block_persists_and_preserves_friendship(self):
-        """Filter both private chat routes while keeping friendship and third-party chat."""
+        """Use native blacklist actions and preserve friendship and third-party chat."""
         third_key = "third-account-key-for-blocked-chat"
         accounts = ACCOUNTS | {"third": third_key}
         factory = partial(GlobalGameServer, scene_players=True)
@@ -18158,6 +18163,10 @@ class GlobalGameTest(unittest.TestCase):
                             friends.append((tag, fields[1], fields[6]))
                         expected_friends = [(1, roles[1 - index], index)] if restart and index < 2 else []
                         self.assertEqual(friends, expected_friends)
+                        if restart:
+                            blocked = self.take(client, 12261, repeated=True)
+                            actual = [(tag, dict(scalar_fields(entry))[1]) for tag, entry in blocked]
+                            self.assertEqual(actual, [(1, roles[1])] if index == 0 else [])
                         status, _ = request(web.server_port, "POST", "/world/enter", token,
                                             {"character_id": roles[index], "locale": "EN"})
                         self.assertEqual(status, 200)
@@ -18174,11 +18183,32 @@ class GlobalGameTest(unittest.TestCase):
                     role_a, role_b, role_c = roles
                     owner, contact = {"id": role_a, "name": names[0]}, {"id": role_b, "name": names[1]}
                     if not restart:
-                        for token, action, target in ((token_a, "invite", role_b), (token_b, "accept", role_a),
-                                                      (token_a, "block", role_b), (token_a, "block", role_b)):
+                        for token, action, target in ((token_a, "invite", role_b), (token_b, "accept", role_a)):
                             status, result = request(web.server_port, "POST", route, token,
                                                      {"action": action, "target": target})
                             self.assertEqual(status, 200, result)
+                        add = (integer(1, role_b) + text(2, names[1]) + integer(3, 99) + integer(4, 99)
+                               + integer(5, 0) + integer(6, 0) + integer(7, 0) + integer(8, 0) + text(9, ""))
+                        with closing(web.connect()) as database, database:
+                            database.execute("""
+                                CREATE TRIGGER skip_blacklist_insert BEFORE INSERT ON local_chat_blocks
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        a.send(10707, add)
+                        self.flush_commands(a)
+                        with closing(web.connect()) as database, database:
+                            self.assertEqual(database.execute("SELECT COUNT(*) FROM local_chat_blocks").fetchone()[0], 0)
+                            database.execute("DROP TRIGGER skip_blacklist_insert")
+                        a.send(10707, integer(1, role_a) + text(2, names[0]))
+                        a.send(10707, integer(1, 987654) + text(2, "AbsentContact"))
+                        self.flush_commands(a)
+                        for _ in range(2):
+                            a.send(10707, add)
+                            updated = dict(scalar_fields(self.take(a, 11112)[1]))
+                            self.assertEqual((updated[1], updated[2], updated[3], updated[4]),
+                                             (role_b, names[1].encode(), 1, 1))
+                        self.flush_commands(b)
+                        self.flush_commands(c)
                     for token, friend, blocked in ((token_a, contact, [contact]), (token_b, owner, [])):
                         status, result = request(web.server_port, "GET", route, token)
                         self.assertEqual(status, 200)
@@ -18195,10 +18225,11 @@ class GlobalGameTest(unittest.TestCase):
 
                     if restart:
                         for _ in range(2):
-                            status, result = request(web.server_port, "POST", route, token_a,
-                                                     {"action": "unblock", "target": role_b})
-                            self.assertEqual(status, 200)
-                            self.assertEqual((result["friends"], result["blocked"]), ([contact], []))
+                            a.send(12099, integer(1, role_b))
+                            self.assertEqual(self.take(a, 10141), {1: role_b})
+                        status, result = request(web.server_port, "GET", route, token_a)
+                        self.assertEqual(status, 200)
+                        self.assertEqual((result["friends"], result["blocked"]), ([contact], []))
                         send_both(b, role_a, names[0], "Restored")
                         receive_both(a, role_b, role_a, "Restored")
                         receive_both(b, role_b, role_a, "Restored")

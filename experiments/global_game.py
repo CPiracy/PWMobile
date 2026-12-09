@@ -183,6 +183,11 @@ RECEIVE_WORLD_CHAT = 12560
 REQUEST_CHAT_PLAYER_INFO = 11926
 CHAT_PLAYER_INFO = 11820
 ADD_FRIEND = 12433
+ADD_BLACKLIST = 10707
+REMOVE_BLACKLIST = 12099
+BLACKLIST_ADDED = 11112
+BLACKLIST_REMOVED = 10141
+FULL_BLACKLIST = 12261
 FRIEND_APPLICATION = 10149
 FRIEND_APPLICATION_REMOVED = 11407
 FULL_FRIEND_LIST = 10615
@@ -657,6 +662,29 @@ def confirmed_friend_roles(database, role_id):
         WHERE link.accepted = 1 AND (link.first_id = :role OR link.second_id = :role)
         ORDER BY c.id
     """, {"role": role_id}).fetchall()
+
+
+def blocked_friend_roles(database, role_id, target_id=None):
+    """Load authoritative role details from the selected character's private block list.
+
+    Args:
+        database: Connection to the local game database.
+        role_id: ID of the character who owns the block list.
+        target_id: Optional ID of the blocked character to read.
+
+    Returns:
+        Matching blocked roles in character ID order.
+    """
+    return database.execute("""
+        SELECT c.id, c.name, g.sex, g.profession,
+               CASE WHEN g.character_id IS NOT NULL THEN COALESCE(s.level, 1) END AS level
+        FROM local_chat_blocks AS block
+        JOIN characters AS c ON c.id = block.sender_id
+        LEFT JOIN global_roles AS g ON g.character_id = c.id
+        LEFT JOIN global_role_stats AS s ON s.character_id = c.id
+        WHERE block.recipient_id = :role AND (:target IS NULL OR c.id = :target)
+        ORDER BY c.id
+    """, {"role": role_id, "target": target_id})
 
 
 def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None):
@@ -1323,6 +1351,11 @@ class GameHandler(BaseRequestHandler):
         if message == REMOVE_FRIEND:
             if self.scene_acknowledged:
                 self.remove_friend(transform(body, self.nonce))
+            return
+        if message in (ADD_BLACKLIST, REMOVE_BLACKLIST):
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.change_chat_block(message, transform(body, self.nonce))
             return
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
@@ -3418,6 +3451,37 @@ class GameHandler(BaseRequestHandler):
         if (peer := self.server.friend_presence_handler(target)) is not None:
             peer.send_friend_removal(target, role["id"])
 
+    def change_chat_block(self, message, payload):
+        """Apply one native block or unblock and acknowledge the acting role after commit.
+
+        Args:
+            message: Native add or delete blacklist packet ID.
+            payload: Encoded request containing the other role's ID.
+        """
+        adding = message == ADD_BLACKLIST
+        wire_types = {1: 0, 2: 2, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 2, 10: 0} if adding else {1: 0}
+        try:
+            fields = list(scalar_fields(payload, wire_types=wire_types))
+            values = dict(fields)
+            if len(fields) != len(values) or values.keys() - wire_types.keys():
+                return
+            target = values.get(1)
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                action = "block" if adding else "unblock"
+                local_friends.apply(database, self.role_id, self.account.id, {"action": action, "target": target})
+                other = blocked_friend_roles(database, self.role_id, target).fetchone()
+                if adding != (other is not None):
+                    raise sqlite3.IntegrityError("Could not save blacklist change")
+                response = (BLACKLIST_ADDED, blob(1, friend_info(other))) if adding else (
+                    BLACKLIST_REMOVED, integer(1, target))
+        except (IndexError, ValueError, RuleError):
+            return
+        except sqlite3.Error as error:
+            record("game_blacklist_change_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        self.reply(*response)
+
     def send_friend_removal(self, observer_id, friend_id):
         """Remove one friend from the current observer's live role list.
 
@@ -3507,6 +3571,7 @@ class GameHandler(BaseRequestHandler):
         self.enter_scene(role, starting_missions=self.server.starting_missions(role["profession"]))
         self.entry_friend_list = b""
         self.reply(FULL_FRIEND_LIST, self.entry_friend_list)
+        self.reply(FULL_BLACKLIST, b"")
 
     def select_role(self, role_id):
         """Enter an owned role and synchronize its confirmed friends.
@@ -3534,6 +3599,9 @@ class GameHandler(BaseRequestHandler):
         self.enter_scene(role)
         self.entry_friend_list = self.full_friend_list(role_id)
         self.reply(FULL_FRIEND_LIST, self.entry_friend_list)
+        with closing(self.server.world.connect()) as database:
+            blocked = b"".join(blob(1, friend_info(role)) for role in blocked_friend_roles(database, role_id))
+        self.reply(FULL_BLACKLIST, blocked)
 
     def full_friend_list(self, role_id):
         """Encode the selected role's complete confirmed friend list.

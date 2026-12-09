@@ -1763,9 +1763,10 @@ class GameHandler(BaseRequestHandler):
         if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
             self.assign_skill_bar(transform(body, self.nonce))
             return
-        if (message == global_starplate.CHANGE_STARPLATE_TRAIT and self.server.starplate is not None
-                and self.scene_acknowledged):
-            self.change_starplate_trait(transform(body, self.nonce))
+        if message == global_starplate.STARPLATE_ACTION and self.server.starplate is not None:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.apply_starplate_action(transform(body, self.nonce))
             return
         if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
             self.upgrade_practice_skill(transform(body, self.nonce))
@@ -2288,27 +2289,42 @@ class GameHandler(BaseRequestHandler):
         """
         profile = self.server.starplate
         with closing(self.server.world.connect()) as database:
-            opened = profile.equipped(database, role["id"])
-            active = profile.selected(database, role["id"]) if opened else 0
-        self.reply(global_starplate.SYNC_STARPLATE, profile.packet(role["profession"], opened=opened, active=active))
+            database.execute("BEGIN")
+            packet = profile.packet(database, role["id"], role["profession"])
+        self.reply(global_starplate.SYNC_STARPLATE, packet)
 
-    def change_starplate_trait(self, payload):
-        """Apply and acknowledge a trait selection after its transaction commits.
+    def apply_starplate_action(self, payload):
+        """Apply a Starplate action and publish its committed state.
 
         Args:
             payload: Encoded request containing a star and operation.
         """
+        request = global_starplate.action_fields(payload)
+        if request is None:
+            return
+        star, operation = request
         profile = self.server.starplate
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-            if role is None:
-                return
-            active = profile.change_selection(database, self.role_id, payload)
-        if active is not None:
-            self.reply(global_starplate.SYNC_STARPLATE, profile.packet(
-                role["profession"], opened=True, active=active, sync_type=global_starplate.TRAIT_CHANGED,
-            ))
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                slots = {}
+                sync_type = global_starplate.TRAIT_CHANGED
+                if operation == global_starplate.FEED_EXPERIENCE:
+                    slots = profile.add_experience(database, self.role_id, star)
+                    if slots is None:
+                        return
+                    sync_type = global_starplate.EXPERIENCE_CHANGED
+                elif profile.change_selection(database, self.role_id, star, operation) is None:
+                    return
+                packet = profile.packet(database, self.role_id, role["profession"], sync_type=sync_type)
+        except sqlite3.IntegrityError:
+            return
+        if slots:
+            self.publish_bag_slots(slots)
+        self.reply(global_starplate.SYNC_STARPLATE, packet)
 
     def use_skill(self, payload, sequence):
         """Resolve one attack or announce an opted-in cast in preparation.
@@ -5744,6 +5760,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(global_costumes.COSTUME_SELECTION_SCHEMA)
             if self.starplate is not None:
                 database.execute(global_starplate.STARPLATE_SCHEMA)
+                database.execute(global_starplate.STARPLATE_EXPERIENCE_SCHEMA)
             if self.meridians is not None:
                 database.execute(global_meridians.SCHEMA)
             if self.kitbag_items is not None:

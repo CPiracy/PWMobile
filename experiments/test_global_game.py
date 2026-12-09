@@ -9350,6 +9350,80 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10408)
             verify_state(client, opened=1)
 
+    def test_authored_starplate_food_persists_experience_on_the_selected_role(self):
+        """Spend one authored material and report only the selected star's experience."""
+        from dataclasses import replace
+
+        from global_inventory import EquipmentRule, parse_bag
+
+        plate, food, star, neighbor = 739841, 739842, 841, 842
+        bag = parse_bag({"slots": 3, "items": {
+            str(plate): {"max_stack": 1, "bound": True}, str(food): {"max_stack": 8, "bound": True},
+        }})
+        bag = replace(bag, equipment={plate: EquipmentRule(16, 1, 10, 1)})
+        rules = {"item_id": plate, "min_star_level": 3, "stars": {str(star): 3, str(neighbor): 4},
+                 "experience_feed": {"star_id": star, "item_id": food, "points": 7, "limit": 10}}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, starplate=rules))
+
+        def verify_state(client, *, opened, points=0, sync_type=0, active=0):
+            """Verify the ordinary Starplate snapshot and individual star fields."""
+            fields = self.take(client, 11980, repeated=True)
+            self.assertEqual({tag: value for tag, value in fields if tag != 1},
+                             {2: opened, 3: 0, 4: active, 5: sync_type, 6: 1, 7: 0})
+            self.assertEqual([dict(scalar_fields(value)) for tag, value in fields if tag == 1],
+                             [{1: star, 2: 3, 3: points, 4: 0}, {1: neighbor, 2: 4, 3: 0, 4: 0}] if opened else [])
+
+        feed = integer(1, star) + integer(2, 0) + integer(3, 0)
+        with serve() as (web, game):
+            role = game.create_role("local", "Mineral Cartographer", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, plate, 1))
+            with self.gem_socket_client(web, game, role) as (_, client, slots):
+                verify_state(client, opened=0)
+                client.send(10309, feed)
+                self.flush_commands(client)
+                client.send(11816, integer(1, slots[0, 0][2]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                verify_state(client, opened=1)
+                client.send(10309, feed)
+                self.flush_commands(client)
+                self.assertTrue(game.grant_item("local", role, food, 2))
+                initial_slot = self.take(client, 10408)
+                initial = dict(scalar_fields(initial_slot[3]))
+                self.assertEqual((initial[1], initial[4]), (food, 2))
+                for denied in (feed[:-2], feed + integer(3, 0), feed[:-2] + integer(3, 1),
+                               integer(1, neighbor) + integer(2, 0) + integer(3, 0)):
+                    client.send(10309, denied)
+                    self.flush_commands(client)
+
+                client.send(10309, integer(1, neighbor) + integer(2, 2) + integer(3, 0))
+                verify_state(client, opened=1, active=neighbor, sync_type=3)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER ignore_starplate_experience BEFORE INSERT ON global_starplate_experience
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                    client.send(10309, feed)
+                    self.flush_commands(client)
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE guid = ?",
+                                                      (initial[2],)).fetchone()[0], 2)
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_starplate_experience").fetchone()[0], 0)
+                    database.execute("DROP TRIGGER ignore_starplate_experience")
+                client.send(10309, feed)
+                client.send(1)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), initial | {4: 1})
+                verify_state(client, opened=1, points=7, sync_type=2, active=neighbor)
+                self.assertEqual(self.take(client, 2), {})
+                client.send(10309, feed)
+                self.flush_commands(client)
+
+        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+            self.assertEqual(slots[initial_slot[1], initial_slot[2]], initial | {4: 1})
+            verify_state(client, opened=1, points=7, active=neighbor)
+            client.send(10309, integer(1, neighbor) + integer(2, 3) + integer(3, 0))
+            verify_state(client, opened=1, points=7, sync_type=3)
+
     def test_authored_physical_attack_tracks_the_private_equipped_weapon(self):
         """Restore the same weapon and exact derived range on reconnect."""
         from global_item_data import backpack_from_tables

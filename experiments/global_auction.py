@@ -24,7 +24,11 @@ LOOK_RESULT = 10892
 CANCEL = 10280
 BUY = 12500
 BUY_RESULT = 10550
+GUILD_INFO_REQUEST = 11928
+GUILD_INFO_RESULT = 12862
+GUILD_WAR_ACTIVITY = 0
 WORLD_TYPE = 1
+OPEN_GUILD_AUCTION = 484
 OPEN_WORLD_AUCTION = 485
 BIDDING_VIEW = 3
 PRESENTED_VIEW = 4
@@ -172,6 +176,54 @@ def arguments(message, payload):
                             or values.get(4, 0) != 0):
         return None
     return values
+
+
+def guild_auction_request(payload):
+    """Check the client request for the authored Guild War list.
+
+    Args:
+        payload: Protobuf fields for the activity and optional World favorite flag.
+
+    Returns:
+        Whether the request selects the supported guild list.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return False
+    values = dict(fields)
+    return (len(values) == len(fields) and values.get(1) == GUILD_WAR_ACTIVITY
+            and values.get(2, 0) in (0, 1))
+
+
+def guild_auction_message(lots, now):
+    """Encode active item holds from the local guild-bid ledger.
+
+    Give each display record an unsigned ID above the range accepted by
+    backpack actions and World Auction mutations.
+
+    Args:
+        lots: Visible active item lots of the selected guild.
+        now: Current time in Unix seconds.
+
+    Returns:
+        The activity and complete lot records that fit in one game frame.
+    """
+    body = bytearray(integer(1, GUILD_WAR_ACTIVITY))
+    for lot in lots:
+        guid = MAX_BAG_GUID + lot["id"]
+        item = Stack(lot["item_id"], guid, False, 1)
+        remaining = min(lot["expires_at"] - now, MAX_ITEM_INTEGER)
+        entry = (integer(1, guid) + integer(2, BIDDING_STATE) + integer(3, lot["owner_id"])
+                 + blob(4, item.packet()) + integer(5, remaining) + integer(6, 1))
+        if lot["bidder_id"] is not None:
+            entry += (blob(8, lot["bidder_name"].encode("utf-8")) + integer(9, lot["amount"])
+                      + integer(11, lot["bidder_id"]))
+        field = blob(2, entry + integer(14, GUILD_WAR_ACTIVITY))
+        if len(body) + len(field) + HEADER.size > MAX_FRAME:
+            break
+        body.extend(field)
+    return bytes(body)
 
 
 def eligible_stack(database, profile, role_id, guid):

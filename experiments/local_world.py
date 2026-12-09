@@ -1907,6 +1907,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-market", type=Path, help="JSON profile for the local Riverside Market lab")
     parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
     parser.add_argument("--game-test-bid-credits", type=int, help="initial credits for local synthetic auction bids")
+    parser.add_argument("--game-test-guild-auction", action="store_true",
+                        help="expose the local guild bidding ledger as a read-only game auction list")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     parser.add_argument("--game-nearby-chat-radius", type=float,
@@ -1946,6 +1948,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_level_gate or args.game_starting_stats or args.game_title_luck_bonuses or args.game_practice
             or args.game_bag or args.game_cultivation or args.game_meridians or args.game_shop
             or args.game_mail or args.game_market or args.game_auction or args.game_test_bid_credits is not None
+            or args.game_test_guild_auction
             or args.game_mall or args.game_exchange or args.game_currency_exchange
             or args.game_token_shop or args.game_common_limit_shop or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_starplate or args.game_recharge_catalog or args.game_airbus
@@ -2198,6 +2201,7 @@ def main(argv=None, *, game_factory=None):
                     **({"auction": auction, "auction_tables": args.game_bag_data} if auction is not None else {}),
                     **({"test_bid_credits": args.game_test_bid_credits}
                        if args.game_test_bid_credits is not None else {}),
+                    **({"test_guild_auction": True} if args.game_test_guild_auction else {}),
                     **({"mall": mall} if mall is not None else {}),
                     **({"exchange": exchange} if exchange is not None else {}),
                     **({"currency_exchange": currency_exchange} if currency_exchange is not None else {}),

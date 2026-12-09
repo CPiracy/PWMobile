@@ -3064,6 +3064,154 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual([(stack["item_id"], stack["quantity"]) for stack in received["items"]], [(item, 1)])
             self.assertEqual(request(web.server_port, "GET", path, seller[0])[0], 404)
 
+    def test_authored_guild_auction_list_uses_current_membership_and_saved_lots(self):
+        """Read guild-scoped active item lots without settling or reserving funds."""
+        self.guild_auction_list_scenario(scene_players=False)
+
+    def test_authored_guild_auction_checks_membership_again_before_the_queued_list(self):
+        """Withhold a captured guild list from a viewer who leaves before delivery."""
+        self.guild_auction_list_scenario(scene_players=True)
+
+    def guild_auction_list_scenario(self, *, scene_players):
+        """Check guild listings in one game reply mode.
+
+        Args:
+            scene_players: Whether to send game replies through the scene queue.
+        """
+        from global_inventory import MAX_BAG_GUID
+
+        third_key = "guild-auction-read-control-account"
+        accounts = ACCOUNTS | {"third": third_key}
+        keys = (TEST_KEY, OTHER_KEY, third_key)
+        bag = {"slots": 4, "items": {"184561": {"max_stack": 10, "bound": False}}}
+        factory = partial(GlobalGameServer, test_bid_credits=91, test_guild_auction=True, scene_players=scene_players)
+        clients, tokens, roles = [], [], []
+
+        def guild_action(player, action, *, observe=True, **fields):
+            """Apply a fixture guild action and consume its optional membership update.
+
+            Args:
+                player: Position of the acting member in the fixture.
+                action: Guild API action.
+                observe: Whether the membership update can be consumed immediately.
+                **fields: Additional operands for the action.
+
+            Returns:
+                The resulting guild state.
+            """
+            status, state = request(web.server_port, "POST", "/world/guild", tokens[player],
+                                    {"action": action, **fields})
+            self.assertEqual(status, 200, state)
+            if scene_players and observe and action in ("create", "accept", "leave"):
+                membership = state["guild"]
+                self.assertEqual(self.take(clients[player], 11279),
+                                 {1: membership["id"] if membership is not None else NO_GUILD})
+            return state
+
+        def bid_action(player, action, **fields):
+            """Apply one action through the existing authored bidding API."""
+            status, state = request(web.server_port, "POST", f"/characters/{roles[player]}/auction/test-bids",
+                                    tokens[player], {"action": action, **fields})
+            self.assertEqual(status, 200, state)
+            return state
+
+        def saved_state():
+            """Read the relevant SQLite rows so the TCP views can be compared."""
+            with closing(web.connect()) as database:
+                tables = ("lab_auction_bid_lots", "lab_auction_bid_deliveries", "global_bag", "global_wallet")
+                return [
+                    [tuple(row) for row in database.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+                    for table in tables
+                ]
+
+        with self.serve(bag=bag, game_factory=factory, accounts=accounts) as (web, game), ExitStack() as stack:
+            now = 1_800_300_000
+            web.clock = lambda: now
+            for key, name in zip(keys, ("GuildLotOwner", "GuildLotBidder", "GuildLotVisitor")):
+                token, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                clients.append(client)
+                tokens.append(token)
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role, config={587: 0, 484: 1})
+                client.send(11928, integer(1, 0) + integer(2, 1))
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                if scene_players:
+                    for peer, peer_role in zip(clients[:-1], roles[:-1]):
+                        self.assertEqual(self.take(client, 12507)[4], peer_role)
+                        self.assertEqual(self.take(peer, 12507)[4], role)
+                self.flush_commands(client)
+                status, state = request(web.server_port, "POST", "/world/enter", token,
+                                        {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, state)
+
+            guild_id = guild_action(0, "create", name="Cedar Ledger")["guild"]["id"]
+            guild_action(0, "invite", target=roles[1])
+            guild_action(1, "accept", guild_id=guild_id)
+            guild_action(0, "invite", target=roles[2])
+            self.assertTrue(game.grant_item("local", roles[0], 184561, 3))
+            delivered = self.take(clients[0], 10408)
+            item_guid = dict(scalar_fields(delivered[3]))[2]
+            lot_id = bid_action(0, "create", expires_at=now + 90, item_guid=item_guid, guild_only=True)["lot_id"]
+            bid_action(0, "create", expires_at=now + 90, item_guid=item_guid)
+            bid_action(0, "create", expires_at=now + 90, guild_only=True)
+            bid_action(0, "create", expires_at=now + 7, item_guid=item_guid, guild_only=True)
+            bid_action(1, "bid", lot_id=lot_id, amount=37)
+            now += 7
+            before = saved_state()
+            lot_guid = MAX_BAG_GUID + lot_id
+            expected_item = integer(1, 184561) + integer(2, lot_guid) + integer(3, 0) + integer(4, 1)
+            expected = {1: lot_guid, 2: 1, 3: roles[0], 4: expected_item, 5: 83, 6: 1,
+                        8: b"GuildLotBidder", 9: 37, 11: roles[1], 14: 0}
+            for viewer in (0, 1):
+                client = clients[viewer]
+                client.send(11928, integer(1, 0) + integer(2, int(viewer == 0)))
+                client.send(1)
+                snapshot = self.take(client, 12862)
+                self.assertEqual(set(snapshot), {1, 2})
+                self.assertEqual(snapshot[1], 0)
+                self.assertEqual(dict(scalar_fields(snapshot[2])), expected)
+                self.assertEqual(self.take(client, 2), {})
+
+            clients[2].send(11928, integer(1, 0))
+            self.flush_commands(clients[2])
+            guild_action(2, "create", name="Separate Ledger")
+            clients[2].send(11928, integer(1, 0))
+            self.assertEqual(self.take(clients[2], 12862), {1: 0})
+
+            for bad_request in (b"", integer(1, 1), integer(1, 0) + integer(2, 2),
+                                integer(1, 0) + integer(1, 0)):
+                clients[1].send(11928, bad_request)
+                self.flush_commands(clients[1])
+            if scene_players:
+                waiting, release = Event(), Event()
+                current_membership = game.has_guild_membership
+
+                def pause_membership_check(role_id, current_guild_id):
+                    """Hold a queued list until the fixture has removed its recipient."""
+                    if role_id == roles[1]:
+                        waiting.set()
+                        release.wait(3)
+                    return current_membership(role_id, current_guild_id)
+
+                with patch.object(game, "has_guild_membership", pause_membership_check):
+                    try:
+                        clients[1].send(11928, integer(1, 0))
+                        self.assertTrue(waiting.wait(2))
+                        guild_action(1, "leave", observe=False)
+                    finally:
+                        release.set()
+                    self.assertEqual(self.take(clients[1], 11279), {1: NO_GUILD})
+            else:
+                guild_action(1, "leave")
+            clients[1].send(11928, integer(1, 0))
+            self.flush_commands(clients[1])
+            self.assertEqual(saved_state(), before)
+
     def test_authored_guild_bid_requires_an_accepted_invitation(self):
         """Grant access to a guild lot only after the invited role joins."""
         accounts = ACCOUNTS | {"third": "guild-auction-admission-fixture-third"}

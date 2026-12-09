@@ -1702,6 +1702,10 @@ class GameHandler(BaseRequestHandler):
         if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
             self.trade_at_market(message, transform(body, self.nonce))
             return
+        if message == global_auction.GUILD_INFO_REQUEST:
+            if self.server.test_guild_auction and self.scene_acknowledged and not self.role_selection_pending:
+                self.view_guild_auction(transform(body, self.nonce))
+            return
         if (message in global_auction.REQUEST_FIELDS and self.server.auction is not None
                 and self.scene_acknowledged):
             self.use_world_auction(message, transform(body, self.nonce))
@@ -2978,6 +2982,32 @@ class GameHandler(BaseRequestHandler):
             self.server.broadcast_market_stall(self.scene, result, opened=True)
         elif message == CLOSE_MARKET:
             self.server.broadcast_market_stall(self.scene, closing_market, opened=False)
+
+    def view_guild_auction(self, payload):
+        """Return the active authored lots of the role's current guild.
+
+        Read membership and lots together. A queued reply also checks
+        membership and role selection when it reaches the socket.
+
+        Args:
+            payload: Encoded guild activity and World favorite request fields.
+        """
+        if not global_auction.guild_auction_request(payload):
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN")
+            member = local_guild.membership(database, self.role_id)
+            if member is None:
+                return
+            guild_id = member["id"]
+            now = int(self.server.world.clock())
+            lots = local_auction_bid.active_guild_item_lots(database, guild_id, now)
+            body = global_auction.guild_auction_message(lots, now)
+        if self.scene_update_thread is None:
+            self.reply(global_auction.GUILD_INFO_RESULT, body)
+        elif self.scene_player is not None:
+            self.write_reply(global_auction.GUILD_INFO_RESULT, body, expected_player=self.scene_player,
+                             guild_id=guild_id)
 
     def use_world_auction(self, message, payload):
         """Update auctions and publish committed changes to the current role.
@@ -4936,6 +4966,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             if (shop := self.server.token_shop) is not None:
                 config += integer(OPEN_TOKEN_SHOP, shop.enabled)
+            if self.server.test_guild_auction:
+                config += integer(global_auction.OPEN_GUILD_AUCTION, 1)
             if self.server.auction is not None:
                 config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
             if self.server.mail is not None:
@@ -5190,6 +5222,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  daily_sign_in=False, artifacts=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
+                 test_guild_auction=False,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
@@ -5241,6 +5274,7 @@ class GlobalGameServer(ThreadingTCPServer):
             test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
+            test_guild_auction: Expose the authored guild bid listing to native read requests.
             guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
@@ -5389,6 +5423,9 @@ class GlobalGameServer(ThreadingTCPServer):
                                              or not 0 <= test_bid_credits <= local_auction_bid.MAX_BID_CREDITS):
             raise ValueError("Invalid starting credits for local test bids")
         self.test_bid_credits = test_bid_credits
+        if test_guild_auction and test_bid_credits is None:
+            raise ValueError("The test Guild Auction requires a local bidding profile")
+        self.test_guild_auction = test_guild_auction
         self.market = parse_market_lab(market, self.bag)
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):

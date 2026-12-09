@@ -161,6 +161,28 @@ def read_bid_lot_for(database, lot_id, role_id, *, role_selected):
     return lot
 
 
+def active_guild_item_lots(database, guild_id, now):
+    """Read active item holds for one guild within the caller's snapshot.
+
+    Args:
+        database: Connection that already read the viewer's accepted membership.
+        guild_id: Guild captured in the local bidding ledger.
+        now: Unix time used to exclude expired holds.
+
+    Returns:
+        A cursor over the matching lots in creation order.
+    """
+    return database.execute("""
+        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount,
+               d.item_id, bidder.name AS bidder_name
+        FROM lab_auction_bid_lots AS l
+        JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
+        LEFT JOIN characters AS bidder ON bidder.id = l.bidder_id
+        WHERE l.guild_id = ? AND l.closed_at IS NULL AND l.expires_at > ?
+        ORDER BY l.id
+    """, (guild_id, now))
+
+
 def sale_history(database, role_id):
     """Read completed bid sales for the seller or the winning buyer.
 

@@ -22288,7 +22288,7 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?",
                                                           (target_id,)).fetchone()[0], 0)
 
-    def test_card_formation_equips_one_owned_card_and_restores_its_slot(self):
+    def test_card_formation_equips_and_removes_one_owned_card_across_restarts(self):
         """Apply an authored card placement without affecting another role."""
         guid, card_id = 74091001, 74091
         profile = {"role_id": 1, "guid": guid, "card_id": card_id, "slots": [0, 2]}
@@ -22341,6 +22341,34 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
                 expect_formation(client, 0, 0)
+                remove = integer(1, 1) + integer(2, guid) + integer(4, 0)
+                client.send(10498, remove + integer(4, 2))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_card_removal BEFORE DELETE ON global_card_formation_slot
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10498, remove + integer(4, 0))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_card_removal")
+                client.send(10498, remove + integer(4, 0))
+                client.send(1)
+                expect_formation(client, 5)
+                self.take(client, 2)
+                client.send(10498, remove + integer(4, 0))
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, owner))
+                self.take(client, 12354)
+                self.read_scene(client, owner)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                expect_formation(client, 0)
 
     def test_fate_preset_switches_only_the_selected_roles_saved_preset(self):
         """Use the client preset selector and restore the saved choice after a restart."""

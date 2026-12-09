@@ -1577,9 +1577,9 @@ class GameHandler(BaseRequestHandler):
             formation = self.server.card_formation
             if (formation is not None and self.scene_acknowledged and not self.role_selection_pending
                     and self.role_id == formation.role_id):
-                slot = formation.requested_slot(transform(body, self.nonce))
-                if slot is not None:
-                    self.sync_card_formation(slot=slot)
+                change = formation.requested_change(transform(body, self.nonce))
+                if change is not None:
+                    self.sync_card_formation(change=change)
             return
         if message == global_fate_presets.SELECT_PRESET:
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
@@ -3539,17 +3539,18 @@ class GameHandler(BaseRequestHandler):
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
 
-    def sync_card_formation(self, *, slot=None):
+    def sync_card_formation(self, *, change=None):
         """Send the committed card placement to the role that owns it.
 
         Args:
-            slot: New valid slot to save, or None when restoring the formation.
+            change: Validated placement or removal, or None when restoring state.
         """
         with closing(self.server.world.connect()) as database, database:
-            if slot is not None:
+            if change is not None:
                 database.execute("BEGIN IMMEDIATE")
-            snapshot = self.server.card_formation.snapshot(database, slot=slot)
-        self.reply(global_card_formation.SYNC_CARD, snapshot)
+            snapshot = self.server.card_formation.snapshot(database, change=change)
+        if snapshot is not None:
+            self.reply(global_card_formation.SYNC_CARD, snapshot)
 
     def sync_fate_preset(self, *, selected=None):
         """Publish the profile's preset after any selection commits.

@@ -9,7 +9,9 @@ CARD_OPERATION = 10498
 SYNC_CARD = 11656
 INITIAL = 0
 EQUIP = 0
+UNEQUIP = 1
 EQUIPPED = 4
+UNEQUIPPED = 5
 ORDINARY_SLOT_COUNT = 5
 SLOT_COUNT = 6
 SCHEMA = """
@@ -58,14 +60,14 @@ class CardFormation:
             raise ValueError("Card formation requires distinct ordinary slots")
         return cls(config["role_id"], config["guid"], config["card_id"], frozenset(slots))
 
-    def requested_slot(self, payload):
-        """Accept only equip requests carrying the prepared card's own GUID.
+    def requested_change(self, payload):
+        """Accept placement or removal of the prepared card in a valid slot.
 
         Args:
             payload: Encoded client operation and formation coordinates.
 
         Returns:
-            The valid destination in formation zero, or None for a refusal.
+            The operation and slot in formation zero, or None for a refusal.
         """
         try:
             fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
@@ -73,35 +75,45 @@ class CardFormation:
             return None
         values = dict(fields)
         coordinates = [value for tag, value in fields if tag == 4]
-        if (len(fields) == 4 and values.get(1) == EQUIP and values.get(2) == self.guid
+        if (len(fields) == 4 and values.get(1) in (EQUIP, UNEQUIP) and values.get(2) == self.guid
                 and len(coordinates) == 2 and coordinates[0] == 0 and coordinates[1] in self.slots):
-            return coordinates[1]
+            return values[1], coordinates[1]
         return None
 
-    def snapshot(self, database, *, slot=None):
+    def snapshot(self, database, *, change=None):
         """Encode the current formation after committing any requested change.
 
         Args:
             database: World database in the caller's transaction.
-            slot: Destination of the prepared card, or None when restoring it.
+            change: Validated operation and slot, or None when restoring the formation.
 
         Returns:
-            Encoded card information and the six visible slot positions.
+            Encoded card information and six slot positions, or None for a stale removal.
 
         Raises:
             sqlite3.Error: SQLite could not record or read the placement.
         """
-        if slot is not None:
-            database.execute("""
-                INSERT INTO global_card_formation_slot (character_id, card_guid, slot) VALUES (?, ?, ?)
-                ON CONFLICT(character_id) DO UPDATE SET card_guid = excluded.card_guid, slot = excluded.slot
-                WHERE card_guid <> excluded.card_guid OR slot <> excluded.slot
-            """, (self.role_id, self.guid, slot))
+        sync_type = INITIAL
+        if change is not None:
+            operation, slot = change
+            if operation == EQUIP:
+                database.execute("""
+                    INSERT INTO global_card_formation_slot (character_id, card_guid, slot) VALUES (?, ?, ?)
+                    ON CONFLICT(character_id) DO UPDATE SET card_guid = excluded.card_guid, slot = excluded.slot
+                    WHERE card_guid <> excluded.card_guid OR slot <> excluded.slot
+                """, (self.role_id, self.guid, slot))
+                sync_type = EQUIPPED
+            else:
+                removed = database.execute("""
+                    DELETE FROM global_card_formation_slot WHERE character_id = ? AND card_guid = ? AND slot = ?
+                """, (self.role_id, self.guid, slot))
+                if removed.rowcount != 1:
+                    return None
+                sync_type = UNEQUIPPED
         row = database.execute("""
             SELECT slot FROM global_card_formation_slot WHERE character_id = ? AND card_guid = ?
         """, (self.role_id, self.guid)).fetchone()
         selected = row[0] if row is not None and row[0] in self.slots else None
         card = integer(1, self.guid) + integer(2, self.card_id) + integer(3, 1) + integer(4, 1) + integer(6, 1)
         formation = b"".join(integer(1, self.guid if index == selected else 0) for index in range(SLOT_COUNT))
-        sync_type = INITIAL if slot is None else EQUIPPED
         return blob(1, card) + blob(2, formation) + integer(3, 0) + integer(4, 0) + integer(5, sync_type)

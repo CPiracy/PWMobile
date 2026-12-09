@@ -189,6 +189,7 @@ PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
 AUTO_COMBAT_UPDATE = 11214
 LEAVE_COPY_SCENE = 10449
+CULTIVATION_TRIAL_ENTER = 12692
 ENTER_COPY_ENVIRONMENT = 12908
 BUFF_CLEAR = 10272
 SEND_IMPACT = 10263
@@ -1565,6 +1566,12 @@ class GameHandler(BaseRequestHandler):
                 if role is not None and role["scene_class"] == self.scene.class_id:
                     self.enter_scene(role, destination=self.server.scenes[admission.scene_class])
             return
+        if message == CULTIVATION_TRIAL_ENTER:
+            if self.server.cultivation is not None and self.scene_acknowledged and not self.role_selection_pending:
+                request, mission_id = self.server.cultivation
+                if transform(body, self.nonce) == request:
+                    self.enter_mission_copy_scene(mission_id)
+            return
         if message == global_practice.UPGRADE_REQUEST:
             if self.server.practice is not None and self.scene_acknowledged and not self.role_selection_pending:
                 self.upgrade_practice(transform(body, self.nonce))
@@ -1932,7 +1939,8 @@ class GameHandler(BaseRequestHandler):
         elif message == MISSION_ABANDON and self.server.missions:
             self.abandon_mission(payload)
         elif message == MISSION_SPECIAL_OPERATE and self.scene_acknowledged:
-            self.enter_mission_copy_scene(payload)
+            if (mission_id := requested_mission_id(payload)) is not None:
+                self.enter_mission_copy_scene(mission_id)
         elif message == MISSION_STATE_REQUEST and self.scene_acknowledged and self.role_id is not None:
             self.complete_mission_interaction(payload)
         elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
@@ -3978,7 +3986,7 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0)
                        + integer(4, math.ceil(deadline - now)))
 
-    def enter_mission_copy_scene(self, payload):
+    def enter_mission_copy_scene(self, mission_id):
         """Enter an accepted copy from its configured source scene.
 
         Check the NPC radius for NPC routes and the role requirements for
@@ -3986,12 +3994,11 @@ class GameHandler(BaseRequestHandler):
         Apply the configured counter buff restriction before changing scenes.
 
         Args:
-            payload: Protobuf request containing the accepted mission ID.
+            mission_id: Accepted mission whose copy scene was requested.
 
         Raises:
             sqlite3.Error: The role state could not be read or saved.
         """
-        mission_id = requested_mission_id(payload)
         quest = self.server.missions.get(mission_id)
         if (quest is None or quest.copy_scene is None or self.scene.class_id != quest.copy_source_scene_class
                 or (quest.npc is not None and not quest.npc.area.contains(self.position))):
@@ -5139,7 +5146,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
-                 partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False):
+                 partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False,
+                 cultivation=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5195,6 +5203,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_alliance_propose: Allow guild leaders to submit authored alliance proposals over TCP.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
+            cultivation: Optional authored stage ID and mission copy route.
             sacred_books: Authored first-rank activations and optional upgrades by book ID.
             meridians: Optional authored manual and material-only meridian rules.
             home_scene: Private scene template reserved for authored personal homes.
@@ -5238,6 +5247,16 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.cultivation = None
+        if cultivation is not None:
+            if (not isinstance(cultivation, dict) or cultivation.keys() != {"target_level", "mission_id"}
+                    or not all(positive_item_integer(value) for value in cultivation.values())):
+                raise ValueError("Cultivation requires a positive target level and mission ID")
+            mission_id = cultivation["mission_id"]
+            mission = self.missions.get(mission_id)
+            if mission is None or mission.copy_scene is None:
+                raise ValueError("Cultivation requires a configured mission with a copy scene")
+            self.cultivation = integer(1, cultivation["target_level"]), mission_id
         self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)

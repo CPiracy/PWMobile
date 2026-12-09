@@ -19072,6 +19072,23 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12908), {1: 9})
                 finish_scene_sync(client)
                 self.assert_mission_entry(self.take(client, 11306, repeated=True)[0][1], mission_id, 1)
+                with closing(web.connect()) as database:
+                    database.execute(f"""
+                        CREATE TRIGGER skip_copy_victory BEFORE UPDATE OF stage ON global_missions
+                        WHEN NEW.mission_id = {mission_id} AND NEW.stage = 2
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                send_attack(client, 84013)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    saved = database.execute("""
+                        SELECT stage, hp FROM global_missions m JOIN global_combat_targets h
+                        ON h.character_id = m.character_id
+                        WHERE m.character_id = ? AND m.mission_id = ? AND h.scene_class = ? AND h.server_id = ?
+                    """, (role, mission_id, trial.class_id, 84013)).fetchone()
+                    self.assertEqual(tuple(saved), (1, 10))
+                    database.execute("DROP TRIGGER skip_copy_victory")
+                self.assertEqual(game.role("local", role)["scene_class"], trial.class_id)
                 attack(client, 84013, 0)
                 self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
                 self.take(client, 10167)
@@ -19079,6 +19096,17 @@ class GlobalGameTest(unittest.TestCase):
                                  return_position)
                 client.send(10276, integer(1, 1))
                 finish_scene_sync(client)
+
+        with run() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=source.class_id), return_position)
+                client.send(10276, integer(1, 1))
+                finish_scene_sync(client)
+                self.assert_mission_entry(self.take(client, 11306, repeated=True)[0][1], mission_id, 2)
                 client.send(12895, mission)
                 self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
                 self.assertEqual(self.take(client, 12432)[10], 17)

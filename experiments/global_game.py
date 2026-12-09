@@ -7089,7 +7089,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     if (copy is not None and copy.scene_class == scene.class_id
                             and defeated_ids.intersection(copy.defeat_targets)
                             and all(health.get(actor) == 0 for actor in copy.defeat_targets)
-                            and quest.advance(database, role_id, ACCEPTED, COMPLETED)):
+                            and mission_stage(database, role_id, quest.mission_id) == ACCEPTED):
+                        if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
+                            database.rollback()
+                            return None
                         return_scene = self.scenes[scene.exit_to]
                         return_position = copy.return_position if copy.events else None
                         return_route = return_scene, return_position

@@ -565,6 +565,12 @@ TCP-зонд сменил лабораторный профиль так, что
 
 Офлайн-фикстура проверяет нулевое тело сообщения. Условия успешного ответа, возврат ресурсов, обновление привязок и сохранение после входа остаются в приёмке, как и одиночное снятие слота. [Фикстура](../experiments/protocol/global_17990_payloads.json) · [#50](https://github.com/CPiracy/PWMobile/issues/50)
 
+#### Перенос второго ранга и подтверждение Reset на RTX
+
+9 декабря 2026 года LabActivity уровня 15 перетащил Tiger Maw второго ранга из ячейки 1 в 2 на Global 17990 / ASTC 3715. Запрос `10579 [2,41102]` получил панель `12914 [42001,-1,41102,…]`. Повторный вход и перезапуск APK сохранили ячейку 2. Касание, удержание и отпускание иконки вне ячеек не отправили запрос назначения. [Перенос](screenshots/skill-bar/tiger-maw-reset-20261209/50-moved.png) · [После перезапуска](screenshots/skill-bar/tiger-maw-reset-20261209/50-cold-slot.png)
+
+Подтверждение Reset обещает израсходовать Skill Resetting Orb, вернуть навыки к первому уровню, вернуть Skill points и сбросить Supreme Skill specializations. После штатного касания пришёл один пустой `12384`. В локальном профиле нет обработчика этого запроса. Ранг 2, 7 серебра, 4535 Spirit и ячейка 2 сохранились, снимки SQLite до запроса и после нового входа совпали. Одиночное снятие, результат сброса и судьба привязок остаются в [#50](https://github.com/CPiracy/PWMobile/issues/50). [Подтверждение](screenshots/skill-bar/tiger-maw-reset-20261209/50-reset-dialog.png) · [После запроса](screenshots/skill-bar/tiger-maw-reset-20261209/50-reset-result.png) · [События](screenshots/skill-bar/tiger-maw-reset-20261209/wire.ndjson) · [До запроса](screenshots/skill-bar/tiger-maw-reset-20261209/before-reset.json) · [После запроса](screenshots/skill-bar/tiger-maw-reset-20261209/after-reset.json) · [После нового входа](screenshots/skill-bar/tiger-maw-reset-20261209/after-cold-reentry.json)
+
 ### Штатное повышение ранга умения
 
 В Global 17990 `SkillViewTipInfo.OnClickLevelUp` (`0x347DC9C`) передаёт `11967 CG_SKILL_LEVEL_UP`. Сериализатор `0x42048E8` пишет ID расширения умения в поле 1 и текущую форму в поле 2. Код умения из запроса применения `12890` требует отдельной сверки с ID расширения. У активного разблокированного умения кнопка Learn вызывает ту же ветку. Для неактивного умения обработчик `ClickSkillActive` открывает подтверждение с предметом и количеством из `Tab_SkillClass`.

@@ -8,7 +8,7 @@ import secrets
 from sqlite3 import IntegrityError
 
 import local_guild as guild
-from local_party import members as party_members
+from local_party import members as party_members, party_for
 from local_rules import RuleError, require
 import local_shared_instance as shared_instance
 import local_skill_bar as skill_bar
@@ -1835,6 +1835,7 @@ TARGET_ACTIONS = {
 NO_TARGET_ACTIONS = {
     "wait", "respawn", "brace", "plot_leave", "skill_interrupt", "dialogue_close", "unequip_costume", "takeoff", "land",
 }
+FOLLOW_ACTIONS = {"follow_start", "follow_step", "follow_stop"}
 PLOT_BUILD_ACTIONS = {"plot_place", "plot_upgrade"}
 PLOT_ACTIONS = PLOT_BUILD_ACTIONS | {"plot_guest", "plot_move", "plot_enter"}
 
@@ -1877,12 +1878,13 @@ def parse_plot_target(action, target):
     return role_id, allowed
 
 
-def parse_command(body, *, story_timing=None):
+def parse_command(body, *, story_timing=None, party_follow=False):
     """Validate the request and normalize its action arguments.
 
     Args:
         body: JSON object describing a campaign action.
         story_timing: Author profile enabling the timed response action.
+        party_follow: Whether the server enabled explicit party following.
 
     Returns:
         Request identifier, action, target, optional skill, and expected version.
@@ -1902,6 +1904,8 @@ def parse_command(body, *, story_timing=None):
     )
     if story_timing is not None:
         supported_actions.add("story_respond")
+    if party_follow:
+        supported_actions.update(FOLLOW_ACTIONS)
     require(isinstance(action, str) and action in supported_actions, "unknown_action", 400)
     if action in PLOT_ACTIONS:
         target = parse_plot_target(action, target)
@@ -1912,6 +1916,8 @@ def parse_command(body, *, story_timing=None):
     elif action == "move":
         require(isinstance(target, list) and len(target) == 3 and all(type(value) is int for value in target)
                 and target[1] == 0, "invalid_position", 400)
+    elif action == "follow_start":
+        require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
     elif action == "exchange_station_credits":
         require(type(target) is int and 1 <= target <= STATION_EXCHANGE["max_credits"],
                 "invalid_station_credit_amount", 400)
@@ -2220,7 +2226,62 @@ def transfer_guild_supply(database, campaign, stock, *, deposit):
     return stock | {"quantity": quantity}
 
 
-def process(database, character_id, now, body, *, story_timing=None, locale="EN"):
+def update_follow(database, character_id, game, action, target, online_roles):
+    """Update an explicit follow selection or move one legal ground tile.
+
+    Bind a selection to both memberships so rejoining cannot reactivate it.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Selected character sending the action.
+        game: Current campaign for that character.
+        action: Validated follow action.
+        target: Target character ID when starting.
+        online_roles: Selected roles with active HTTP sessions.
+
+    Returns:
+        The selected character ID, or None when following stops.
+
+    Raises:
+        RuleError: The target, location, or requested step is unavailable.
+    """
+    if action == "follow_stop":
+        game.data.pop("party_follow", None)
+        return None
+
+    selection = game.data.get("party_follow")
+    if action == "follow_step":
+        require(selection is not None, "follow_not_started")
+        target = selection["target_id"]
+
+    require(target != character_id and target in online_roles, "follow_target_unavailable")
+    membership = party_for(database, character_id)
+    peer_membership = party_for(database, target)
+    require(membership is not None and peer_membership is not None
+            and membership["id"] == peer_membership["id"], "follow_target_unavailable")
+    current = {"target_id": target, "membership_id": membership["membership_id"],
+               "target_membership_id": peer_membership["membership_id"]}
+    require(action == "follow_start" or selection == current, "follow_target_unavailable")
+
+    peer = load(database, target, game.now)
+    require(game.data["scene"] == peer.data["scene"] and game.data["scene"] not in INSTANCES
+            and all(role.data["instance"] is None and role.data.get("plot_visit_owner") is None
+                    and role.data["health"] > 0 and not role.flying for role in (game, peer)),
+            "follow_location_unavailable")
+
+    if action == "follow_start":
+        game.data["party_follow"] = current
+    else:
+        x, z = game.data["position"]
+        peer_x, peer_z = peer.data["position"]
+        if x != peer_x:
+            game.apply("move", [x + (1 if peer_x > x else -1), 0, z], None)
+        elif z != peer_z:
+            game.apply("move", [x, 0, z + (1 if peer_z > z else -1)], None)
+    return target
+
+
+def process(database, character_id, now, body, *, story_timing=None, locale="EN", online_roles=None):
     """Apply a campaign action or return its recorded response.
 
     Recheck current permission before returning a past plot entry receipt.
@@ -2233,6 +2294,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         body: Action fields, including the request identifier.
         story_timing: Optional author profile for the route-note response.
         locale: Locale used for new dialogue responses.
+        online_roles: HTTP presence lookup when explicit party following is enabled.
 
     Returns:
         The resulting event and campaign view.
@@ -2241,7 +2303,9 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         RuleError: The request is invalid or conflicts with the character's state.
         IntegrityError: The resulting state or action receipt was not saved.
     """
-    key, action, target, skill, expected_version = parse_command(body, story_timing=story_timing)
+    key, action, target, skill, expected_version = parse_command(
+        body, story_timing=story_timing, party_follow=online_roles is not None,
+    )
     command = [action, target, skill]
     stock = None
     if action in guild.STORAGE_ACTIONS:
@@ -2271,7 +2335,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             save(database, character_id, campaign)
         return json.loads(receipt["response"])
     trade_result = None
-    if expired and action != "trade_cancel":
+    if expired and action not in {"trade_cancel", "follow_stop"}:
         event = "instance_timeout"
     else:
         training_hall_id = None
@@ -2292,6 +2356,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             shared_instance.pick_loot(database, campaign, target)
         elif action in trade.ACTIONS:
             trade_result = apply_trade(database, character_id, campaign, action, target)
+        elif action in FOLLOW_ACTIONS:
+            follow_target = update_follow(database, character_id, campaign, action, target, online_roles())
         elif stock is not None:
             stock = transfer_guild_supply(database, campaign, stock, deposit=action == "guild_deposit")
         else:
@@ -2310,6 +2376,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     save(database, character_id, campaign)
     campaign.party_loot = shared_instance.loot_view(database, campaign)
     response = {"event": event, "campaign": campaign.view(locale=locale)}
+    if event in FOLLOW_ACTIONS:
+        response["follow_target"] = follow_target
     if event == "claim_daily_reward":
         response["daily_reward"] = campaign.daily_reward_status()
     if trade_result is not None:

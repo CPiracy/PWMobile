@@ -1387,6 +1387,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             result = campaign.process(
                 database, character_id, int(self.server.clock()), body, story_timing=self.server.story_timing,
                 locale=account.locale,
+                online_roles=self.server.online_role_ids if self.server.party_follow else None,
             )
         self.reply(200, result)
 
@@ -1461,7 +1462,7 @@ class WorldHandler(BaseHTTPRequestHandler):
 
 class LocalWorldServer(ThreadingHTTPServer):
     def __init__(self, state, access_key=None, port=8060, tls=None, *, accounts=None, allow_registration=False,
-                 partnership_proposal_seconds=None, round_seasons=None, story_timing=None):
+                 partnership_proposal_seconds=None, round_seasons=None, story_timing=None, party_follow=False):
         """Configure the local HTTP world and its state.
 
         Args:
@@ -1474,6 +1475,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             partnership_proposal_seconds: Optional lifetime in seconds for new partnership proposals.
             round_seasons: Optional authored UTC windows for seasonal tutorial rounds.
             story_timing: Optional author profile for the route-note response.
+            party_follow: Whether to enable explicit follow steps for this HTTP world.
 
         Raises:
             ValueError: An account or one of the configured local profiles is invalid.
@@ -1493,6 +1495,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.state = state
         self.story_timing = story_timing.copy() if story_timing is not None else None
         self.allow_registration = allow_registration
+        self.party_follow = party_follow
         self.partnership_proposal_seconds = partnership_proposal_seconds
         self.round_seasons = rounds.configure_seasons(round_seasons)
         self.configured_accounts = (
@@ -1697,6 +1700,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--story-timing", type=Path, help="JSON profile for the tutorial's route-note response window")
     parser.add_argument("--accounts-file", type=Path, help="JSON file with local account ids and keys")
     parser.add_argument("--allow-registration", action="store_true", help="accept new local password-based accounts")
+    parser.add_argument("--party-follow", action="store_true", help="enable explicit party follow steps in the HTTP world")
     parser.add_argument("--partnership-proposal-seconds", type=int,
                         help="lifetime in seconds of new local partnership proposals")
     parser.add_argument("--round-seasons", type=Path, help="JSON file with UTC windows for seasonal tutorial rounds")
@@ -1789,7 +1793,7 @@ def main(argv=None, *, game_factory=None):
                 raise ValueError("--round-seasons requires a nonempty JSON array")
         server = LocalWorldServer(
             args.state, os.environ.get("PWM_LAB_ACCESS_KEY"), args.port, context, accounts=accounts,
-            allow_registration=args.allow_registration, round_seasons=round_seasons,
+            allow_registration=args.allow_registration, round_seasons=round_seasons, party_follow=args.party_follow,
             partnership_proposal_seconds=args.partnership_proposal_seconds,
             story_timing=json.loads(args.story_timing.read_text(encoding="utf-8")) if args.story_timing else None,
         )

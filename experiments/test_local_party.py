@@ -28,8 +28,8 @@ class PartyTest(unittest.TestCase):
         self.sequence = 0
 
     @contextmanager
-    def serve(self):
-        with LocalWorldServer(self.database, accounts=ACCOUNTS, port=0) as server:
+    def serve(self, **options):
+        with LocalWorldServer(self.database, accounts=ACCOUNTS, port=0, **options) as server:
             server.clock = lambda: self.now
             self.port = server.server_port
             thread = Thread(target=server.serve_forever)
@@ -229,6 +229,118 @@ class PartyTest(unittest.TestCase):
             self.assertEqual([frame["samples"][0] for frame in received], list(range(130, 162)))
             self.now += 1
             self.assertEqual(self.call("west", "GET", path), {"enabled": True, "samples": []})
+
+    def test_follow_opt_in_moves_one_step_per_request_and_stops(self):
+        with self.serve(party_follow=True):
+            for player in ("north", "west", "south"):
+                self.enter(player)
+            self.join_party("north", "west")
+            for x in range(1, 4):
+                self.command("north", "move", [x, 0, 0])
+            self.assertEqual(self.command("west", "follow_step", None, status=409),
+                             {"error": "follow_not_started"})
+            self.assertEqual(self.command("west", "follow_start", self.roles["south"], status=409),
+                             {"error": "follow_target_unavailable"})
+            self.assertEqual(self.command("west", "follow_start", True, status=400), {"error": "invalid_target"})
+            self.assertEqual(self.command("west", "follow_start", self.roles["north"])["position"], [0, 0, 0])
+
+            body = {"character_id": self.roles["west"], "action": "follow_step", "request_id": "follow-once"}
+            first = self.call("west", "POST", "/world/action", body)
+            self.assertEqual(first["campaign"]["position"], [1, 0, 0])
+            self.assertEqual(first["follow_target"], self.roles["north"])
+            self.assertEqual(self.call("west", "POST", "/world/action", body), first)
+            self.assertEqual(self.world("west")["position"], [1, 0, 0])
+            self.assertEqual(self.world("north")["position"], [3, 0, 0])
+            self.command("north", "move", [3, 0, 1])
+            self.assertEqual(self.world("west")["position"], [1, 0, 0])
+            for position in ([2, 0, 0], [3, 0, 0], [3, 0, 1], [3, 0, 1]):
+                self.assertEqual(self.command("west", "follow_step", None)["position"], position)
+            stopped = self.call("west", "POST", "/world/action", {
+                "character_id": self.roles["west"], "action": "follow_stop", "request_id": "stop-following",
+            })
+            self.assertIsNone(stopped["follow_target"])
+            self.assertEqual(self.command("west", "follow_step", None, status=409),
+                             {"error": "follow_not_started"})
+            self.assertEqual(self.world("west")["position"], [3, 0, 1])
+
+    def test_follow_is_disabled_by_default_even_with_a_saved_target(self):
+        with self.serve(party_follow=True):
+            self.enter("north")
+            self.enter("west")
+            self.join_party("north", "west")
+            self.command("north", "move", [1, 0, 0])
+            self.command("west", "follow_start", self.roles["north"])
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            for action, target in (("follow_start", self.roles["north"]), ("follow_step", None), ("follow_stop", None)):
+                with self.subTest(action=action):
+                    self.assertEqual(self.command("west", action, target, status=400), {"error": "unknown_action"})
+            self.assertEqual(self.world("west")["position"], [0, 0, 0])
+
+    def test_follow_rechecks_membership_and_online_presence(self):
+        with self.serve(party_follow=True):
+            self.enter("north")
+            self.enter("west")
+            party_id = self.join_party("north", "west")
+            self.command("west", "move", [1, 0, 0])
+            self.command("north", "follow_start", self.roles["west"])
+            self.call("west", "DELETE", "/session")
+            self.assertEqual(self.command("north", "follow_start", self.roles["west"], status=409),
+                             {"error": "follow_target_unavailable"})
+            self.assertEqual(self.command("north", "follow_step", None, status=409),
+                             {"error": "follow_target_unavailable"})
+
+            status, session = request(self.port, "POST", "/session", ACCOUNTS["west"])
+            self.assertEqual(status, 201)
+            self.tokens["west"] = session["token"]
+            self.enter("west")
+            self.leave("west", party_id)
+            self.assertEqual(self.command("north", "follow_step", None, status=409),
+                             {"error": "follow_target_unavailable"})
+            self.join_party("north", "west")
+            self.assertEqual(self.command("north", "follow_step", None, status=409),
+                             {"error": "follow_target_unavailable"})
+            self.assertEqual(self.world("north")["position"], [0, 0, 0])
+            self.command("north", "follow_start", self.roles["west"])
+            self.assertEqual(self.command("north", "follow_step", None)["position"], [1, 0, 0])
+
+    def test_follow_uses_the_authored_wall_and_rejects_flight(self):
+        with self.serve(party_follow=True):
+            self.enter("north")
+            self.enter("west")
+            self.join_party("north", "west")
+            for position in ([1, 0, 0], [2, 0, 0], [2, 0, 1]):
+                self.command("north", "move", position)
+            self.command("west", "move", [0, 0, 1])
+            self.command("west", "follow_start", self.roles["north"])
+            before = self.world("west")
+            self.assertEqual(self.command("west", "follow_step", None, status=409), {"error": "blocked_position"})
+            self.assertEqual(self.world("west"), before)
+            self.command("north", "takeoff", None)
+            self.assertEqual(self.command("west", "follow_step", None, status=409),
+                             {"error": "follow_location_unavailable"})
+            self.command("north", "land", None)
+            self.command("west", "move", [0, 0, 0])
+            self.assertEqual(self.command("west", "follow_step", None)["position"], [1, 0, 0])
+
+    def test_follow_rejects_different_scenes_and_cannot_cross_private_instances(self):
+        with self.serve(party_follow=True):
+            self.reach_annex("north", "west")
+            self.join_party("north", "west")
+            self.command("west", "follow_start", self.roles["north"])
+            shared = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertEqual(self.command("west", "follow_step", None, status=409),
+                             {"error": "follow_location_unavailable"})
+            self.assertEqual(self.world("west")["scene"], "lab-entry")
+            solo = self.command("west", "travel", "annex-gate")["instance"]
+            self.assertNotEqual(solo["id"], shared["id"])
+            self.assertEqual(self.command("west", "follow_step", None, status=409),
+                             {"error": "follow_location_unavailable"})
+            self.assertEqual(self.command("west", "follow_start", self.roles["north"], status=409),
+                             {"error": "follow_location_unavailable"})
+            self.command("west", "follow_stop", None)
+            self.assertEqual(self.world("west")["instance"]["id"], solo["id"])
 
     def test_matchmaking_waits_and_two_roles_reach_the_same_annex_after_restart(self):
         path = "/world/matchmaking"

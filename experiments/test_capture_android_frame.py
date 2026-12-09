@@ -7,6 +7,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import capture_android_frame
+from check_lab_space import GIB
 
 
 class AndroidFrameTest(unittest.TestCase):
@@ -23,6 +24,7 @@ class AndroidFrameTest(unittest.TestCase):
                     ("exec-out", "screencap", "-p"): frame.getvalue(),
                 }
                 with patch("sys.argv", ["capture_android_frame.py", "--serial", "selected", "--out", str(raw)]), \
+                        patch("check_lab_space.disk_usage", return_value=(8 * GIB, GIB, 7 * GIB)), \
                         patch.object(capture_android_frame, "adb", side_effect=lambda command, *args: calls[args]):
                     capture_android_frame.main()
                 self.assertEqual(raw.read_bytes(), frame.getvalue())

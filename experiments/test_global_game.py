@@ -21393,6 +21393,50 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(database.execute("SELECT COUNT(*) FROM party_invites WHERE invitee_id = ?",
                                                           (target_id,)).fetchone()[0], 0)
 
+    def test_fate_preset_switches_only_the_selected_roles_saved_preset(self):
+        """Use the client preset selector and restore the saved choice after a restart."""
+        factory = partial(GlobalGameServer, fate_presets=True)
+        serve = partial(self.serve, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+
+        def expected(preset_id):
+            return {1: 0, 2: 0, 3: 0, 5: preset_id}
+
+        def confirm_entry(client, preset_id):
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            client.send(1)
+            self.assertEqual(self.take(client, 10525), expected(preset_id))
+            self.take(client, 2)
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                first = self.create(client, "FirstPreset")
+                self.read_scene(client, first)
+                client.send(12723, integer(1, 1))
+                self.flush_commands(client)
+                confirm_entry(client, 0)
+                for invalid in (b"", integer(1, 3), integer(1, 1) + integer(1, 2)):
+                    client.send(12723, invalid)
+                    self.flush_commands(client)
+                for selected in (1, 2, 2):
+                    client.send(12723, integer(1, selected))
+                    self.assertEqual(self.take(client, 10525), expected(selected))
+            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
+                self.take(client, 10003)
+                second = self.create(client, "SecondPreset")
+                self.read_scene(client, second)
+                confirm_entry(client, 0)
+
+        with serve() as (web, game):
+            for key, role, preset in ((TEST_KEY, first, 2), (OTHER_KEY, second, 0)):
+                with self.connect(game, self.ticket(web, key)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.read_scene(client, role)
+                    confirm_entry(client, preset)
+
     def test_partnership_snapshot_restores_only_the_current_roles_accepted_partner(self):
         """Keep a relationship private and restore accepted or cleared state at login."""
         third_key = "third-role-key-for-partnership-snapshot"

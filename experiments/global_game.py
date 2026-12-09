@@ -23,6 +23,7 @@ import global_costumes
 import global_currency_exchange
 import global_daily_sign_in
 import global_duels
+import global_fate_presets
 import global_guild_training
 import global_meridians
 import global_party
@@ -1541,6 +1542,12 @@ class GameHandler(BaseRequestHandler):
                     and self.server.active_handler(self.account, self.role_id) is self):
                 self.server.accept_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
             return
+        if message == global_fate_presets.SELECT_PRESET:
+            if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
+                selected = global_fate_presets.requested_preset(transform(body, self.nonce))
+                if selected is not None:
+                    self.sync_fate_preset(selected=selected)
+            return
         if message == PRACTICE_ADMISSION_REQUEST:
             if (not body and self.scene_acknowledged and not self.role_selection_pending
                     and (admission := self.scene.practice_admission) is not None
@@ -1872,6 +1879,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_starplate(role)
                 if self.server.partnership_snapshots:
                     self.sync_partnership()
+                if self.server.fate_presets:
+                    self.sync_fate_preset()
                 self.sync_practice_life_state(role)
                 if self.server.has_practice_counter_buffs:
                     self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
@@ -3387,6 +3396,18 @@ class GameHandler(BaseRequestHandler):
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
+
+    def sync_fate_preset(self, *, selected=None):
+        """Publish the profile's preset after any selection commits.
+
+        Args:
+            selected: New preset for the active role, or None when restoring it.
+        """
+        with closing(self.server.world.connect()) as database, database:
+            if selected is not None:
+                database.execute("BEGIN IMMEDIATE")
+            snapshot = global_fate_presets.snapshot(database, self.role_id, selected=selected)
+        self.reply(global_fate_presets.SYNC_FATE, snapshot)
 
     def sync_partnership(self):
         """Restore only the selected role's accepted partnership on scene entry.
@@ -5087,7 +5108,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
-                 partnership_snapshots=False):
+                 partnership_snapshots=False, fate_presets=False):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5138,6 +5159,7 @@ class GlobalGameServer(ThreadingTCPServer):
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
+            fate_presets: Enable the three selectable presets for each local role.
             guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             practice: Optional authored Practice node and rank purchase rules.
@@ -5169,6 +5191,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.scene_players = scene_players
         self.guild_alliance_accept = guild_alliance_accept
         self.partnership_snapshots = partnership_snapshots
+        self.fate_presets = fate_presets
         self.nearby_chat_radius = nearby_chat_radius
         self.scene_connections_closed = False
         self.automatic_progression = None
@@ -5651,6 +5674,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_craft_ranks(database)
             if self.guild_training is not None:
                 database.execute(global_guild_training.SCHEMA)
+            if self.fate_presets:
+                database.execute(global_fate_presets.SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def broadcast_gather_removed(self, scene, source):

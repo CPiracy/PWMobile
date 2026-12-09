@@ -1,0 +1,6 @@
+{"time": "2026-12-09T14:07:10+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T14:08:39+00:00", "event": "guildchat8_wire", "role_id": 1, "message_id": 10123, "fields": [[1, 1]]}
+{"time": "2026-12-09T14:09:58+00:00", "event": "game_role_returned_to_list", "role_id": 1}
+{"time": "2026-12-09T14:11:02+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 93}
+{"time": "2026-12-09T14:11:02+00:00", "event": "guildchat8_wire", "role_id": 1, "message_id": 10123, "fields": [[1, 1]]}
+{"time": "2026-12-09T14:12:29+00:00", "event": "guildchat8_wire", "role_id": 1, "message_id": 10123, "fields": [[1, 18446744073709551615]]}

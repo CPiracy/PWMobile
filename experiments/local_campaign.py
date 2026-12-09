@@ -8,7 +8,7 @@ import secrets
 from sqlite3 import IntegrityError
 
 import local_guild as guild
-from local_party import members as party_members, party_for
+from local_party import members as party_members, party_for, rally_location
 from local_rules import RuleError, require
 import local_shared_instance as shared_instance
 import local_skill_bar as skill_bar
@@ -40,6 +40,7 @@ BRACE_SECONDS = 5
 BRACE_ENERGY = 1
 BRACE_DAMAGE_REDUCTION = 1
 NPC_REACH = 2
+PARTY_HEAL_REACH = 2
 SECONDS_PER_DAY = 86_400
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 STORY_PROMPT_DIALOGUE = {"npc": "trail-keeper", "node": "route"}
@@ -1142,11 +1143,23 @@ class Campaign:
         self.change_item(colorant, -1)
         self.data.setdefault("costume_colors", {})[item] = color
 
-    def use_item(self, target):
+    def use_item(self, target, *, recipient=None):
+        """Consume one healing item and restore health up to the recipient's cap.
+
+        The same item rules apply when healing oneself or an eligible teammate.
+
+        Args:
+            target: Identifier of the item held by this role.
+            recipient: Campaign to heal. Defaults to this role.
+
+        Raises:
+            RuleError: The item is unusable or the recipient has full health.
+        """
+        recipient = self if recipient is None else recipient
         healing = CONTENT["items"].get(target, {}).get("heal")
-        require(healing and self.data["items"].get(target), "item_not_usable")
-        require(self.data["health"] < self.max_health, "health_full")
-        self.data["health"] = min(self.max_health, self.data["health"] + healing)
+        require(type(healing) is int and healing > 0 and self.data["items"].get(target, 0) > 0, "item_not_usable")
+        require(recipient.data["health"] < recipient.max_health, "health_full")
+        recipient.data["health"] = min(recipient.max_health, recipient.data["health"] + healing)
         self.change_item(target, -1)
 
     def ground_scope(self):
@@ -1996,7 +2009,7 @@ def parse_command(body, *, party_follow=False):
         require(type(expected_version) is int and 0 <= expected_version < 2**63, "invalid_state_version", 400)
     supported_actions = (
         TARGET_ACTIONS | NO_TARGET_ACTIONS | PLOT_ACTIONS | skill_bar.ACTIONS | trade.ACTIONS
-        | {"guild_train", "dye_costume", "story_respond"}
+        | {"guild_train", "dye_costume", "story_respond", "heal_party_member"}
     )
     if party_follow:
         supported_actions.update(FOLLOW_ACTIONS)
@@ -2012,6 +2025,11 @@ def parse_command(body, *, party_follow=False):
                 and target[1] == 0, "invalid_position", 400)
     elif action == "follow_start":
         require(type(target) is int and 0 < target < 2**63, "invalid_target", 400)
+    elif action == "heal_party_member":
+        require(isinstance(target, dict) and target.keys() == {"role_id", "item"}
+                and type(target["role_id"]) is int and 0 < target["role_id"] < 2**63
+                and isinstance(target["item"], str) and ID_PATTERN.fullmatch(target["item"]), "invalid_target", 400)
+        target = target["role_id"], target["item"]
     elif action == "exchange_station_credits":
         require(type(target) is int and 1 <= target <= STATION_EXCHANGE["max_credits"],
                 "invalid_station_credit_amount", 400)
@@ -2396,6 +2414,38 @@ def update_follow(database, character_id, game, action, target, online_roles):
     return target
 
 
+def heal_party_member(database, character_id, game, target):
+    """Heal one admitted teammate in the same active shared instance.
+
+    Save the teammate in the caller's transaction so the item, health, and
+    action receipt are committed together.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        character_id: Selected character who owns the healing item.
+        game: Campaign state of the selected character.
+        target: Teammate ID and healing item identifier.
+
+    Raises:
+        RuleError: The teammate, distance, or item does not meet the action rules.
+        IntegrityError: The teammate's resulting state could not be saved.
+    """
+    target_id, item = target
+    unavailable = "party_heal_target_unavailable"
+    member, teammate = party_for(database, character_id), party_for(database, target_id)
+    require(target_id != character_id and member is not None and teammate is not None
+            and member["id"] == teammate["id"], unavailable)
+    peer = load(database, target_id, game.now)
+    scope = rally_location(database, game)
+    require(scope is not None and scope[1] is not None and scope == rally_location(database, peer)
+            and all(role.data["instance"].get("party_id") == member["id"]
+                    and role.data["health"] > 0 and role.data.get("plot_visit_owner") is None
+                    for role in (game, peer)), unavailable)
+    require(distance(game.data["position"], peer.data["position"]) <= PARTY_HEAL_REACH, "party_heal_out_of_range")
+    game.use_item(item, recipient=peer)
+    save(database, target_id, peer)
+
+
 def process(database, character_id, now, body, *, story_timing=None, locale="EN", online_roles=None):
     """Apply a campaign action or return its recorded response.
 
@@ -2476,6 +2526,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             shared_instance.enter(database, character_id, campaign, target)
         elif action == "pick_party_loot":
             shared_instance.pick_loot(database, campaign, target)
+        elif action == "heal_party_member":
+            heal_party_member(database, character_id, campaign, target)
         elif action in trade.ACTIONS:
             trade_result = apply_trade(database, character_id, campaign, action, target)
         elif action in FOLLOW_ACTIONS:

@@ -1819,6 +1819,56 @@ class PartyTest(unittest.TestCase):
             victory = self.command("west", "use_skill", "annex-guard", skill="strike")
             self.assertEqual(victory["last_instance"], {"id": shared_id, "status": "cleared"})
 
+    def test_party_heal_uses_one_tonic_and_rolls_back_both_roles_before_receipt(self):
+        """Heal only a nearby admitted member and preserve the original receipt."""
+        action, key = "heal_party_member", "annex-heal"
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            party = self.join_party("north", "west")
+            self.command("north", "party_travel", "annex-gate")
+            target = {"role_id": self.roles["west"], "item": "tonic"}
+            unavailable = {"error": "party_heal_target_unavailable"}
+            self.assertEqual(self.command("north", action, target, status=409), unavailable)
+            self.assertEqual(self.command("north", action, target | {"role_id": self.roles["south"]}, status=409),
+                             unavailable)
+            self.command("west", "travel", "annex-gate")
+            self.assertEqual(self.command("north", action, target, status=409), unavailable)
+            self.command("west", "travel", "annex-exit")
+            self.command("west", "party_travel", "annex-gate")
+            self.assertEqual(self.command("north", action, target, status=409), {"error": "health_full"})
+            for x in (1, 2, 3):
+                self.command("west", "move", [x, 0, 0])
+            self.command("west", "wait", None)
+            self.assertEqual(self.command("north", action, target, status=409), {"error": "party_heal_out_of_range"})
+            for x in (2, 1):
+                self.command("west", "move", [x, 0, 0])
+            before_sender, before_peer = self.world("north"), self.world("west")
+            self.assertEqual(before_peer["health"], before_peer["max_health"] - 1)
+            self.assertEqual(self.command("north", action, target | {"item": "fiber"}, status=409),
+                             {"error": "item_not_usable"})
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_party_heal_receipt BEFORE INSERT ON campaign_requests
+                    WHEN NEW.request_id = 'annex-heal' BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(self.command("north", action, target, request_id=key, status=503),
+                             {"error": "storage_unavailable"})
+            self.assertEqual((self.world("north"), self.world("west")), (before_sender, before_peer))
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("DROP TRIGGER skip_party_heal_receipt")
+            receipt = self.command("north", action, target, request_id=key)
+            self.assertEqual(receipt["items"].get("tonic", 0), before_sender["items"]["tonic"] - 1)
+            self.assertEqual(self.world("west")["health"], before_peer["max_health"])
+
+        with self.serve():
+            for player in ("north", "west", "south"):
+                self.enter(player)
+            hurt = self.command("west", "wait", None)
+            self.assertEqual(self.command("north", action, target, request_id=key), receipt)
+            self.assertEqual(self.world("west"), hurt)
+            self.leave("west", party)
+            self.assertEqual(self.command("north", action, target, status=409), unavailable)
+
     def test_shared_vault_requires_two_members_only_when_opened(self):
         """Check admission before opening and preserve a surviving member's return."""
         with self.serve():

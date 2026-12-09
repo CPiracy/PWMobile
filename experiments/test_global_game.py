@@ -12118,6 +12118,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(saved(web, role), (start, []))
                 client.send(10285, takeoff)
                 mode(client, role, 1, takeoff_position)
+                client.send(11782, integer(1, 1))
+                self.flush_commands(client)
                 self.assertFalse(game.transfer_role("local", role, closed.class_id))
                 client.send(13032, position(air))
                 self.flush_commands(client)
@@ -12166,6 +12168,89 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10285, takeoff)
                 self.assertIsNone(client.receive_before_disconnect())
                 self.assertEqual(saved(web, role), (start, []))
+
+    def test_authored_fast_flight_changes_the_step_limit_until_landing(self):
+        """Apply the manual toggle only for the current airborne role and scene."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        gap = struct.pack("<IBB", 0, 0, 0)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 8.0, 0.5, 10.0, 16, 1)
+                          + cell * 8 + gap + cell * 7)
+        aircraft = 867491
+        start, air = (0.25, 2.5, 0.25), (0.25, 4.5, 0.25)
+        across, floor = (2.75, 4.5, 0.25), (2.75, 2.5, 0.25)
+        scene = Scene(74219, start, ground=ground, require_ground_contact=True,
+                      practice_flight={"aircraft_id": aircraft, "profession": 1, "fast_step_limit": 3.25})
+        closed = Scene(74220, start, ground=ground, require_ground_contact=True)
+        serve = partial(self.serve, scene, extra_scenes=(closed,), starting_stats=LAB_STARTING_STATS)
+
+        def speed(client, requested, active):
+            """Read the manual fast-flight state before the next request."""
+            client.send(11782, integer(1, requested))
+            client.send(1)
+            self.assertEqual(self.take(client, 10445), {1: int(active)})
+            self.assertEqual(self.take(client, 2), {})
+
+        def walk(client, web, role, target, *, saved):
+            """Check movement acknowledgement and the authoritative coordinates."""
+            client.send(13032, position(target))
+            if target != saved:
+                self.take(client, 10049)
+            self.flush_commands(client)
+            with closing(web.connect()) as database:
+                observed = database.execute("SELECT x, y, z FROM global_roles WHERE character_id = ?",
+                                            (role,)).fetchone()
+                self.assertEqual(tuple(observed), saved)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "Trial Glider")
+            self.read_scene(client, role, class_id=scene.class_id)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            speed(client, 1, False)
+            client.send(10285, position(start) + integer(4, aircraft))
+            self.assertEqual(self.take(client, 10721)[2], 1)
+            walk(client, web, role, across, saved=air)
+            for invalid in (b"", integer(1, 2), integer(1, 1) + integer(2, 1), integer(1, 1) * 2):
+                client.send(11782, invalid)
+                self.flush_commands(client)
+            speed(client, 1, True)
+            walk(client, web, role, across, saved=across)
+            walk(client, web, role, (2.75, 8.0, 0.25), saved=across)
+            walk(client, web, role, (5.25, 4.5, 0.25), saved=across)
+            speed(client, 0, False)
+            walk(client, web, role, air, saved=across)
+            speed(client, 1, True)
+            walk(client, web, role, floor, saved=floor)
+            client.send(10944, position(floor) + integer(4, aircraft))
+            self.assertEqual(self.take(client, 10721)[2], 0)
+            self.assertEqual(self.take(client, 10445), {1: 0})
+            speed(client, 1, False)
+            client.send(10285, position(floor) + integer(4, aircraft))
+            self.assertEqual(self.take(client, 10721)[2], 1)
+            walk(client, web, role, air, saved=across)
+            speed(client, 1, True)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), across)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 10721)[2], 1)
+            self.take(client, 12432)
+            walk(client, web, role, air, saved=across)
+            walk(client, web, role, floor, saved=floor)
+            client.send(10944, position(floor) + integer(4, aircraft))
+            self.assertEqual(self.take(client, 10721)[2], 0)
+            self.assertTrue(game.transfer_role("local", role, closed.class_id))
+            self.read_scene(client, role, class_id=closed.class_id, include_config=False)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            speed(client, 1, False)
+            walk(client, web, role, air, saved=start)
 
     def test_flight_button_fixture_enters_and_leaves_mission_copy(self):
         """Exercise the documented takeoff packet and the authored Q713 round trip."""

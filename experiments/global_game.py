@@ -52,8 +52,9 @@ from global_artifacts import (
     ArtifactPack, pack_position_request,
 )
 from global_flight import (
-    FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, PracticeFlight, flight_data, flight_request, flight_state,
-    practice_air_move, practice_air_position, practice_surface,
+    AIR_STEP_LIMIT, FAST_FLIGHT_RESULT, FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, TOGGLE_FAST_FLIGHT, PracticeFlight,
+    fast_flight_request, flight_data, flight_request, flight_state, practice_air_move, practice_air_position,
+    practice_surface,
 )
 from global_combat import (
     ASSIGN_SKILL_BAR, BREAK_CURRENT_SKILL, BREAK_FINISH, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT,
@@ -1626,6 +1627,11 @@ class GameHandler(BaseRequestHandler):
         if (message in (TAKEOFF, LAND) and self.scene_acknowledged and not self.role_selection_pending
                 and self.server.has_practice_flight and self.scene.practice_flight is not None):
             self.change_practice_flight(message, transform(body, self.nonce))
+            return
+        if message == TOGGLE_FAST_FLIGHT and self.server.has_fast_flight:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.change_fast_flight(transform(body, self.nonce))
             return
         if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
             if message == AUTO_COMBAT_UPDATE:
@@ -4994,6 +5000,7 @@ class GameHandler(BaseRequestHandler):
         self.scene = scene
         self.position = position
         self.practice_aircraft = aircraft
+        self.practice_fast_flight = False
         self.selected_mount_skin = selected_mount_skin
         self.next_mount_skin_deadline = None
         self.airbus_boarded = False
@@ -5112,6 +5119,20 @@ class GameHandler(BaseRequestHandler):
         self.reply(UPDATE_POSITION, body)
         return correction
 
+    def change_fast_flight(self, payload):
+        """Acknowledge the manual speed mode for the active pilot.
+
+        Args:
+            payload: Encoded manual fast flight request.
+        """
+        requested = fast_flight_request(payload)
+        if requested is None:
+            return
+        profile = self.scene.practice_flight
+        self.practice_fast_flight = bool(requested and profile is not None and profile.fast_step_limit is not None
+                                         and self.practice_aircraft == profile.aircraft_id)
+        self.reply(FAST_FLIGHT_RESULT, integer(1, int(self.practice_fast_flight)))
+
     def change_practice_flight(self, message, payload):
         """Publish the committed flight state to the pilot and current observers.
 
@@ -5133,9 +5154,11 @@ class GameHandler(BaseRequestHandler):
         if position is None:
             return
         update = flight_data(self.role_id, takeoff, position, aircraft)
+        was_fast = self.practice_fast_flight
         with self.server.connections_lock:
             self.position = position
             self.practice_aircraft = aircraft if takeoff else None
+            self.practice_fast_flight = False
             if (pilot := self.scene_player) is not None:
                 for peer in self.server.connections:
                     receiver = peer.scene_player
@@ -5143,6 +5166,8 @@ class GameHandler(BaseRequestHandler):
                             and peer.visible_scene_players.get(self.role_id) is pilot):
                         peer.write_reply(FLIGHT_DATA, update, expected_player=receiver, visible_player=pilot)
         self.reply(FLIGHT_DATA, update)
+        if was_fast:
+            self.reply(FAST_FLIGHT_RESULT, integer(1, 0))
 
     def move(self, payload):
         """Save valid movement before updating the player and notifying peers.
@@ -5169,8 +5194,11 @@ class GameHandler(BaseRequestHandler):
         if not all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
             return
         scene = self.scene
-        allowed = (practice_air_move(scene.ground, self.position, position) if self.practice_aircraft is not None
-                   else scene.accepts_move(self.position, position))
+        if self.practice_aircraft is not None:
+            step_limit = scene.practice_flight.fast_step_limit if self.practice_fast_flight else AIR_STEP_LIMIT
+            allowed = practice_air_move(scene.ground, self.position, position, step_limit=step_limit)
+        else:
+            allowed = scene.accepts_move(self.position, position)
         moved = position != self.position
         completed = None
         try:
@@ -5584,6 +5612,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.home_scene = home_scene
         self.home_min_level = home_min_level or (1 if home_scene is not None else OPEN_HOME_LEVEL)
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
+        self.has_fast_flight = any(scene.practice_flight is not None and scene.practice_flight.fast_step_limit is not None
+                                   for scene in profiles)
         if len(self.scenes) != len(profiles):
             raise ValueError("Duplicate scene class")
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):

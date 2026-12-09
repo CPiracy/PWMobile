@@ -1,7 +1,7 @@
 """Author-owned flight rules for the local TCP practice scene."""
 
 from dataclasses import dataclass
-from math import dist, isfinite
+from math import ceil, dist, isfinite
 import struct
 
 from global_inventory import positive_item_integer
@@ -11,6 +11,10 @@ from global_wire import integer, real, scalar_fields
 TAKEOFF = 10285
 LAND = 10944
 FLIGHT_DATA = 10721
+TOGGLE_FAST_FLIGHT = 11782
+FAST_FLIGHT_RESULT = 10445
+AIR_STEP_LIMIT = 2.0
+FAST_AIR_STEP_LIMIT = 8.0
 FLIGHT_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_flights (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
@@ -24,13 +28,28 @@ FLIGHT_SCHEMA = """
 class PracticeFlight:
     aircraft_id: int
     profession: int
+    fast_step_limit: float | None = None
 
     @classmethod
     def parse(cls, profile):
-        if (not isinstance(profile, dict) or profile.keys() != {"aircraft_id", "profession"}
+        """Validate the aircraft, profession, and optional fast movement limit.
+
+        Args:
+            profile: Authored flight configuration for a practice scene.
+        Returns:
+            The practice flight rules for the scene.
+        Raises:
+            ValueError: The profile contains invalid or unsupported values.
+        """
+        required = {"aircraft_id", "profession"}
+        if (not isinstance(profile, dict) or not required <= profile.keys() <= required | {"fast_step_limit"}
                 or not positive_item_integer(profile["aircraft_id"])
                 or type(profile["profession"]) is not int or profile["profession"] < 0):
             raise ValueError("Practice flight requires an aircraft ID and eligible profession")
+        if "fast_step_limit" in profile:
+            step = profile["fast_step_limit"]
+            if type(step) not in (int, float) or not AIR_STEP_LIMIT < step <= FAST_AIR_STEP_LIMIT:
+                raise ValueError("Fast flight step limit must be greater than 2 and at most 8")
         return cls(**profile)
 
 
@@ -51,6 +70,25 @@ def flight_request(payload):
 def flight_data(role_id, flying, position, aircraft):
     return (integer(1, role_id) + integer(2, flying)
             + b"".join(real(tag, value) for tag, value in enumerate(position, 3)) + integer(6, aircraft))
+
+
+def fast_flight_request(payload):
+    """Read the manual speed button's single operation field.
+
+    Args:
+        payload: Encoded request from the manual speed button.
+    Returns:
+        The requested enabled state, or None for an unsupported form.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (IndexError, ValueError):
+        return None
+    if fields == [(1, 0)]:
+        return False
+    if fields == [(1, 1)]:
+        return True
+    return None
 
 
 def flight_state(database, role_id):
@@ -89,8 +127,20 @@ def practice_air_position(ground, position):
     return surface is not None and 0 <= position[1] - surface[1] <= 6
 
 
-def practice_air_move(ground, start, end):
-    if dist(start, end) > 2:
+def practice_air_move(ground, start, end, *, step_limit=AIR_STEP_LIMIT):
+    """Check a flight step's distance and sample its entire path.
+
+    Args:
+        ground: Surface geometry for the practice scene.
+        start: Current world coordinates.
+        end: Proposed world coordinates.
+        step_limit: Maximum distance for the pilot's current flight mode.
+    Returns:
+        Whether the path satisfies the distance and surface checks.
+    """
+    distance = dist(start, end)
+    if distance > step_limit:
         return False
-    return all(practice_air_position(ground, tuple(a + (b - a) * step / 8 for a, b in zip(start, end)))
-               for step in range(1, 9))
+    steps = max(8, ceil(distance * 4))
+    return all(practice_air_position(ground, tuple(a + (b - a) * step / steps for a, b in zip(start, end)))
+               for step in range(1, steps + 1))

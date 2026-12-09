@@ -2521,13 +2521,24 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(changes)
 
     def pickup_item(self, payload):
+        """Claim a ground item for the selected role if pickup is available.
+
+        Roles defeated in a practice recovery scene must recover before
+        claiming items there. A refusal leaves the item on the ground.
+
+        Args:
+            payload: Encoded request containing the ground object ID.
+
+        Raises:
+            sqlite3.Error: A validated pickup could not be saved.
+        """
         if (obj_id := pickup_object_id(payload)) is None:
             return
         pickup = None
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-            if role is not None:
+            if role is not None and not (self.scene.practice_recovery and role["hp"] == 0):
                 pickup = claim_ground_drop(database, self.role_id, self.scene, self.position, self.server.bag,
                                            obj_id, kitbag_items=self.server.kitbag_items)
         if pickup is not None:

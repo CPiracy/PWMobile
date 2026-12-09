@@ -12711,6 +12711,9 @@ class GlobalGameTest(unittest.TestCase):
                 Scene(74201, (0, 0, 0), **({"practice_recovery": True} | settings))
 
     def test_opt_in_practice_defeat_and_recovery_persist_and_roll_back_together(self):
+        """Restore the checkpoint and allow a saved drop to be picked up only when alive."""
+        from global_inventory import BagItem, BagProfile
+
         skill, target, keepsake = 876502, 806502, 908602
         checkpoint, defeat_position = (0, 0, 0), (2, 0, 0)
         scene = Scene(74201, checkpoint, practice_recovery=True,
@@ -12725,12 +12728,13 @@ class GlobalGameTest(unittest.TestCase):
                            "attack_skills": {str(skill): {"damage": 3, "radius": 2.5,
                                                          "cooldown_ms": 1000, "mana_cost": 5}}}],
         }
-        bag = {"slots": 2, "items": {str(keepsake): {"max_stack": 10, "bound": False}}}
+        bag = BagProfile(2, {keepsake: BagItem(10, False, pickup_bound=False)})
         serve = partial(self.serve, scene, extra_scenes=(destination,), combat=combat, bag=bag,
                         starting_stats=LAB_STARTING_STATS, world_chat_cooldown=0)
         attack = integer(1, skill) + integer(2, target)
         recover = integer(1, 2)
         role = None
+        drop_id = None
 
         def acknowledge(client, hp, mp, *, has_item):
             client.send(10276, integer(1, 1))
@@ -12738,6 +12742,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, message)
             if has_item:
                 self.take(client, 10408)
+            if drop_id is not None:
+                drop = self.take(client, 11292)
+                self.assertEqual((drop[1], drop[2], drop[3], drop[8]), (drop_id, role, keepsake, 1))
             attributes = self.take(client, 12432)
             self.assertEqual((attributes[2], attributes[3]), (hp, mp))
 
@@ -12782,6 +12789,10 @@ class GlobalGameTest(unittest.TestCase):
                 items = [(item_fields[2], keepsake, 2)]
                 client.send(13032, position(defeat_position))
                 self.flush_commands(client)
+                drop_id = game.spawn_bag_drop("local", role, keepsake, 1)
+                self.assertIsNotNone(drop_id)
+                self.assertEqual(self.take(client, 11292)[1], drop_id)
+                pickup = integer(1, drop_id)
                 client.send(12890, attack)
                 self.take(client, 10639)
                 self.assertEqual(self.take(client, 10672), {1: target, 2: 17})
@@ -12790,6 +12801,9 @@ class GlobalGameTest(unittest.TestCase):
                 attributes = self.take(client, 12432)
                 self.assertEqual((attributes[2], attributes[3]), (0, 56))
                 defeated = ((scene.class_id, *defeat_position, 0, 56, 0), 17, 2000, items)
+                self.assertEqual(saved(web), defeated)
+                client.send(10483, pickup)
+                self.assertEqual(self.take(client, 12749), {1: drop_id, 2: 1})
                 self.assertEqual(saved(web), defeated)
 
                 clock.return_value += 2_000_000_000
@@ -12807,6 +12821,8 @@ class GlobalGameTest(unittest.TestCase):
 
             with serve() as (web, game):
                 with enter(web, game, defeat_position, 0, 56) as client:
+                    client.send(10483, pickup)
+                    self.assertEqual(self.take(client, 12749), {1: drop_id, 2: 1})
                     for invalid in (integer(1, 5), recover + integer(2, 1)):
                         client.send(12399, invalid)
                         self.flush_commands(client)
@@ -12834,6 +12850,13 @@ class GlobalGameTest(unittest.TestCase):
                     with closing(web.connect()) as database:
                         self.assertEqual(database.execute("SELECT COUNT(*) FROM practice_checkpoint_writes")
                                          .fetchone()[0], 1)
+                    client.send(10483, pickup)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), item_fields | {4: 3})
+                    self.assertEqual(self.take(client, 12749), {1: drop_id, 2: 0})
+                    client.send(10483, pickup)
+                    self.assertEqual(self.take(client, 12749), {1: drop_id, 2: 1})
+                    items = [(item_fields[2], keepsake, 3)]
+                    drop_id = None
                     client.send(13032, position((1, 0, 0)))
                     self.flush_commands(client)
                     client.send(12399, recover)

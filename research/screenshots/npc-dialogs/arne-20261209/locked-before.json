@@ -1,0 +1,18 @@
+{
+  "observed_at": "2026-12-09T11:55:18.559788+00:00",
+  "role": {
+    "id": 1,
+    "name": "LabShopEs",
+    "profession": 9,
+    "scene_class": 592,
+    "x": 175.2,
+    "y": 330.02,
+    "z": 32.21
+  },
+  "missions": [
+    {
+      "mission_id": 5635,
+      "stage": 1
+    }
+  ]
+}

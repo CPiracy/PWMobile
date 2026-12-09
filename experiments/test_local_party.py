@@ -1946,6 +1946,40 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(denied, {"error": "party_too_small"})
             self.assertIsNone(self.world("west")["instance"])
 
+    def test_shared_vault_limits_new_admissions_to_the_party_size(self):
+        vault = CONTENT["scenes"]["lab-vault"]
+        scenes = CONTENT["scenes"] | {"lab-vault": vault | {"party_max_members": 2}}
+        with patch.dict(CONTENT, {"scenes": scenes}), self.serve():
+            self.reach_vault("north", "study-gate")
+            self.reach_vault("west", "vault-gate")
+            self.reach_vault("south", "study-gate")
+            party_id = self.join_party("north", "west")
+            self.join_party("north", "south")
+
+            too_large = {"error": "party_too_large"}
+            before = self.world("north")
+            opened = self.command("north", "party_travel", "study-gate", request_id="open-vault", status=409)
+            self.assertEqual(opened, too_large)
+            self.assertEqual(self.world("north"), before)
+            with closing(sqlite3.connect(self.database)) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM party_instances").fetchone()[0], 0)
+
+            self.leave("south", party_id)
+            opened = self.command("north", "party_travel", "study-gate", request_id="open-vault")["instance"]
+            west = self.command("west", "party_travel", "vault-gate")
+            self.assertEqual(west["instance"]["id"], opened["id"])
+            self.join_party("north", "south")
+            before = self.world("south")
+            denied = self.command("south", "party_travel", "study-gate", request_id="join-vault", status=409)
+            self.assertEqual(denied, too_large)
+            self.assertEqual(self.world("south"), before)
+            self.assertEqual(self.world("north")["instance"], opened)
+            self.assertEqual(self.world("west"), west)
+
+            self.leave("west", party_id)
+            joined = self.command("south", "party_travel", "study-gate", request_id="join-vault")["instance"]
+            self.assertEqual(joined, opened)
+
     def test_two_portals_switch_with_the_shared_phase_and_keep_their_state_after_restart(self):
         """Use a teammate's phase transition to change two authored portal routes."""
         early, late = "survey-path", "service-path"

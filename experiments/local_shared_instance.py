@@ -41,8 +41,8 @@ def enter(database, character_id, game, portal):
     """Open or join a group instance through the requested portal.
 
     The instance must be saved before the caller can save the character's
-    position and record a successful entry. Apply the matched destination
-    and its minimum party size when opening a new instance.
+    position and record a successful entry. Apply the destination's minimum
+    party size when opening and its maximum for every admission.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -71,17 +71,20 @@ def enter(database, character_id, game, portal):
     instance = game.data["instance"]
     require(instance is not None, "not_instance_portal")
     require(party["match_destination"] in (None, game.data["scene"]), "match_destination_required")
+    require(active is None or active["scene"] == game.data["scene"], "party_instance_already_active")
+    minimum = game.scene.get("party_min_members") if active is None else None
+    maximum = game.scene.get("party_max_members")
+    if minimum is not None or maximum is not None:
+        size = len(members(database, party_id))
+        require(minimum is None or size >= minimum, "party_too_small")
+        require(maximum is None or size <= maximum, "party_too_large")
     instance["party_id"] = party_id
     game.data["party_instance_entry_id"] = instance["id"]
     if active is not None:
-        require(active["scene"] == game.data["scene"], "party_instance_already_active")
         for field in ("id", "deadline", "phase"):
             instance[field] = active[field]
         game.data["monsters"] = read_combat(database, game, active)
         return
-    minimum = game.scene.get("party_min_members")
-    if minimum is not None:
-        require(len(members(database, party_id)) >= minimum, "party_too_small")
     saved = database.execute("""
         INSERT INTO party_instances (id, party_id, scene, deadline, status, phase, monsters)
         VALUES (?, ?, ?, ?, 'active', ?, ?)

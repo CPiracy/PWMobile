@@ -1,0 +1,85 @@
+{
+  "original": {
+    "scene": [
+      592,
+      0
+    ],
+    "scene_activation": [
+      0
+    ],
+    "observed_sessions": 1,
+    "deaths_and_correlated_creations": [
+      {
+        "model": 22964,
+        "old_id": 23501,
+        "new_id": 23653,
+        "creation_before_xyz": [
+          84.543999,
+          300.380005,
+          103.663002
+        ],
+        "creation_after_xyz": [
+          84.25,
+          300.209991,
+          101.800003
+        ],
+        "distance_between_creation_positions": 1.893702,
+        "hp_before_zero": 80,
+        "hp_after": 80,
+        "born": 1,
+        "zero_hp_utc": "2026-12-06T10:32:37.841934+00:00",
+        "delete_utc": "2026-12-06T10:32:43.406633+00:00",
+        "create_utc": "2026-12-06T10:32:44.618224+00:00",
+        "zero_to_delete_seconds": 5.564699,
+        "delete_to_create_seconds": 1.211591,
+        "zero_to_create_seconds": 6.77629
+      },
+      {
+        "model": 22964,
+        "old_id": 23516,
+        "new_id": 23654,
+        "creation_before_xyz": [
+          83.842995,
+          298.640015,
+          91.459999
+        ],
+        "creation_after_xyz": [
+          83.089996,
+          300.25,
+          92.870003
+        ],
+        "distance_between_creation_positions": 2.268738,
+        "hp_before_zero": 80,
+        "hp_after": 80,
+        "born": 1,
+        "zero_hp_utc": "2026-12-06T10:32:41.065668+00:00",
+        "delete_utc": "2026-12-06T10:32:46.570423+00:00",
+        "create_utc": "2026-12-06T10:32:47.780987+00:00",
+        "zero_to_delete_seconds": 5.504755,
+        "delete_to_create_seconds": 1.210564,
+        "zero_to_create_seconds": 6.715319
+      }
+    ],
+    "quest_5603_commit_utc": "2026-12-06T10:32:45.795152+00:00",
+    "new_object_id": true
+  },
+  "local": {
+    "scene": [
+      592,
+      1
+    ],
+    "respawn_delay_ms": 300000,
+    "old_object_id": 2006667,
+    "new_object_id": 2006667,
+    "two_clients": true,
+    "after_deadline_ms": [
+      347.213939,
+      347.491032
+    ],
+    "hp": [
+      80,
+      80
+    ]
+  },
+  "wire_object_identity_matches": false
+}

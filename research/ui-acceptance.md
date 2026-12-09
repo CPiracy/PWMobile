@@ -326,10 +326,22 @@ Guild Speaker и нулевой YuanBao. В новом журнале покуп
 версию списка, индекс, количество и вид покупки. У CommonLimitShop отдельный
 контракт. 12846 запрашивает тип витрины, 11547 синхронизирует содержимое, 11120
 содержит индекс товара, количество и цену. Для проверки обеих веток нужны
-подтверждённые предложения и свойства лимитов. Входы Offer и Trade,
-суточный сброс ограничений и способы оплаты кроме YuanBao остаются
-открытыми.
+подтверждённые предложения и свойства лимитов. Входы Offer и Trade
+проверены отдельно. Суточный сброс ограничений и способы оплаты кроме
+YuanBao требуют живой проверки.
 
+
+### Кнопки Mall Offer и Trade в HUD
+
+В Global AppGallery 17990 / ASTC 3715 9 декабря 2026 года LabForger ID 1 уровня 9 подтвердил вход в Tellus City `592/1` на изолированном Windows AVD. Три кнопки нажаты по порядку из одного HUD. [HUD](screenshots/mall/hud-20261209/hud-before.png) · [Касания](screenshots/mall/hud-20261209/ui-actions.tsv)
+
+| Кнопка | Экран, вкладки и доступность |
+|---|---|
+| Mall | Открылся Mall с выбранной Featured. Rare доступна и показывает Guild Speaker за 30, баланс YuanBao на HUD равен 30. Внутри Mall также видна Timed Offer. [Featured](screenshots/mall/hud-20261209/01-mall-root.png) · [Rare](screenshots/mall/hud-20261209/01-mall-rare.png) |
+| Offer | Открылась единственная вкладка Daily Packs. Баннер показывает условие активации Monthly Cards и покупки daily packs. Поля товара пусты, в плитках отображается `Error: 缺字典`. Token Exchange отсутствует. У исторической версии 147 одновременно действовали флаг открытия, уровень от 30 и календарное окно. На этом стенде флаг выключен, роль уровня 9, срок истёк. Наблюдение фиксирует итог всех трёх условий. [Daily Packs](screenshots/mall/hud-20261209/02-offer-root.png) · [Правила Token Exchange](#историческая-витрина-token-exchange) |
+| Trade | Firm открылся на Market → Buy → Refine с пустым списком. В правой навигации видны Market, Auction и Store. Store открыла Apothecary, Grocer, Homestead, Forge Store и Repurchase. Stall и Exchange отсутствовали в показанной конфигурации. Hero’s Order доступен с 30-го уровня в режиме Exchange. [Market](screenshots/mall/hud-20261209/03-trade-root.png) · [Store](screenshots/mall/hud-20261209/03-trade-store.png) · [Условия Hero’s Order](#обмен-heros-order) |
+
+Трасса зафиксировала вход и запросы открытия окон. Покупок в этой сессии не было. До и после в SQLite остались 50 серебра и исходный стек предмета 96568 с GUID 3, количество 1 и привязка. В интерфейсе YuanBao остался равен 30. [Очищенная трасса](screenshots/mall/hud-20261209/native-trace.ndjson) · [SQLite до](screenshots/mall/hud-20261209/before.json) · [SQLite после](screenshots/mall/hud-20261209/after.json) · [Тикет #75](https://github.com/CPiracy/PWMobile/issues/75)
 
 ### Обмен Hero’s Order
 

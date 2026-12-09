@@ -212,6 +212,7 @@ NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
 NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
+PHYSICAL_ATTACK_FIELD = 39
 ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
@@ -722,7 +723,8 @@ def role_property_report(role, attributes, current):
         },
         str(SYNC_ATTRIBUTES): {
             "name": live["name"], "will_send": current is not None,
-            "fields": describe_attributes(live["fields"], LIVE_ATTRIBUTES + LIVE_LEVEL_ATTRIBUTES, current),
+            "fields": describe_attributes(live["fields"], LIVE_ATTRIBUTES + LIVE_LEVEL_ATTRIBUTES
+                                          + ((PHYSICAL_ATTACK_FIELD, "physical_attack"),), current),
         },
     }
     for message in messages.values():
@@ -2299,6 +2301,8 @@ class GameHandler(BaseRequestHandler):
         if replaced is not None:
             self.publish_equipment_slot(destination, stack, refinement_level=level)
             self.publish_bag_slots({source: replaced}, refinement_levels=refinement_levels)
+        if equip_slot == WEAPON_SLOT and self.server.has_fixed_weapon_attack:
+            self.sync_attributes(self.server.role(self.account.id, self.role_id))
 
     def refine_equipment(self, payload):
         """Handle an authored refinement step at its configured NPC.
@@ -3664,6 +3668,12 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        attack_base = self.bag.physical_attack_base if self.bag is not None else None
+        self.has_fixed_weapon_attack = (
+            attack_base is not None and attack_base[0] == attack_base[1]
+            and all(rule.physical_attack_bonus[0] == rule.physical_attack_bonus[1]
+                    for rule in self.bag.equipment.values())
+        )
         self.gem_socket = self.bag.gem_socket if self.bag is not None else None
         if self.gem_socket is not None and self.gem_socket.item_id not in self.bag.equipment:
             raise ValueError("Gem socket requires a supported equipment item")
@@ -4701,17 +4711,37 @@ class GlobalGameServer(ThreadingTCPServer):
         if role is None:
             return None
         report = role_property_report(role, self.role_view_attributes(role), self.role_live_attributes(role))
-        if self.bag is not None and (base := self.bag.physical_attack_base) is not None:
-            with closing(self.world.connect()) as database:
-                weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
-            rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
-            effective, weapon_guid = base, None
-            if rule is not None and rule.slot == WEAPON_SLOT:
-                bonus = rule.physical_attack_bonus
-                effective = base[0] + bonus[0], base[1] + bonus[1]
-                weapon_guid = weapon.guid
-            report["physical_attack"] = {"base": base, "effective": effective, "weapon_guid": weapon_guid}
+        if (attack := self.physical_attack_report(role_id)) is not None:
+            report["physical_attack"] = attack
         return report
+
+    def physical_attack_report(self, role_id):
+        """Compute the authored attack range from the committed weapon slot.
+
+        Reuse the same addition for HTTP diagnostics and the live scalar.
+        Neither projection needs to store a second copy of the role's attack.
+
+        Args:
+            role_id: Identifier of the already selected role.
+
+        Returns:
+            The base range, effective range and equipped weapon GUID, or None
+            when no authored attack is configured.
+
+        Raises:
+            sqlite3.Error: The equipped item could not be read.
+        """
+        if self.bag is None or (base := self.bag.physical_attack_base) is None:
+            return None
+        with closing(self.world.connect()) as database:
+            weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
+        rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
+        effective, weapon_guid = base, None
+        if rule is not None and rule.slot == WEAPON_SLOT:
+            bonus = rule.physical_attack_bonus
+            effective = base[0] + bonus[0], base[1] + bonus[1]
+            weapon_guid = weapon.guid
+        return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
     def role_live_attributes(self, role):
         """Project effective role attributes by live wire tag.
@@ -4722,7 +4752,11 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The live attributes, or None if the role has none to send.
         """
-        return live_attributes(self.role_with_title_luck(role), self.level_limits)
+        attributes = live_attributes(self.role_with_title_luck(role), self.level_limits)
+        if self.has_fixed_weapon_attack:
+            attack = self.physical_attack_report(role["id"])["effective"][0]
+            return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack}
+        return attributes
 
     def role_view_attributes(self, role):
         """Project the Stats fields for both TCP replies and HTTP diagnostics.

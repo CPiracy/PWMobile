@@ -7143,6 +7143,55 @@ class GlobalGameTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "physical attack"):
                     backpack_from_tables(self.directory, selection | {"items": items})
 
+    def test_exact_weapon_attack_updates_the_role_on_equip_unequip_and_restart(self):
+        """Publish the exact attack only when the profile has a single value."""
+        from global_item_data import backpack_from_tables
+
+        self.equipment_catalog()
+        bag = backpack_from_tables(self.directory, {"slots": 2, "physical_attack_base": [23, 23], "items": {
+            "71001": {"bound": True, "physical_attack_bonus": [6, 6]},
+            "71003": {"bound": False, "physical_attack_bonus": [9, 9]},
+        }})
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        with serve() as (web, game):
+            role = game.create_role("local", "Training Point", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            for item in (71001, 71003):
+                self.assertTrue(game.grant_item("local", role, item, 1))
+            with self.gem_socket_client(web, game, role, expected_live={39: 23}) as (_, client, slots):
+                first, second = [stack[2] for stack in slots.values()]
+                client.send(11816, integer(1, first))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432)[39], 29)
+                client.send(11816, integer(1, second))
+                self.take(client, 10716)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432)[39], 32)
+
+        with serve() as (web, game):
+            with self.gem_socket_client(web, game, role, expected_live={39: 32}) as (token, client, slots):
+                self.assertEqual(slots[1, 0][2], second)
+                client.send(10657, integer(1, second))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432)[39], 23)
+                status, state = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+                self.assertEqual(status, 200)
+                self.assertEqual(state["messages"]["12432"]["fields"]["39"]["value"], 23)
+                self.assertEqual(state["physical_attack"], {"base": [23, 23], "effective": [23, 23],
+                                                            "weapon_guid": None})
+
+        mixed = backpack_from_tables(self.directory, {"slots": 2, "physical_attack_base": [23, 23], "items": {
+            "71001": {"bound": True, "physical_attack_bonus": [6, 7]},
+            "71003": {"bound": False, "physical_attack_bonus": [9, 9]},
+        }})
+        with self.serve(bag=mixed, starting_stats=LAB_STARTING_STATS) as (web, game):
+            with self.gem_socket_client(web, game, role, expected_live={39: None}) as (token, _, _):
+                status, state = request(web.server_port, "GET", f"/characters/{role}/client-properties", token)
+                self.assertEqual(status, 200)
+                self.assertEqual(state["messages"]["12432"]["fields"]["39"]["status"], "unset")
+
     def test_authored_weapon_strength_follows_equip_and_unequip_without_changing_base_stats(self):
         """Report the configured equipped weapon bonus in both private stat views."""
         from global_item_data import backpack_from_tables
@@ -7370,13 +7419,15 @@ class GlobalGameTest(unittest.TestCase):
                     self.gem_socket_profile(**overrides)
 
     @contextmanager
-    def gem_socket_client(self, web, game, role):
+    def gem_socket_client(self, web, game, role, *, expected_live=None):
         """Enter the scene with a new session and read the complete inventory.
 
         Args:
             web: Local HTTP server that issues the session and game ticket.
             game: Local game server.
             role: Authenticated character to select.
+            expected_live: Optional field values in the initial attribute update.
+
         Yields:
             The bearer token, connected client, and bag-and-equipment snapshots.
         """
@@ -7397,6 +7448,9 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(2)
                     continue
                 if message == 12432:
+                    if expected_live is not None:
+                        fields = dict(scalar_fields(body))
+                        self.assertEqual({tag: fields.get(tag) for tag in expected_live}, expected_live)
                     break
                 self.assertEqual(message, 10408)
                 fields = dict(scalar_fields(body))

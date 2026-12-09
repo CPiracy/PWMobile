@@ -262,7 +262,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.friend_presence()
         elif self.path in {"/world/partner", PARTNERSHIP_APPOINTMENT_ROUTE}:
             self.world_relationships(partners)
-        elif self.path == "/world/round":
+        elif self.path in {"/world/round", "/world/round/leaderboard"}:
             self.world_round()
         elif self.path in {"/world/guild", "/world/guild/storage"}:
             self.world_guild()
@@ -1355,7 +1355,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(200, result)
 
     def world_round(self, *, update=False):
-        """Read or change the current character's tutorial rounds.
+        """Read or change tutorial rounds and their authored standings.
 
         Args:
             update: Whether to read and apply an action from JSON.
@@ -1375,11 +1375,18 @@ class WorldHandler(BaseHTTPRequestHandler):
                     database.execute("BEGIN IMMEDIATE")
                     self.owned_character(database, account, character_id)
                     now = int(self.server.clock())
-                    if body is None:
-                        status, result = 200, rounds.snapshot(database, character_id, now, self.server.round_seasons)
+                    seasons = self.server.round_seasons
+                    if self.path == "/world/round/leaderboard":
+                        campaign.require(bool(seasons), "round_season_unavailable", 404)
+                        latest = next((season for season in reversed(seasons) if season.ends_at <= now), None)
+                        status, result = 200, {
+                            "current": rounds.season_standings(database, rounds.active_season(seasons, now), now),
+                            "last_finished": rounds.season_standings(database, latest, now),
+                        }
+                    elif body is None:
+                        status, result = 200, rounds.snapshot(database, character_id, now, seasons)
                     else:
-                        status, result = rounds.apply(database, character_id, account.id, now, body,
-                                                      self.server.round_seasons)
+                        status, result = rounds.apply(database, character_id, account.id, now, body, seasons)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return

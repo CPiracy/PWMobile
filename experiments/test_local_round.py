@@ -721,6 +721,55 @@ class LocalRoundTest(unittest.TestCase):
             tally = self.call("GET", ROUTE, self.tokens["first"])["season"]
             self.assertEqual((tally["current"]["wins"], tally["last_finished"]["wins"]), (0, 0))
 
+    def test_leaderboard_changes_seasons_without_mixing_their_finished_rounds(self):
+        """Publish the same current and completed standings across independent sessions."""
+        windows = [{"starts_at": 9_900, "ends_at": 10_005}, {"starts_at": 10_005, "ends_at": 10_100}]
+        previous, current = [window | {"id": f"{window['starts_at']}:{window['ends_at']}"} for window in windows]
+        route = f"{ROUTE}/leaderboard"
+        with self.serve():
+            first = self.enter("first")
+            self.call("GET", route, self.tokens["first"], status=404)
+        with self.serve(round_seasons=windows):
+            roles = {"first": self.enter("first", first), "second": self.enter("second"),
+                     "outsider": self.enter("outsider")}
+            start = self.act("first", "invite", target=roles["second"]["id"], seasonal=True, status=201)["round"]
+            active = self.act("second", "accept", round_id=start["id"])["round"]
+            self.act("first", "score", round_id=active["id"], marker=active["marker"])
+            self.assertEqual(self.call("GET", route, self.tokens["outsider"]),
+                             {"current": previous | {"leaders": []}, "last_finished": None})
+
+        def result(winner, loser):
+            """Encode the deterministic standings for one completed private match.
+
+            Args:
+                winner: Name of the test account whose role won.
+                loser: Name of the test account whose role lost.
+
+            Returns:
+                Expected standing rows for both participating roles.
+            """
+            return [{"character_id": roles[winner]["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
+                    {"character_id": roles[loser]["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0}]
+
+        self.now = 10_005
+        old_board = previous | {"leaders": result("first", "second")}
+        with self.serve(round_seasons=windows):
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.assertEqual(self.call("GET", route, self.tokens["outsider"]),
+                             {"current": current | {"leaders": []}, "last_finished": old_board})
+            for account, seasonal in (("second", True), ("outsider", False)):
+                new = self.act("first", "invite", target=roles[account]["id"], seasonal=seasonal,
+                               finish_on_marker=True, status=201)["round"]
+                match = self.act(account, "accept", round_id=new["id"])["round"]
+                self.act(account, "score", round_id=match["id"], marker=match["marker"])
+
+        with self.serve(round_seasons=windows):
+            expected = {"current": current | {"leaders": result("second", "first")}, "last_finished": old_board}
+            for account, role in roles.items():
+                self.enter(account, role)
+                self.assertEqual(self.call("GET", route, self.tokens[account]), expected)
+
     def test_due_seasonal_round_is_counted_by_the_first_read_after_the_deadline(self):
         """Record a deadline draw once when either participant reconnects to read."""
         windows = [{"starts_at": 10_000, "ends_at": 10_030}]

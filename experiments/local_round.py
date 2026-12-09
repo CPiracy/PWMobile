@@ -1,5 +1,6 @@
 """Run timed two-character rounds in the tutorial world."""
 
+from collections import defaultdict
 from dataclasses import dataclass
 import json
 from sqlite3 import IntegrityError
@@ -320,6 +321,48 @@ def snapshot(database, character_id, now, seasons=()):
             "last_finished": season_tally(last_finished, rounds, character_id),
         }
     return response
+
+
+def season_standings(database, season, now):
+    """Rank the authored season's participants by completed wins.
+
+    Settle due rounds before reading the standings, including rounds whose
+    participants have left. Tied players share a rank and appear in role ID order.
+
+    Args:
+        database: Connection holding the caller's write transaction.
+        season: Authored window to show, or None if no window applies.
+        now: Current server time in UTC Unix seconds.
+
+    Returns:
+        The window and standings, or None when the window is absent.
+
+    Raises:
+        IntegrityError: A due round was not saved as finished.
+    """
+    if season is None:
+        return None
+    database.execute("""
+        UPDATE local_rounds SET finished = 1 WHERE season_id = ? AND finished = 0 AND deadline <= ?
+    """, (season.id, now))
+    records = database.execute("""
+        SELECT * FROM local_rounds WHERE season_id = ? AND (finished = 1 OR deadline <= ?)
+    """, (season.id, now))
+    totals = defaultdict(lambda: {"wins": 0, "losses": 0, "draws": 0})
+    for row in records:
+        if not row["finished"]:
+            raise IntegrityError("Could not finalize due seasonal rounds")
+        result = view(row, now)["result"]
+        for role_id in (row["first_id"], row["second_id"]):
+            outcome = "draws" if result["draw"] else "wins" if result["winner_id"] == role_id else "losses"
+            totals[role_id][outcome] += 1
+
+    ranks = {wins: rank for rank, wins in enumerate(
+        sorted({total["wins"] for total in totals.values()}, reverse=True), start=1,
+    )}
+    leaders = [{"character_id": role_id, "rank": ranks[total["wins"]], **total}
+               for role_id, total in sorted(totals.items(), key=lambda entry: (-entry[1]["wins"], entry[0]))]
+    return {"id": season.id, "starts_at": season.starts_at, "ends_at": season.ends_at, "leaders": leaders}
 
 
 def owned_round(database, character_id, round_id):

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from sqlite3 import IntegrityError, ProgrammingError
 
-from global_inventory import MAX_ITEM_INTEGER, positive_item_integer
+from global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from global_missions import COMPLETED, MAX_EXPERIENCE, mission_stage
 from global_wire import integer, real, scalar_fields
 
@@ -13,6 +13,7 @@ USE_SKILL = 12890
 BREAK_CURRENT_SKILL = 10177
 ASSIGN_SKILL_BAR = 10579
 PRACTICE_SKILL_UPGRADE = 11967
+RESET_PRACTICE_SKILLS = 12384
 SYNC_SKILLS = 11754
 SYNC_SKILL_BAR = 12914
 USE_SKILL_RESULT = 10639
@@ -182,6 +183,7 @@ class SkillBar:
     practice_upgrades: dict[int, PracticeSkillUpgrade]
     allow_slot_moves: bool = False
     allow_quick_config: bool = False
+    reset_item_id: int | None = None
 
     @property
     def learning_skills(self):
@@ -391,7 +393,7 @@ def parse_skill_bars(entries, attacks, missions):
     for entry in entries:
         if (not isinstance(entry, dict) or entry.keys() - {
                 "default_slots", "unlock_mission", "attack_skills", "allow_slot_moves", "practice_upgrades",
-                "allow_quick_config"}
+                "allow_quick_config", "reset_item_id"}
                 != {"profession", "known_skills", "editable_slots"}):
             raise ValueError("A skill bar profile requires a profession, known_skills and editable_slots")
         profession, skills, slots = (entry[key] for key in ("profession", "known_skills", "editable_slots"))
@@ -454,9 +456,12 @@ def parse_skill_bars(entries, attacks, missions):
                 upgrade["silver_cost"], parse_attack_effect(upgrade["effect"]), spirit_cost, rank_two_id,
                 requires_learning,
             )
+        reset_item_id = entry.get("reset_item_id")
+        if "reset_item_id" in entry and (not positive_item_integer(reset_item_id) or not practice_upgrades):
+            raise ValueError("Skill reset requires an authored item and practice upgrades")
         bars[profession] = SkillBar(levels, frozenset(slots), {int(slot): skill for slot, skill in defaults.items()},
                                     unlock, {int(skill): parse_attack_effect(effect) for skill, effect in skills.items()},
-                                    practice_upgrades, allow_slot_moves, allow_quick_config)
+                                    practice_upgrades, allow_slot_moves, allow_quick_config, reset_item_id)
     return bars
 
 
@@ -543,6 +548,47 @@ def save_practice_skill_rank(database, role_id, skill_id):
     """, (role_id, skill_id))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save practice skill rank")
+
+
+def reset_practice_skill_ranks(database, role_id, profile):
+    """Spend one configured item and return bought ranks to the first rank.
+
+    The saved first rank keeps learned skills active independently of their
+    rank-two rows. Preserve it for an older rank acquired before the profile
+    required explicit learning. Panel bindings already store the canonical ID.
+
+    Args:
+        database: Connection in the write transaction checking the role's reset eligibility.
+        role_id: Current role owning the skills and the consumable.
+        profile: Profession's active reset and skill rules.
+
+    Returns:
+        Updated backpack slots or None when no reset can be performed.
+
+    Raises:
+        IntegrityError: A validated item or skill update was not saved.
+    """
+    upgraded = {skill for skill, rank in load_practice_skill_ranks(database, role_id, profile).items() if rank == 2}
+    if not upgraded:
+        return None
+    for slot, stack in load_bag(database, role_id).items():
+        if stack.item_id == profile.reset_item_id:
+            break
+    else:
+        return None
+    slots = consume_item_stack(database, role_id, slot, stack, 1)
+    if learning := profile.learning_skills & upgraded:
+        learned = {skill for skill, in database.execute("""
+            SELECT skill_id FROM global_practice_skill_learns WHERE character_id = ?
+        """, (role_id,))}
+        for skill in sorted(learning - learned):
+            save_practice_skill_learn(database, role_id, skill)
+    deleted = database.executemany("""
+        DELETE FROM global_practice_skill_ranks WHERE character_id = ? AND skill_id = ?
+    """, ((role_id, skill) for skill in sorted(upgraded)))
+    if deleted.rowcount != len(upgraded):
+        raise IntegrityError("Could not reset the validated practice skill ranks")
+    return slots
 
 
 def skill_bar_slots(database, role_id, profile, basic_skill, available_skills):

@@ -55,12 +55,13 @@ from global_flight import (
 from global_combat import (
     ASSIGN_SKILL_BAR, BREAK_CURRENT_SKILL, BREAK_FINISH, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT,
     GROUPED_COMBAT_COOLDOWN_SCHEMA, NORMAL_FINISH, NORMAL_SKILL_ID_RADIX,
-    PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHOW_DAMAGE,
+    PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, RESET_PRACTICE_SKILLS, SHOW_DAMAGE,
     SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, PreparedAttack, SharedSpawn,
     apply_attack, attack_arguments, attack_is_ready,
     initialize_shared_spawns, known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health,
-    parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, restore_due_shared_spawns,
+    parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, reset_practice_skill_ranks,
+    restore_due_shared_spawns,
     save_practice_skill_learn, save_practice_skill_rank, shared_spawn_rooms_due,
     skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message,
 )
@@ -1729,6 +1730,11 @@ class GameHandler(BaseRequestHandler):
         if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
             self.upgrade_practice_skill(transform(body, self.nonce))
             return
+        if message == RESET_PRACTICE_SKILLS and self.server.has_practice_upgrades:
+            if (not body and self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.reset_practice_skills()
+            return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
             self.board_airbus(transform(body, self.nonce))
             return
@@ -2113,6 +2119,27 @@ class GameHandler(BaseRequestHandler):
         if upgrade.spirit_cost:
             attributes[SKILL_SOUL_FIELD] = spirit
         return attributes
+
+    def reset_practice_skills(self):
+        """Publish the new skill and backpack state after a committed authored reset.
+
+        Raises:
+            sqlite3.IntegrityError: A reset write failed and was rolled back.
+        """
+        if self.role_id == self.server.empty_probe_skills_role_id:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None or not role["hp"] or self.server.basic_attack_for(role) is None:
+                return
+            profile = self.server.skill_bars.get(role["profession"])
+            if profile is None or profile.reset_item_id is None or not profile.unlocked(database, self.role_id):
+                return
+            slots = reset_practice_skill_ranks(database, self.role_id, profile)
+        if slots is not None:
+            self.publish_bag_slots(slots)
+            self.sync_combat_skills(role)
 
     def journal_auto_state(self, payload):
         """Record the selected probe role's reported Auto state."""
@@ -5381,6 +5408,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.empty_probe_skills_role_id = self.auto_probe_role_id
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        if any(bar.reset_item_id is not None and (self.bag is None or bar.reset_item_id not in self.bag.items)
+               for bar in self.skill_bars.values()):
+            raise ValueError("Skill reset requires the configured backpack item")
         self.practice_scoring = {scene_class: admission for scene_class, admission in self.practice_battles.items()
                                  if admission.battle.score_target is not None}
         for scene_class, admission in self.practice_scoring.items():

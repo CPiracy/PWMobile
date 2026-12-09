@@ -300,6 +300,93 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
 
+    def test_authored_match_admits_only_configured_roles_and_restores_the_scene(self):
+        """Check the empty admission request across three roles and a restart."""
+        lobby_class, match_class = 82101, 82102
+        lobby_spawn, match_spawn = (16, 0, 24), (48, 0, 64)
+        match = Scene(match_class, match_spawn, instance=37)
+        lobby_profile = self.directory / "practice-lobby.json"
+        lobby_profile.write_text(json.dumps({
+            "class_id": lobby_class, "spawn": lobby_spawn,
+            "practice_admission": {"scene_class": match_class, "role_ids": [1, 2]},
+        }), encoding="utf-8")
+        lobby = load_scene(lobby_profile)
+        accounts = ACCOUNTS | {"visitor": "visitor-account-test-key-for-practice-match"}
+        identities = (
+            (TEST_KEY, "CedarBeacon"),
+            (OTHER_KEY, "BirchBeacon"),
+            (accounts["visitor"], "FieldVisitor"),
+        )
+        with self.serve(lobby, extra_scenes=(match,), accounts=accounts) as (web, game), ExitStack() as stack:
+            players = []
+            for key, name in identities:
+                _, ticket = self.ticket(web, key)
+                player = stack.enter_context(self.connect(game, ticket))
+                self.take(player, 10003)
+                role = self.create(player, name)
+                self.assertEqual(self.read_scene(player, role, class_id=lobby_class), lobby_spawn)
+                player.send(11449)
+                self.flush_commands(player)
+                player.send(10276, integer(1, 1))
+                self.flush_commands(player)
+                players.append((role, player))
+
+            for role, player in players:
+                player.send(11449, integer(1, role))
+                self.flush_commands(player)
+            visitor = players[2][1]
+            visitor.send(11449)
+            self.flush_commands(visitor)
+
+            for _, player in players[:2]:
+                player.send(11449)
+                player.send(1)
+
+            for role, player in players[:2]:
+                arrival = self.take(player, 10954)
+                self.assertEqual((arrival[1], arrival[2], arrival[5]), (match_class, 37, role))
+                self.assertEqual(tuple(struct.unpack("<f", arrival[tag])[0] for tag in (6, 7, 8)), match_spawn)
+                self.assertEqual(self.take(player, 12507)[4], role)
+                self.assertEqual(self.take(player, 2), {})
+                player.send(10276, integer(1, 1))
+                player.send(11449)
+                self.flush_commands(player)
+
+            with closing(web.connect()) as database:
+                positions = [tuple(row) for row in database.execute(
+                    "SELECT scene_class, x, y, z FROM global_roles ORDER BY character_id"
+                )]
+            self.assertEqual(positions, [(match_class, *match_spawn)] * 2 + [(lobby_class, *lobby_spawn)])
+
+        with self.serve(lobby, extra_scenes=(match,), accounts=accounts) as (web, game):
+            for (key, _), (role, _) in zip(identities, players):
+                _, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as player:
+                    self.take(player, 10003)
+                    player.send(11271, integer(1, role))
+                    self.assertEqual(self.take(player, 12354), {1: 0, 2: role})
+                    expected_class, expected_spawn = (
+                        (lobby_class, lobby_spawn) if role == players[2][0] else (match_class, match_spawn)
+                    )
+                    self.assertEqual(self.read_scene(player, role, class_id=expected_class), expected_spawn)
+                    player.send(10276, integer(1, 1))
+                    self.flush_commands(player)
+
+    def test_match_admission_request_has_no_effect_without_a_scene_profile(self):
+        """Keep the request inactive in scenes with no authored admission."""
+        lobby = Scene(82101, (16, 0, 24))
+        match = Scene(82102, (48, 0, 64), instance=37)
+        with self.serve(lobby, extra_scenes=(match,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as player:
+                self.take(player, 10003)
+                role = self.create(player, "OrchardBeacon")
+                self.assertEqual(self.read_scene(player, role, class_id=lobby.class_id), lobby.spawn)
+                player.send(10276, integer(1, 1))
+                player.send(11449)
+                self.flush_commands(player)
+                self.assertEqual(game.role("local", role)["scene_class"], lobby.class_id)
+
     def test_homestead_map_exposes_an_empty_channel_after_scene_ack_and_relogin(self):
         factory = partial(GlobalGameServer, homestead_map=True)
         for reconnect in (False, True):

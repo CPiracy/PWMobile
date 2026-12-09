@@ -171,6 +171,7 @@ PET_SUMMON_SKILL_BASE_FIELD = 687
 PRACTICE_TAME_SKILL = 51301
 PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
+PRACTICE_ADMISSION_REQUEST = 11449
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
 AUTO_COMBAT_UPDATE = 11214
@@ -493,6 +494,23 @@ class PracticePet:
 
 
 @dataclass(frozen=True)
+class PracticeAdmission:
+    """Configure one match destination and its two invited roles."""
+
+    scene_class: int
+    role_ids: tuple[int, int]
+
+    def __post_init__(self):
+        """Validate the destination and freeze two distinct role IDs."""
+        if (not positive_item_integer(self.scene_class)
+                or not isinstance(self.role_ids, (list, tuple))
+                or len(self.role_ids) != 2 or not all(positive_item_integer(role_id) for role_id in self.role_ids)
+                or self.role_ids[0] == self.role_ids[1]):
+            raise ValueError("Practice admission requires a destination and two distinct role IDs")
+        object.__setattr__(self, "role_ids", tuple(self.role_ids))
+
+
+@dataclass(frozen=True)
 class Scene:
     class_id: int
     spawn: tuple[float, float, float]
@@ -509,6 +527,7 @@ class Scene:
     practice_recovery: bool = False
     practice_flight: PracticeFlight | dict[str, int] | None = None
     practice_pet: PracticePet | dict[str, int | str] | None = None
+    practice_admission: PracticeAdmission | dict[str, int | list[int]] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -521,6 +540,8 @@ class Scene:
             raise ValueError("Duplicate NPC ID in scene profile")
         if self.practice_pet is not None and not isinstance(self.practice_pet, PracticePet):
             object.__setattr__(self, "practice_pet", PracticePet(**self.practice_pet))
+        if self.practice_admission is not None and not isinstance(self.practice_admission, PracticeAdmission):
+            object.__setattr__(self, "practice_admission", PracticeAdmission(**self.practice_admission))
         if (self.practice_pet is not None and self.practice_pet.tame_target_id is not None
                 and all(npc.server_id != self.practice_pet.tame_target_id for npc in self.npcs)):
             raise ValueError("Practice pet tame target is missing from the scene")
@@ -1374,8 +1395,27 @@ class GameHandler(BaseRequestHandler):
                 self.server.broadcast_world_chat(chat)
 
     def dispatch(self, message, body, *, sequence=None):
+        """Handle a game frame for the authenticated socket.
+
+        Args:
+            message: Numeric opcode of the client request.
+            body: Payload bytes from the client frame.
+            sequence: Sequence number of the client frame, when present.
+
+        Returns:
+            A World chat message to deliver after releasing the account lock,
+            or None when no deferred delivery is needed.
+        """
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if message == PRACTICE_ADMISSION_REQUEST:
+            if (not body and self.scene_acknowledged and not self.role_selection_pending
+                    and (admission := self.scene.practice_admission) is not None
+                    and self.role_id in admission.role_ids):
+                role = self.server.role(self.account.id, self.role_id)
+                if role is not None and role["scene_class"] == self.scene.class_id:
+                    self.enter_scene(role, destination=self.server.scenes[admission.scene_class])
             return
         if message == global_practice.UPGRADE_REQUEST:
             if self.server.practice is not None and self.scene_acknowledged and not self.role_selection_pending:
@@ -4933,6 +4973,11 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Duplicate scene class")
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
             raise ValueError("Scene exit destination is missing from the game profiles")
+        if any(
+            admission.scene_class == profile.class_id or admission.scene_class not in self.scenes
+            for profile in profiles if (admission := profile.practice_admission) is not None
+        ):
+            raise ValueError("Practice admission requires a different registered destination scene")
         if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
         self.copy_event_quests = {}

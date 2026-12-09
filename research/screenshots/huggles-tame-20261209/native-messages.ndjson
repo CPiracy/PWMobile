@@ -1,0 +1,5 @@
+{"time": "2026-12-09T18:53:12+00:00", "event": "fresh_reply", "role_id": 2, "message_id": 12035, "fields": {"587": 0}, "case": "baseline"}
+{"time": "2026-12-09T18:54:48+00:00", "event": "pet_probe_request", "message_id": 10748, "fields": null, "case": "baseline"}
+{"time": "2026-12-09T18:58:12+00:00", "event": "fresh_reply", "role_id": 2, "message_id": 12035, "fields": {"587": 0, "682": 513, "687": 511}, "case": "archived"}
+{"time": "2026-12-09T18:58:56+00:00", "event": "pet_probe_request", "message_id": 10748, "fields": null, "case": "archived"}
+{"time": "2026-12-09T18:59:08+00:00", "event": "pet_probe_request", "message_id": 12890, "fields": [[1, 51301], [2, 2090581], [3, "aec7b842"], [4, "3dca9543"], [5, "4861d642"], [6, "e64940bf"], [7, "00000000"], [8, "00000000"], [9, "00000000"], [10, "00000000"], [11, "00000000"], [12, "00000000"]], "case": "archived"}

@@ -18,6 +18,7 @@
   "achievement": {"id": "guide-and-field", "quests": ["lab-meet-guide", "field-study"], "item": "tonic", "quantity": 1},
   "companion": {"id": "field-scout", "name": "Field Scout", "requires": "lab-meet-guide"},
   "chat_frames": {"guide-service": {"requires": "lab-meet-guide"}},
+  "chat_emotes": ["acknowledge", "celebrate"],
   "companion_training": {"material": "fiber", "quantity": 1, "max_rank": 2, "gather_reach_bonus_per_rank": 1},
   "costume_dye": {"item": "survey-coat", "consumable": "clothing-dye", "colors": ["indigo", "ochre"]},
   "companion_skill_slot": "fieldcraft",

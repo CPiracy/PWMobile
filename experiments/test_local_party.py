@@ -2070,6 +2070,46 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.call("south", "GET", route), {"messages": [outside]})
             self.assertEqual(self.call("west", "GET", route), {"messages": [resumed]})
 
+    def test_scene_chat_emotes_share_text_scope_and_history_limit(self):
+        """Use one scoped history for authored reactions and ordinary text."""
+        route = "/world/chat"
+        with self.serve():
+            _, instance_id = self.begin_annex_survey()
+            self.reach_annex("south", quest="annex-survey")
+            author = {"id": self.roles["north"], "name": "north"}
+            text = {"author": author, "text": "Ready"}
+            acknowledged = {"author": author, "emote": "acknowledge"}
+            celebrated = {"author": author, "emote": "celebrate"}
+            self.assertEqual(self.call("north", "POST", route, {"text": " Ready "}, status=201), {"message": text})
+            for message in (acknowledged, celebrated):
+                self.assertEqual(self.call("north", "POST", route, {"emote": message["emote"]}, status=201),
+                                 {"message": message})
+            rejected = {
+                "unlisted": (404, "chat_emote_not_found"),
+                "x" * 64: (404, "chat_emote_not_found"),
+                "x" * 65: (400, "invalid_chat_emote"),
+            }
+            for code, (status, error) in rejected.items():
+                self.assertEqual(self.call("north", "POST", route, {"emote": code}, status=status), {"error": error})
+            history = [text, acknowledged, celebrated]
+            self.assertEqual(self.call("north", "GET", route), {"messages": history})
+            self.assertEqual(self.call("west", "GET", route), {"messages": []})
+            self.assertEqual(self.call("south", "GET", route), {"messages": []})
+            self.command("west", "talk", "annex-surveyor")
+            self.assertEqual(self.call("west", "GET", route), {"messages": history})
+            second = self.command("south", "travel", "annex-gate")["instance"]
+            self.assertNotEqual(second["id"], instance_id)
+            self.command("south", "talk", "annex-surveyor")
+            self.assertEqual(self.call("south", "GET", route), {"messages": []})
+
+            for index in range(61):
+                message = self.call("north", "POST", route, {"text": f"Note {index}"}, status=201)["message"]
+                history.append(message)
+            self.assertEqual(len(history), 64)
+            self.assertEqual(self.call("west", "GET", route), {"messages": history})
+            self.call("north", "POST", route, {"emote": "celebrate"}, status=201)
+            self.assertEqual(self.call("west", "GET", route), {"messages": history[1:] + [celebrated]})
+
     def test_casting_from_skill_bar_updates_the_shared_instance(self):
         """Publish the same shared victory when the actor casts from a slot."""
         with self.serve():

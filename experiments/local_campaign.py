@@ -2021,6 +2021,12 @@ def initialize(database):
     Raises:
         ValueError: A movement, training, crafting, skill, or reward rule is invalid.
     """
+    if "chat_emotes" in CONTENT:
+        emotes = CONTENT["chat_emotes"]
+        if (not isinstance(emotes, list)
+                or not all(isinstance(emote, str) and ID_PATTERN.fullmatch(emote) for emote in emotes)
+                or len(set(emotes)) != len(emotes)):
+            raise ValueError("Scene chat emotes require distinct authored identifiers")
     if "guild_training_directions" in CONTENT:
         directions = CONTENT["guild_training_directions"]
         if (not isinstance(directions, dict) or len(directions) != 2

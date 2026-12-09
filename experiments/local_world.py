@@ -1432,6 +1432,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         Only configured scenes partition the instance history by quest progress.
         A selected frame requires the author's own saved quest completion.
         An item link publishes only a catalog ID owned by the selected character.
+        Authored emotes use the same history and scope as text.
 
         Args:
             publish: Whether to read a message from the request and publish it.
@@ -1446,11 +1447,22 @@ class WorldHandler(BaseHTTPRequestHandler):
                 body = self.read_body()
                 if body is None:
                     return
-                raw = body.get("text")
-                text = raw.strip() if isinstance(raw, str) else ""
-                if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
-                    self.reply(400, {"error": "invalid_chat_text"})
-                    return
+                if "emote" in body and "text" not in body:
+                    emote = body["emote"]
+                    if body.keys() != {"emote"} or not isinstance(emote, str) or not campaign.ID_PATTERN.fullmatch(emote):
+                        self.reply(400, {"error": "invalid_chat_emote"})
+                        return
+                    if emote not in campaign.CONTENT.get("chat_emotes", ()):
+                        self.reply(404, {"error": "chat_emote_not_found"})
+                        return
+                    content = {"emote": emote}
+                else:
+                    raw = body.get("text")
+                    text = raw.strip() if isinstance(raw, str) else ""
+                    if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
+                        self.reply(400, {"error": "invalid_chat_text"})
+                        return
+                    content = {"text": text}
                 frame = body.get("frame")
                 if "frame" in body and not isinstance(frame, str):
                     self.reply(400, {"error": "invalid_chat_frame"})
@@ -1469,7 +1481,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                     scope = (game.data["scene"], instance["id"] if instance else None, phase)
                     history = self.server.scene_chat_history
                     if publish:
-                        message = {"author": dict(character), "text": text}
+                        message = {"author": dict(character), **content}
                         if frame_profile is not None:
                             campaign.require(game.quest_status(frame_profile["requires"]) == "complete",
                                              "chat_frame_locked", 403)

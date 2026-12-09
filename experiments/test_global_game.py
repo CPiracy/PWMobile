@@ -9154,6 +9154,160 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role), walked)
 
+    def test_authored_flight_round_trips_takeoff_position_landing_and_closed_scene(self):
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        aircraft = 867401
+        start, takeoff_position = (0.25, 2.5, 0.25), (0.25, 4.5, 0.25)
+        air, floor = (0.75, 5, 0.25), (0.75, 2.5, 0.25)
+        scene = Scene(74211, start, ground=ground, require_ground_contact=True,
+                      practice_flight={"aircraft_id": aircraft, "profession": 1})
+        closed = Scene(74212, start, ground=ground, require_ground_contact=True)
+        serve = partial(self.serve, scene, extra_scenes=(closed,), starting_stats=LAB_STARTING_STATS)
+        takeoff = position(start) + integer(4, aircraft)
+
+        def mode(client, role, flying, xyz):
+            payload = self.take(client, 10721)
+            self.assertEqual((payload[1], payload[2], payload[6]), (role, flying, aircraft))
+            self.assertEqual(tuple(struct.unpack("<f", payload[tag])[0] for tag in (3, 4, 5)), xyz)
+
+        def saved(web, role):
+            with closing(web.connect()) as database:
+                coordinates = database.execute("SELECT x, y, z FROM global_roles WHERE character_id=?", (role,))
+                flight = database.execute("SELECT aircraft_id FROM global_practice_flights WHERE character_id=?",
+                                          (role,))
+                return tuple(coordinates.fetchone()), [row[0] for row in flight]
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as ineligible:
+                self.take(ineligible, 10003)
+                other = self.create(ineligible, "UnlicensedFlight", profession=4)
+                self.read_scene(ineligible, other, class_id=scene.class_id)
+                ineligible.send(10276, integer(1, 1))
+                self.flush_commands(ineligible)
+                ineligible.send(10285, takeoff)
+                self.flush_commands(ineligible)
+                self.assertEqual(saved(web, other), (start, []))
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PracticeFlight")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                for bad in (position(start) + integer(4, aircraft + 1), takeoff + integer(5, 1)):
+                    client.send(10285, bad)
+                    self.flush_commands(client)
+                self.assertEqual(saved(web, role), (start, []))
+                client.send(10285, takeoff)
+                mode(client, role, 1, takeoff_position)
+                self.assertFalse(game.transfer_role("local", role, closed.class_id))
+                client.send(13032, position(air))
+                self.flush_commands(client)
+                self.assertEqual(saved(web, role), (air, [aircraft]))
+                client.send(10944, position(air) + integer(4, aircraft))
+                self.flush_commands(client)
+                self.assertEqual(saved(web, role), (air, [aircraft]))
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), air)
+                client.send(10276, integer(1, 1))
+                mode(client, role, 1, air)
+                self.take(client, 12432)
+                client.send(10944, position(floor) + integer(4, aircraft))
+                mode(client, role, 0, floor)
+                self.assertEqual(saved(web, role), (floor, []))
+                self.assertTrue(game.transfer_role("local", role, closed.class_id))
+                self.read_scene(client, role, class_id=closed.class_id, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(10285, takeoff)
+                self.flush_commands(client)
+                client.send(13032, position(air))
+                self.take(client, 10049)
+                self.assertEqual(saved(web, role), (start, []))
+                self.assertTrue(game.transfer_role("local", role, scene.class_id))
+                self.read_scene(client, role, class_id=scene.class_id, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER reject_lift BEFORE UPDATE OF y ON global_roles
+                        WHEN NEW.y = 4.5 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10285, takeoff)
+                self.assertIsNone(client.receive_before_disconnect())
+                self.assertEqual(saved(web, role), (start, []))
+
+    def test_authored_flight_can_restart_after_profile_changes(self):
+        for disable_profile in (True, False):
+            with self.subTest(disable_profile=disable_profile):
+                self.check_authored_flight_after_profile_change(disable_profile=disable_profile)
+
+    def check_authored_flight_after_profile_change(self, *, disable_profile):
+        from dataclasses import replace
+
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        step = 0.5 if disable_profile else 2
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, step, step, step, 10.0, 1, 1) + cell)
+        start = (0.25, 2.5, 0.25)
+        lifted = (0.25, 4.5, 0.25)
+        aircraft = 867401
+        class_id = 74211 if disable_profile else 74212
+        plain = Scene(class_id, start, ground=ground, require_ground_contact=True)
+        flight = replace(plain, practice_flight={"aircraft_id": aircraft, "profession": 1})
+        replacement = replace(plain, practice_flight={"aircraft_id": aircraft + 1, "profession": 1})
+
+        with self.serve(flight, starting_stats=LAB_STARTING_STATS) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ResumedFlight" if disable_profile else "NewAircraft")
+                self.read_scene(client, role, class_id=plain.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(10285, position(start) + integer(4, aircraft))
+                self.assertEqual(self.take(client, 10721)[2], 1)
+
+        for scene in (plain, flight) if disable_profile else (replacement,):
+            with self.serve(scene, starting_stats=LAB_STARTING_STATS) as (web, game):
+                if scene is plain:
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            CREATE TRIGGER reject_flight_cleanup BEFORE DELETE ON global_practice_flights
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    try:
+                        saved_role = game.role("local", role)
+                        with self.assertRaises(sqlite3.IntegrityError):
+                            game.persist_scene_entry("local", saved_role, scene, position=start, clear_flight=True)
+                        self.assertEqual(game.role("local", role)["y"], lifted[1])
+                    finally:
+                        with closing(web.connect()) as database, database:
+                            database.execute("DROP TRIGGER reject_flight_cleanup")
+                with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.assertEqual(self.read_scene(client, role, class_id=scene.class_id),
+                                     start if disable_profile else lifted)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                    if scene is replacement:
+                        client.send(13032, position(start))
+                        self.flush_commands(client)
+                    if scene.practice_flight is not None:
+                        expected_aircraft = scene.practice_flight.aircraft_id
+                        client.send(10285, position(start) + integer(4, expected_aircraft))
+                        mode = self.take(client, 10721)
+                        self.assertEqual((mode[2], mode[6]), (1, expected_aircraft))
+
     def test_server_transfers_only_a_ready_owned_role_to_configured_maps(self):
         destination = Scene(12, (218.25, 353.0, 265.5), instance=2)
         walked = (219.0, 353.0, 265.0)

@@ -32,6 +32,10 @@ from global_activeness import (
     ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness,
 )
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
+from global_flight import (
+    FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, PracticeFlight, flight_data, flight_request, flight_state,
+    practice_air_move, practice_air_position, practice_surface,
+)
 from global_combat import (
     ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH,
     PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHARED_SPAWN_SCHEMA, SHOW_DAMAGE,
@@ -403,6 +407,7 @@ class Scene:
     mount_min_level: int | None = None
     duel: global_duels.DuelTiming | dict[str, int] | None = None
     practice_recovery: bool = False
+    practice_flight: PracticeFlight | dict[str, int] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -427,6 +432,12 @@ class Scene:
                                         or self.environment_id is not None)
         ):
             raise ValueError("Practice recovery requires a standalone scene")
+        if self.practice_flight is not None:
+            if (not self.require_ground_contact or self.instance != 1 or self.exit_to is not None
+                    or self.environment_id is not None or self.mount_min_level is not None or self.practice_recovery):
+                raise ValueError("Practice flight requires a standalone ground-checked scene")
+            if not isinstance(self.practice_flight, PracticeFlight):
+                object.__setattr__(self, "practice_flight", PracticeFlight.parse(self.practice_flight))
         if self.mount_min_level is not None and not positive_item_integer(self.mount_min_level):
             raise ValueError("Invalid mount level requirement")
         if self.duel is not None and not isinstance(self.duel, global_duels.DuelTiming):
@@ -1114,6 +1125,10 @@ class GameHandler(BaseRequestHandler):
             if recovered is not None:
                 self.enter_scene(recovered, destination=self.scene)
             return
+        if (message in (TAKEOFF, LAND) and self.scene_acknowledged and not self.role_selection_pending
+                and self.server.has_practice_flight and self.scene.practice_flight is not None):
+            self.change_practice_flight(message, transform(body, self.nonce))
+            return
         if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
             if message == AUTO_COMBAT_UPDATE:
                 self.journal_auto_state(transform(body, self.nonce))
@@ -1307,6 +1322,8 @@ class GameHandler(BaseRequestHandler):
                         self.sync_mail()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
                         self.reply(MY_MARKET_INFO, self.market_snapshot(int(time())))
+            if first_ack and self.practice_aircraft is not None:
+                self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
             self.sync_attributes(role)
             if (self.server.missions and role is not None and self.scene_acknowledged
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
@@ -3326,6 +3343,7 @@ class GameHandler(BaseRequestHandler):
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
         arrival = entry_position or scene.spawn
         position = tuple(role[axis] for axis in "xyz")
+        aircraft, clear_flight = self.server.scene_entry_flight(role, scene, transfer=destination is not None)
         wrong_scene = saved_class is not None and saved_class != scene.class_id
         already_at_destination = saved_class == scene.class_id and position == tuple(arrival)
         position_to_save = None
@@ -3333,13 +3351,15 @@ class GameHandler(BaseRequestHandler):
         if (destination is None and saved_class == scene.class_id and role["ground_profile"] is None
                 and scene.accepts_legacy_saved_position(position)):
             position_to_save = position
-        elif (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
-              or (destination is not None and not already_at_destination)):
+        elif aircraft is None and (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
+                                   or (destination is not None and not already_at_destination)):
             position_to_save = arrival
             previous_position = position
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
-        selected_mount_skin = self.server.persist_scene_entry(self.account.id, role, scene, position=position_to_save)
+        selected_mount_skin = self.server.persist_scene_entry(
+            self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
+        )
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
@@ -3377,6 +3397,7 @@ class GameHandler(BaseRequestHandler):
         self.role_id = role["id"]
         self.scene = scene
         self.position = position
+        self.practice_aircraft = aircraft
         self.selected_mount_skin = selected_mount_skin
         self.next_mount_skin_deadline = None
         self.airbus_boarded = False
@@ -3464,6 +3485,21 @@ class GameHandler(BaseRequestHandler):
         self.reply(UPDATE_POSITION, body)
         return correction
 
+    def change_practice_flight(self, message, payload):
+        """Publish the new flight state after the position and mode commit."""
+        request = flight_request(payload)
+        if request is None:
+            return
+        aircraft, requested_position = request
+        takeoff = message == TAKEOFF
+        position = self.server.change_practice_flight(
+            self.account.id, self.role_id, self.scene, aircraft, requested_position, takeoff=takeoff,
+        )
+        if position is not None:
+            self.position = position
+            self.practice_aircraft = aircraft if takeoff else None
+            self.reply(FLIGHT_DATA, flight_data(self.role_id, takeoff, position, aircraft))
+
     def move(self, payload):
         """Save valid movement before updating the player and notifying peers.
 
@@ -3489,7 +3525,9 @@ class GameHandler(BaseRequestHandler):
         if not all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
             return
         scene = self.scene
-        if not scene.accepts_move(self.position, position):
+        allowed = (practice_air_move(scene.ground, self.position, position) if self.practice_aircraft is not None
+                   else scene.accepts_move(self.position, position))
+        if not allowed:
             correction = self.send_position_correction()
             record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
                    position=position, corrected_to=correction)
@@ -3754,6 +3792,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.has_duels and not scene_players:
             raise ValueError("Global duels require scene players")
         self.scenes = {profile.class_id: profile for profile in profiles}
+        self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
         if len(self.scenes) != len(profiles):
             raise ValueError("Duplicate scene class")
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
@@ -3774,6 +3813,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
                 if destination.practice_recovery:
                     raise ValueError("Practice recovery cannot be used in a mission copy")
+                if source.practice_flight is not None or destination.practice_flight is not None:
+                    raise ValueError("Practice flight cannot be used on a mission copy route")
                 if copy.events:
                     npc_ids = {npc.server_id for npc in destination.npcs}
                     event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}
@@ -3920,6 +3961,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(SKILL_BAR_SCHEMA)
             if self.has_practice_upgrades:
                 database.execute(PRACTICE_SKILL_RANK_SCHEMA)
+            if self.has_practice_flight:
+                database.execute(FLIGHT_SCHEMA)
+            self.has_flight_table = database.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_practice_flights'"
+            ).fetchone() is not None
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
@@ -4576,6 +4622,78 @@ class GlobalGameServer(ThreadingTCPServer):
                               for start, end in zip(position, npc.position))
             return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award, changed_role
 
+    def scene_entry_flight(self, role, scene, *, transfer):
+        """Return the aircraft to restore and whether to discard an invalid flight."""
+        if not self.has_flight_table:
+            return None, False
+        with closing(self.world.connect()) as database:
+            state = flight_state(database, role["id"])
+        if state is None:
+            return None, False
+        profile = scene.practice_flight
+        if (transfer or profile is None or not role["hp"] or role["profession"] != profile.profession
+                or role["scene_class"] != scene.class_id or tuple(state) != (scene.class_id, profile.aircraft_id)
+                or role["ground_profile"] != scene.ground_profile
+                or not practice_air_position(scene.ground, tuple(role[axis] for axis in "xyz"))):
+            return None, True
+        return profile.aircraft_id, False
+
+    def change_practice_flight(self, account_id, role_id, scene, aircraft, requested_position, *, takeoff):
+        """Store an eligible takeoff or surface landing together with its position.
+
+        Use the server's surface at the saved horizontal coordinates. The
+        request confirms that surface but cannot move the role on its own.
+
+        Args:
+            account_id: Account expected to own the current role.
+            role_id: Selected character requesting the transition.
+            scene: Author-configured scene that defines the aircraft.
+            aircraft: Aircraft ID supplied by the diagnostic client.
+            requested_position: Surface coordinates from the request.
+            takeoff: Whether the request starts flight instead of landing.
+
+        Returns:
+            The saved position, or None if the transition is ineligible.
+
+        Raises:
+            sqlite3.Error: The position or flight state could not be saved.
+        """
+        profile = scene.practice_flight
+        if (not self.has_practice_flight or profile is None or aircraft != profile.aircraft_id
+                or self.scenes.get(scene.class_id) is not scene):
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if (role is None or not role["hp"] or role["profession"] != profile.profession
+                    or role["scene_class"] != scene.class_id or role["ground_profile"] != scene.ground_profile):
+                return None
+            current_flight = flight_state(database, role_id)
+            if (takeoff and current_flight is not None
+                    or not takeoff and (current_flight is None or tuple(current_flight) != (scene.class_id, aircraft))):
+                return None
+            position = tuple(role[axis] for axis in "xyz")
+            surface = practice_surface(scene.ground, position)
+            if surface is None or math.dist(requested_position, surface) > 0.05:
+                return None
+            if takeoff:
+                if math.dist(position, surface) > 0.05:
+                    return None
+                x, y, z = surface
+                destination = (x, y + 2, z)
+                state = database.execute("INSERT INTO global_practice_flights VALUES (?, ?, ?)",
+                                         (role_id, scene.class_id, aircraft))
+            else:
+                if not practice_air_position(scene.ground, position):
+                    return None
+                destination = surface
+                state = database.execute("DELETE FROM global_practice_flights WHERE character_id = ?", (role_id,))
+            if state.rowcount != 1 or update_role_position(
+                database, account_id, role_id, destination, scene, scene.ground_profile,
+            ) != 1:
+                raise sqlite3.IntegrityError("Could not save practice flight")
+            return destination
+
     def recover_practice_role(self, account_id, role_id, scene):
         """Restore a defeated practice role to the scene checkpoint.
 
@@ -4609,14 +4727,15 @@ class GlobalGameServer(ThreadingTCPServer):
             restored = dict(role, hp=role["max_hp"], mp=role["max_mp"])
             return self.save_copy_position(database, account_id, restored, scene)
 
-    def persist_scene_entry(self, account_id, role, scene, *, position=None):
-        """Save the destination and reconcile the mount before sending scene packets.
+    def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False):
+        """Save the destination and reconcile travel state before sending scene packets.
 
         Args:
             account_id: Account expected to own the character.
             role: Character and current role stats.
             scene: Destination profile.
             position: Position to write, or None to keep the saved position.
+            clear_flight: Whether the saved flight is invalid at this entry.
 
         Returns:
             The selected mount appearance for the destination, if available.
@@ -4624,7 +4743,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             sqlite3.Error: The scene or mount update could not be committed.
         """
-        if position is None and (self.bag is None or not self.bag.mount_skins_enabled):
+        if position is None and not clear_flight and (self.bag is None or not self.bag.mount_skins_enabled):
             return None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -4632,6 +4751,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
                 if updated != 1:
                     raise sqlite3.IntegrityError("Could not save scene position")
+            if clear_flight:
+                deleted = database.execute(
+                    "DELETE FROM global_practice_flights WHERE character_id = ?", (role["id"],),
+                )
+                if deleted.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not clear practice flight")
             return self.restore_mount(database, role, scene)
 
     def restore_mount(self, database, role, scene):
@@ -5120,7 +5245,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return False
         with account.lock:
             handler = self.active_handler(account, role_id)
-            if handler is None or handler.scene.class_id == scene.class_id:
+            if handler is None or handler.scene.class_id == scene.class_id or handler.practice_aircraft is not None:
                 return False
             role = self.role(account_id, role_id)
             if role is None or (handler.scene.practice_recovery and role["hp"] == 0):

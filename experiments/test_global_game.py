@@ -4753,6 +4753,98 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 10408), merged)
                 self.flush_commands(client)
 
+    def test_item_combine_selects_backpack_stacks_by_binding_mode(self):
+        """Check binding priority, replay and saved backpack contents through TCP."""
+        bag = {"slots": 6, "items": {str(item): {"max_stack": 999, "bound": True} for item in (5000, 5001)}}
+        recipes = {"12": {"material": 5000, "quantity": 3, "product": 5001}}
+        ordinary = bytes.fromhex("08 0c 10 01 18 00")
+        non_bound_only = bytes.fromhex("08 0c 10 01 18 01")
+        factory = partial(GlobalGameServer, item_combine=recipes)
+        materials = ((0, 0, 2), (1, 1, 1), (2, 0, 5), (3, 1, 4), (5, 0, 1))
+
+        def take_stack(client, slot, item, bound, quantity):
+            """Check a backpack update and return its complete packet.
+
+            Args:
+                client: Connected TCP test client.
+                slot: Expected backpack slot.
+                item: Expected item ID or the empty-slot sentinel.
+                bound: Expected binding flag.
+                quantity: Expected stack size.
+
+            Returns:
+                The decoded backpack update.
+            """
+            packet = self.take(client, 10408)
+            self.assertEqual((packet[1], packet[2]), (0, slot))
+            stack = dict(scalar_fields(packet[3]))
+            self.assertEqual((stack[1], stack[3], stack[4]), (item, bound, quantity))
+            return packet
+
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MixedStoneBuilder")
+                self.read_scene(client, role)
+                with closing(web.connect()) as database, database:
+                    database.executemany("""
+                        INSERT INTO global_bag (character_id, item_id, slot, bound, quantity)
+                        VALUES (?, 5000, ?, ?, ?)
+                    """, ((role, *stack) for stack in materials))
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for slot, bound, quantity in materials:
+                    take_stack(client, slot, 5000, bound, quantity)
+
+                client.send(12104, ordinary)
+                client.send(1)
+                take_stack(client, 1, 5001, 1, 1)
+                take_stack(client, 3, 5000, 1, 2)
+                self.assertEqual(self.take(client, 2), {})
+
+                previous = client.sequence
+                client.send(12104, ordinary)
+                client.send(1)
+                take_stack(client, 0, 5000, 0, 1)
+                bound_product = take_stack(client, 1, 5001, 1, 2)
+                take_stack(client, 3, 2**64 - 1, 0, 0)
+                self.assertEqual(self.take(client, 2), {})
+                client.sequence = previous
+                client.send(12104, ordinary)
+                self.flush_commands(client)
+
+                client.send(12104, ordinary)
+                client.send(1)
+                take_stack(client, 0, 5001, 0, 1)
+                take_stack(client, 2, 5000, 0, 3)
+                self.assertEqual(self.take(client, 2), {})
+                self.assertTrue(game.grant_item("local", role, 5000, 3))
+                bound_material = take_stack(client, 3, 5000, 1, 3)
+
+                client.send(12104, non_bound_only)
+                client.send(1)
+                free_product = take_stack(client, 0, 5001, 0, 2)
+                take_stack(client, 2, 2**64 - 1, 0, 0)
+                self.assertEqual(self.take(client, 2), {})
+                client.send(12104, non_bound_only)
+                self.flush_commands(client)
+
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 10408), free_product)
+                self.assertEqual(self.take(client, 10408), bound_product)
+                self.assertEqual(self.take(client, 10408), bound_material)
+                take_stack(client, 5, 5000, 0, 1)
+                self.flush_commands(client)
+
     def test_prepared_knapsack_slots_use_the_backpack_tail_and_keep_their_guid(self):
         from gzip import open as open_gzip
 

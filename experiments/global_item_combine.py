@@ -1,4 +1,4 @@
-"""Bound-material recipes for the Global bag Combine window."""
+"""One-cycle recipes for the Global bag Combine window."""
 
 from dataclasses import dataclass
 
@@ -38,31 +38,61 @@ def parse_item_combine(config, bag):
     return recipes
 
 
-def item_combine_recipe_id(payload):
-    """Read one ordinary Combine cycle with the non-bound-only option unchecked."""
+def item_combine_request(payload):
+    """Read one Combine cycle and its explicit binding mode.
+
+    Args:
+        payload: Encoded request containing a recipe ID, cycle count and binding mode.
+
+    Returns:
+        The recipe ID and non-bound-only flag, or None for an unsupported request.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
     except (IndexError, ValueError):
         return None
     values = dict(fields)
-    if len(fields) == len(values) == 3 and values[2] == 1 and values[3] == 0 and positive_item_integer(values[1]):
-        return values[1]
+    if len(fields) == len(values) == 3 and values[2] == 1 and values[3] in (0, 1) and positive_item_integer(values[1]):
+        return values[1], bool(values[3])
     return None
 
 
-def combine_bound_items(database, role_id, bag, recipe):
-    """Spend bound stacks and grant one product, with caller rollback on refusal."""
-    materials = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
-                 if stack.item_id == recipe.material and stack.bound]
+def combine_items(database, role_id, bag, recipe, *, non_bound_only):
+    """Spend the eligible materials and grant one product.
+
+    Ordinary Combine spends bound stacks first. The stable sort preserves
+    backpack slot order for stacks with the same binding.
+
+    Args:
+        database: Connection in the caller's write transaction.
+        role_id: Character who owns the backpack.
+        bag: Profile defining the backpack capacity and its configured items.
+        recipe: Material, amount and product for one Combine cycle.
+        non_bound_only: Whether to spend only unbound stacks.
+
+    Returns:
+        Changed backpack slots, or None if materials are insufficient or the
+        product does not fit. The caller must roll back a refused cycle.
+
+    Raises:
+        sqlite3.IntegrityError: A validated material or product write failed.
+    """
+    materials = sorted(
+        ((slot, stack) for slot, stack in load_bag(database, role_id).items()
+         if stack.item_id == recipe.material and (not non_bound_only or not stack.bound)),
+        key=lambda entry: not entry[1].bound,
+    )
     needed = recipe.quantity
     if sum(stack.quantity for _, stack in materials) < needed:
         return None
     changes = {}
+    bound = False
     for slot, stack in materials:
         consumed = min(stack.quantity, needed)
         changes.update(consume_item_stack(database, role_id, slot, stack, consumed))
+        bound = bound or stack.bound
         needed -= consumed
         if not needed:
             break
-    products = add_items(database, role_id, bag, recipe.product, 1, bound=True)
+    products = add_items(database, role_id, bag, recipe.product, 1, bound=bound)
     return None if products is None else changes | products

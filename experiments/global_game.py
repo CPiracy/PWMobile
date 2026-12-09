@@ -78,7 +78,7 @@ from global_inventory import (
     load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
     reserve_bag_guids, resize_message, sort_bag, split_stack, stack_request_guid,
 )
-from global_item_combine import ITEM_COMBINE, combine_bound_items, item_combine_recipe_id, parse_item_combine
+from global_item_combine import ITEM_COMBINE, combine_items, item_combine_request, parse_item_combine
 from global_mail import (
     CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, STORE as STORE_MAIL,
     MAIL_DELETE, MAIL_OPERATION, OPEN_MAIL_STORE,
@@ -2410,10 +2410,18 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(slots)
 
     def combine_bag_items(self, payload, sequence):
+        """Commit a configured Combine cycle and publish the resulting slots.
+
+        Args:
+            payload: Encoded Combine request.
+            sequence: The client's current sequence, or None if absent.
+        """
         if (sequence is None or self.item_combine_sequence is not None
                 and not 0 < (sequence - self.item_combine_sequence) % (2**32) < 2**31):
             return
-        recipe_id = item_combine_recipe_id(payload)
+        if (request := item_combine_request(payload)) is None:
+            return
+        recipe_id, non_bound_only = request
         if (recipe := self.server.item_combine.get(recipe_id)) is None:
             return
         try:
@@ -2422,7 +2430,7 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
-                changes = combine_bound_items(database, self.role_id, self.server.bag, recipe)
+                changes = combine_items(database, self.role_id, self.server.bag, recipe, non_bound_only=non_bound_only)
                 if changes is None:
                     database.rollback()
                     return

@@ -1,7 +1,7 @@
 import unittest
 
 from global_inventory import parse_bag
-from global_item_combine import item_combine_recipe_id, parse_item_combine
+from global_item_combine import item_combine_request, parse_item_combine
 from prepare_global_item_combine import item_combine_profile
 
 
@@ -26,9 +26,12 @@ class ItemCombineTest(unittest.TestCase):
             with self.subTest(selected=selected, bad_row=bad_row), self.assertRaises(ValueError):
                 item_combine_profile(rows | {12: rows[12] | bad_row}, [selected])
 
-    def test_packet_requires_single_cycle_and_explicit_default_binding_mode(self):
-        self.assertEqual(item_combine_recipe_id(bytes.fromhex("08 0c 10 01 18 00")), 12)
-        for payload in ("", "08 0c 10 01", "08 0c 10 01 18 01", "08 0c 10 02 18 00", "08 0c 10 01 18 00 20 00",
-                        "08 0c 10 01 18 00 18 00", "08 80", "0a 01 0c 10 01 18 00"):
+    def test_packet_requires_single_cycle_and_explicit_boolean_binding_mode(self):
+        """Accept both binding modes and reject requests outside one supported cycle."""
+        for option, expected in (("00", (12, False)), ("01", (12, True))):
+            with self.subTest(option=option):
+                self.assertEqual(item_combine_request(bytes.fromhex(f"08 0c 10 01 18 {option}")), expected)
+        for payload in ("", "08 0c 10 01", "08 0c 10 01 18 02", "08 0c 10 02 18 00", "08 0c 10 01 18 00 20 00",
+                        "08 0c 10 01 18 00 18 00", "08 80", "0a 01 0c 10 01 18 00", "08 00 10 01 18 00"):
             with self.subTest(payload=payload):
-                self.assertIsNone(item_combine_recipe_id(bytes.fromhex(payload)))
+                self.assertIsNone(item_combine_request(bytes.fromhex(payload)))

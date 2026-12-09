@@ -58,9 +58,19 @@ class TokenShop:
     token_limit: int
     max_save_index: int
     offer: TokenOffer
+    enabled: bool = True
 
     def open(self, level, now):
-        return level >= self.min_level and self.start <= shop_date(now) <= self.end
+        """Check whether the character can use the current event shop.
+
+        Args:
+            level: Character level.
+            now: Server time as a Unix timestamp.
+
+        Returns:
+            Whether the flag, minimum level and calendar window allow access.
+        """
+        return self.enabled and level >= self.min_level and self.start <= shop_date(now) <= self.end
 
     def wallet(self, database, role_id):
         row = database.execute("""
@@ -153,11 +163,25 @@ class TokenShop:
 
 
 def parse_token_shop(config, bag):
+    """Load a configured event shop and validate its offer against the bag.
+
+    Args:
+        config: Event profile, optionally disabled with a boolean flag.
+        bag: Backpack profile containing the offered item.
+
+    Returns:
+        The validated shop, or None when no event profile is configured.
+
+    Raises:
+        ValueError: The profile contains invalid settings or incompatible items.
+    """
     if config is None:
         return None
-    keys = TokenShop.__dataclass_fields__.keys()
-    if not isinstance(config, dict) or config.keys() != keys or bag is None:
+    keys = TokenShop.__dataclass_fields__.keys() - {"enabled"}
+    if not isinstance(config, dict) or config.keys() - {"enabled"} != keys or bag is None:
         raise ValueError("Token Exchange requires a backpack, an event window and its offer")
+    if type(config.get("enabled", True)) is not bool:
+        raise ValueError("Token Exchange enabled flag must be a boolean")
     excluded = {"offer", "starting_yuanbao", "start", "end", "max_save_index"}
     if (not all(positive_item_integer(config[key]) for key in keys - excluded)
             or type(config["starting_yuanbao"]) is not int or not 0 <= config["starting_yuanbao"] <= MAX_BALANCE

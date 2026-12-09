@@ -3843,6 +3843,80 @@ class GlobalGameTest(unittest.TestCase):
                             client.send(10668, integer(1, 1) + integer(2, 1))
                             self.flush_commands(client)
 
+    def test_token_shop_requires_the_offer_flag_window_and_level(self):
+        """Apply every admission rule before spending the saved event coins."""
+        profile = {
+            "version": 1, "start": 20261125000000, "end": 20261201235959, "min_level": 30,
+            "starting_yuanbao": 0, "coin_price": 1, "coin_limit": 30, "token_limit": 30,
+            "max_save_index": 0,
+            "offer": {"goods_id": 9, "save_index": 0, "item_id": 700001, "stack": 1,
+                      "count_limit": 2, "min_level": 45, "price": 3},
+        }
+        bag = {"slots": 1, "items": {"700001": {"max_stack": 10, "bound": False}}}
+        open_time = 1795536000
+        cases = (
+            (False, open_time, 45, 0, False, False),
+            (True, open_time - 1, 45, 1, False, False),
+            (True, open_time, 29, 1, False, False),
+            (True, open_time, 44, 1, True, False),
+            (True, open_time, 45, 1, True, True),
+            (None, open_time, 45, 1, True, True),
+        )
+        order = integer(1, 9) + integer(2, 2) + integer(3, 6)
+        for enabled, now, level, flag, visible, can_buy in cases:
+            with self.subTest(enabled=enabled, now=now, level=level), patch("global_game.time", return_value=now):
+                self.database = self.directory / f"event-{enabled}-{now}-{level}.sqlite3"
+                shop = profile if enabled is None else {**profile, "enabled": enabled}
+                with self.serve(bag=bag, token_shop=shop) as (web, game):
+                    role = game.create_role("local", "EventBuyer", {2: 0, 3: 1, 4: 17}, (42, 131))["id"]
+                    with closing(web.connect()) as database, database:
+                        database.execute("""
+                            INSERT INTO global_role_stats (
+                                character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
+                            ) VALUES (?, ?, 50, 50, 50, 50, 0, 7, 9, 8, 6)
+                        """, (role, level))
+                        database.execute("INSERT INTO global_token_shop_wallet VALUES (?, 1, 13, 13)", (role,))
+
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                        self.read_scene(client, role, level, config={587: 0, 1345: flag})
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 11606)
+                        self.take(client, 12432)
+                        self.take(client, 12432)
+
+                        client.send(11431)
+                        if visible:
+                            self.assertEqual(self.take(client, 10443, repeated=True), [(1, 0), (1, 13), (2, 13)])
+                        self.flush_commands(client)
+
+                        client.send(10400, integer(1, 9) + integer(2, 3) + integer(3, 9))
+                        self.flush_commands(client)
+                        client.send(10400, order)
+                        if can_buy:
+                            stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                            self.assertEqual((stack[1], stack[4]), (700001, 2))
+                            self.assertEqual(self.take(client, 10443, repeated=True), [(1, 2), (1, 13), (2, 7)])
+                            client.send(10400, integer(1, 9) + integer(2, 1) + integer(3, 3))
+                        self.flush_commands(client)
+
+                    with closing(web.connect()) as database:
+                        wallet = database.execute(
+                            "SELECT coins, purchased FROM global_token_shop_wallet WHERE character_id = ?", (role,)
+                        ).fetchone()
+                        counts = database.execute(
+                            "SELECT purchased FROM global_token_shop_counts WHERE character_id = ?", (role,)
+                        )
+                        items = database.execute(
+                            "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (role,)
+                        )
+                        self.assertEqual(tuple(wallet), (7, 13) if can_buy else (13, 13))
+                        self.assertEqual(list(map(tuple, counts)), [(2,)] if can_buy else [])
+                        self.assertEqual(list(map(tuple, items)), [(700001, 2)] if can_buy else [])
+
     def test_token_shop_preserves_timed_coin_and_offer_counts(self):
         shop = {
             "version": 147, "start": 20261125000000, "end": 20261201235959, "min_level": 30,

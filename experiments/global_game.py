@@ -3600,8 +3600,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(global_chat_frames.OPEN_CHAT_FRAME, 1)
             if (gate := self.server.level_gate) is not None:
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
-            if self.server.token_shop is not None:
-                config += integer(OPEN_TOKEN_SHOP, 1)
+            if (shop := self.server.token_shop) is not None:
+                config += integer(OPEN_TOKEN_SHOP, shop.enabled)
             if self.server.auction is not None:
                 config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
             if self.server.mail is not None:

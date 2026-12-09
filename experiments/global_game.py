@@ -41,6 +41,9 @@ from global_activeness import (
     ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness,
 )
 from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
+from global_artifacts import (
+    ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, EQUIP_ARTIFACT, ArtifactPack, equip_request,
+)
 from global_flight import (
     FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, PracticeFlight, flight_data, flight_request, flight_state,
     practice_air_move, practice_air_position, practice_surface,
@@ -1583,6 +1586,10 @@ class GameHandler(BaseRequestHandler):
                 with suppress(RuleError):
                     self.server.role_title_state(self.account, self.role_id, choice)
             return
+        if message == EQUIP_ARTIFACT:
+            if self.server.artifacts is not None and self.scene_acknowledged and not self.role_selection_pending:
+                self.equip_artifact(transform(body, self.nonce))
+            return
         if message == global_costumes.EQUIP_COSTUME:
             if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
                 self.change_body_costume(transform(body, self.nonce))
@@ -1719,6 +1726,10 @@ class GameHandler(BaseRequestHandler):
                         self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
                         record("game_environment_sent", role_id=self.role_id, scene=self.scene.class_id,
                                environment_id=environment_id)
+                    if self.server.artifacts is not None and role is not None:
+                        with closing(self.server.world.connect()) as database:
+                            snapshot = self.server.artifacts.snapshot(database, self.role_id)
+                        self.reply(ARTIFACT_PACK, snapshot)
                     if copy_quest is None:
                         self.publish_scene_npcs()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
@@ -3201,6 +3212,28 @@ class GameHandler(BaseRequestHandler):
         self.sync_attributes(role)
         self.reply(lab_gem_socket.OPERATE_GEM_RESULT, integer(1, lab_gem_socket.INLAY_GEM))
         record("game_role_gem_inlaid", role_id=self.role_id, gem_guid=gem_guid, gem_slot=lab_gem_socket.WEAPON_GEM_SLOT)
+
+    def equip_artifact(self, payload):
+        """Commit an owned artifact selection before publishing its active position.
+
+        Args:
+            payload: Encoded request containing a position in the artifact pack.
+        """
+        pack = self.server.artifacts
+        position = equip_request(payload)
+        if position is None or position >= pack.capacity:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or not pack.equip(database, role, position):
+                    return
+        except sqlite3.IntegrityError:
+            record("game_artifact_equip_rejected", role_id=self.role_id, pack_pos=position)
+            return
+        record("game_artifact_equipped", role_id=self.role_id, pack_pos=position)
+        self.reply(ARTIFACT_EQUIPPED, integer(1, position))
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
@@ -4855,7 +4888,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  level_gate=None, combat=None, constellation=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
-                 daily_sign_in=False,
+                 daily_sign_in=False, artifacts=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
@@ -4893,6 +4926,7 @@ class GlobalGameServer(ThreadingTCPServer):
             recharge_catalog: Enable the local Recharge catalog.
             depot: Personal storage rules.
             airbus: Configured transit lines.
+            artifacts: Authored catalog and capacity for the dedicated artifact pack.
             scene_players: Enable visibility of other actors and native parties.
             kitbag_items: Item IDs eligible for Knapsack.
             item_combine: Supported stack combination recipes.
@@ -5001,6 +5035,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )):
             raise ValueError(f"Knapsack requires a regular backpack capacity between {DEFAULT_BACKPACK_SLOTS} "
                              f"and {MAX_BACKPACK_SLOTS_WITH_KITBAG}")
+        self.artifacts = ArtifactPack.parse(artifacts)
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
         self.craft_lock = Lock()
@@ -5267,6 +5302,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.initialize_missing_stats(database, profession, sex)
             if self.missions:
                 initialize_missions(database)
+            if self.artifacts is not None:
+                for schema in ARTIFACT_SCHEMA:
+                    database.execute(schema)
             database.execute(TITLE_SCHEMA)
             database.execute(TITLE_SELECTION_SCHEMA)
             if self.chat_frame:
@@ -7468,6 +7506,30 @@ class GlobalGameServer(ThreadingTCPServer):
             with suppress(OSError):
                 handler.publish_bag_slots({source: None} if deposit else {destination: stack})
         return state
+
+    def prepare_artifact(self, account_id, role_id, position, data_id):
+        """Seed an empty artifact pack position for its owner before scene entry.
+
+        Args:
+            account_id: Account expected to own the target character.
+            role_id: Character receiving the prepared artifact.
+            position: Zero-based position in the dedicated artifact pack.
+            data_id: Configured artifact ID from the authored profile.
+        Returns:
+            True when the entry was added and is available for scene entry.
+        """
+        pack = self.artifacts
+        if (pack is None or not positive_item_integer(role_id) or not positive_item_integer(data_id)
+                or data_id not in pack.artifacts or type(position) is not int or not 0 <= position < pack.capacity):
+            return False
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            return database.execute("""
+                INSERT INTO global_artifact_pack (character_id, pack_pos, data_id)
+                SELECT c.id, ?, ? FROM characters c JOIN global_roles g ON c.id = g.character_id
+                WHERE c.account_id = ? AND c.id = ?
+                ON CONFLICT (character_id, pack_pos) DO NOTHING
+            """, (position, data_id, account_id, role_id)).rowcount == 1
 
     def grant_item(self, account_id, role_id, item_id, quantity):
         """Grant a configured item from server code and publish only committed slot changes."""

@@ -1896,6 +1896,7 @@ def main(argv=None, *, game_factory=None):
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     parser.add_argument("--game-nearby-chat-radius", type=float,
                         help="enable local Nearby chat within this distance (requires --game-scene-players)")
+    parser.add_argument("--game-artifacts", type=Path, help="JSON catalog for the authored artifact pack")
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
@@ -1940,6 +1941,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
     if args.game_port is not None and not 0 <= args.game_port <= 65535:
         parser.error("--game-port must be between 0 and 65535")
+    if args.game_artifacts is not None and None in game_options:
+        parser.error("--game-artifacts requires --game-port, --game-scene and --game-send-mask-file")
     context = None
     try:
         if args.tls_cert:
@@ -1972,6 +1975,11 @@ def main(argv=None, *, game_factory=None):
                 from global_game import GlobalGameServer, load_scene
                 from global_wire import load_send_mask
 
+                artifacts = None
+                if args.game_artifacts is not None:
+                    artifacts = json.loads(args.game_artifacts.read_text(encoding="utf-8-sig"))
+                    if not isinstance(artifacts, dict):
+                        raise ValueError("--game-artifacts requires a JSON object")
                 progression = None
                 if args.game_progression is not None:
                     progression = json.loads(args.game_progression.read_text(encoding="utf-8"))
@@ -2169,6 +2177,7 @@ def main(argv=None, *, game_factory=None):
                     **({"account_storage_slots": args.game_account_storage_slots}
                        if args.game_account_storage_slots is not None else {}),
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),
+                    **({"artifacts": artifacts} if artifacts is not None else {}),
                     **({"airbus": airbus} if airbus is not None else {}),
                     **({"homestead_map": True} if args.game_homestead_map else {}),
                     **({"guild_training": guild_training} if guild_training is not None else {}),

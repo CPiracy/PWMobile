@@ -7304,11 +7304,19 @@ class GlobalGameTest(unittest.TestCase):
         bag = backpack_from_tables(self.directory, selection)
         serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
 
-        def attack(web, token):
-            """Read the selected role's server-authored HTTP range."""
+        def attack(web, token, client):
+            """Compare the selected role's calculated and displayed ranges."""
             status, state = request(web.server_port, "GET", path, token)
             self.assertEqual(status, 200)
-            return state.get("physical_attack")
+            attack = state["physical_attack"]
+            client.send(12356)
+            view = dict(scalar_fields(self.take(client, 10333)[1]))
+            fields = state["messages"]["10333"]["fields"]
+            for tag, expected in zip((67, 68), attack["effective"]):
+                self.assertEqual(view.get(tag), expected)
+                self.assertEqual(fields[str(tag)]["status"], "sent")
+                self.assertEqual(fields[str(tag)]["value"], expected)
+            return attack
 
         base = {"base": [24, 31], "effective": [24, 31], "weapon_guid": None}
         with serve() as (web, game):
@@ -7320,25 +7328,25 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(request(web.server_port, "GET", path, foreign)[0], 404)
             with self.gem_socket_client(web, game, role) as (token, client, slots):
                 first, second = [stack[2] for stack in slots.values()]
-                self.assertEqual(attack(web, token), base)
+                self.assertEqual(attack(web, token, client), base)
                 client.send(11816, integer(1, first))
                 self.take(client, 10408)
                 self.take(client, 10408)
-                self.assertEqual(attack(web, token), base | {"effective": [27, 36], "weapon_guid": first})
+                self.assertEqual(attack(web, token, client), base | {"effective": [27, 36], "weapon_guid": first})
                 client.send(11816, integer(1, second))
                 self.take(client, 10716)
                 self.take(client, 10408)
                 self.take(client, 10408)
                 second_range = base | {"effective": [31, 42], "weapon_guid": second}
-                self.assertEqual(attack(web, token), second_range)
+                self.assertEqual(attack(web, token, client), second_range)
 
         with serve() as (web, game), self.gem_socket_client(web, game, role) as (token, client, slots):
             self.assertEqual(slots[1, 0][2], second)
-            self.assertEqual(attack(web, token), second_range)
+            self.assertEqual(attack(web, token, client), second_range)
             client.send(10657, integer(1, second))
             self.take(client, 10408)
             self.take(client, 10408)
-            self.assertEqual(attack(web, token), base)
+            self.assertEqual(attack(web, token, client), base)
 
         for invalid in ([2, 1], [True, 4], [-1, 2], [0, 2**31 - 1], [4]):
             with self.subTest(invalid=invalid):

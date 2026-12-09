@@ -217,6 +217,7 @@ NO_TRANSFORMATION = -1
 NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
 PHYSICAL_ATTACK_FIELD = 39
+ROLE_VIEW_ATTACK_ATTRIBUTES = ((67, "physical_attack_min"), (68, "physical_attack_max"))
 ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
@@ -728,8 +729,8 @@ def role_property_report(role, attributes, current):
     messages = {
         str(SELF_ROLE_VIEW): {
             "name": view["name"], "will_send": True, "container_tag": 1,
-            "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES,
-                                          attributes),
+            "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES
+                                          + ROLE_VIEW_ATTACK_ATTRIBUTES, attributes),
             "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
         },
         str(SYNC_ATTRIBUTES): {
@@ -4876,8 +4877,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def physical_attack_report(self, role_id):
         """Compute the authored attack range from the committed weapon slot.
 
-        Reuse the same addition for HTTP diagnostics and the live scalar.
-        Neither projection needs to store a second copy of the role's attack.
+        Use the same calculation for Stats, HTTP diagnostics, and the live scalar.
 
         Args:
             role_id: Identifier of the already selected role.
@@ -4930,6 +4930,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         display = self.role_with_display_stats(self.role_with_title_luck(role))
         attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
+        if (attack := self.physical_attack_report(role["id"])) is not None:
+            attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
         if (gate := self.level_gate) is not None:
             with closing(self.world.connect()) as database:
                 attributes.update(gate.view_fields(database, role["id"]))

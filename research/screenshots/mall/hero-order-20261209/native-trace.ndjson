@@ -1,0 +1,76 @@
+{"time": "2026-12-09T02:42:55+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 592, "instance": 1, "position": [247.505126953125, 308.010009765625, 122.97000122070312]}
+{"time": "2026-12-09T02:43:04+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T02:43:04+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12432, "fields": {"49": 530}}
+{"time": "2026-12-09T02:43:04+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12204, "fields": {"1": 0, "2": 1, "3": 0}}
+{"time": "2026-12-09T02:43:04+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12432, "fields": {"79": 79}}
+{"time": "2026-12-09T02:43:04+00:00", "event": "hero_request", "role_id": 1, "message_id": 11110, "sequence": 7, "fields": {}}
+{"time": "2026-12-09T02:43:04+00:00", "event": "hero_request", "role_id": 1, "message_id": 11369, "sequence": 8, "fields": {}}
+{"time": "2026-12-09T02:43:04+00:00", "event": "hero_request", "role_id": 1, "message_id": 10317, "sequence": 9, "fields": {}}
+{"time": "2026-12-09T02:43:06+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 12, "fields": {}}
+{"time": "2026-12-09T02:43:06+00:00", "event": "hero_request", "role_id": 1, "message_id": 10084, "sequence": 13, "fields": {}}
+{"time": "2026-12-09T02:43:06+00:00", "event": "hero_request", "role_id": 1, "message_id": 10084, "sequence": 14, "fields": {}}
+{"time": "2026-12-09T02:43:06+00:00", "event": "hero_request", "role_id": 1, "message_id": 10084, "sequence": 15, "fields": {}}
+{"time": "2026-12-09T02:43:06+00:00", "event": "hero_request", "role_id": 1, "message_id": 10084, "sequence": 16, "fields": {}}
+{"time": "2026-12-09T02:43:15+00:00", "event": "hero_request", "role_id": 1, "message_id": 10748, "sequence": 17, "fields": {}}
+{"time": "2026-12-09T02:43:28+00:00", "event": "hero_request", "role_id": 1, "message_id": 10609, "sequence": 23, "fields": {}}
+{"time": "2026-12-09T02:44:01+00:00", "event": "hero_request", "role_id": 1, "message_id": 12198, "sequence": 31, "fields": {}}
+{"time": "2026-12-09T02:44:24+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 37, "fields": {}}
+{"time": "2026-12-09T02:44:40+00:00", "event": "hero_request", "role_id": 1, "message_id": 11116, "sequence": 42, "fields": {}}
+{"time": "2026-12-09T02:45:03+00:00", "event": "hero_request", "role_id": 1, "message_id": 11801, "sequence": 47, "fields": {}}
+{"time": "2026-12-09T02:45:25+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 52, "fields": {}}
+{"time": "2026-12-09T02:46:25+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 65, "fields": {}}
+{"time": "2026-12-09T02:47:02+00:00", "event": "hero_request", "role_id": 1, "message_id": 10668, "sequence": 73, "fields": {"1": 1, "2": 1}}
+{"time": "2026-12-09T02:47:02+00:00", "event": "game_exchange_purchase", "role_id": 1, "goods_id": 1, "count": 1, "purchased": 1, "slots": [1]}
+{"time": "2026-12-09T02:47:02+00:00", "event": "hero_reply", "role_id": 1, "message_id": 10408, "fields": {"1": 929, "2": 4, "3": 1, "4": 1}}
+{"time": "2026-12-09T02:47:02+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12432, "fields": {"49": 520}}
+{"time": "2026-12-09T02:47:02+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12204, "fields": {"1": 0, "2": 1, "3": 1}}
+{"time": "2026-12-09T02:47:25+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 79, "fields": {}}
+{"time": "2026-12-09T02:47:42+00:00", "event": "hero_request", "role_id": 1, "message_id": 10668, "sequence": 83, "fields": {"1": 1, "2": 49}}
+{"time": "2026-12-09T02:47:42+00:00", "event": "game_exchange_purchase", "role_id": 1, "goods_id": 1, "count": 49, "purchased": 50, "slots": [1]}
+{"time": "2026-12-09T02:47:42+00:00", "event": "hero_reply", "role_id": 1, "message_id": 10408, "fields": {"1": 929, "2": 4, "3": 1, "4": 50}}
+{"time": "2026-12-09T02:47:42+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12432, "fields": {"49": 30}}
+{"time": "2026-12-09T02:47:42+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12204, "fields": {"1": 0, "2": 1, "3": 50}}
+{"time": "2026-12-09T02:48:25+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 92, "fields": {}}
+{"time": "2026-12-09T02:48:46+00:00", "event": "hero_request", "role_id": 1, "message_id": 10668, "sequence": 98, "fields": {"1": 1, "2": 1}}
+{"time": "2026-12-09T02:49:11+00:00", "event": "hero_request", "role_id": 1, "message_id": 11116, "sequence": 104, "fields": {}}
+{"time": "2026-12-09T02:49:25+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 107, "fields": {}}
+{"time": "2026-12-09T02:49:36+00:00", "event": "hero_request", "role_id": 1, "message_id": 12198, "sequence": 111, "fields": {}}
+{"time": "2026-12-09T02:50:25+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 128, "fields": {}}
+{"time": "2026-12-09T02:50:31+00:00", "event": "hero_request", "role_id": 1, "message_id": 11386, "sequence": 130, "fields": {}}
+{"time": "2026-12-09T02:51:16+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 592, "instance": 1, "position": [247.505126953125, 308.010009765625, 122.97000122070312]}
+{"time": "2026-12-09T02:51:23+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T02:51:23+00:00", "event": "hero_reply", "role_id": 1, "message_id": 10408, "fields": {"1": 929, "2": 4, "3": 1, "4": 50}}
+{"time": "2026-12-09T02:51:23+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12432, "fields": {"49": 30}}
+{"time": "2026-12-09T02:51:23+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12204, "fields": {"1": 0, "2": 1, "3": 50}}
+{"time": "2026-12-09T02:51:23+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12432, "fields": {"79": 79}}
+{"time": "2026-12-09T02:51:23+00:00", "event": "hero_request", "role_id": 1, "message_id": 11110, "sequence": 138, "fields": {}}
+{"time": "2026-12-09T02:51:23+00:00", "event": "hero_request", "role_id": 1, "message_id": 11369, "sequence": 139, "fields": {}}
+{"time": "2026-12-09T02:51:23+00:00", "event": "hero_request", "role_id": 1, "message_id": 10317, "sequence": 140, "fields": {}}
+{"time": "2026-12-09T02:51:24+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 142, "fields": {}}
+{"time": "2026-12-09T02:51:24+00:00", "event": "hero_request", "role_id": 1, "message_id": 10084, "sequence": 143, "fields": {}}
+{"time": "2026-12-09T02:51:24+00:00", "event": "hero_request", "role_id": 1, "message_id": 10084, "sequence": 144, "fields": {}}
+{"time": "2026-12-09T02:51:24+00:00", "event": "hero_request", "role_id": 1, "message_id": 10084, "sequence": 145, "fields": {}}
+{"time": "2026-12-09T02:51:29+00:00", "event": "hero_request", "role_id": 1, "message_id": 10748, "sequence": 147, "fields": {}}
+{"time": "2026-12-09T02:51:38+00:00", "event": "hero_request", "role_id": 1, "message_id": 10609, "sequence": 151, "fields": {}}
+{"time": "2026-12-09T02:52:19+00:00", "event": "hero_request", "role_id": 1, "message_id": 12198, "sequence": 160, "fields": {}}
+{"time": "2026-12-09T02:52:35+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 166, "fields": {}}
+{"time": "2026-12-09T02:53:36+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 178, "fields": {}}
+{"time": "2026-12-09T02:54:03+00:00", "event": "hero_request", "role_id": 1, "message_id": 12198, "sequence": 185, "fields": {}}
+{"time": "2026-12-09T02:54:03+00:00", "event": "hero_request", "role_id": 1, "message_id": 11012, "sequence": 186, "fields": {}}
+{"time": "2026-12-09T02:54:09+00:00", "event": "hero_request", "role_id": 1, "message_id": 11116, "sequence": 188, "fields": {}}
+{"time": "2026-12-09T02:54:12+00:00", "event": "hero_request", "role_id": 1, "message_id": 11801, "sequence": 189, "fields": {}}
+{"time": "2026-12-09T02:54:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 195, "fields": {}}
+{"time": "2026-12-09T02:55:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 208, "fields": {}}
+{"time": "2026-12-09T02:56:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 221, "fields": {}}
+{"time": "2026-12-09T02:57:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 234, "fields": {}}
+{"time": "2026-12-09T02:58:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 246, "fields": {}}
+{"time": "2026-12-09T02:59:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 259, "fields": {}}
+{"time": "2026-12-09T03:00:04+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12204, "fields": {"1": 0, "2": 1, "3": 0}}
+{"time": "2026-12-09T03:00:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 272, "fields": {}}
+{"time": "2026-12-09T03:01:36+00:00", "event": "hero_request", "role_id": 1, "message_id": 10668, "sequence": 284, "fields": {"1": 1, "2": 3}}
+{"time": "2026-12-09T03:01:36+00:00", "event": "game_exchange_purchase", "role_id": 1, "goods_id": 1, "count": 3, "purchased": 3, "slots": [1]}
+{"time": "2026-12-09T03:01:36+00:00", "event": "hero_reply", "role_id": 1, "message_id": 10408, "fields": {"1": 929, "2": 4, "3": 1, "4": 53}}
+{"time": "2026-12-09T03:01:36+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12432, "fields": {"49": 0}}
+{"time": "2026-12-09T03:01:36+00:00", "event": "hero_reply", "role_id": 1, "message_id": 12204, "fields": {"1": 0, "2": 1, "3": 3}}
+{"time": "2026-12-09T03:01:37+00:00", "event": "hero_request", "role_id": 1, "message_id": 11068, "sequence": 286, "fields": {}}
+{"time": "2026-12-09T03:02:05+00:00", "event": "hero_request", "role_id": 1, "message_id": 10668, "sequence": 292, "fields": {"1": 1, "2": 1}}

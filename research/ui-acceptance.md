@@ -369,6 +369,19 @@ YuanBao требуют живой проверки.
 [Сборка профиля](../experiments/README.md#обмен-heros-order)
 
 
+#### Суточный лимит Hero’s Order в APK
+
+9 декабря 2026 года в Global AppGallery 17990 / ASTC 3715 роль LabRole уровня 30 открыла **Event → Daily → The Pinnacle → Go → Redeem → Exchange → Hero’s Order**. `Completed` и `Chances 0/0` позволяли открыть карточку The Pinnacle и нажать Go. Сам матч не запускался. В списке Hero’s Order выбран Lv.1 Dark Sigil за 10 тестовых GloryCoins, лимит 50 единиц в запросе и за день. [Карточка](screenshots/mall/hero-order-20261209/pinnacle-card.png) · [Redeem](screenshots/mall/hero-order-20261209/pinnacle-redeem.png) · [Предложение](screenshots/mall/hero-order-20261209/sigil-before.png)
+
+| Проверка | Наблюдение |
+|---|---|
+| Исчерпание квоты | Ввод 51 в Qty ограничился 50. Покупки 1 и 49 списали `530 → 520 → 30` GloryCoins. В Bag появился один привязанный стек 929 ×50, GUID 4. Следующий запрос одной единицы с доступным остатком не поменял сумку, баланс или счётчик. [Первая покупка](screenshots/mall/hero-order-20261209/first-exchange.json) · [Полная квота](screenshots/mall/hero-order-20261209/sigil-quota50.png) · [После отказа](screenshots/mall/hero-order-20261209/after-limit-retry.json) |
+| Повторный вход в тот же день | Settings → Characters → Enter дала новый ACK той же роли в 05:51:23 МСК. В сумке остался GUID 4 ×50. Exchange показал 50 использованных покупок и 30 GloryCoins. [Счётчик после входа](screenshots/mall/hero-order-20261209/hero-same-day-count.png) · [SQLite](screenshots/mall/hero-order-20261209/same-day-reentry.json) |
+| Смена суток | У локального профиля `day_start_hour_utc=3`, то есть 06:00 МСК. При неизменных часах Windows и гостя `12204` в 06:00:04 показал счётчик 0. Кадры в 05:59:54 и 06:00:13 показывают 50 → 0 при открытой Exchange. Баланс оставался 30. [До границы](screenshots/mall/hero-order-20261209/boundary-before.png) · [После границы](screenshots/mall/hero-order-20261209/boundary-after.png) |
+| Второй день и недостаток средств | При остатке 30 попытка указать четыре единицы вернула Qty к трём доступным. Покупка трёх в 06:01:36 дала 53 единицы с тем же GUID, баланс 0 и счётчик 3. Следующий подтверждённый запрос одной единицы за 10 оставил SQLite без изменений. [Итог второго дня](screenshots/mall/hero-order-20261209/next-day-settled.png) · [SQLite после покупки](screenshots/mall/hero-order-20261209/next-day-after.json) · [После попытки при нуле](screenshots/mall/hero-order-20261209/zero-balance-after.json) |
+
+Обычный повтор покупки прошёл штатным вводом. Для повторной отправки того же номера кадра использована [серверная регрессия](../experiments/test_global_game.py) Hero’s Order. Недоступные вкладки измерены в [проходе кнопок на уровне 9](#кнопки-mall-offer-и-trade-в-hud). Час исходного сервера остаётся открытым. [Очищенная трасса](screenshots/mall/hero-order-20261209/native-trace.ndjson) · [#75](https://github.com/CPiracy/PWMobile/issues/75)
+
 #### Отказ записи лимита Hero's Order
 
 Локальная покупка `10668` преждевременно подтверждалась при пропущенной вставке или обновлении дневного счётчика. Сервер успевал выдать предмет и списать GloryCoins, хотя фактический лимит в SQLite оставался прежним.

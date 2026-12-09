@@ -1,0 +1,37 @@
+{
+  "time_ns": 1796843177867727718,
+  "roles": [
+    {
+      "id": 1,
+      "name": "EntryAster",
+      "sex": 0,
+      "profession": 4,
+      "hair": 1,
+      "face": 1,
+      "body": 1,
+      "scene": 592,
+      "position": [
+        152.8287811279297,
+        301.0299987792969,
+        129.79119873046875
+      ],
+      "appearance_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": 2,
+      "name": "EntrySlate",
+      "sex": 0,
+      "profession": 9,
+      "hair": 1,
+      "face": 1,
+      "body": 1,
+      "scene": 592,
+      "position": [
+        154.26681518554688,
+        301.0199890136719,
+        128.22940063476562
+      ],
+      "appearance_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

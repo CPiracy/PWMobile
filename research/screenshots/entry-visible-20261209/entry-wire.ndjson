@@ -1,0 +1,56 @@
+{"time": "2026-12-09T19:00:41+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-09T19:00:41+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 592, "instance": 1, "position": [154.55, 301.02, 127.89]}
+{"time": "2026-12-09T19:00:41+00:00", "event": "entry_wire", "recipient": 1, "message": 12507, "time_ns": 1796842841452550795, "data": {"actor": 1, "model": 2, "profession": 4, "sex": 0, "scene": 592, "instance": 1, "position": [154.5500030517578, 301.0199890136719, 127.88999938964844]}}
+{"time": "2026-12-09T19:00:45+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T19:01:08+00:00", "event": "game_role_selected", "role_id": 2}
+{"time": "2026-12-09T19:01:08+00:00", "event": "game_scene_assigned", "role_id": 2, "scene": 592, "instance": 1, "position": [155.9, 301.02, 126.33]}
+{"time": "2026-12-09T19:01:08+00:00", "event": "entry_wire", "recipient": 2, "message": 12507, "time_ns": 1796842868591266380, "data": {"actor": 2, "model": 17, "profession": 9, "sex": 0, "scene": 592, "instance": 1, "position": [155.89999389648438, 301.0199890136719, 126.33000183105469]}}
+{"time": "2026-12-09T19:01:13+00:00", "event": "game_scene_acknowledged", "role_id": 2, "scene": 592}
+{"time": "2026-12-09T19:01:13+00:00", "event": "entry_wire", "recipient": 2, "message": 12507, "time_ns": 1796842873075824262, "data": {"actor": 1, "model": 2, "profession": 4, "sex": 0, "scene": 592, "instance": 1, "position": [154.5500030517578, 301.0199890136719, 127.88999938964844]}}
+{"time": "2026-12-09T19:01:13+00:00", "event": "entry_wire", "recipient": 1, "message": 12507, "time_ns": 1796842873076164104, "data": {"actor": 2, "model": 17, "profession": 9, "sex": 0, "scene": 592, "instance": 1, "position": [155.89999389648438, 301.0199890136719, 126.33000183105469]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [154.42919921875, 301.0199890136719, 128.0234375], "time_ns": 1796843043072354029}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043072425294, "data": {"actor": 1, "serial": 1, "position": [154.42919921875, 301.0199890136719, 128.0234375]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [154.3083953857422, 301.0199890136719, 128.15687561035156], "time_ns": 1796843043124171594}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043124229273, "data": {"actor": 1, "serial": 2, "position": [154.3083953857422, 301.0199890136719, 128.15687561035156]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [154.0265655517578, 301.0279846191406, 128.46817016601562], "time_ns": 1796843043221796819}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043221941062, "data": {"actor": 1, "serial": 3, "position": [154.0265655517578, 301.0279846191406, 128.46817016601562]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [153.62399291992188, 301.0394287109375, 128.91282653808594], "time_ns": 1796843043339459721}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043339500318, "data": {"actor": 1, "serial": 4, "position": [153.62399291992188, 301.0394287109375, 128.91282653808594]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [153.4226837158203, 301.0446472167969, 129.13519287109375], "time_ns": 1796843043411278903}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043411319470, "data": {"actor": 1, "serial": 5, "position": [153.4226837158203, 301.0446472167969, 129.13519287109375]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [153.18113708496094, 301.03662109375, 129.40200805664062], "time_ns": 1796843043537031841}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043537076165, "data": {"actor": 1, "serial": 6, "position": [153.18113708496094, 301.03662109375, 129.40200805664062]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [152.93954467773438, 301.0320739746094, 129.66885375976562], "time_ns": 1796843043627456572}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043627496618, "data": {"actor": 1, "serial": 7, "position": [152.93954467773438, 301.0320739746094, 129.66885375976562]}}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_walk_saved", "role": 1, "position": [152.8287811279297, 301.0299987792969, 129.79119873046875], "time_ns": 1796843043720905842}
+{"time": "2026-12-09T19:04:03+00:00", "event": "entry_wire", "recipient": 2, "message": 11542, "time_ns": 1796843043720977929, "data": {"actor": 1, "serial": 8, "position": [152.8287811279297, 301.0299987792969, 129.79119873046875]}}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_walk_saved", "role": 2, "position": [155.82176208496094, 301.0199890136719, 126.42098999023438], "time_ns": 1796843175034671572}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_wire", "recipient": 1, "message": 11542, "time_ns": 1796843175034708903, "data": {"actor": 2, "serial": 1, "position": [155.82176208496094, 301.0199890136719, 126.42098999023438]}}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_walk_saved", "role": 2, "position": [155.5479278564453, 301.0199890136719, 126.73945617675781], "time_ns": 1796843175163251876}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_wire", "recipient": 1, "message": 11542, "time_ns": 1796843175163294597, "data": {"actor": 2, "serial": 2, "position": [155.5479278564453, 301.0199890136719, 126.73945617675781]}}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_walk_saved", "role": 2, "position": [155.2349853515625, 301.0199890136719, 127.1034164428711], "time_ns": 1796843175239783569}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_wire", "recipient": 1, "message": 11542, "time_ns": 1796843175239837220, "data": {"actor": 2, "serial": 3, "position": [155.2349853515625, 301.0199890136719, 127.1034164428711]}}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_walk_saved", "role": 2, "position": [155.00027465820312, 301.0199890136719, 127.37638092041016], "time_ns": 1796843175293281701}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_wire", "recipient": 1, "message": 11542, "time_ns": 1796843175293340161, "data": {"actor": 2, "serial": 4, "position": [155.00027465820312, 301.0199890136719, 127.37638092041016]}}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_walk_saved", "role": 2, "position": [154.6873321533203, 301.0199890136719, 127.7403335571289], "time_ns": 1796843175440183185}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_wire", "recipient": 1, "message": 11542, "time_ns": 1796843175440228952, "data": {"actor": 2, "serial": 5, "position": [154.6873321533203, 301.0199890136719, 127.7403335571289]}}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_walk_saved", "role": 2, "position": [154.4917449951172, 301.0199890136719, 127.96780395507812], "time_ns": 1796843175525049246}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_wire", "recipient": 1, "message": 11542, "time_ns": 1796843175525114991, "data": {"actor": 2, "serial": 6, "position": [154.4917449951172, 301.0199890136719, 127.96780395507812]}}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_walk_saved", "role": 2, "position": [154.26681518554688, 301.0199890136719, 128.22940063476562], "time_ns": 1796843175608893766}
+{"time": "2026-12-09T19:06:15+00:00", "event": "entry_wire", "recipient": 1, "message": 11542, "time_ns": 1796843175608932930, "data": {"actor": 2, "serial": 7, "position": [154.26681518554688, 301.0199890136719, 128.22940063476562]}}
+{"time": "2026-12-09T19:07:42+00:00", "event": "entry_wire", "recipient": 2, "message": 10528, "time_ns": 1796843262256334848, "data": {"actor": 1}}
+{"time": "2026-12-09T19:07:42+00:00", "event": "game_role_returned_to_list", "role_id": 1}
+{"time": "2026-12-09T19:08:08+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-09T19:08:08+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 592, "instance": 1, "position": [152.8287811279297, 301.0299987792969, 129.79119873046875]}
+{"time": "2026-12-09T19:08:08+00:00", "event": "entry_wire", "recipient": 1, "message": 12507, "time_ns": 1796843288585204252, "data": {"actor": 1, "model": 2, "profession": 4, "sex": 0, "scene": 592, "instance": 1, "position": [152.8287811279297, 301.0299987792969, 129.79119873046875]}}
+{"time": "2026-12-09T19:08:12+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 592}
+{"time": "2026-12-09T19:08:12+00:00", "event": "entry_wire", "recipient": 2, "message": 12507, "time_ns": 1796843292513250687, "data": {"actor": 1, "model": 2, "profession": 4, "sex": 0, "scene": 592, "instance": 1, "position": [152.8287811279297, 301.0299987792969, 129.79119873046875]}}
+{"time": "2026-12-09T19:08:12+00:00", "event": "entry_wire", "recipient": 1, "message": 12507, "time_ns": 1796843292513522111, "data": {"actor": 2, "model": 17, "profession": 9, "sex": 0, "scene": 592, "instance": 1, "position": [154.26681518554688, 301.0199890136719, 128.22940063476562]}}
+{"time": "2026-12-09T19:09:47+00:00", "event": "entry_wire", "recipient": 1, "message": 10528, "time_ns": 1796843387470260132, "data": {"actor": 2}}
+{"time": "2026-12-09T19:09:47+00:00", "event": "game_role_returned_to_list", "role_id": 2}
+{"time": "2026-12-09T19:10:07+00:00", "event": "game_role_selected", "role_id": 2}
+{"time": "2026-12-09T19:10:07+00:00", "event": "game_scene_assigned", "role_id": 2, "scene": 592, "instance": 1, "position": [154.26681518554688, 301.0199890136719, 128.22940063476562]}
+{"time": "2026-12-09T19:10:07+00:00", "event": "entry_wire", "recipient": 2, "message": 12507, "time_ns": 1796843407285072116, "data": {"actor": 2, "model": 17, "profession": 9, "sex": 0, "scene": 592, "instance": 1, "position": [154.26681518554688, 301.0199890136719, 128.22940063476562]}}
+{"time": "2026-12-09T19:10:11+00:00", "event": "game_scene_acknowledged", "role_id": 2, "scene": 592}
+{"time": "2026-12-09T19:10:11+00:00", "event": "entry_wire", "recipient": 1, "message": 12507, "time_ns": 1796843411107969680, "data": {"actor": 2, "model": 17, "profession": 9, "sex": 0, "scene": 592, "instance": 1, "position": [154.26681518554688, 301.0199890136719, 128.22940063476562]}}
+{"time": "2026-12-09T19:10:11+00:00", "event": "entry_wire", "recipient": 2, "message": 12507, "time_ns": 1796843411108040735, "data": {"actor": 1, "model": 2, "profession": 4, "sex": 0, "scene": 592, "instance": 1, "position": [152.8287811279297, 301.0299987792969, 129.79119873046875]}}

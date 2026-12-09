@@ -705,11 +705,66 @@ class LocalRoundTest(unittest.TestCase):
                                                               "wins": 0, "losses": 0, "draws": 0}},
             })
 
-    def test_rejects_multiple_or_unknown_season_rewards(self):
-        """Accept only a single configured prize from the tutorial scenario."""
+    def test_claims_both_finished_windows_after_rotating_the_profile(self):
+        """Claim a missed old reward after winning in the next rewarded window."""
+        old = {"starts_at": 9_900, "ends_at": 10_005, "reward": "tonic"}
+        new = {"starts_at": 10_005, "ends_at": 10_100, "reward": "tonic"}
+        with self.serve(round_seasons=[old]):
+            first, second = self.enter("first"), self.enter("second")
+            invited = self.act("first", "invite", target=second["id"], seasonal=True,
+                               finish_on_marker=True, status=201)["round"]
+            active = self.act("second", "accept", round_id=invited["id"])["round"]
+            old_result = self.act("first", "score", round_id=active["id"], marker=active["marker"])["round"]
+
+        self.now = 10_005
+        with self.serve(round_seasons=[old, new]):
+            self.enter("first", first)
+            self.enter("second", second)
+            invited = self.act("first", "invite", target=second["id"], seasonal=True,
+                               finish_on_marker=True, status=201)["round"]
+            active = self.act("second", "accept", round_id=invited["id"])["round"]
+            new_result = self.act("first", "score", round_id=active["id"], marker=active["marker"])["round"]
+            self.now = 10_100
+            for result in (new_result, old_result):
+                season_id = result["season_id"]
+                receipt = {"reward": {"season_id": season_id, "character_id": first["id"],
+                                       "item": "tonic", "quantity": 1}}
+                self.assertEqual(self.act("first", "claim_season_reward", season_id=season_id, status=201), receipt)
+                self.assertEqual(self.act("first", "claim_season_reward", season_id=season_id), receipt)
+            self.assertEqual(self.rounds("first"), [old_result, new_result])
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 3})
+
+    def test_replays_receipt_but_refuses_new_claim_when_reward_is_removed(self):
+        """Preserve historical rounds and an issued receipt across profile changes."""
+        bounds = {"starts_at": 9_900, "ends_at": 10_005}
+        old = bounds | {"reward": "tonic"}
+        with self.serve(round_seasons=[old]):
+            roles = {player: self.enter(player) for player in ("first", "second")}
+            for winner in roles:
+                invited = self.act("first", "invite", target=roles["second"]["id"], seasonal=True,
+                                   finish_on_marker=True, status=201)["round"]
+                active = self.act("second", "accept", round_id=invited["id"])["round"]
+                self.act(winner, "score", round_id=active["id"], marker=active["marker"])
+            history = self.rounds("first")
+            self.now = 10_005
+            receipt = self.act("first", "claim_season_reward", season_id="9900:10005", status=201)
+
+        for windows in ([bounds], [{"starts_at": 10_005, "ends_at": 10_100, "reward": "tonic"}], None):
+            with self.subTest(windows=windows), self.serve(round_seasons=windows):
+                for player, role in roles.items():
+                    self.enter(player, role)
+                    self.assertEqual(self.rounds(player), history)
+                self.assertEqual(self.act("first", "claim_season_reward", season_id="9900:10005"), receipt)
+                self.assertEqual(self.act("second", "claim_season_reward", season_id="9900:10005", status=404),
+                                 {"error": "round_season_reward_not_found"})
+                for player, count in (("first", 2), ("second", 1)):
+                    state = self.call("GET", "/world/state", self.tokens[player])
+                    self.assertEqual(state["campaign"]["items"], {"tonic": count})
+
+    def test_rejects_unknown_season_rewards(self):
+        """Accept only the configured tutorial prize."""
         old = {"starts_at": 9_900, "ends_at": 10_000, "reward": "tonic"}
-        current = {"starts_at": 10_000, "ends_at": 10_100, "reward": "tonic"}
-        for windows in ([old, current], [old | {"reward": None}], [old | {"reward": "missing-item"}]):
+        for windows in ([old | {"reward": None}], [old | {"reward": "missing-item"}]):
             with self.subTest(windows=windows), self.assertRaises(ValueError):
                 with LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, round_seasons=windows):
                     pass

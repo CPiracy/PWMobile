@@ -29,7 +29,8 @@ class SeasonWindow:
 def configure_seasons(config):
     """Validate and sort the authored UTC windows for tutorial rounds.
 
-    One window may offer a tonic from the tutorial scenario.
+    Each window may offer a tonic from the tutorial scenario.
+
     Args:
         config: JSON array of windows, or None to disable seasonal rounds.
 
@@ -55,8 +56,6 @@ def configure_seasons(config):
         if "reward" in window and reward != "tonic":
             raise ValueError("A round season reward must be tonic")
         seasons.append(SeasonWindow(start, end, reward))
-    if sum(season.reward is not None for season in seasons) > 1:
-        raise ValueError("Only one round season may offer a reward")
     seasons.sort(key=lambda season: season.starts_at)
     if any(first.ends_at > second.starts_at for first, second in zip(seasons, seasons[1:])):
         raise ValueError("Round season windows must not overlap")
@@ -391,29 +390,33 @@ def score(database, row, character_id, now, body):
 def claim_season_reward(database, character_id, now, season_id, seasons):
     """Grant a tonic for a completed win or replay the saved receipt.
 
-    Use the same finalized results as the season tally. The caller's immediate
-    transaction covers round finalization, the campaign update, and the receipt.
+    An issued receipt remains available after the season or reward is removed
+    from the profile. For new claims the caller's immediate transaction covers
+    round finalization, the campaign update, and the receipt.
+
     Args:
         database: SQLite connection in the caller's immediate transaction.
         character_id: Selected character receiving the reward.
         now: Current server time in UTC Unix seconds.
-        season_id: Identifier of the configured reward season.
+        season_id: Identifier of the requested reward season.
         seasons: Configured UTC windows for seasonal rounds.
+
     Returns:
         HTTP 201 and a new receipt, or HTTP 200 and the existing receipt.
+
     Raises:
         local_rules.RuleError: The season does not offer a claimable reward to this character.
         IntegrityError: A required write did not affect one row.
     """
-    season = next((window for window in seasons if window.reward is not None and window.id == season_id), None)
-    require(season is not None, "round_season_reward_not_found", 404)
-    require(now >= season.ends_at, "round_season_not_finished")
     receipt = database.execute("""
         SELECT item, quantity FROM local_round_season_receipts WHERE season_id = ? AND character_id = ?
     """, (season_id, character_id)).fetchone()
     if receipt is not None:
         return 200, {"reward": {"season_id": season_id, "character_id": character_id, **dict(receipt)}}
 
+    season = next((window for window in seasons if window.reward is not None and window.id == season_id), None)
+    require(season is not None, "round_season_reward_not_found", 404)
+    require(now >= season.ends_at, "round_season_not_finished")
     round_views = snapshot(database, character_id, now)["rounds"]
     require(season_tally(season, round_views, character_id)["wins"] > 0, "round_season_reward_ineligible")
     game = campaign.load(database, character_id, now)

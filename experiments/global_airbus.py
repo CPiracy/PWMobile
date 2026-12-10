@@ -11,6 +11,10 @@ from global_wire import integer, real, scalar_fields
 
 BEGIN_AIRBUS = 12343
 AIRBUS_DATA = 11348
+REQUEST_SEAMLESS_SCENE = 13018
+SERVER_SEAMLESS_FIELD = 10
+AIRBUS_LINE_FIELD = 71
+AIRBUS_INDEX_FIELD = 72
 MAX_LINE_ID = 2**31 - 1
 STOP_VALUE = 2**64 - 1
 
@@ -24,14 +28,29 @@ class AirBusArrival:
     min_travel_ms: int
 
 
+@dataclass(frozen=True)
+class AirBusTransfer:
+    """Define one permitted boundary with checkpoints in both scene coordinate systems."""
+
+    scene_class: int
+    source: MissionArea
+    destination: MissionArea
+    next_index: int
+    min_travel_ms: int
+
+
 @dataclass
 class AirBusRide:
-    """Track the active socket's line and most recent accepted path index."""
+    """Track the active socket's line, progress, and pending boundary confirmation."""
 
     line_id: int
     arrival: AirBusArrival | None
-    ready_at_ms: int
+    departed_at_ms: int
+    transfer: AirBusTransfer | None
     next_index: int = 0
+    transfer_requested: bool = False
+    transfer_reached: bool = False
+    early_ack: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +60,7 @@ class BoardingPoint:
     remove_mission: int | None
     unlock_missions: frozenset[int]
     arrival: AirBusArrival | None = None
+    transfer: AirBusTransfer | None = None
 
     def available(self, database, role_id):
         return (
@@ -51,16 +71,19 @@ class BoardingPoint:
         )
 
 
-def parse_airbus(config, scenes, missions):
-    """Read boarding gates and optional arrival rules for configured scenes.
+def parse_airbus(config, scenes, missions, *, admission_scenes=()):
+    """Read boarding gates, endpoints and an optional single authored boundary.
 
-    The authored endpoint must be suitable for saving in the boarding scene.
+    The endpoint must be suitable for saving in the final scene. A boundary
+    leads to a registered scene without separate admission requirements.
+
     Legacy entries supply only the boarding rule.
 
     Args:
         config: Optional list of authored boarding entries.
         scenes: Available scene profiles keyed by class.
         missions: Configured mission definitions keyed by ID.
+        admission_scenes: Destination classes reached through a separate admission flow.
 
     Returns:
         Boarding points grouped by scene class and line ID.
@@ -75,7 +98,7 @@ def parse_airbus(config, scenes, missions):
     routes = {}
     fields = {"line_id", "scene_class", "position", "radius", "create_mission", "remove_mission", "unlock_missions"}
     for row in config:
-        if not isinstance(row, dict) or row.keys() - {"arrival"} != fields:
+        if not isinstance(row, dict) or row.keys() - {"arrival", "transfer"} != fields:
             raise ValueError("Invalid AirBus boarding point fields")
         line, scene = row["line_id"], row["scene_class"]
         if type(line) is not int or not 0 <= line <= MAX_LINE_ID:
@@ -93,6 +116,9 @@ def parse_airbus(config, scenes, missions):
             raise ValueError("Invalid AirBus mission IDs")
         if (create is not None and create not in missions) or not any(mission_id in missions for mission_id in unlock):
             raise ValueError("AirBus boarding requires its creation mission and at least one configured unlock mission")
+        transfer = None
+        if "transfer" in row:
+            transfer = parse_airbus_transfer(row["transfer"], scene, scenes, admission_scenes)
         arrival = None
         if "arrival" in row:
             settings = row["arrival"]
@@ -102,13 +128,67 @@ def parse_airbus(config, scenes, missions):
                                for key in ("last_index", "min_travel_ms"))):
                 raise ValueError("An AirBus arrival requires an endpoint, a last index and a minimum duration")
             area = parse_area(settings["position"], settings["radius"])
-            profile = scenes[scene]
+            profile = scenes[transfer.scene_class if transfer is not None else scene]
             if not profile.accepts_saved_position(area.position, profile.ground_profile):
-                raise ValueError("An AirBus arrival requires a saved position in the boarding scene")
+                raise ValueError("An AirBus arrival requires a saved position in the final scene")
             arrival = AirBusArrival(area, settings["last_index"], settings["min_travel_ms"])
-        point = BoardingPoint(parse_area(row["position"], row["radius"]), create, remove, frozenset(unlock), arrival)
+        if transfer is not None and (arrival is None or transfer.next_index >= arrival.last_index
+                                     or transfer.min_travel_ms > arrival.min_travel_ms):
+            raise ValueError("An AirBus transfer must precede a configured arrival")
+        point = BoardingPoint(parse_area(row["position"], row["radius"]), create, remove, frozenset(unlock),
+                              arrival, transfer)
         routes.setdefault((scene, line), []).append(point)
     return routes
+
+
+def parse_airbus_transfer(settings, source_scene, scenes, admission_scenes):
+    """Validate a directed route node and its authoritative destination location.
+
+    Args:
+        settings: Authored checkpoint, destination and minimum travel time.
+        source_scene: Class of the boarding scene.
+        scenes: Available scene profiles keyed by class.
+        admission_scenes: Scene classes requiring separate admission.
+
+    Returns:
+        A boundary joining the specified scenes.
+
+    Raises:
+        ValueError: The boundary or its destination is invalid.
+    """
+    fields = {"scene_class", "position", "checkpoint_position", "radius", "next_index", "min_travel_ms"}
+    if (not isinstance(settings, dict) or settings.keys() != fields
+            or not all(type(settings[key]) is int and 0 < settings[key] <= MAX_LINE_ID
+                       for key in ("scene_class", "next_index", "min_travel_ms"))):
+        raise ValueError("An AirBus transfer requires a destination and one timed checkpoint")
+    scene_class = settings["scene_class"]
+    profile = scenes.get(scene_class)
+    if (profile is None or scene_class == source_scene or scene_class in admission_scenes
+            or profile.exit_to is not None or profile.copy_deadline is not None):
+        raise ValueError("An AirBus transfer requires a different scene without a separate admission")
+    source = parse_area(settings["checkpoint_position"], settings["radius"])
+    destination = parse_area(settings["position"], settings["radius"])
+    if not profile.accepts_saved_position(destination.position, profile.ground_profile):
+        raise ValueError("An AirBus transfer requires a saved position in the destination scene")
+    return AirBusTransfer(scene_class, source, destination, settings["next_index"], settings["min_travel_ms"])
+
+
+def requested_seamless_scene(payload):
+    """Read the scene ID from the ordinary client-initiated boundary request.
+
+    Args:
+        payload: Encoded request containing only the destination class.
+
+    Returns:
+        The requested class, or None for malformed or unsupported operations.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (IndexError, ValueError):
+        return None
+    if len(fields) == 1 and 0 < fields[0][1] <= MAX_LINE_ID:
+        return fields[0][1]
+    return None
 
 
 def airbus_fields(payload):

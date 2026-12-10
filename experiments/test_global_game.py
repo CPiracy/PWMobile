@@ -2466,6 +2466,134 @@ class GlobalGameTest(unittest.TestCase):
             client.send(12343, finish)
             self.flush_commands(client)
 
+    def test_authored_airbus_crosses_only_the_configured_boundary_and_resumes_its_route(self):
+        """Authorize one authored edge in both progress orders and save its exact destination."""
+        origin = Scene(41, (1.0, 0.0, 0.0))
+        crossing = (105.25, 0.0, 7.5)
+        finish = (109.5, 0.0, 10.0)
+        checkpoint = (7.0, 0.0, 7.5)
+        npc = SceneNpc(80111, 80112, finish, 1, 0)
+        destination = Scene(42, (100.0, 0.0, 0.0), instance=17, npcs=(npc,))
+        unrelated = Scene(43, (0.0, 0.0, 0.0))
+        profile = {
+            "line_id": 4, "scene_class": origin.class_id, "position": list(origin.spawn), "radius": 2,
+            "create_mission": None, "remove_mission": None, "unlock_missions": [701],
+            "arrival": {"position": list(finish), "radius": 1, "last_index": 5, "min_travel_ms": 2000},
+            "transfer": {"scene_class": destination.class_id, "position": list(crossing),
+                         "checkpoint_position": list(checkpoint), "radius": 1, "next_index": 3,
+                         "min_travel_ms": 1000},
+        }
+        serve = partial(self.serve, origin, extra_scenes=(destination, unrelated), quest=LAB_QUEST,
+                        game_factory=partial(GlobalGameServer, airbus=[profile]))
+        stop = (1 << 64) - 1
+        ack = integer(1, 1)
+        route_request = integer(1, destination.class_id)
+
+        def progress(line, index, xyz):
+            """Encode a boarding, progress or terminal report.
+
+            Args:
+                line: Unsigned wire line value.
+                index: Unsigned wire index value.
+                xyz: Reported role coordinates.
+
+            Returns:
+                Encoded AirBus request.
+            """
+            return integer(1, line) + position(xyz, 2) + integer(5, index)
+
+        for early_ack in (False, True):
+            with self.subTest(early_ack=early_ack):
+                self.database = self.directory / f"seamless-{early_ack}.sqlite3"
+                now = 100.0
+                with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    web.clock = lambda: now
+                    self.take(client, 10003)
+                    role = self.create(client, "ShorePassenger")
+                    self.assertEqual(self.read_scene(client, role, class_id=origin.class_id), origin.spawn)
+                    with closing(web.connect()) as database:
+                        database.execute("INSERT INTO global_missions (character_id, mission_id, stage) "
+                                         "VALUES (?, 701, 3)", (role,))
+                    client.send(10276, ack)
+                    self.take(client, 11306)
+                    client.send(13018, route_request)
+                    self.flush_commands(client)
+                    client.send(12343, progress(4, 0, (0, 0, 0)))
+                    self.assertEqual(self.take(client, 11348)[3], 4)
+                    before = game.role("local", role)
+                    client.send(12343, progress(stop, stop, finish))
+                    self.flush_commands(client)
+                    self.assertEqual(game.role("local", role), before)
+
+                    if early_ack:
+                        client.send(13018, route_request)
+                        client.send(10276, ack)
+                        now = 101.0
+                        for invalid in (progress(9, 3, crossing), progress(4, 3, unrelated.spawn),
+                                        progress(4, 4, crossing)):
+                            client.send(12343, invalid)
+                            self.flush_commands(client)
+                        self.assertEqual(game.role("local", role), before)
+                        with closing(web.connect()) as database:
+                            database.executescript(f"""
+                                CREATE TABLE reject_transfer (character_id INTEGER REFERENCES characters(id)
+                                    DEFERRABLE INITIALLY DEFERRED);
+                                CREATE TRIGGER reject_airbus_transfer AFTER UPDATE OF scene_class ON global_roles
+                                WHEN NEW.scene_class = {destination.class_id}
+                                BEGIN INSERT INTO reject_transfer VALUES (0); END;
+                            """)
+                        client.send(12343, progress(4, 3, crossing))
+                        self.flush_commands(client)
+                        self.assertEqual(game.role("local", role), before)
+                        with closing(web.connect()) as database:
+                            self.assertEqual(database.execute("SELECT COUNT(*) FROM reject_transfer").fetchone()[0], 0)
+                            database.execute("DROP TRIGGER reject_airbus_transfer")
+                        client.send(12343, progress(4, 3, crossing))
+                    else:
+                        client.send(12343, progress(4, 3, checkpoint))
+                        client.send(13018, route_request)
+                        self.flush_commands(client)
+                        self.assertEqual(game.role("local", role), before)
+                        now = 101.0
+                        for invalid in (integer(1, unrelated.class_id), route_request + integer(2, 2),
+                                        route_request * 2):
+                            client.send(13018, invalid)
+                            self.flush_commands(client)
+                        self.assertEqual(game.role("local", role), before)
+                        client.send(13018, route_request)
+
+                    entry = self.take(client, 10954)
+                    self.assertEqual((entry[1], entry[2], entry[10]), (destination.class_id, 17, 1))
+                    self.assertEqual(struct.unpack("<3f", b"".join(entry[tag] for tag in (6, 7, 8))), crossing)
+                    player = self.take(client, 12507)
+                    self.assertEqual((player[2], player[3], player[4]), (17, destination.class_id, role))
+                    self.assertEqual((player[71], player[72]), (4, 3))
+                    if not early_ack:
+                        self.flush_commands(client)
+                        client.send(10276, ack)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], npc.server_id)
+                    saved = game.role("local", role)
+                    self.assertEqual((saved["scene_class"], saved["scene_instance"]), (destination.class_id, 17))
+                    self.assertEqual(tuple(saved[axis] for axis in "xyz"), crossing)
+                    for rejected in (route_request, integer(1, origin.class_id)):
+                        client.send(13018, rejected)
+                        self.flush_commands(client)
+
+                    if early_ack:
+                        now = 102.0
+                        client.send(12343, progress(4, 5, finish))
+                        client.send(12343, progress(stop, stop, finish))
+                        self.assertEqual(self.take(client, 11348)[3], stop)
+                        self.assertEqual(self.take(client, 10049), {1: role, 2: 10950, 3: 0, 4: 1000})
+
+                with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    expected = finish if early_ack else crossing
+                    self.assertEqual(self.read_scene(client, role, class_id=destination.class_id), expected)
+                    self.assertEqual(game.role("local", role)["scene_instance"], 17)
+
     def test_conrad_pearl_is_granted_once_and_persists_after_reentry(self):
         """Reject distant, malformed and repeated pearl requests without changing the saved bag."""
         conrad = SceneNpc(2003417, 3417, (10, 0, 0), 1, 0)

@@ -51,7 +51,9 @@ from global_activeness import (
     ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness,
 )
 from global_airbus import (
-    AIRBUS_DATA, BEGIN_AIRBUS, AirBusRide, airbus_message, airbus_progress, boarding_line, parse_airbus,
+    AIRBUS_DATA, AIRBUS_INDEX_FIELD, AIRBUS_LINE_FIELD, BEGIN_AIRBUS, REQUEST_SEAMLESS_SCENE,
+    SERVER_SEAMLESS_FIELD, AirBusRide, airbus_message, airbus_progress, boarding_line, parse_airbus,
+    requested_seamless_scene,
 )
 from global_artifacts import (
     ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, ARTIFACT_SYNC_DATA,
@@ -2002,6 +2004,10 @@ class GameHandler(BaseRequestHandler):
                     and self.server.active_handler(self.account, self.role_id) is self):
                 self.reset_practice_skills()
             return
+        if message == REQUEST_SEAMLESS_SCENE:
+            if self.scene_acknowledged and (ride := self.airbus_ride) is not None:
+                self.request_airbus_transfer(ride, transform(body, self.nonce))
+            return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
             payload = transform(body, self.nonce)
             if self.airbus_ride is None:
@@ -2072,6 +2078,11 @@ class GameHandler(BaseRequestHandler):
         elif message == QUIT_GAME and self.role_id is not None and payload == integer(1, QUIT_TO_ROLE_LIST):
             self.return_to_role_list()
         elif message == ENTER_SCENE_OK and self.role_id is not None:
+            if (self.scene_acknowledged and (ride := self.airbus_ride) is not None
+                    and ride.transfer_requested):
+                if dict(scalar_fields(payload)).get(1) == 1:
+                    ride.early_ack = body
+                return
             first_ack = False
             role = self.server.role(self.account.id, self.role_id)
             if dict(scalar_fields(payload)).get(1) == 1:
@@ -5654,18 +5665,58 @@ class GameHandler(BaseRequestHandler):
             point = next((point for point in nearby if point.available(database, self.role_id)), None)
         if point is None:
             return
-        arrival = point.arrival
-        ready_at_ms = int(self.server.world.clock() * 1000) + arrival.min_travel_ms if arrival is not None else 0
-        self.airbus_ride = AirBusRide(line_id, arrival, ready_at_ms)
+        departed_at_ms = int(self.server.world.clock() * 1000) if point.arrival is not None else 0
+        self.airbus_ride = AirBusRide(line_id, point.arrival, departed_at_ms, point.transfer)
         self.reply(AIRBUS_DATA, airbus_message(self.role_id, line_id, self.position))
         record("game_airbus_boarded", role_id=self.role_id, scene=self.scene.class_id, line_id=line_id,
                position=self.position)
 
+    def request_airbus_transfer(self, ride, payload):
+        """Record the client request for the active route's next scene.
+
+        Args:
+            ride: Current socket's ride.
+            payload: Encoded client destination selector.
+        """
+        transfer = ride.transfer
+        if (transfer is None or transfer.scene_class == self.scene.class_id
+                or requested_seamless_scene(payload) != transfer.scene_class):
+            return
+        ride.transfer_requested = True
+        self.complete_airbus_transfer(ride)
+
+    def complete_airbus_transfer(self, ride):
+        """Commit a proved boundary and apply any ACK received before the assignment.
+
+        The client can finish its local scene change before reporting the
+        boundary. Preserve that ACK for the authorized destination on this
+        socket. A failed position transaction leaves both proofs ready to retry.
+
+        Args:
+            ride: Route holding the authored boundary and any deferred ACK.
+        """
+        transfer = ride.transfer
+        if (not ride.transfer_requested or not ride.transfer_reached
+                or int(self.server.world.clock() * 1000) - ride.departed_at_ms < transfer.min_travel_ms):
+            return
+        role = self.server.role(self.account.id, self.role_id)
+        destination = self.server.scenes[transfer.scene_class]
+        if (role is None or (role["scene_class"] or self.server.scene.class_id) != self.scene.class_id
+                or role["scene_instance"] not in (None, self.scene.instance)):
+            return
+        self.enter_scene(role, destination=destination, entry_position=transfer.destination.position, airbus_ride=ride)
+        if self.scene is destination:
+            ride.transfer_requested = False
+            if (ack := ride.early_ack) is not None:
+                ride.early_ack = None
+                self.dispatch(ENTER_SCENE_OK, ack)
+
     def advance_airbus(self, ride, payload):
         """Track an opted-in ride and land at the authored point after completion.
 
-        Terminal coordinates are evidence of proximity. Save the configured
-        ground position before clearing the ride so a failed write can be retried.
+        Reports at the authored boundary may precede or follow the request to
+        change scenes. Terminal coordinates confirm proximity to the final stop.
+        Save configured points so a failed write can be retried.
 
         Args:
             ride: Current scene's ride with an authored arrival rule.
@@ -5675,11 +5726,24 @@ class GameHandler(BaseRequestHandler):
         if progress is None:
             return
         line_id, next_index, position = progress
+        transfer = ride.transfer
+        if transfer is not None and self.scene.class_id != transfer.scene_class:
+            if line_id == ride.line_id and ride.next_index <= next_index <= ride.arrival.last_index:
+                if next_index < transfer.next_index:
+                    ride.next_index = next_index
+                elif next_index == transfer.next_index and (
+                    transfer.source.contains(position) or (ride.transfer_requested and transfer.destination.contains(position))
+                ):
+                    ride.next_index = next_index
+                    ride.transfer_reached = True
+                self.complete_airbus_transfer(ride)
+            return
         arrival = ride.arrival
         if line_id == ride.line_id and ride.next_index <= next_index <= arrival.last_index:
             ride.next_index = next_index
         elif (line_id == next_index == -1 and ride.next_index == arrival.last_index
-              and int(self.server.world.clock() * 1000) >= ride.ready_at_ms and arrival.area.contains(position)):
+              and int(self.server.world.clock() * 1000) - ride.departed_at_ms >= arrival.min_travel_ms
+              and arrival.area.contains(position)):
             endpoint = arrival.area.position
             try:
                 self.server.save_position(self.account.id, self.role_id, endpoint, scene=self.scene,
@@ -5748,7 +5812,7 @@ class GameHandler(BaseRequestHandler):
                    integer(1, TOURNAMENT_DIALOG_ID) + integer(2, 1) + integer(3, int(claimed is None)))
 
     def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
-                    entry_position=None, starting_missions=()):
+                    entry_position=None, starting_missions=(), airbus_ride=None):
         """Persist the scene entry and publish it to the client.
 
         Discard any cast from the previous scene. A copy that announces its
@@ -5763,6 +5827,10 @@ class GameHandler(BaseRequestHandler):
             waiting_missions: Missions returned to waiting on exit.
             entry_position: Explicit arrival position, if supplied.
             starting_missions: Missions to publish on entry.
+            airbus_ride: Active authored ride to preserve across a checked boundary.
+
+        Raises:
+            sqlite3.Error: A scene entry could not be saved outside a retryable ride.
         """
         saved_class = role["scene_class"]
         home_guid = None
@@ -5799,9 +5867,15 @@ class GameHandler(BaseRequestHandler):
             role = dict(role) | dict(zip("xyz", position))
         elif scene.copy_progress and role["scene_instance"] != scene.instance:
             position_to_save = position
-        selected_mount_skin = self.server.persist_scene_entry(
-            self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
-        )
+        try:
+            selected_mount_skin = self.server.persist_scene_entry(
+                self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
+            )
+        except sqlite3.Error as error:
+            if airbus_ride is None:
+                raise
+            record("game_airbus_transfer_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
         self.clear_pending_cast()
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
@@ -5850,7 +5924,7 @@ class GameHandler(BaseRequestHandler):
         self.practice_fast_flight = False
         self.selected_mount_skin = selected_mount_skin
         self.next_mount_skin_deadline = None
-        self.airbus_ride = None
+        self.airbus_ride = airbus_ride
         self.next_mission_deadline = None
         self.next_practice_counter_buff_deadline = None
         for quest in starting_missions:
@@ -5949,12 +6023,16 @@ class GameHandler(BaseRequestHandler):
             self.reply(global_practice.SYNC_PRACTICE, practice_state)
         if breakthrough_state is not None:
             self.reply(global_practice.BREAKTHROUGH_SYNC, breakthrough_state)
-        self.reply(ENTER_SCENE, scene_message(scene, role))
+        seamless = integer(SERVER_SEAMLESS_FIELD, 1) if airbus_ride is not None else b""
+        self.reply(ENTER_SCENE, scene_message(scene, role) + seamless)
         visual = self.server.weapon_visual(role["id"])
-        self.reply(CREATE_PLAYER, player_message(
+        player = player_message(
             scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
             mount_skin=self.selected_mount_skin, costume_visual=self.costume_visual,
-        ))
+        )
+        if airbus_ride is not None:
+            player += integer(AIRBUS_LINE_FIELD, airbus_ride.line_id) + integer(AIRBUS_INDEX_FIELD, airbus_ride.next_index)
+        self.reply(CREATE_PLAYER, player)
         if self.server.has_practice_tames:
             self.sync_practice_pet_roster()
         if frame is not None:
@@ -6627,7 +6705,10 @@ class GlobalGameServer(ThreadingTCPServer):
             npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs
         )):
             raise ValueError("The personal Depot requires a backpack and a scene NPC with a Depot dialogue")
-        self.airbus = parse_airbus(airbus, self.scenes, self.missions)
+        copy_destinations = {quest.copy_scene.scene_class for quest in self.missions.values()
+                             if quest.copy_scene is not None}
+        self.airbus = parse_airbus(airbus, self.scenes, self.missions,
+                                   admission_scenes=admission_counts.keys() | copy_destinations)
         self.tournament_lottery = None
         if tournament_lottery is not None:
             if (not isinstance(tournament_lottery, dict)

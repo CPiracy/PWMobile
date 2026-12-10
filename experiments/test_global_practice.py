@@ -2,9 +2,12 @@
 
 from contextlib import closing
 from functools import partial
+import json
+from pathlib import Path
 import unittest
 
 from global_game import GlobalGameServer
+from global_inventory import BagProfile
 from global_wire import blob, integer, scalar_fields
 import test_global_game as fixture
 
@@ -143,6 +146,96 @@ class GlobalPracticeTest(unittest.TestCase):
                 self.check_balance_and_luck(packets, role, 63, 20)
                 role_view = next(body for message, body in packets if message == 10333)
                 self.assertEqual(dict(scalar_fields(dict(scalar_fields(role_view))[1]))[104], 20)
+
+    def test_inspired_nodes_enforce_gates_charge_once_and_restore_snapshot(self):
+        """Buy the three source nodes once and restore their 11515 snapshot.
+
+        Prepare the earlier story turn-in independently so the wire test can
+        exercise both sides of the purchase gate without the trial renderer.
+        """
+        path = Path(__file__).with_name("progression_profiles") / "global-17990-inspired-blademaster.json"
+        factory = partial(GlobalGameServer, practice=json.loads(path.read_text(encoding="utf-8")))
+        snapshot = b"".join(blob(1, integer(1, node_id) + integer(2, 1)) for node_id in (5020, 5021, 5022))
+        bag = BagProfile(4, {}, physical_attack_base=(42, 59))
+        with self.serve(starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, bag=bag,
+                        game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, ticket) as client, closing(web.connect()) as database:
+                self.take(client, 10003)
+                role = self.create(client, "InspiredPractice", profession=4)
+                self.take(client, 12035)
+                self.assertEqual(self.take_body(client, 11515), b"")
+                self.read_scene(client, role, include_config=False)
+                database.execute("UPDATE global_role_stats SET level = 9 WHERE character_id = ?", (role,))
+                database.execute("INSERT INTO global_wallet VALUES (?, 0, 17858)", (role,))
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+
+                client.send(11710, integer(1, 5020))
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(database.execute(
+                    "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
+                ).fetchone()[0], 17858)
+
+                database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 2273, 3)",
+                                 (role,))
+                database.execute("UPDATE global_roles SET profession = 2 WHERE character_id = ?", (role,))
+                client.send(11710, integer(1, 5020))
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(database.execute(
+                    "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
+                ).fetchone()[0], 17858)
+                database.execute("UPDATE global_roles SET profession = 4 WHERE character_id = ?", (role,))
+                for node_id in (5021, 5022):
+                    client.send(11710, integer(1, node_id))
+                    self.assertEqual(self.replies(client), [])
+
+                database.execute("""
+                    CREATE TRIGGER ignore_practice_health BEFORE UPDATE OF max_hp ON global_role_stats
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                prior = tuple(database.iterdump())
+                client.send(11710, integer(1, 5020))
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(tuple(database.iterdump()), prior)
+                database.execute("DROP TRIGGER ignore_practice_health")
+
+                for node_id, expected_balance, expected_attack in (
+                    (5020, 16358, (42, 59)), (5021, 14858, (42, 74)), (5022, 13358, (57, 74)),
+                ):
+                    client.send(11710, integer(1, node_id))
+                    packets = self.replies(client)
+                    self.assertIn((10377, integer(1, node_id) + integer(2, 1)), packets)
+                    self.assertEqual(database.execute(
+                        "SELECT balance FROM global_wallet WHERE character_id = ?", (role,)
+                    ).fetchone()[0], expected_balance)
+                    self.assertEqual(game.physical_attack_report(role)["effective"], expected_attack)
+                    maximum_hp = dict(scalar_fields(next(body for message, body in reversed(packets)
+                                                         if message == 12432 and 5 in dict(scalar_fields(body)))))
+                    self.assertEqual((maximum_hp[2], maximum_hp[5]), (328, 357))
+
+                committed = tuple(database.iterdump())
+                for node_id in (5020, 5021, 5022):
+                    client.send(11710, integer(1, node_id))
+                    self.assertEqual(self.replies(client), [])
+                    self.assertEqual(tuple(database.iterdump()), committed)
+
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.take(client, 12035)
+                self.assertEqual(self.take_body(client, 11515), snapshot)
+                self.read_scene(client, role, level=9, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(12356)
+                properties = dict(scalar_fields(self.take(client, 10333)[1]))
+                self.assertEqual((properties[6], properties[7], properties[67], properties[68]),
+                                 (328, 357, 57, 74))
+                client.send(11710, integer(1, 5021))
+                self.assertEqual(self.replies(client), [])
 
     def test_practice_breakthrough_is_separate_atomic_and_restored(self):
         """Check breakthrough eligibility, wire state and persistence over TCP."""

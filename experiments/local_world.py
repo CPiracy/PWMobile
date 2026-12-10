@@ -1958,7 +1958,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-starting-stats", type=Path,
                         help="JSON file with initial stats by profession and sex")
     parser.add_argument("--game-title-luck-bonuses", type=Path, help="JSON file with authored luck bonuses by title ID")
-    parser.add_argument("--game-practice", type=Path, help="JSON file with one authored Practice rank purchase")
+    parser.add_argument("--game-practice", type=Path, help="JSON file with a Practice rank or a list of rank profiles")
     parser.add_argument("--game-cultivation", type=Path, help="JSON file linking a cultivation stage to a mission copy")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
@@ -2141,8 +2141,8 @@ def main(argv=None, *, game_factory=None):
                 practice = None
                 if args.game_practice is not None:
                     practice = json.loads(args.game_practice.read_text(encoding="utf-8"))
-                    if not isinstance(practice, dict):
-                        raise ValueError("--game-practice requires a JSON object")
+                    if not isinstance(practice, (dict, list)):
+                        raise ValueError("--game-practice requires a JSON object or list of Practice ranks")
                 cultivation = None
                 if args.game_cultivation is not None:
                     cultivation = json.loads(args.game_cultivation.read_text(encoding="utf-8-sig"))

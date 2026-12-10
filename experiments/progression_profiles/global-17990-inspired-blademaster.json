@@ -1,0 +1,26 @@
+[
+  {
+    "node_id": 5020,
+    "profession": 4,
+    "min_level": 9,
+    "mission_id": 2273,
+    "silver_cost": 1500,
+    "bonus": {"max_hp": 15}
+  },
+  {
+    "node_id": 5021,
+    "profession": 4,
+    "min_level": 9,
+    "prerequisite_id": 5020,
+    "silver_cost": 1500,
+    "bonus": {"physical_attack_max": 15}
+  },
+  {
+    "node_id": 5022,
+    "profession": 4,
+    "min_level": 9,
+    "prerequisite_id": 5021,
+    "silver_cost": 1500,
+    "bonus": {"physical_attack_min": 15}
+  }
+]

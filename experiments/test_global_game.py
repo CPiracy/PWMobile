@@ -24826,6 +24826,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in stats], [(5, 61, 0), (36, 61, 0), (49, 61, 0)])
 
     def test_native_duel_invites_require_consent_and_prepare_only_the_two_peers(self):
+        """Check that consent only starts preparation for the invited peers.
+
+        Join client handlers before the fixture removes its SQLite directory.
+        """
         third_key = "third-account-key-for-native-duel"
         accounts = ACCOUNTS | {"third": third_key}
         options = {"confirm_seconds": 12, "prepare_seconds": 3}
@@ -24835,6 +24839,7 @@ class GlobalGameTest(unittest.TestCase):
         remote = Scene(11, SPAWN, instance=2, duel=options)
         factory = partial(GlobalGameServer, scene_players=True)
         with self.serve(scene, starting_stats=LAB_STARTING_STATS, game_factory=factory, accounts=accounts) as (web, game):
+            game.daemon_threads = False
             clock = Mock(return_value=1000)
             web.clock = clock
             tickets = [self.ticket(web, key)[1] for key in (TEST_KEY, OTHER_KEY, third_key)]

@@ -24228,6 +24228,105 @@ class GlobalGameTest(unittest.TestCase):
             _, cleared = snapshot(web, game, TEST_KEY, first)
             self.assertEqual(cleared, {1: 2**64 - 1})
 
+    def test_partnership_notice_is_discarded_after_recipient_role_switch(self):
+        factory = partial(GlobalGameServer, scene_players=True, partnership_snapshots=True)
+        with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            token, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PartnerRecipient")
+                self.read_scene(client, role)
+                status, result = request(web.server_port, "POST", "/world/enter", token,
+                                         {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, result)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(1)
+                self.take(client, 12003)
+                self.take(client, 2)
+                account = web.account_for_session("second")
+                handler = game.active_friend_handler(account.id, role)
+                self.assertIsNotNone(handler)
+                refresh_started, release_refresh = Event(), Event()
+                original_refresh = handler.sync_scene_players
+
+                def pause_refresh():
+                    refresh_started.set()
+                    self.assertTrue(release_refresh.wait(2))
+                    original_refresh()
+
+                with patch.object(handler, "sync_scene_players", side_effect=pause_refresh):
+                    with handler.scene_update_condition:
+                        handler.scene_refresh_pending = True
+                        handler.scene_update_condition.notify()
+                    self.assertTrue(refresh_started.wait(2))
+                    self.assertTrue(handler.reply_to_friend_role(role, 10238, integer(1, 2)))
+                    handler.set_friend_presence(role + 1)
+                    release_refresh.set()
+                self.flush_commands(client)
+                client.socket.settimeout(0.2)
+                with self.assertRaises((socket.timeout, TimeoutError)):
+                    client.receive()
+
+    def test_native_partnership_response_uses_the_world_proposal_lifetime(self):
+        factory = partial(GlobalGameServer, partnership_snapshots=True)
+        with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            web.partnership_proposal_seconds = 3
+            now = [1000]
+            web.clock = lambda: now[0]
+            clients, roles = [], []
+            with ExitStack() as sockets:
+                for key, name in ((TEST_KEY, "NativeProposer"), (OTHER_KEY, "NativeRecipient")):
+                    token, ticket = self.ticket(web, key)
+                    client = sockets.enter_context(self.connect(game, ticket))
+                    clients.append(client)
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    roles.append(role)
+                    self.read_scene(client, role)
+                    status, result = request(web.server_port, "POST", "/world/enter", token,
+                                             {"character_id": role, "locale": "EN"})
+                    self.assertEqual(status, 200, result)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                    client.send(1)
+                    self.take(client, 12003)
+                    self.take(client, 2)
+                first, second = roles
+
+                def propose():
+                    clients[0].send(10385, integer(1, 1) + integer(2, second))
+                    self.assertEqual(self.take(clients[1], 10238), {1: 2, 2: first, 3: b"NativeProposer"})
+
+                clients[0].send(10385, integer(1, 1) + integer(2, first))
+                clients[0].send(10385, integer(1, 3) + integer(2, second))
+                self.flush_commands(clients[0])
+                self.flush_commands(clients[1])
+                with closing(web.connect()) as database:
+                    self.assertIsNone(database.execute("SELECT 1 FROM local_partnerships").fetchone())
+
+                propose()
+                now[0] += 4
+                clients[1].send(10385, integer(1, 3) + integer(2, first))
+                self.flush_commands(clients[0])
+                self.flush_commands(clients[1])
+                with closing(web.connect()) as database:
+                    self.assertIsNone(database.execute(
+                        "SELECT 1 FROM local_partnerships WHERE accepted = 1"
+                    ).fetchone())
+
+                propose()
+                clients[1].send(10385, integer(1, 4) + integer(2, first))
+                self.flush_commands(clients[0])
+                self.flush_commands(clients[1])
+                with closing(web.connect()) as database:
+                    self.assertIsNone(database.execute("SELECT 1 FROM local_partnerships").fetchone())
+
+                propose()
+                clients[1].send(10385, integer(1, 3) + integer(2, first))
+                self.assertEqual(self.take(clients[0], 12003), {1: second, 2: b"NativeRecipient"})
+                self.assertEqual(self.take(clients[1], 12003), {1: first, 2: b"NativeProposer"})
+
     def test_native_team_invite_stays_revoked_after_http_leadership_round_trip(self):
         """Discard the old prompt and advance the queue after leadership returns."""
         accounts = ACCOUNTS | {"third": "target-account-test-key-for-round-trip", "fourth": "next-leader-test-key-for-round-trip"}

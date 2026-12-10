@@ -289,6 +289,12 @@ GUILD_HORN_CHANNEL = 17
 GUILD_INFO = 11279
 PARTNERSHIP_SYNC = 12003
 NO_PARTNER = 2**64 - 1
+MARRIAGE_PROCESS = 10385
+MARRIAGE_PROCESS_UPDATE = 10238
+MARRIAGE_APPLY = 1
+MARRIAGE_MESSAGEBOX = 2
+MARRIAGE_OK = 3
+MARRIAGE_REFUSE = 4
 GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
 PROPOSE_GUILD_ALLIANCE = 0
@@ -2013,6 +2019,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
+            MARRIAGE_PROCESS,
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
@@ -2172,6 +2179,9 @@ class GameHandler(BaseRequestHandler):
             role = self.server.role(self.account.id, self.role_id)
             if role is not None:
                 self.send_role_view(role)
+        elif (message == MARRIAGE_PROCESS and self.role_id is not None and self.scene_acknowledged
+              and not self.role_selection_pending and self.server.partnership_snapshots):
+            self.change_partnership(payload)
         elif (message == MANUAL_LEVEL_UP and payload == integer(1, 0)
               and self.role_id is not None and self.scene_acknowledged):
             role = self.server.advance_level(self.account.id, self.role_id)
@@ -3941,19 +3951,128 @@ class GameHandler(BaseRequestHandler):
             snapshot = global_fate_presets.snapshot(database, self.role_id, selected=selected)
         self.reply(global_fate_presets.SYNC_FATE, snapshot)
 
-    def sync_partnership(self):
-        """Restore only the selected role's accepted partnership on scene entry.
+    def sync_partnership(self, *, role_id=None):
+        """Send the committed partner for a confirmed role.
 
-        The local relationship service remains authoritative for agreement and
-        expiry. A pending proposal must not become visible as a partner.
+        The relationship service owns agreement and expiry. Updates published by
+        another role retain the original recipient through a queued write.
+
+        Args:
+            role_id: Exact recipient for an update from another role, if supplied.
         """
+        selected = self.role_id if role_id is None else role_id
         with closing(self.server.world.connect()) as database:
-            partner = local_partners.snapshot(database, self.role_id, self.server.world.clock())["partner"]
+            partner = local_partners.snapshot(database, selected, self.server.world.clock())["partner"]
         if partner is None:
-            self.reply(PARTNERSHIP_SYNC, integer(1, NO_PARTNER))
+            body = integer(1, NO_PARTNER)
         else:
             role = partner["role"]
-            self.reply(PARTNERSHIP_SYNC, integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")))
+            body = integer(1, role["id"]) + blob(2, role["name"].encode("utf-8"))
+        if role_id is None:
+            self.reply(PARTNERSHIP_SYNC, body)
+        else:
+            self.reply_to_friend_role(role_id, PARTNERSHIP_SYNC, body)
+
+    def reply_to_friend_role(self, role_id, message, body):
+        """Queue a relationship update only for the role currently assigned here.
+
+        Keep the expected role on the queued frame so a later role change also
+        invalidates the update.
+
+        Args:
+            role_id: Character that should receive the relationship update.
+            message: Server opcode to send.
+            body: Protobuf fields for that recipient.
+
+        Returns:
+            Whether the exact role was still present to receive the update.
+
+        Raises:
+            OSError: A synchronous write to the recipient failed.
+        """
+        with self.send_lock:
+            if (self.friend_presence_role != role_id or self.request is not self.account.game_socket
+                    or not self.server.session_valid(self.account, self.token)):
+                return False
+            self.write_reply(message, body, expected_friend_role=role_id)
+            return True
+
+    def change_partnership(self, payload):
+        """Apply a native partnership proposal or recipient response.
+
+        Persist the request through the HTTP relationship service's rules and
+        notify an online recipient only after the proposal commits.
+
+        Args:
+            payload: Encoded marriage process and target role ID.
+        """
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+        except (IndexError, ValueError):
+            return
+        values = dict(fields)
+        action, target = values.get(1), values.get(2)
+        if (len(values) != len(fields) or action not in (MARRIAGE_APPLY, MARRIAGE_OK, MARRIAGE_REFUSE)
+                or not isinstance(target, int) or not 0 < target < 2**63):
+            return
+        now = self.server.world.clock()
+        proposal_notice = None
+        accepted_partner_account = None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if author is None:
+                    return
+                if action == MARRIAGE_APPLY:
+                    recipient = database.execute(
+                        "SELECT account_id FROM characters WHERE id = ?", (target,),
+                    ).fetchone()
+                    if (recipient is None
+                            or self.server.active_friend_handler(recipient["account_id"], target) is None):
+                        return
+                    local_partners.propose(database, self.role_id, self.account.id, target, now,
+                                           self.server.world.partnership_proposal_seconds)
+                    proposal_notice = recipient["account_id"], target, (
+                        integer(1, MARRIAGE_MESSAGEBOX) + integer(2, self.role_id)
+                        + blob(3, author["name"].encode("utf-8")))
+                else:
+                    proposal = database.execute("""
+                        SELECT id FROM local_partnerships
+                        WHERE proposer_id = ? AND recipient_id = ? AND accepted = 0
+                          AND (expires_at IS NULL OR expires_at > ?)
+                        ORDER BY id DESC LIMIT 1
+                    """, (target, self.role_id, now)).fetchone()
+                    if proposal is None:
+                        return
+                    if action == MARRIAGE_REFUSE:
+                        local_partners.apply(database, self.role_id, self.account.id,
+                                             {"action": "decline", "target": proposal["id"]}, now,
+                                             self.server.world.partnership_proposal_seconds)
+                        return
+                    local_partners.apply(database, self.role_id, self.account.id,
+                                         {"action": "accept", "target": proposal["id"]}, now,
+                                         self.server.world.partnership_proposal_seconds)
+                    accepted_partner_account = database.execute(
+                        "SELECT account_id FROM characters WHERE id = ?", (target,),
+                    ).fetchone()["account_id"]
+        except RuleError:
+            return
+        except sqlite3.Error as error:
+            record("game_partnership_change_failed", role_id=self.role_id, target_id=target,
+                   error=type(error).__name__)
+            return
+        if proposal_notice is not None:
+            account_id, role_id, notification = proposal_notice
+            if (peer := self.server.active_friend_handler(account_id, role_id)) is not None:
+                with suppress(OSError):
+                    peer.reply_to_friend_role(role_id, MARRIAGE_PROCESS_UPDATE, notification)
+            return
+        self.sync_partnership(role_id=self.role_id)
+        if accepted_partner_account is not None and (
+                partner := self.server.active_friend_handler(accepted_partner_account, target)) is not None:
+            with suppress(OSError):
+                partner.sync_partnership(role_id=target)
 
     def sync_attributes(self, role):
         """Send the effective live attributes for a saved role.

@@ -25428,6 +25428,80 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 expect_formation(client, 0)
 
+    def test_authored_card_battle_array_can_close_and_reopen_its_active_preset(self):
+        """Keep the prepared card while a single authored preset closes and reopens."""
+        guid, card_id = 74091021, 74091
+        profile = {"role_id": 1, "guid": guid, "card_id": card_id, "slots": [0]}
+        factory = partial(GlobalGameServer, card_formations=profile)
+        serve = partial(self.serve, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+
+        def verify(client, active_index, sync_type, first_slot=0):
+            fields = dict(scalar_fields(self.take_body(client, 11656)))
+            self.assertEqual((fields[3], fields[5]), (active_index & (2**64 - 1), sync_type))
+            self.assertEqual(dict(scalar_fields(fields[1])), {1: guid, 2: card_id, 3: 1, 4: 1, 6: 1})
+            self.assertEqual(list(scalar_fields(fields[2])), [(1, first_slot)] + [(1, 0)] * 5)
+
+        close = integer(1, 8) + integer(4, 0)
+        open_ = integer(1, 7) + integer(4, 0)
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CardBattleArray")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                verify(client, 0, 0)
+                client.send(10498, integer(1, 0) + integer(2, guid) + integer(4, 0) * 2)
+                verify(client, 0, 4, first_slot=guid)
+
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_card_array_insert BEFORE INSERT ON global_card_formation_active
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10498, close)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertIsNone(database.execute(
+                        "SELECT 1 FROM global_card_formation_active WHERE character_id = ?", (role,),
+                    ).fetchone())
+                    database.execute("DROP TRIGGER skip_card_array_insert")
+                    database.commit()
+
+                client.send(10498, close)
+                verify(client, -1, 6, first_slot=guid)
+                client.send(10498, close)
+                client.send(10498, integer(1, 7) + integer(4, 1))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_card_array_update BEFORE UPDATE ON global_card_formation_active
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10498, open_)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute(
+                        "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?", (role,),
+                    ).fetchone()[0], -1)
+                    database.execute("DROP TRIGGER skip_card_array_update")
+                client.send(10498, open_)
+                verify(client, 0, 6, first_slot=guid)
+                client.send(10498, close)
+                verify(client, -1, 6, first_slot=guid)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                verify(client, -1, 0, first_slot=guid)
+
     def test_authored_card_upgrade_consumes_owned_material_and_restores_one_rank(self):
         """Upgrade a placed card once and restore its rank, slot and bag after restart."""
         card_guid, card_id, material_id = 74091011, 74092, 74093

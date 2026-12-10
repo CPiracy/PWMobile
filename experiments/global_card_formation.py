@@ -13,6 +13,9 @@ EQUIP = 0
 UNEQUIP = 1
 EQUIPPED = 4
 UNEQUIPPED = 5
+OPEN_ARRAY = 7
+CLOSE_ARRAY = 8
+BATTLEARRAY = 6
 ORDINARY_SLOT_COUNT = 5
 SLOT_COUNT = 6
 SCHEMA = """
@@ -28,6 +31,12 @@ RANK_SCHEMA = """
         card_guid INTEGER NOT NULL,
         rank INTEGER NOT NULL CHECK (rank = 1),
         PRIMARY KEY (character_id, card_guid)
+    )
+"""
+ACTIVE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_card_formation_active (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        active_idx INTEGER NOT NULL CHECK (active_idx IN (-1, 0))
     )
 """
 
@@ -99,12 +108,25 @@ class CardFormation:
             return values[1], coordinates[1]
         return None
 
-    def snapshot(self, database, *, change=None):
+    def requested_active_array(self, payload):
+        """Decode the native open or close operation for the authored array zero."""
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 4: 0}))
+        except (IndexError, ValueError):
+            return None
+        values = dict(fields)
+        if (len(fields) == 2 and len(values) == 2 and set(values) == {1, 4}
+                and values[1] in (OPEN_ARRAY, CLOSE_ARRAY) and values[4] == 0):
+            return values[1], values[4]
+        return None
+
+    def snapshot(self, database, *, change=None, active_change=None):
         """Encode the current formation after committing any requested change.
 
         Args:
             database: World database in the caller's transaction.
-            change: Validated operation and slot, or None when restoring the formation.
+            change: Validated placement or removal, or None when restoring the formation.
+            active_change: Validated open or close operation for array zero.
 
         Returns:
             Encoded card information and six slot positions, or None for a stale removal.
@@ -113,6 +135,25 @@ class CardFormation:
             sqlite3.Error: SQLite could not record or read the placement.
         """
         sync_type = INITIAL
+        active_row = database.execute(
+            "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?",
+            (self.role_id,),
+        ).fetchone()
+        active_idx = active_row[0] if active_row is not None else 0
+        if active_change is not None:
+            operation, array_idx = active_change
+            if operation == CLOSE_ARRAY and active_idx != array_idx:
+                return None
+            next_active_idx = array_idx if operation == OPEN_ARRAY else -1
+            if next_active_idx != active_idx:
+                saved = database.execute("""
+                    INSERT INTO global_card_formation_active (character_id, active_idx) VALUES (?, ?)
+                    ON CONFLICT (character_id) DO UPDATE SET active_idx = excluded.active_idx
+                """, (self.role_id, next_active_idx))
+                if saved.rowcount != 1:
+                    return None
+            active_idx = next_active_idx
+            sync_type = BATTLEARRAY
         if change is not None:
             operation, slot = change
             if operation == EQUIP:
@@ -135,4 +176,4 @@ class CardFormation:
         selected = row[0] if row is not None and row[0] in self.slots else None
         card = integer(1, self.guid) + integer(2, self.card_id) + integer(3, 1) + integer(4, 1) + integer(6, 1)
         formation = b"".join(integer(1, self.guid if index == selected else 0) for index in range(SLOT_COUNT))
-        return blob(1, card) + blob(2, formation) + integer(3, 0) + integer(4, 0) + integer(5, sync_type)
+        return blob(1, card) + blob(2, formation) + integer(3, active_idx) + integer(4, 0) + integer(5, sync_type)

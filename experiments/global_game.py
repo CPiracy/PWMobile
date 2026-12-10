@@ -1779,10 +1779,16 @@ class GameHandler(BaseRequestHandler):
         if message == global_card_formation.CARD_OPERATION:
             formation = self.server.card_formation
             if (formation is not None and self.scene_acknowledged and not self.role_selection_pending
-                    and self.role_id == formation.role_id):
-                change = formation.requested_change(transform(body, self.nonce))
-                if change is not None:
-                    self.sync_card_formation(change=change)
+                    and self.role_id == formation.role_id
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                payload = transform(body, self.nonce)
+                active_change = formation.requested_active_array(payload)
+                if active_change is not None:
+                    self.sync_card_formation(active_change=active_change)
+                else:
+                    change = formation.requested_change(payload)
+                    if change is not None:
+                        self.sync_card_formation(change=change)
             return
         if message == global_fate_presets.SELECT_PRESET:
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
@@ -4119,16 +4125,17 @@ class GameHandler(BaseRequestHandler):
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
 
-    def sync_card_formation(self, *, change=None):
+    def sync_card_formation(self, *, change=None, active_change=None):
         """Send the committed card placement to the role that owns it.
 
         Args:
             change: Validated placement or removal, or None when restoring state.
+            active_change: Validated open or close operation for the authored array.
         """
         with closing(self.server.world.connect()) as database, database:
-            if change is not None:
+            if change is not None or active_change is not None:
                 database.execute("BEGIN IMMEDIATE")
-            snapshot = self.server.card_formation.snapshot(database, change=change)
+            snapshot = self.server.card_formation.snapshot(database, change=change, active_change=active_change)
         if snapshot is not None:
             self.reply(global_card_formation.SYNC_CARD, snapshot)
 
@@ -7248,6 +7255,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_fate_presets.SCHEMA)
             if self.card_formation is not None:
                 database.execute(global_card_formation.SCHEMA)
+                database.execute(global_card_formation.ACTIVE_SCHEMA)
                 if self.card_formation.upgrade_material_id is not None:
                     database.execute(global_card_formation.RANK_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)

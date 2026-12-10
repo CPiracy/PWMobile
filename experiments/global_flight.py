@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from math import ceil, dist, isfinite
+from sqlite3 import IntegrityError
 import struct
 
-from global_inventory import positive_item_integer
+from global_inventory import add_items, positive_item_integer
 from global_wire import integer, real, scalar_fields
 
 
@@ -13,6 +14,8 @@ LAND = 10944
 FLIGHT_DATA = 10721
 AIRCRAFT_MARK = 10033
 AIRCRAFT_MARK_RESULT = 11332
+CLAIM_FLIGHT_TUTORIAL_REWARD = 12926
+SYNC_FLIGHT_TUTORIAL_REWARD = 10248
 TOGGLE_FAST_FLIGHT = 11782
 FAST_FLIGHT_RESULT = 10445
 AIR_STEP_LIMIT = 2.0
@@ -24,6 +27,19 @@ FLIGHT_SCHEMA = """
         aircraft_id INTEGER NOT NULL
     )
 """
+FLIGHT_TUTORIAL_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_flight_tutorial_claims (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE
+    )
+"""
+
+
+@dataclass(frozen=True)
+class FlightTutorialReward:
+    """Define the completed lesson and configured backpack item for a claim."""
+
+    mission_id: int
+    item_id: int
 
 
 @dataclass(frozen=True)
@@ -31,10 +47,11 @@ class PracticeFlight:
     aircraft_id: int
     profession: int
     fast_step_limit: float | None = None
+    tutorial_reward: FlightTutorialReward | None = None
 
     @classmethod
     def parse(cls, profile):
-        """Validate the aircraft, profession, and optional fast movement limit.
+        """Validate the aircraft, profession, and optional rules.
 
         Args:
             profile: Authored flight configuration for a practice scene.
@@ -44,7 +61,8 @@ class PracticeFlight:
             ValueError: The profile contains invalid or unsupported values.
         """
         required = {"aircraft_id", "profession"}
-        if (not isinstance(profile, dict) or not required <= profile.keys() <= required | {"fast_step_limit"}
+        if (not isinstance(profile, dict)
+                or not required <= profile.keys() <= required | {"fast_step_limit", "tutorial_reward"}
                 or not positive_item_integer(profile["aircraft_id"])
                 or type(profile["profession"]) is not int or profile["profession"] < 0):
             raise ValueError("Practice flight requires an aircraft ID and eligible profession")
@@ -52,7 +70,55 @@ class PracticeFlight:
             step = profile["fast_step_limit"]
             if type(step) not in (int, float) or not AIR_STEP_LIMIT < step <= FAST_AIR_STEP_LIMIT:
                 raise ValueError("Fast flight step limit must be greater than 2 and at most 8")
+        if "tutorial_reward" in profile:
+            reward = profile["tutorial_reward"]
+            if (not isinstance(reward, dict) or reward.keys() != {"mission_id", "item_id"}
+                    or not all(map(positive_item_integer, reward.values()))):
+                raise ValueError("Flight tutorial requires a completed mission and a reward item")
+            profile = profile | {"tutorial_reward": FlightTutorialReward(**reward)}
         return cls(**profile)
+
+
+def flight_tutorial_claimed(database, role_id):
+    """Read whether this character has already obtained its tutorial reward.
+
+    Args:
+        database: Open game database connection.
+        role_id: Current character identifier.
+
+    Returns:
+        Whether the claim committed.
+    """
+    return database.execute(
+        "SELECT 1 FROM global_flight_tutorial_claims WHERE character_id = ?", (role_id,),
+    ).fetchone() is not None
+
+
+def save_flight_tutorial_reward(database, role_id, bag, reward):
+    """Grant an eligible tutorial reward and save its receipt together.
+
+    Args:
+        database: Connection in the caller's game write transaction.
+        role_id: Character whose training qualified for the reward.
+        bag: Backpack profile defining the item and its capacity.
+        reward: Tutorial reward configured for the current scene.
+
+    Returns:
+        Updated slots, or None if the reward was claimed or does not fit.
+
+    Raises:
+        IntegrityError: The receipt could not be written.
+    """
+    if flight_tutorial_claimed(database, role_id):
+        return None
+    slots = add_items(database, role_id, bag, reward.item_id, 1)
+    if slots is None:
+        return None
+    if database.execute(
+        "INSERT INTO global_flight_tutorial_claims (character_id) VALUES (?)", (role_id,),
+    ).rowcount != 1:
+        raise IntegrityError("Could not save the flight tutorial claim")
+    return slots
 
 
 def flight_request(payload):

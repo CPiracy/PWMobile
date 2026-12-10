@@ -13268,6 +13268,89 @@ class GlobalGameTest(unittest.TestCase):
                 flying = self.take(client, 10721)
                 self.assertEqual((flying[1], flying[2], flying[6]), (role, 1, aircraft))
 
+    def test_flight_tutorial_reward_requires_a_completed_lesson_and_restores_its_claim(self):
+        """Claim a configured aerogear once after finishing its tutorial."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        floor = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+        aircraft, reward, mission_id = 53, 20237, 697
+        scene = Scene(11, (0.25, 2.5, 0.25), ground=floor, require_ground_contact=True,
+                      practice_flight={"aircraft_id": aircraft, "profession": 4,
+                                       "tutorial_reward": {"mission_id": mission_id, "item_id": reward}})
+        bag = {"slots": 2, "items": {str(reward): {"max_stack": 1, "bound": True}}}
+        quest = {"mission_id": mission_id, "scene_class": 11,
+                 "npc": {"data_id": 5657, "position": list(scene.spawn), "radius": 3},
+                 "action": {"position": list(scene.spawn), "radius": 2}}
+        serve = partial(self.serve, scene, bag=bag, quest=quest,
+                        starting_stats={"4:0": LAB_STARTING_STATS["1:0"]})
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "FlightLesson", profession=4)
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 10248), {1: 0})
+            self.take(client, 12432)
+            self.take(client, 11306)
+            self.flush_commands(client)
+            client.send(12926)
+            client.send(10033, integer(1, aircraft))
+            client.send(10285, position(scene.spawn) + integer(4, aircraft))
+            self.flush_commands(client)
+
+            with closing(web.connect()) as database, database:
+                database.execute(
+                    "INSERT INTO global_missions(character_id, mission_id, stage) VALUES(?, ?, 3)",
+                    (role, mission_id),
+                )
+                database.execute("""
+                    CREATE TRIGGER skip_flight_reward BEFORE INSERT ON global_flight_tutorial_claims
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            client.send(12926, integer(1, reward))
+            client.send(12926)
+            self.flush_commands(client)
+            with closing(web.connect()) as database, database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_flight_tutorial_claims").fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_flight_reward")
+
+            client.send(12926)
+            received = self.take_body(client, 10408)
+            self.assertEqual(self.take(client, 10248), {1: 1})
+            client.send(12926)
+            self.flush_commands(client)
+            client.send(10033, integer(1, 124))
+            self.flush_commands(client)
+            client.send(10033, integer(1, aircraft))
+            self.assertEqual(self.take(client, 11332), {1: aircraft})
+            takeoff = position(scene.spawn) + integer(4, aircraft)
+            client.send(10285, takeoff)
+            self.assertEqual(self.take(client, 10721)[2], 1)
+            client.send(10944, takeoff)
+            self.assertEqual(self.take(client, 10721)[2], 0)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take_body(client, 10408), received)
+            self.assertEqual(self.take(client, 10248), {1: 1})
+            self.take(client, 12432)
+            self.take(client, 11306)
+            self.flush_commands(client)
+            client.send(12926)
+            self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT character_id, item_id, quantity FROM global_bag",
+                )], [(role, reward, 1)])
+
     def test_authored_flight_round_trips_takeoff_position_landing_and_closed_scene(self):
         from inspect_poles import PoleGrid
 

@@ -57,10 +57,11 @@ from global_artifacts import (
     EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC, ArtifactPack, pack_position_request, sync_request,
 )
 from global_flight import (
-    AIRCRAFT_MARK, AIRCRAFT_MARK_RESULT, AIR_STEP_LIMIT, FAST_FLIGHT_RESULT, FLIGHT_DATA, FLIGHT_SCHEMA, LAND,
-    TAKEOFF, TOGGLE_FAST_FLIGHT, PracticeFlight,
-    aircraft_mark_request, fast_flight_request, flight_data, flight_request, flight_state, practice_air_move,
-    practice_air_position, practice_surface,
+    AIRCRAFT_MARK, AIRCRAFT_MARK_RESULT, AIR_STEP_LIMIT, CLAIM_FLIGHT_TUTORIAL_REWARD, FAST_FLIGHT_RESULT,
+    FLIGHT_DATA, FLIGHT_SCHEMA, FLIGHT_TUTORIAL_SCHEMA, LAND, SYNC_FLIGHT_TUTORIAL_REWARD, TAKEOFF,
+    TOGGLE_FAST_FLIGHT, PracticeFlight, aircraft_mark_request, fast_flight_request, flight_data, flight_request,
+    flight_state, flight_tutorial_claimed, practice_air_move, practice_air_position, practice_surface,
+    save_flight_tutorial_reward,
 )
 from global_combat import (
     ASSIGN_SKILL_BAR, BREAK_CURRENT_SKILL, BREAK_FINISH, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT,
@@ -1778,6 +1779,12 @@ class GameHandler(BaseRequestHandler):
                     and self.server.active_handler(self.account, self.role_id) is self):
                 self.mark_practice_aircraft(transform(body, self.nonce))
             return
+        if message == CLAIM_FLIGHT_TUTORIAL_REWARD:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self
+                    and not transform(body, self.nonce)):
+                self.claim_flight_tutorial_reward()
+            return
         if message == TOGGLE_FAST_FLIGHT and self.server.has_fast_flight:
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.active_handler(self.account, self.role_id) is self):
@@ -2139,6 +2146,11 @@ class GameHandler(BaseRequestHandler):
                         self.reply(MY_MARKET_INFO, self.market_snapshot(int(time())))
             if first_ack and self.practice_aircraft is not None:
                 self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
+            if (first_ack and role is not None and (profile := self.scene.practice_flight) is not None
+                    and profile.tutorial_reward is not None and role["profession"] == profile.profession):
+                with closing(self.server.world.connect()) as database:
+                    claimed = flight_tutorial_claimed(database, self.role_id)
+                self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, integer(1, claimed))
             if first_ack and role is not None and (constellation := self.server.constellation) is not None:
                 with closing(self.server.world.connect()) as database:
                     database.execute("BEGIN")
@@ -5921,8 +5933,39 @@ class GameHandler(BaseRequestHandler):
         if aircraft is None or profile is None or aircraft != profile.aircraft_id:
             return
         role = self.server.role(self.account.id, self.role_id)
-        if role is not None and role["hp"] and role["profession"] == profile.profession:
-            self.reply(AIRCRAFT_MARK_RESULT, integer(1, aircraft))
+        if role is None or not role["hp"] or role["profession"] != profile.profession:
+            return
+        if profile.tutorial_reward is not None:
+            with closing(self.server.world.connect()) as database:
+                if not flight_tutorial_claimed(database, self.role_id):
+                    return
+        self.reply(AIRCRAFT_MARK_RESULT, integer(1, aircraft))
+
+    def claim_flight_tutorial_reward(self):
+        """Publish the tutorial reward and completion flag after one durable grant.
+
+        Keep the item and receipt in the same transaction so a client can
+        retry after an interrupted response or a failed write.
+        """
+        profile = self.scene.practice_flight
+        if profile is None or profile.tutorial_reward is None:
+            return
+        reward = profile.tutorial_reward
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if (role is None or role["profession"] != profile.profession or not role["hp"]
+                        or role["scene_class"] != self.scene.class_id
+                        or not mission_is_turned_in(database, self.role_id, reward.mission_id)):
+                    return
+                slots = save_flight_tutorial_reward(database, self.role_id, self.server.bag, reward)
+        except sqlite3.Error as error:
+            record("game_flight_tutorial_claim_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if slots is not None:
+            self.publish_bag_slots(slots)
+            self.reply(SYNC_FLIGHT_TUTORIAL_REWARD, integer(1, True))
 
     def move(self, payload):
         """Save valid movement before updating the player and notifying peers.
@@ -6398,6 +6441,12 @@ class GlobalGameServer(ThreadingTCPServer):
         self.home_scene = home_scene
         self.home_min_level = home_min_level or (1 if home_scene is not None else OPEN_HOME_LEVEL)
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
+        flight_rewards = [profile.practice_flight.tutorial_reward for profile in profiles
+                          if profile.practice_flight is not None and profile.practice_flight.tutorial_reward is not None]
+        if any(self.bag is None or reward.item_id not in self.bag.items or reward.mission_id not in self.missions
+               for reward in flight_rewards):
+            raise ValueError("Flight tutorial rewards require a configured mission and backpack item")
+        self.has_flight_tutorial = bool(flight_rewards)
         self.has_fast_flight = any(scene.practice_flight is not None and scene.practice_flight.fast_step_limit is not None
                                    for scene in profiles)
         if len(self.scenes) != len(profiles):
@@ -6639,6 +6688,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(PRACTICE_SKILL_LEARN_SCHEMA)
             if self.has_practice_flight:
                 database.execute(FLIGHT_SCHEMA)
+            if self.has_flight_tutorial:
+                database.execute(FLIGHT_TUTORIAL_SCHEMA)
             if self.has_practice_tames:
                 database.execute(PRACTICE_TAME_SCHEMA)
                 columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
@@ -8112,6 +8163,8 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if (role is None or not role["hp"] or role["profession"] != profile.profession
                     or role["scene_class"] != scene.class_id or role["ground_profile"] != scene.ground_profile):
+                return None
+            if takeoff and profile.tutorial_reward is not None and not flight_tutorial_claimed(database, role_id):
                 return None
             current_flight = flight_state(database, role_id)
             if (takeoff and current_flight is not None

@@ -188,10 +188,23 @@ Essence, подтвердил **Bid** за 1 и увидел состояние 
 
 TCP-тест проверяет ранний запрос, `FINISH`, `FAILED`, повтор, чужой и World
 GUID, вышедшего участника, а также откат лота, квитанции, кошелька и сумки
-при отказе выдачи. Кредиты остаются авторскими. Живой переход и отображение
-доставки в интерфейсе Global относятся к отдельной приёмке.
+при отказе выдачи. Кредиты остаются авторскими.
 [Тест расчёта](../experiments/test_global_game.py) ·
 [#18](https://github.com/CPiracy/PWMobile/issues/18)
+
+На RTX Global AppGallery 17990 / ASTC 3715 открыл **Guild League** с
+заранее зарезервированной ставкой 37 на одну Dim Hydra Essence. Через
+45 секунд клиент сам обновил строку. В последнюю секунду до дедлайна
+девять `11955` получили `10771` с состоянием `BIDDING` и остатком 1.
+Следующий `11955` получил `FINISH`, остаток 0 и цену 37. Клиент показал
+`LabAuctionB obtained` и `Final Price 37`. SQLite зафиксировала одну
+выдачу предмета `2245 ×1`, кредиты 137 у продавца и 63 у победителя.
+Видимый остаток YuanBao был 75. Отдельные экраны выдачи, история,
+отмена и мгновенный выкуп Guild League остаются в приёмке.
+[Таймер](screenshots/world-auction/rtx-20261210-guild-expiry/countdown.png) ·
+[Победитель и цена](screenshots/world-auction/rtx-20261210-guild-expiry/finished.png) ·
+[Запросы таймера](screenshots/world-auction/rtx-20261210-guild-expiry/events.ndjson) ·
+[Итог SQLite](screenshots/world-auction/rtx-20261210-guild-expiry/after.json)
 
 ### История локальных сделок
 

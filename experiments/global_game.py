@@ -2182,10 +2182,9 @@ class GameHandler(BaseRequestHandler):
             if self.server.test_guild_auction and self.scene_acknowledged and not self.role_selection_pending:
                 self.view_guild_auction(transform(body, self.nonce))
             return
-        if message == global_auction.GUILD_LOT_REFRESH:
-            if (self.server.test_guild_auction and self.server.test_bid_credits is not None
-                    and self.scene_acknowledged and not self.role_selection_pending):
-                self.refresh_guild_auction_lot(transform(body, self.nonce))
+        if message == global_auction.LOT_REFRESH:
+            if self.server.test_bid_credits is not None and self.scene_acknowledged and not self.role_selection_pending:
+                self.refresh_auction_lot(transform(body, self.nonce))
             return
         if (message == global_auction.BUY and self.server.test_guild_auction
                 and self.server.test_bid_credits is not None and self.scene_acknowledged
@@ -3791,23 +3790,33 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(global_auction.GUILD_INFO_RESULT, body, expected_player=self.scene_player,
                              guild_id=guild_id)
 
-    def refresh_guild_auction_lot(self, payload):
-        """Settle a single expired Guild War row and return its committed state."""
-        guid = global_auction.guild_lot_refresh_guid(payload)
+    def refresh_auction_lot(self, payload):
+        """Return the committed state of one requested auction row.
+
+        Its timer drives settlement in the authored bid ledger. Both native
+        auction views can refresh a row and guild rows require current membership.
+
+        Args:
+            payload: Encoded auction type and item row GUID.
+        """
+        refresh = global_auction.lot_refresh(payload)
         expected_player = self.scene_player
-        if (guid is None or self.account.character_id != self.role_id
+        if (refresh is None or self.account.character_id != self.role_id
                 or (self.scene_update_thread is not None and expected_player is None)):
             return
-        lot_id = guid - MAX_BAG_GUID
+        auction_type, lot_id = refresh
+        guild_auction = auction_type == global_auction.GUILD_WAR_ACTIVITY
+        if guild_auction and not self.server.test_guild_auction:
+            return
         clock = self.server.world.clock
         now = int(clock())
         try:
             with closing(self.server.world.connect()) as database, database:
-                member = local_guild.membership(database, self.role_id)
-                if member is None:
+                member = local_guild.membership(database, self.role_id) if guild_auction else None
+                if guild_auction and member is None:
                     return
-                guild_id = member["id"]
-                lot = local_auction_bid.guild_item_lot(database, guild_id, lot_id)
+                guild_id = member["id"] if member is not None else None
+                lot = local_auction_bid.item_lot(database, lot_id, guild_id)
                 if lot is None:
                     return
                 if lot["closed_at"] is None and lot["expires_at"] <= now:
@@ -3817,25 +3826,28 @@ class GameHandler(BaseRequestHandler):
                         role_selected=self.account.character_id == self.role_id,
                     )
                 database.execute("BEGIN")
-                member = local_guild.membership(database, self.role_id)
-                if member is None or member["id"] != guild_id:
-                    return
-                lot = local_auction_bid.guild_item_lot(database, guild_id, lot_id)
+                if guild_auction:
+                    member = local_guild.membership(database, self.role_id)
+                    if member is None or member["id"] != guild_id:
+                        return
+                lot = local_auction_bid.item_lot(database, lot_id, guild_id)
                 if lot is None:
                     return
                 state = global_auction.BIDDING_STATE
                 if lot["closed_at"] is not None:
                     state = global_auction.FINISHED_STATE if lot["amount"] else global_auction.FAILED_STATE
-                body = global_auction.guild_lot_update(lot, now, state=state)
+                encode_row = global_auction.guild_auction_item if guild_auction else global_auction.world_bid_lot_message
+                body = integer(1, auction_type) + blob(2, encode_row(lot, now, state=state))
         except RuleError:
             return
         except sqlite3.Error as error:
-            record("game_guild_auction_refresh_failed", role_id=self.role_id, error=type(error).__name__)
+            record("game_auction_refresh_failed", role_id=self.role_id, auction_type=auction_type,
+                   error=type(error).__name__)
             return
         if self.scene_update_thread is None:
-            self.reply(global_auction.GUILD_LOT_UPDATE, body)
+            self.reply(global_auction.LOT_UPDATE, body)
         else:
-            self.write_reply(global_auction.GUILD_LOT_UPDATE, body, expected_player=expected_player,
+            self.write_reply(global_auction.LOT_UPDATE, body, expected_player=expected_player,
                              guild_id=guild_id)
 
     def bid_on_guild_auction(self, request):
@@ -3886,9 +3898,9 @@ class GameHandler(BaseRequestHandler):
             record("game_guild_auction_bid_failed", role_id=self.role_id, error=type(error).__name__)
             return
         if self.scene_update_thread is None:
-            self.reply(global_auction.GUILD_LOT_UPDATE, body)
+            self.reply(global_auction.LOT_UPDATE, body)
         else:
-            self.write_reply(global_auction.GUILD_LOT_UPDATE, body, expected_player=expected_player,
+            self.write_reply(global_auction.LOT_UPDATE, body, expected_player=expected_player,
                              guild_id=guild_id)
 
     def bid_on_world_auction(self, request):

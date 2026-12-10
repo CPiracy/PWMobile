@@ -3942,8 +3942,13 @@ class GlobalGameTest(unittest.TestCase):
         self.guild_auction_list_scenario(scene_players=True, expire_lots=True)
 
     def test_authored_world_bid_uses_native_request_and_synthetic_credits(self):
-        """Use a World type-1 request on the isolated item-bid ledger."""
+        """Settle a World bid through the same native row that displayed it.
+
+        The client refreshes a single row at its deadline. Its repeat must
+        return the saved result without granting another item or payment.
+        """
         import global_auction
+        from global_inventory import load_bag
 
         third_key = "third-world-auction-bid-account-key"
         accounts = ACCOUNTS | {"third": third_key}
@@ -3973,6 +3978,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.take(client, 12432)
                 self.flush_commands(client)
+                status, state = request(web.server_port, "POST", "/world/enter", token,
+                                        {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, state)
             seller_id, first_bidder_id, second_bidder_id = roles
             self.assertTrue(game.grant_item("local", seller_id, 184561, 1))
             with closing(web.connect()) as database:
@@ -4059,7 +4067,33 @@ class GlobalGameTest(unittest.TestCase):
                     (second_bidder_id, 45))
                 self.assertEqual({row[0] for row in database.execute(
                     "SELECT DISTINCT currency_type FROM global_wallet")}, {-1})
-            now += 90
+            refresh = integer(1, global_auction.WORLD_TYPE) + integer(2, lot_guid)
+            now += 89
+            clients[2].send(11955, refresh)
+            update = self.take(clients[2], 10771)
+            self.assertEqual(update[1], global_auction.WORLD_TYPE)
+            row = dict(scalar_fields(update[2]))
+            self.assertEqual((row[1], row[2], row[5], row[9]), (lot_guid, 1, 1, 45))
+
+            now += 1
+            for client in (clients[2], clients[1], clients[2]):
+                client.send(11955, refresh)
+                update = self.take(client, 10771)
+                self.assertEqual(update[1], global_auction.WORLD_TYPE)
+                row = dict(scalar_fields(update[2]))
+                self.assertEqual((row[1], row[2], row[5], row[9], row[11]),
+                                 (lot_guid, 2, 0, 45, second_bidder_id))
+            with closing(web.connect()) as database:
+                delivery = database.execute("""
+                    SELECT recipient_id, price FROM lab_auction_bid_deliveries WHERE lot_id = ?
+                """, (lot_id,)).fetchone()
+                self.assertEqual(tuple(delivery), (second_bidder_id, 45))
+                item, = load_bag(database, second_bidder_id).values()
+                self.assertEqual((item.item_id, item.quantity), (184561, 1))
+                self.assertEqual(load_bag(database, first_bidder_id), {})
+            for index, expected in enumerate((136, 91, 46)):
+                self.assertEqual(request(web.server_port, "POST", f"/characters/{roles[index]}/auction/test-bids",
+                                         tokens[index], {"action": "balance"}), (200, {"available": expected}))
             clients[2].send(11944, integer(1, 0) + integer(2, 3) + integer(4, 100))
             expired_listing = dict(scalar_fields(self.take_body(clients[2], 10892)))
             self.assertEqual(expired_listing[19], 0)

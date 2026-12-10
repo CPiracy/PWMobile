@@ -27,8 +27,8 @@ BUY = 12500
 BUY_RESULT = 10550
 GUILD_INFO_REQUEST = 11928
 GUILD_INFO_RESULT = 12862
-GUILD_LOT_REFRESH = 11955
-GUILD_LOT_UPDATE = 10771
+LOT_REFRESH = 11955
+LOT_UPDATE = 10771
 GUILD_WAR_ACTIVITY = 0
 WORLD_TYPE = 1
 OPEN_GUILD_AUCTION = 484
@@ -253,17 +253,28 @@ def guild_bid_arguments(payload):
             and positive_item_integer(values.get(3)) and positive_item_integer(values.get(5)) else None)
 
 
-def guild_lot_refresh_guid(payload):
-    """Decode the Guild War row refresh sent by the auction countdown."""
+def lot_refresh(payload):
+    """Decode a native row refresh within its auction's bid range.
+
+    The auction type and row GUID must identify the same authored ledger.
+
+    Args:
+        payload: Protobuf fields sent when the displayed countdown ends.
+
+    Returns:
+        An auction type and its local lot ID, or None for an unsupported row.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
     except (IndexError, ValueError):
         return None
     values = dict(fields)
-    guid = values.get(2, 0)
-    if (len(fields) == len(values) == 2 and values.get(1) == GUILD_WAR_ACTIVITY
-            and MAX_BAG_GUID < guid <= 2 * MAX_BAG_GUID):
-        return guid
+    auction_type, guid = values.get(1), values.get(2, 0)
+    if len(fields) == len(values) == 2:
+        if auction_type == GUILD_WAR_ACTIVITY and MAX_BAG_GUID < guid <= 2 * MAX_BAG_GUID:
+            return auction_type, guid - MAX_BAG_GUID
+        if auction_type == WORLD_TYPE and local_auction_bid.WORLD_BID_GUID_BASE < guid <= MAX_BAG_GUID:
+            return auction_type, guid - local_auction_bid.WORLD_BID_GUID_BASE
     return None
 
 
@@ -593,19 +604,20 @@ def lot_message(lot, now, *, state=PRESENTED_STATE):
             + integer(7, lot["buyout_price"]) + integer(13, YUANBAO))
 
 
-def world_bid_lot_message(lot, now):
+def world_bid_lot_message(lot, now, *, state=BIDDING_STATE):
     """Encode an opted-in synthetic bid lot as a World Auction row.
 
     Args:
-        lot: Active lot and its escrowed item from the local bid ledger.
+        lot: Active lot or saved settlement from the local bid ledger.
         now: Unix time used to encode the remaining duration.
+        state: Native auction state shown for this row.
 
     Returns:
         The encoded `_AUCTIONITEM` fields consumed by the ordinary list view.
     """
     guid = local_auction_bid.WORLD_BID_GUID_BASE + lot["id"]
     item = Stack(lot["item_id"], guid, False, 1)
-    body = (integer(1, guid) + integer(2, BIDDING_STATE) + integer(3, lot["owner_id"])
+    body = (integer(1, guid) + integer(2, state) + integer(3, lot["owner_id"])
             + blob(4, item.packet()) + integer(5, max(0, lot["expires_at"] - now))
             + integer(6, 1) + integer(7, 0))
     if lot["bidder_id"] is not None:

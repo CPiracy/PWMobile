@@ -184,15 +184,24 @@ def active_guild_item_lots(database, guild_id, now):
     """, (guild_id, now))
 
 
-def guild_item_lot(database, guild_id, lot_id):
-    """Read a guild item and its current bid or saved settlement receipt."""
+def item_lot(database, lot_id, guild_id):
+    """Read one item lot and its current bid or saved settlement receipt.
+
+    Args:
+        database: Connection holding the caller's current auction snapshot.
+        lot_id: Identifies one item in the authored bid ledger.
+        guild_id: Current guild ID, or None for the separate World lane.
+
+    Returns:
+        The visible lot row, or None when missing, cancelled, or outside this scope.
+    """
     return database.execute("""
         SELECT l.id, l.owner_id, l.expires_at, l.closed_at, d.item_id,
                bidder.id AS bidder_id, bidder.name AS bidder_name, COALESCE(d.price, l.amount) AS amount
         FROM lab_auction_bid_lots AS l
         JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
         LEFT JOIN characters AS bidder ON bidder.id = CASE WHEN d.price > 0 THEN d.recipient_id ELSE l.bidder_id END
-        WHERE l.guild_id = ? AND l.id = ? AND (l.closed_at IS NULL OR l.closed_at >= l.expires_at)
+        WHERE l.guild_id IS ? AND l.id = ? AND (l.closed_at IS NULL OR l.closed_at >= l.expires_at)
     """, (guild_id, lot_id)).fetchone()
 
 

@@ -170,6 +170,12 @@ Essence, подтвердил **Bid** за 1 и увидел состояние 
 [Состояние после](screenshots/world-auction/rtx-20261210-bids/after.json) ·
 [#18](https://github.com/CPiracy/PWMobile/issues/18)
 
+#### Таймер обычной ставки World Auction
+
+11 декабря Global AppGallery 17990 / ASTC 3715 на RTX открыл World Auction с одной авторской ставкой 37. После отсчёта клиент отправил `11955 {1:1, 2:4503599627370497}`. Прежний сервер оставил запрос без ответа. В ARM64 `GC_RES_UPDATE_AUCTION_ONE_Handler.ReceivePacket` (`0x590D428`) вызывает `AuctionData.UpdateAuctionOne` (`0x3B8D0B0`). Ветка типа 1 обновляет модель World Auction и вызывает `AuctionBuy_World.UpdateAuction`. Тип 0 относится к Guild Auction.
+
+Авторский профиль теперь использует ту же транзакцию расчёта для World и отвечает `10771` с типом 1. TCP проверяет активную строку за секунду до срока, завершённую строку с победителем и ценой на границе, повтор от двух участников и сохранённую выдачу одного предмета. Перебитый участник получает прежний остаток, продавец получает оплату из отдельного кредитного кошелька. Правила расчёта исходного сервера, окно истории и обновление сумки в живом клиенте требуют отдельных проверок. [Регрессия TCP](../experiments/test_global_game.py) · [#18](https://github.com/CPiracy/PWMobile/issues/18)
+
 #### Обновление одной строки Guild League при истечении
 
 `AuctionItem.UpdateTimer` вызывает `AskUpdateOne` (`0x5B34EE0`), когда

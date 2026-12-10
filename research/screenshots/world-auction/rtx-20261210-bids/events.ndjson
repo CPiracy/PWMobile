@@ -1,0 +1,15 @@
+{"time": "2026-12-10T11:10:52+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 11928, "fields": [[1, 18446744073709551615], [2, 1]]}
+{"time": "2026-12-10T11:10:53+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 11944, "fields": [[1, 0], [2, 3], [3, 1], [4, 18446744073709551615], [5, 18446744073709551615], [6, 18446744073709551615], [7, 18446744073709551615], [8, 18446744073709551615], [9, 18446744073709551615], [10, 18446744073709551615], [11, 18446744073709551615], [12, 18446744073709551615], [13, 18446744073709551615], [14, 18446744073709551615], [17, 18446744073709551615], [18, 0], [19, 0], [20, 0], [21, 0], [23, 0], [24, 18446744073709551615]]}
+{"time": "2026-12-10T11:10:53+00:00", "event": "auction18_bid_wire", "direction": "response", "role_id": 2, "message": 10892}
+{"time": "2026-12-10T11:11:41+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 12500, "fields": [[1, 1], [2, 4503599627370497], [3, 1], [5, 2245]]}
+{"time": "2026-12-10T11:11:41+00:00", "event": "auction18_bid_wire", "direction": "response", "role_id": 2, "message": 10550}
+{"time": "2026-12-10T11:11:41+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 11944, "fields": [[1, 0], [2, 3], [3, 1], [4, 18446744073709551615], [5, 18446744073709551615], [6, 18446744073709551615], [7, 18446744073709551615], [8, 18446744073709551615], [9, 18446744073709551615], [10, 18446744073709551615], [11, 18446744073709551615], [12, 18446744073709551615], [13, 18446744073709551615], [14, 18446744073709551615], [17, 18446744073709551615], [18, 0], [19, 0], [20, 0], [21, 0], [23, 0], [24, 18446744073709551615]]}
+{"time": "2026-12-10T11:11:41+00:00", "event": "auction18_bid_wire", "direction": "response", "role_id": 2, "message": 10892}
+{"time": "2026-12-10T11:11:58+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 11928, "fields": [[1, 18446744073709551615], [2, 0]]}
+{"time": "2026-12-10T11:12:29+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 11928, "fields": [[1, 0], [2, 0]]}
+{"time": "2026-12-10T11:12:29+00:00", "event": "auction18_bid_wire", "direction": "response", "role_id": 2, "message": 12862}
+{"time": "2026-12-10T11:13:36+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 12500, "fields": [[1, 0], [2, 9223372036854775809], [3, 1], [4, 0], [5, 2245]]}
+{"time": "2026-12-10T11:13:36+00:00", "event": "auction18_bid_wire", "direction": "response", "role_id": 2, "message": 10771}
+{"time": "2026-12-10T11:14:09+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 11928, "fields": [[1, 18446744073709551615], [2, 0]]}
+{"time": "2026-12-10T11:14:09+00:00", "event": "auction18_bid_wire", "direction": "request", "role_id": 2, "message": 11928, "fields": [[1, 0], [2, 0]]}
+{"time": "2026-12-10T11:14:09+00:00", "event": "auction18_bid_wire", "direction": "response", "role_id": 2, "message": 12862}

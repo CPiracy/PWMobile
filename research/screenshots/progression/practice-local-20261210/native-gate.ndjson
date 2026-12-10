@@ -1,0 +1,16 @@
+{"direction":"written","message":11515,"fields":{},"mode":"baseline"}
+{"direction":"written","message":11515,"fields":{},"mode":"field126"}
+{"direction":"written","message":12432,"fields":{"126":1},"mode":"field126"}
+{"direction":"written","message":11515,"fields":{},"mode":"field43"}
+{"direction":"written","message":12432,"fields":{"43":1},"mode":"field43"}
+{"direction":"read","message":11710,"fields":{"1":5020},"mode":"field43"}
+{"direction":"written","message":10377,"fields":{"1":5020,"2":1},"mode":"field43"}
+{"direction":"written","message":12432,"fields":{"43":1},"mode":"field43"}
+{"direction":"read","message":11710,"fields":{"1":5021},"mode":"field43"}
+{"direction":"written","message":10377,"fields":{"1":5021,"2":1},"mode":"field43"}
+{"direction":"written","message":12432,"fields":{"43":1},"mode":"field43"}
+{"direction":"read","message":11710,"fields":{"1":5022},"mode":"field43"}
+{"direction":"written","message":10377,"fields":{"1":5022,"2":1},"mode":"field43"}
+{"direction":"written","message":12432,"fields":{"43":1},"mode":"field43"}
+{"direction":"written","message":11515,"fields":{"1":[{"1":5020,"2":1},{"1":5021,"2":1},{"1":5022,"2":1}]},"mode":"field43"}
+{"direction":"written","message":12432,"fields":{"43":1},"mode":"field43"}

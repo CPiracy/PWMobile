@@ -1,11 +1,14 @@
 """Exercise an authored mission portal over the ordinary Global TCP listener."""
 
 from contextlib import closing
+from functools import partial
 import json
 import struct
 import unittest
+from time import monotonic
+from unittest.mock import patch
 
-from global_game import load_scene
+from global_game import GlobalGameServer, load_scene
 from global_wire import blob, integer
 import test_global_game as fixture
 import test_global_practice as practice_fixture
@@ -119,3 +122,132 @@ class SceneMissionPortalTest(unittest.TestCase):
                     client.send(11271, integer(1, role_id))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role_id})
                     self.assertEqual(self.read_scene(client, role_id, class_id=scene_class), destination)
+
+    def test_portal_jump_and_reward_use_one_connection(self):
+        """Save the jump landing and grant the follow-up reward without relogging."""
+        scene_class, first, second, portal, reward = 9431, 7431, 7432, 43, 28431
+        lower, upper = (2.25, 2.5, 0.25), (0.25, 6.0, 0.25)
+        spawn = (2.125, 2.5, 0.25)
+        poles = self.directory / "portal-jump.poles"
+        poles.write_bytes(
+            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 0.0, 5, 1)
+            + struct.pack("<IBBHH", 0, 1, 0, 600, 550)
+            + struct.pack("<IBB", 0, 0, 0) * 3
+            + struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        )
+        profile = self.directory / "portal-jump.json"
+        profile.write_text(json.dumps({
+            "class_id": scene_class, "spawn": spawn, "ground_poles": poles.name,
+            "require_ground_contact": True, "practice_jump": True,
+            "mission_portal": {
+                "portal_id": portal, "mission_id": first, "source": lower,
+                "radius": 0.1, "destination": upper,
+            },
+            "jump_landing": {
+                "mission_id": first, "departure": upper, "departure_radius": 0.1,
+                "landing": lower, "landing_radius": 0.1,
+            },
+        }), encoding="utf-8")
+        scene = load_scene(profile)
+        self.assertFalse(scene.accepts_move(upper, lower))
+        quests = [
+            {
+                "scene_class": scene_class, "mission_id": first,
+                "npc": {"data_id": 18431, "position": list(spawn), "radius": 0.1},
+                "action": {"position": list(upper), "radius": 0.1, "requires_interaction": True},
+                "turn_in_on_interaction": True, "auto_accept_next": second,
+            },
+            {
+                "scene_class": scene_class, "mission_id": second, "npc": None,
+                "turn_in_npc": {"data_id": 18432, "position": list(lower), "radius": 0.1},
+                "prerequisite_id": first, "action": {"complete_on_accept": True},
+                "items": [{"item_id": reward, "quantity": 1}],
+            },
+        ]
+        bag = {"slots": 2, "items": {str(reward): {"max_stack": 12, "bound": True}}}
+        phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
+        heights = (6, 6.25, 5.75, 5.25, 4.75, 4.25, 3.75)
+        now = monotonic()
+
+        def saved_state(database, role):
+            """Read the persisted position, mission stages, and bag contents."""
+            position = database.execute(
+                "SELECT scene_class, scene_instance, x, y, z FROM global_roles WHERE character_id = ?",
+                (role,),
+            ).fetchone()
+            missions = database.execute(
+                "SELECT mission_id, stage FROM global_missions "
+                "WHERE character_id = ? AND mission_id IN (?, ?) ORDER BY mission_id",
+                (role, first, second),
+            )
+            items = database.execute(
+                "SELECT item_id, quantity FROM global_bag WHERE character_id = ? ORDER BY item_id",
+                (role,),
+            )
+            return tuple(position), [tuple(row) for row in missions], [tuple(row) for row in items]
+
+        stages = [(first, 3), (second, 2)]
+        expected = ((scene_class, 1, *lower), [(first, 3), (second, 3)], [(reward, 1)])
+        serve = partial(self.serve, scene, quest=quests, bag=bag,
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+        with (patch("global_game.monotonic", lambda: now), serve() as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+              closing(web.connect()) as database):
+            self.take(client, 10003)
+            role = self.create(client, "PortalJumpReward")
+            self.assertEqual(self.read_scene(client, role, class_id=scene_class), spawn)
+            client.send(10276, integer(1, 1))
+            initial_serial = self.take(client, 11804)[1]
+            self.replies(client)
+
+            client.send(11257, integer(1, first))
+            self.assertIn(10482, [message for message, _ in self.replies(client)])
+            client.send(13032, fixture.position(lower) + integer(4, 1) + integer(6, initial_serial))
+            self.assertEqual(self.replies(client), [])
+            self.assertEqual(saved_state(database, role),
+                             ((scene_class, 1, *lower), [(first, 1)], []))
+            client.send(11800, integer(1, portal))
+            forced = integer(1, role) + fixture.position(upper, 2) + integer(5, 0) + integer(6, -1)
+            self.assertEqual(self.take_body(client, 12856), forced)
+            serial = self.take(client, 11804)[1]
+            self.assertNotEqual(serial, initial_serial)
+            self.replies(client)
+
+            client.send(12040, integer(1, first) + integer(2, 0) + integer(3, 2))
+            self.assertIn((12550, integer(1, first) + integer(2, 1)), self.replies(client))
+            self.assertEqual(saved_state(database, role), ((scene_class, 1, *upper), stages, []))
+
+            for index, (times, section) in enumerate(phases):
+                now += 0.125
+                xyz = (upper[0] + index * 0.25, heights[index], upper[2]) if index < len(heights) else lower
+                client.send(12027, integer(1, times) + fixture.position(xyz, 2)
+                            + fixture.position((27 + index * 0.125,), 5)
+                            + integer(6, section) + fixture.position((0.25, 0, 0, 0.125), 7))
+                ack = self.take(client, 11101)
+                self.assertEqual((ack[1], ack[2], ack[7]), (role, times, section))
+                if index >= 7:
+                    self.assertEqual(tuple(ack[tag] for tag in (3, 4, 5)),
+                                     tuple(struct.pack("<f", axis) for axis in lower))
+            self.assertEqual(saved_state(database, role), ((scene_class, 1, *upper), stages, []))
+            client.send(13032, fixture.position(lower) + integer(4, 1) + integer(6, serial))
+            self.assertNotIn(10049, [message for message, _ in self.replies(client)])
+            self.assertEqual(saved_state(database, role), ((scene_class, 1, *lower), stages, []))
+
+            turn_in = integer(1, second)
+            client.send(12895, turn_in)
+            self.assertEqual(self.take(client, 12550), {1: second, 2: 1})
+            self.replies(client)
+            self.assertEqual(saved_state(database, role), expected)
+            client.send(12895, turn_in)
+            self.assertEqual(self.take(client, 12550), {1: second, 2: 0})
+            self.replies(client)
+            self.assertEqual(saved_state(database, role), expected)
+
+        with (serve() as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+              closing(web.connect()) as database):
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.assertEqual(self.read_scene(client, role, class_id=scene_class), lower)
+            self.assertEqual(saved_state(database, role), expected)

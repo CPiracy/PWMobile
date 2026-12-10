@@ -1383,6 +1383,118 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(runner, 12354), {1: 0, 2: runner_role})
                 self.assertEqual(self.read_scene(runner, runner_role), points[-1])
 
+    def test_authored_jump_start_reaches_actor_and_visible_peer_without_saving_position(self):
+        """Publish a bounded jump start and restore the last ordinary grounded move."""
+        start, saved = (0.25, 2.5, 0.25), (0.75, 2.5, 0.25)
+        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        hole = struct.pack("<IBB", 0, 0, 0)
+        poles = self.directory / "jump.poles"
+        poles.write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 0.0, 5, 1) + floor * 3 + hole + floor)
+        profile = self.directory / "jump.json"
+        profile.write_text(json.dumps({"class_id": 11, "spawn": start, "ground_poles": poles.name,
+                                      "require_ground_contact": True, "practice_jump": True}), encoding="utf-8")
+        scene = load_scene(profile)
+        isolated = Scene(11, start, instance=2)
+        accounts = ACCOUNTS | {"isolated": "isolated-account-test-key-for-practice-jump"}
+        factory = partial(GlobalGameServer, scene_players=True)
+
+        def jump_report(point, *, times=1, section=1, step=0.125):
+            """Encode a native jump report.
+
+            Args:
+                point: Position reported by the client.
+                times: Candidate jump count.
+                section: Candidate jump phase.
+                step: Client frame interval in seconds.
+
+            Returns:
+                The jump report body.
+            """
+            return (integer(1, times) + position(point, 2) + position((27.0,), 5)
+                    + integer(6, section) + position((1.0, 0.0, 0.0, step), 7))
+
+        with self.serve(scene, game_factory=factory, accounts=accounts) as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for key, name in ((accounts["isolated"], "JumpVisitor"), (OTHER_KEY, "JumpWitness"),
+                              (TEST_KEY, "JumpRunner")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                clients.append(client)
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.assertEqual(self.read_scene(client, role), start)
+                client.send(12027, jump_report((0.75, 3.5, 0.25)))
+                self.flush_commands(client)
+                client.send(10276, integer(1, 1))
+                if key != TEST_KEY:
+                    self.flush_commands(client)
+                if key == accounts["isolated"]:
+                    account = web.account_for_session("isolated")
+                    with account.lock:
+                        handler = game.active_handler(account, role)
+                        handler.enter_scene(game.role(account.id, role), destination=isolated)
+                    self.assertEqual(self.take(client, 10954)[2], isolated.instance)
+                    self.assertEqual(self.take(client, 12507)[2], isolated.instance)
+                    client.send(10276, integer(1, 1))
+                    client.send(12027, jump_report((0.75, 3.5, 0.25)))
+                    self.flush_commands(client)
+            visitor, witness, runner = clients
+            _, witness_id, runner_id = roles
+            self.assertEqual(self.take(witness, 12507)[4], runner_id)
+            self.assertEqual(self.take(runner, 12507)[4], witness_id)
+
+            for rejected in (b"\x08", jump_report((0.75, float("nan"), 0.25)),
+                             jump_report((0.75, 3.5, 0.25)) + integer(1, 1),
+                             jump_report((0.75, 3.5, 0.25), times=0, section=0),
+                             jump_report((0.75, 3.5, 0.25), section=2),
+                             jump_report((0.75, 3.5, 0.25), step=0.5),
+                             jump_report((1.75, 3.5, 0.25)), jump_report((2.25, 3.5, 0.25)),
+                             jump_report((0.75, 7.0, 0.25))):
+                with self.subTest(rejected=rejected):
+                    runner.send(12027, rejected)
+                    self.flush_commands(runner)
+                    self.flush_commands(witness)
+
+            valid = jump_report((0.75, 3.5, 0.25))
+            runner.send(12027, valid)
+            runner.send(1)
+            notice = self.take(runner, 11101)
+            self.assertEqual(notice, {1: runner_id, 2: 1, 7: 1,
+                                     **{tag: struct.pack("<f", value) for tag, value in zip(
+                                         (3, 4, 5, 6, 8, 9, 10, 11), (*saved, 27.0, 1.0, 0.0, 0.0, 0.125),
+                                     )}})
+            self.assertEqual(self.take(witness, 11101), notice)
+            self.assertEqual(self.take(runner, 2), {})
+            self.flush_commands(visitor)
+            role = game.role("local", runner_id)
+            self.assertEqual(tuple(role[axis] for axis in "xyz"), start)
+
+            runner.send(13032, position(saved))
+            self.assertEqual(self.take(witness, 11542), {1: runner_id, 2: 1, 3: 1,
+                                                       **{tag: struct.pack("<f", value)
+                                                          for tag, value in enumerate(saved, 4)}})
+            runner.send(12027, jump_report((1.25, 3.5, 0.25)))
+            self.assertEqual(self.take(runner, 11101), self.take(witness, 11101))
+            self.flush_commands(visitor)
+            role = game.role("local", runner_id)
+            self.assertEqual(tuple(role[axis] for axis in "xyz"), saved)
+
+        with self.serve(scene, game_factory=factory, accounts=accounts) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as runner:
+                self.take(runner, 10003)
+                runner.send(11271, integer(1, runner_id))
+                self.assertEqual(self.take(runner, 12354), {1: 0, 2: runner_id})
+                self.assertEqual(self.read_scene(runner, runner_id), saved)
+
+    def test_authored_jump_requires_a_standalone_ground_checked_scene(self):
+        """Reject accidental activation outside the supported scene profile."""
+        for attributes in ({"practice_jump": True}, {"practice_jump": 1}):
+            with self.subTest(**attributes), self.assertRaisesRegex(ValueError, "Practice jump"):
+                Scene(11, SPAWN, **attributes)
+
     def test_move_keeps_saved_and_visible_position_if_position_write_is_ignored(self):
         """Publish only saved ground movement and restore the last saved position on reconnect."""
         from inspect_poles import PoleGrid

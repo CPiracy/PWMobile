@@ -30,6 +30,7 @@ import global_daily_sign_in
 import global_duels
 import global_fate_presets
 import global_guild_training
+import global_jump
 import global_meridians
 import global_party
 import global_pet_feeding
@@ -715,6 +716,7 @@ class Scene:
     copy_deadline: int | None = None
     copy_progress: bool = False
     copy_reward: dict[str, object] | None = None
+    practice_jump: bool = False
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -746,6 +748,12 @@ class Scene:
             raise ValueError("Invalid movement speed")
         if type(self.require_ground_contact) is not bool:
             raise ValueError("Invalid ground contact setting")
+        if type(self.practice_jump) is not bool or (
+            self.practice_jump and (not self.require_ground_contact or self.instance != 1
+                                    or self.exit_to is not None or self.environment_id is not None
+                                    or self.practice_flight is not None or self.mount_min_level is not None)
+        ):
+            raise ValueError("Practice jump requires a standalone ground-checked scene")
         if type(self.practice_recovery) is not bool or (
             self.practice_recovery and (self.instance != 1 or self.exit_to is not None
                                         or self.environment_id is not None)
@@ -1458,7 +1466,8 @@ class GameHandler(BaseRequestHandler):
                                         DROP_ITEM_INFO,
                                         COPY_SCENE_PROGRESS,
                                         SCENE_BUILDING_UPDATE,
-                                        PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, PRACTICE_BATTLE_START,
+                                        PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, global_jump.NOTIFY,
+                                        PRACTICE_BATTLE_START,
                                         PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT,
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
                                     )))
@@ -1542,6 +1551,33 @@ class GameHandler(BaseRequestHandler):
                          and peer.scene_player is not None and peer.scene_player.room == player.room]
         for peer in listeners:
             peer.queue_scene_update(move=(player, body))
+
+    def handle_jump_report(self, payload):
+        """Publish the supported jump start to the actor and visible scene peers.
+
+        Send the event against exact scene-player identities. Ordinary ground
+        movement retains ownership of the live and saved position.
+
+        Args:
+            payload: Unmasked native jump report.
+        """
+        player = self.scene_player
+        if (not self.owns_scene_player(player) or self.role_selection_pending
+                or not player.scene.practice_jump or self.airbus_ride is not None):
+            return
+        role_id = player.role["id"]
+        notice = global_jump.start_notification(payload, role_id, player.scene.ground, self.position)
+        if notice is None:
+            return
+        role = self.server.role(self.account.id, role_id)
+        if role is None or (role["hp"] is not None and role["hp"] <= 0):
+            return
+        with self.server.connections_lock:
+            listeners = [(peer, receiver) for peer in self.server.connections if peer is not self
+                         and (receiver := peer.scene_player) is not None and receiver.room == player.room]
+        self.write_reply(global_jump.NOTIFY, notice, expected_player=player)
+        for peer, receiver in listeners:
+            peer.write_reply(global_jump.NOTIFY, notice, expected_player=receiver, visible_player=player)
 
     def handle_mount_mark(self, payload):
         if (mount_id := riding_mount_id(payload)) is None:
@@ -2088,6 +2124,9 @@ class GameHandler(BaseRequestHandler):
                     and self.scene.class_id == self.server.scene.class_id and self.practice_aircraft is None
                     and self.server.active_handler(self.account, self.role_id) is self):
                 self.enter_home(transform(body, self.nonce))
+            return
+        if message == global_jump.REPORT:
+            self.handle_jump_report(transform(body, self.nonce))
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,

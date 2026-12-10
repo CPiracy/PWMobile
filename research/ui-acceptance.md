@@ -654,6 +654,37 @@ TCP-зонд сменил лабораторный профиль так, что
 
 Подтверждение Reset обещает израсходовать Skill Resetting Orb, вернуть навыки к первому уровню, вернуть Skill points и сбросить Supreme Skill specializations. После штатного касания пришёл один пустой `12384`. В локальном профиле нет обработчика этого запроса. Ранг 2, 7 серебра, 4535 Spirit и ячейка 2 сохранились, снимки SQLite до запроса и после нового входа совпали. Одиночное снятие, результат сброса и судьба привязок остаются в [#50](https://github.com/CPiracy/PWMobile/issues/50). [Подтверждение](screenshots/skill-bar/tiger-maw-reset-20261209/50-reset-dialog.png) · [После запроса](screenshots/skill-bar/tiger-maw-reset-20261209/50-reset-result.png) · [События](screenshots/skill-bar/tiger-maw-reset-20261209/wire.ndjson) · [До запроса](screenshots/skill-bar/tiger-maw-reset-20261209/before-reset.json) · [После запроса](screenshots/skill-bar/tiger-maw-reset-20261209/after-reset.json) · [После нового входа](screenshots/skill-bar/tiger-maw-reset-20261209/after-cold-reentry.json)
 
+#### Сброс Tiger Maw с расходом орба в Pengwin
+
+10 декабря роль Reset50Role уровня 15 вошла в Archosaur `6/1` на Global
+AppGallery 17990 / ASTC 3715. В авторском профиле заранее сохранены Tiger Maw
+ранга 2, ячейка 2 и один Skill Resetting Orb `3050`. В окне Skills видны
+`2/0`, 178 дополнительного урона и расход MP 1,14%.
+
+Нажатие **Reset → Confirm** отправило один пустой `12384`. Сервер ответил
+`10408`, `11754` и `12914`. В интерфейсе стало `1/0`, 121 дополнительного
+урона и 0,95% MP. В сумке больше нет орба. В Skill Config остался Tiger Maw
+в ячейке 2. SQLite зафиксировала тот же базовый ID `41101` в ячейке и
+удалила запись второго ранга. При новом входе тот же ранг и привязка
+восстановились.
+
+Серебро 1000 и Spirit 10000 сохранились. Это правило авторского профиля.
+Диалог клиента обещает возврат Skill Points и сброс специализаций. Сколько
+очков вернёт исходный сервер и как он пересчитает специализации, открыто.
+Одиночное снятие Tiger Maw с панели тоже остаётся в #50.
+
+Гость `emulator-5680`, OpenGL ES 3.0 SwiftShader 4.0.0.1.
+
+[Ранг 2](screenshots/skill-bar/pengwin-reset-20261210/before.png) ·
+[Подтверждение](screenshots/skill-bar/pengwin-reset-20261210/dialog.png) ·
+[Ранг 1](screenshots/skill-bar/pengwin-reset-20261210/after.png) ·
+[Ячейка после повторного входа](screenshots/skill-bar/pengwin-reset-20261210/reentry.png) ·
+[События](screenshots/skill-bar/pengwin-reset-20261210/events.ndjson) ·
+[Состояние до](screenshots/skill-bar/pengwin-reset-20261210/before.json) ·
+[После Reset](screenshots/skill-bar/pengwin-reset-20261210/after.json) ·
+[После входа](screenshots/skill-bar/pengwin-reset-20261210/reentry.json) ·
+[#50](https://github.com/CPiracy/PWMobile/issues/50)
+
 ### Штатное повышение ранга умения
 
 В Global 17990 `SkillViewTipInfo.OnClickLevelUp` (`0x347DC9C`) передаёт `11967 CG_SKILL_LEVEL_UP`. Сериализатор `0x42048E8` пишет ID расширения умения в поле 1 и текущую форму в поле 2. Код умения из запроса применения `12890` требует отдельной сверки с ID расширения. У активного разблокированного умения кнопка Learn вызывает ту же ветку. Для неактивного умения обработчик `ClickSkillActive` открывает подтверждение с предметом и количеством из `Tab_SkillClass`.

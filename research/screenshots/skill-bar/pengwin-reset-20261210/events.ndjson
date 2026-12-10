@@ -1,0 +1,13 @@
+{"time": "2026-12-10T11:10:36+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-10T11:10:54+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 6}
+{"time": "2026-12-10T11:10:54+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 11754, "size": 32}
+{"time": "2026-12-10T11:10:54+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 12914, "size": 294}
+{"time": "2026-12-10T11:10:54+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 10408, "size": 17}
+{"time": "2026-12-10T11:12:51+00:00", "event": "reset50_wire", "direction": "read", "role_id": 1, "message": 12384, "size": 0}
+{"time": "2026-12-10T11:12:51+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 10408, "size": 25}
+{"time": "2026-12-10T11:12:51+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 11754, "size": 32}
+{"time": "2026-12-10T11:12:51+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 12914, "size": 294}
+{"time": "2026-12-10T11:17:22+00:00", "event": "game_role_selected", "role_id": 1}
+{"time": "2026-12-10T11:17:39+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 6}
+{"time": "2026-12-10T11:17:39+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 11754, "size": 32}
+{"time": "2026-12-10T11:17:39+00:00", "event": "reset50_wire", "direction": "written", "role_id": 1, "message": 12914, "size": 294}

@@ -139,11 +139,13 @@ from global_market_wire import (
     closed_market_message, market_arguments, own_market_message, public_market_message,
 )
 from global_missions import (
-    ACCEPTED, COMPLETED, COPY_SCENE_EVENT_REQUESTS, MAX_EXPERIENCE, MISSION_ABANDON, MISSION_ABANDON_RESULT,
+    ACCEPTED, COMPLETED, COPY_SCENE_EVENT_REQUESTS, MAX_EXPERIENCE, MAX_MISSION_ID,
+    MISSION_ABANDON, MISSION_ABANDON_RESULT,
     MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM,
-    MISSION_SPECIAL_OPERATE, MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE, MissionProfile,
+    MISSION_SPECIAL_OPERATE, MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE,
+    MissionArea, MissionProfile,
     current_copy_event, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot,
-    mission_stage, mission_timers, parse_missions,
+    mission_stage, mission_timers, parse_area, parse_missions,
     requested_mission_id,
 )
 from global_mount_skins import (
@@ -243,6 +245,8 @@ PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
 NPC_RECOVERY_REQUEST = 10531
 AUTO_COMBAT_UPDATE = 11214
+TELEPORT_IN_SCENE = 11800
+SYNC_CLIENT_MOVE_SERIAL = 11804
 LEAVE_COPY_SCENE = 10449
 CULTIVATION_TRIAL_ENTER = 12692
 ENTER_COPY_ENVIRONMENT = 12908
@@ -723,6 +727,42 @@ class PositionSaveResult:
     missions: tuple[int, ...]
     maze_event: int | None = None
 
+
+@dataclass(frozen=True)
+class MissionPortal:
+    """Define the entrance and destination of one same-scene mission transfer."""
+
+    portal_id: int
+    mission_id: int
+    entrance: MissionArea
+    destination: tuple[float, float, float]
+
+    @classmethod
+    def parse(cls, profile):
+        """Validate a scene profile's portal IDs, entrance, and destination.
+
+        Args:
+            profile: Portal ID, mission ID, source coordinates, radius, and destination.
+
+        Returns:
+            A portal with a normalized entrance and a destination outside it.
+
+        Raises:
+            ValueError: The route is invalid or could be repeated at its destination.
+        """
+        if (not isinstance(profile, dict)
+                or profile.keys() != {"portal_id", "mission_id", "source", "radius", "destination"}
+                or not positive_item_integer(profile["portal_id"])
+                or not positive_item_integer(profile["mission_id"]) or profile["mission_id"] > MAX_MISSION_ID
+                or not valid_position(profile["destination"])):
+            raise ValueError("Invalid mission portal profile")
+        entrance = parse_area(profile["source"], profile["radius"])
+        destination = tuple(profile["destination"])
+        if entrance.contains(destination):
+            raise ValueError("Mission portal destination must be outside its entrance")
+        return cls(profile["portal_id"], profile["mission_id"], entrance, destination)
+
+
 @dataclass(frozen=True)
 class Scene:
     class_id: int
@@ -749,6 +789,7 @@ class Scene:
     copy_reward: dict[str, object] | None = None
     practice_jump: bool = False
     wedding_scene_class: int | None = None
+    mission_portal: MissionPortal | dict[str, object] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -840,6 +881,13 @@ class Scene:
             object.__setattr__(self, "ground_profile", digest.hexdigest())
         elif self.ground is not None and not self.ground.allows_walk(self.spawn):
             raise ValueError("Scene spawn is outside the ground or below it")
+        if (portal := self.mission_portal) is not None:
+            if not isinstance(portal, MissionPortal):
+                portal = MissionPortal.parse(portal)
+            if self.ground is None or not all(self.ground.on_surface(point)
+                                              for point in (portal.entrance.position, portal.destination)):
+                raise ValueError("Mission portal requires ground surfaces at both ends")
+            object.__setattr__(self, "mission_portal", portal)
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
@@ -1235,6 +1283,7 @@ class GameHandler(BaseRequestHandler):
         self.show_costume_visuals = False
         self.next_mount_skin_deadline = None
         self.scene_move_serial = 0
+        self.client_move_serial = 1
         self.visible_scene_players = {}
         self.visible_shared_targets = {}
         self.visible_party_drops = set()
@@ -1905,6 +1954,10 @@ class GameHandler(BaseRequestHandler):
                 request, mission_id = self.server.cultivation
                 if transform(body, self.nonce) == request:
                     self.enter_mission_copy_scene(mission_id)
+            return
+        if message == TELEPORT_IN_SCENE:
+            if self.scene_acknowledged and self.scene.mission_portal is not None:
+                self.use_mission_portal(transform(body, self.nonce))
             return
         if message == global_practice.UPGRADE_REQUEST:
             if self.server.practice and self.scene_acknowledged and not self.role_selection_pending:
@@ -6287,6 +6340,50 @@ class GameHandler(BaseRequestHandler):
                 self.leave_scene()
         except sqlite3.Error as error:
             record("game_maze_scene_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+
+    def use_mission_portal(self, payload):
+        """Move the active role within its scene after confirming mission eligibility.
+
+        Persist the destination in the same transaction that checks the
+        mission. Publish the position and the next client movement serial
+        without advancing the quest objective.
+
+        Args:
+            payload: Unmasked request containing the portal ID.
+        """
+        scene, role_id = self.scene, self.role_id
+        portal = scene.mission_portal
+        if (payload != integer(1, portal.portal_id) or self.role_selection_pending
+                or not portal.entrance.contains(self.position)
+                or self.practice_aircraft is not None or self.airbus_ride is not None or self.copy_mount is not None
+                or self.server.active_handler(self.account, role_id) is not self):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, role_id)).fetchone()
+                if (role is None or role["hp"] == 0
+                        or (role["scene_class"], role["scene_instance"]) != (scene.class_id, scene.instance)
+                        or not portal.entrance.contains((role["x"], role["y"], role["z"]))
+                        or mission_stage(database, role_id, portal.mission_id) != ACCEPTED):
+                    return
+                if update_role_position(database, self.account.id, role_id, portal.destination,
+                                        scene, scene.ground_profile) != 1:
+                    return
+        except sqlite3.Error as error:
+            record("game_mission_portal_write_rejected", role_id=role_id, reason=type(error).__name__)
+            return
+        self.position = portal.destination
+        self.client_move_serial = self.client_move_serial % MAX_STAT + 1
+        coordinates = b"".join(real(field, value) for field, value in enumerate(self.position, 2))
+        with self.send_lock:
+            self.write_reply(FORCE_POSITION, integer(1, role_id) + coordinates + integer(5, 0) + integer(6, -1),
+                             expected_player=self.scene_player)
+            self.write_reply(SYNC_CLIENT_MOVE_SERIAL, integer(1, self.client_move_serial),
+                             expected_player=self.scene_player)
+        self.publish_scene_movement()
+        record("game_mission_portal_used", role_id=role_id, portal_id=portal.portal_id, mission_id=portal.mission_id,
+               scene=scene.class_id, position=self.position)
 
     def start_maze_phase(self):
         if (self.server.maze_phase_checkpoint is None or self.scene.class_id != MAZE_SCENE_CLASS

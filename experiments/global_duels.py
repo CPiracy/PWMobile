@@ -20,21 +20,27 @@ OPEN_DUEL_LEVEL = 15
 REPLY_GRACE_SECONDS = 2
 ACCEPT = 0
 DECLINE = 1
+SHOW_COUNTDOWN = 0
+START_FIGHT = 1
+END_FIGHT = 2
 
 
 @dataclass(frozen=True)
 class DuelTiming:
     confirm_seconds: int
     prepare_seconds: int
+    fight_seconds: int | None = None
 
     def __post_init__(self):
         if (not positive_item_integer(self.confirm_seconds) or type(self.prepare_seconds) is not int
-                or not 1 <= self.prepare_seconds < 60):
+                or not 1 <= self.prepare_seconds < 60
+                or (self.fight_seconds is not None and not positive_item_integer(self.fight_seconds))):
             raise ValueError("Invalid Global duel timing")
 
     @classmethod
     def parse(cls, config):
-        if not isinstance(config, dict) or config.keys() != cls.__dataclass_fields__.keys():
+        if (not isinstance(config, dict) or not {"confirm_seconds", "prepare_seconds"} <= config.keys()
+                or config.keys() - cls.__dataclass_fields__.keys()):
             raise ValueError("Invalid Global duel timing")
         return cls(**config)
 
@@ -44,11 +50,12 @@ class DuelPair:
     challenger: "ScenePlayer"
     recipient: "ScenePlayer"
     deadline: float
-    preparing: bool = False
+    phase: int | None = None
+    fight_seconds: int | None = None
 
 
 class Duels:
-    """Keep one pending invitation or preparation per participant under the scene lock."""
+    """Keep one invitation or duel per participant under the connection lock."""
 
     def __init__(self):
         self.pairs = {}
@@ -56,7 +63,8 @@ class Duels:
 
     def active(self, player, now):
         pair = self.pairs.get(player)
-        if pair is not None and pair.deadline <= now:
+        if (pair is not None and pair.deadline <= now
+                and (pair.phase is None or pair.fight_seconds is None)):
             self.discard(player, expect_reply=True)
             return None
         return pair
@@ -70,7 +78,7 @@ class Duels:
     def take_invitation(self, player, now):
         pair = self.active(player, now)
         self.reply_deadlines.pop(player, None)
-        if pair is None or pair.preparing or pair.recipient is not player:
+        if pair is None or pair.phase is not None or pair.recipient is not player:
             return None
         self.discard(player)
         return pair
@@ -79,6 +87,23 @@ class Duels:
         pair = self.pairs.get(player)
         self.discard(player, expect_reply=pair is not None and pair.challenger is player)
         self.reply_deadlines.pop(player, None)
+        return pair if pair is not None and pair.phase == START_FIGHT else None
+
+    def advance(self, now):
+        """Advance opted-in preparation and fight deadlines once."""
+        updates = []
+        for pair in tuple(dict.fromkeys(self.pairs.values())):
+            if pair.fight_seconds is None or pair.deadline > now:
+                continue
+            if pair.phase == SHOW_COUNTDOWN:
+                active = DuelPair(pair.challenger, pair.recipient, now + pair.fight_seconds,
+                                  phase=START_FIGHT, fight_seconds=pair.fight_seconds)
+                self.reserve(active)
+                updates.append((active, START_FIGHT))
+            elif pair.phase == START_FIGHT:
+                self.discard(pair.challenger)
+                updates.append((pair, END_FIGHT))
+        return updates
 
     def reserve(self, pair):
         self.pairs[pair.challenger] = self.pairs[pair.recipient] = pair
@@ -86,7 +111,7 @@ class Duels:
     def discard(self, player, *, expect_reply=False):
         if (pair := self.pairs.get(player)) is not None:
             del self.pairs[pair.challenger], self.pairs[pair.recipient]
-            if expect_reply and not pair.preparing:
+            if expect_reply and pair.phase is None:
                 self.reply_deadlines[pair.recipient] = pair.deadline + REPLY_GRACE_SECONDS
 
 
@@ -110,4 +135,8 @@ def invitation_packet(challenger, confirmation_seconds):
 
 
 def preparation_packet(opponent_id, deadline):
-    return integer(1, 0) + integer(2, opponent_id) + integer(3, deadline)
+    return state_packet(SHOW_COUNTDOWN, opponent_id) + integer(3, deadline)
+
+
+def state_packet(state, opponent_id):
+    return integer(1, state) + integer(2, opponent_id)

@@ -23204,6 +23204,58 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(a)
                 self.flush_commands(b)
 
+    def test_opt_in_duel_advances_both_peers_through_fight_and_ends_on_timer(self):
+        options = {"confirm_seconds": 12, "prepare_seconds": 3, "fight_seconds": 5}
+        scene = Scene(11, SPAWN, duel=options)
+        with self.serve(scene, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            clock = Mock(return_value=1000)
+            web.clock = clock
+            tickets = [self.ticket(web, key)[1] for key in (TEST_KEY, OTHER_KEY)]
+            with self.connect(game, tickets[0]) as a, self.connect(game, tickets[1]) as b:
+                peers, roles = (a, b), []
+                for client, name in zip(peers, ("SparA", "SparB")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    roles.append(role)
+                    self.read_scene(client, role, config={587: 0, 1492: 1, 1495: 15})
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                self.assertEqual(self.take(a, 12507)[4], roles[1])
+                self.assertEqual(self.take(b, 12507)[4], roles[0])
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id IN (?, ?)", roles)
+                a.send(10117, integer(1, roles[1]))
+                self.take(b, 11844)
+                b.send(12117, integer(1, 0))
+                self.assertEqual(self.take(a, 10351), {1: 0, 2: roles[1], 3: 1003})
+                self.assertEqual(self.take(b, 10351), {1: 0, 2: roles[0], 3: 1003})
+
+                clock.return_value = 1003
+                game.service_actions()
+                self.assertEqual(self.take(a, 10351), {1: 1, 2: roles[1]})
+                self.assertEqual(self.take(b, 10351), {1: 1, 2: roles[0]})
+                clock.return_value = 1008
+                game.service_actions()
+                self.assertEqual(self.take(a, 10351), {1: 2, 2: roles[1]})
+                self.assertEqual(self.take(b, 10351), {1: 2, 2: roles[0]})
+                game.service_actions()
+                for client in peers:
+                    self.flush_commands(client)
+
+                a.send(10117, integer(1, roles[1]))
+                self.take(b, 11844)
+                b.send(12117, integer(1, 0))
+                self.take(a, 10351)
+                self.take(b, 10351)
+                clock.return_value = 1011
+                game.service_actions()
+                self.assertEqual(self.take(a, 10351), {1: 1, 2: roles[1]})
+                self.assertEqual(self.take(b, 10351), {1: 1, 2: roles[0]})
+                b.socket.shutdown(socket.SHUT_RDWR)
+                self.assertEqual(self.take(a, 10351), {1: 2, 2: roles[1]})
+                self.assertEqual(self.take(a, 10528), {1: roles[1]})
+
     def test_native_duel_invites_require_consent_and_prepare_only_the_two_peers(self):
         third_key = "third-account-key-for-native-duel"
         accounts = ACCOUNTS | {"third": third_key}

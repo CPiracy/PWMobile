@@ -1260,7 +1260,8 @@ class GameHandler(BaseRequestHandler):
                     if self.practice_pet_active and self in self.server.connections:
                         pet = previous.scene.practice_pet
                         self.write_reply(DELETE_OBJECT, integer(1, pet.object_id))
-                    self.server.duels.detach(previous)
+                    if (duel := self.server.duels.detach(previous)) is not None:
+                        self.server.publish_duel_state_locked(duel, global_duels.END_FIGHT, departed=previous)
                 self.practice_pet_active = False
             self.scene_player = player
             if player is None and previous is None:
@@ -6859,12 +6860,13 @@ class GlobalGameServer(ThreadingTCPServer):
         if (argument := global_duels.duel_argument(message, payload)) is None:
             return
         with self.connections_lock:
+            now = self.world.clock()
+            self.advance_duels_locked(now)
             player = handler.scene_player
             if not handler.owns_scene_player(player):
                 return
             timing = player.scene.duel
             role_id = player.role["id"]
-            now = self.world.clock()
             responding = message == global_duels.DUEL_REPLY
             if responding:
                 pending = self.duels.take_invitation(player, now)
@@ -6890,7 +6892,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 return
             if responding:
                 deadline = math.ceil(now + timing.prepare_seconds)
-                self.duels.reserve(global_duels.DuelPair(target, player, deadline, preparing=True))
+                self.duels.reserve(global_duels.DuelPair(
+                    target, player, deadline, phase=global_duels.SHOW_COUNTDOWN, fight_seconds=timing.fight_seconds,
+                ))
                 for endpoint, current, other in ((handler, player, target), (peer, target, player)):
                     body = global_duels.preparation_packet(other.role["id"], deadline)
                     endpoint.write_reply(global_duels.DUEL_STATE, body, expected_player=current, visible_player=other)
@@ -6898,6 +6902,23 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.duels.reserve(global_duels.DuelPair(player, target, now + timing.confirm_seconds))
                 body = global_duels.invitation_packet(actor_role, timing.confirm_seconds)
                 peer.write_reply(global_duels.DUEL_INVITATION, body, expected_player=target, visible_player=player)
+
+    def publish_duel_state_locked(self, pair, state, *, departed=None):
+        """Queue a duel phase for current participants under the connection lock."""
+        for player, opponent in ((pair.challenger, pair.recipient), (pair.recipient, pair.challenger)):
+            if player is departed:
+                continue
+            endpoint = next((candidate for candidate in self.connections if candidate.owns_scene_player(player)), None)
+            if endpoint is not None:
+                endpoint.write_reply(
+                    global_duels.DUEL_STATE, global_duels.state_packet(state, opponent.role["id"]),
+                    expected_player=player, visible_player=None if departed is not None else opponent,
+                )
+
+    def advance_duels_locked(self, now):
+        """Advance authored duel deadlines and publish each phase once."""
+        for pair, state in self.duels.advance(now):
+            self.publish_duel_state_locked(pair, state)
 
     def team_peers(self):
         with self.connections_lock:
@@ -7476,6 +7497,9 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Check mission, combat and scored match deadlines between heartbeats.
         """
+        with self.connections_lock:
+            if self.duels.pairs:
+                self.advance_duels_locked(self.world.clock())
         if self.shared_targets:
             self.advance_shared_respawns()
         now = monotonic()

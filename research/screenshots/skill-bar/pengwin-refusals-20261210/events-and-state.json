@@ -1,0 +1,56 @@
+{
+  "learning": {
+    "before": {"cooldown": [], "group_cooldown": [], "learned": [[41101]], "panel": [], "ranks": [], "silver": [[150]], "spirit": [[524]], "target": [], "vitals": [[55, 49, 61, 0]]},
+    "after": {"cooldown": [], "group_cooldown": [], "learned": [[41101]], "panel": [], "ranks": [], "silver": [[150]], "spirit": [[524]], "target": [], "vitals": [[55, 49, 61, 0]]},
+    "events": [
+      {"time": "2026-12-10T08:41:00+00:00", "event": "skill3_wire", "utc_ns": 1796892060957840484, "direction": "read", "message": 10579, "role": 1, "body_bytes": 6, "position": [186.92999267578125, 300.01, 182.0399932861328], "fields": [[1, 2], [2, 41100]]},
+      {"time": "2026-12-10T08:41:25+00:00", "event": "skill3_wire", "utc_ns": 1796892085535708138, "direction": "read", "message": 10579, "role": 1, "body_bytes": 6, "position": [186.92999267578125, 300.01, 182.0399932861328], "fields": [[1, 2], [2, 41100]]},
+      {"time": "2026-12-10T08:42:40+00:00", "event": "skill3_wire", "utc_ns": 1796892160582839615, "direction": "read", "message": 11967, "role": 1, "body_bytes": 6, "position": [186.92999267578125, 300.01, 182.0399932861328], "fields": [[1, 41100], [2, 0]]},
+      {"time": "2026-12-10T08:42:40+00:00", "event": "game_practice_skill_learned", "role_id": 1, "skill_id": 41101, "rank": 1}
+    ]
+  },
+  "distance": {
+    "window_ns": [1796893865655801923, 1796893872002997220],
+    "before": {"cooldown": [], "group_cooldown": [], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [], "vitals": [[55, 49, 61, 0]]},
+    "after": {"cooldown": [], "group_cooldown": [], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [], "vitals": [[55, 49, 61, 0]]},
+    "target_position": [188.42999267578125, 300.01, 182.7899932861328],
+    "distance_m": 1.677,
+    "events": [
+      {"time": "2026-12-10T09:11:06+00:00", "event": "skill3_wire", "utc_ns": 1796893866686641343, "direction": "read", "message": 12890, "role": 1, "body_bytes": 58, "position": [186.92999267578125, 300.01, 182.0399932861328], "fields": [[1, 41102], [2, 2006667]]}
+    ]
+  },
+  "automatic_target": {
+    "window_ns": [1796893279943999596, 1796893286286775453],
+    "before": {"cooldown": [[1796893181170]], "group_cooldown": [], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [[2006667, 93, 120, 1]], "vitals": [[55, 49, 61, 0]]},
+    "after": {"cooldown": [[1796893181170]], "group_cooldown": [[612, 1796893284938]], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [[2006667, 72, 120, 1]], "vitals": [[55, 49, 54, 0]]},
+    "events": [
+      {"time": "2026-12-10T09:01:20+00:00", "event": "skill3_wire", "utc_ns": 1796893280437274007, "direction": "read", "message": 12890, "role": 1, "body_bytes": 58, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 41102], [2, 2006667]]},
+      {"time": "2026-12-10T09:01:20+00:00", "event": "skill3_wire", "utc_ns": 1796893280440825810, "direction": "written", "message": 10241, "role": 1, "body_bytes": 6, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 612], [2, 4500]]},
+      {"time": "2026-12-10T09:01:20+00:00", "event": "skill3_wire", "utc_ns": 1796893280441082821, "direction": "written", "message": 10639, "role": 1, "body_bytes": 42, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 41102], [2, 1], [3, 2006667], [10, 0]]},
+      {"time": "2026-12-10T09:01:20+00:00", "event": "skill3_wire", "utc_ns": 1796893280441162623, "direction": "written", "message": 10708, "role": 1, "body_bytes": 8, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 2006667], [2, 7], [3, 21]]},
+      {"time": "2026-12-10T09:01:20+00:00", "event": "skill3_wire", "utc_ns": 1796893280441206710, "direction": "written", "message": 10937, "role": 1, "body_bytes": 8, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 1], [2, 2], [3, 41102]]},
+      {"time": "2026-12-10T09:01:20+00:00", "event": "skill3_wire", "utc_ns": 1796893280441247147, "direction": "written", "message": 12432, "role": 1, "body_bytes": 12, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 1], [2, 49], [3, 54], [5, 49], [6, 61], [9, 0]]},
+      {"time": "2026-12-10T09:01:20+00:00", "event": "skill3_wire", "utc_ns": 1796893280441402136, "direction": "written", "message": 10672, "role": 1, "body_bytes": 6, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 2006667], [2, 72]]}
+    ]
+  },
+  "cooldown": {
+    "window_ns": [1796893312019058459, 1796893318036417518],
+    "before": {"cooldown": [[1796893181170]], "group_cooldown": [[612, 1796893284938]], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [[2006667, 72, 120, 1]], "vitals": [[55, 49, 54, 0]]},
+    "after": {"cooldown": [[1796893181170]], "group_cooldown": [[612, 1796893316913]], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [[2006667, 51, 120, 1]], "vitals": [[55, 49, 47, 0]]},
+    "events": [
+      {"time": "2026-12-10T09:01:52+00:00", "event": "skill3_wire", "utc_ns": 1796893312412625498, "direction": "read", "message": 12890, "role": 1, "body_bytes": 58, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 41102], [2, 2006667]]},
+      {"time": "2026-12-10T09:01:52+00:00", "event": "skill3_wire", "utc_ns": 1796893312415351867, "direction": "written", "message": 10241, "role": 1, "body_bytes": 6, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 612], [2, 4500]]},
+      {"time": "2026-12-10T09:01:52+00:00", "event": "skill3_wire", "utc_ns": 1796893312415431346, "direction": "written", "message": 10639, "role": 1, "body_bytes": 42, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 41102], [2, 1], [3, 2006667], [10, 0]]},
+      {"time": "2026-12-10T09:01:52+00:00", "event": "skill3_wire", "utc_ns": 1796893312415508359, "direction": "written", "message": 10708, "role": 1, "body_bytes": 8, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 2006667], [2, 7], [3, 21]]},
+      {"time": "2026-12-10T09:01:52+00:00", "event": "skill3_wire", "utc_ns": 1796893312415553081, "direction": "written", "message": 10937, "role": 1, "body_bytes": 8, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 1], [2, 2], [3, 41102]]},
+      {"time": "2026-12-10T09:01:52+00:00", "event": "skill3_wire", "utc_ns": 1796893312415589100, "direction": "written", "message": 12432, "role": 1, "body_bytes": 12, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 1], [2, 49], [3, 47], [5, 49], [6, 61], [9, 0]]},
+      {"time": "2026-12-10T09:01:52+00:00", "event": "skill3_wire", "utc_ns": 1796893312415625673, "direction": "written", "message": 10672, "role": 1, "body_bytes": 6, "position": [186.71217346191406, 300.1063232421875, 182.4915771484375], "fields": [[1, 2006667], [2, 51]]}
+    ]
+  },
+  "friendly_only": {
+    "window_ns": [1796894439861032933, 1796894447327653952],
+    "before": {"cooldown": [], "group_cooldown": [], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [], "vitals": [[55, 49, 61, 0]]},
+    "after": {"cooldown": [], "group_cooldown": [], "learned": [], "panel": [[2, 41101]], "ranks": [[41101, 2]], "silver": [], "spirit": [[null]], "target": [], "vitals": [[55, 49, 61, 0]]},
+    "events": []
+  }
+}

@@ -24467,6 +24467,66 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(received, {b"Alpha": (role_a, b"CourierA"), b"Bravo": (role_b, b"CourierB")})
                     self.flush_commands(client)
 
+    def test_authored_bigworld_chat_checks_levels_and_keeps_its_own_cooldown(self):
+        """Deliver channel 22 between ready roles and keep its interval separate from World."""
+        profile = {"server_level": 18, "minimum_server_level": 15, "minimum_role_level": 10,
+                   "cooldown_seconds": 60}
+        factory = partial(GlobalGameServer, bigworld_chat=profile)
+        remote_scene = Scene(93, (20, 0, 20))
+        config = {223: 1, 587: 0, 592: 0, 733: 0, 2207: 1, 2208: 15, 2209: 10}
+        with self.serve(extra_scenes=(remote_scene,), starting_stats=LAB_STARTING_STATS,
+                        world_chat_cooldown=0, game_factory=factory) as (web, game):
+            appearance = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+            author = game.create_role("local", "PublicAuthor", appearance, [42, 131])
+            reader = game.create_role("second", "PublicReader", appearance, [42, 131])
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 10 WHERE character_id = ?", (author["id"],))
+            game.persist_scene_entry("second", reader, remote_scene, position=remote_scene.spawn)
+            _, author_ticket = self.ticket(web, TEST_KEY)
+            _, reader_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, author_ticket) as sender, self.connect(game, reader_ticket) as recipient:
+                for client, role, level, scene_class in ((sender, author, 10, 11), (recipient, reader, 1, 93)):
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role["id"]))
+                    self.take(client, 12354)
+                    self.read_scene(client, role["id"], level, class_id=scene_class, config=config)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12432)[79], 18)
+                    self.flush_commands(client)
+
+                recipient.send(10879, text(1, "Below level") + integer(2, 22))
+                self.flush_commands(recipient)
+                self.flush_commands(sender)
+                sender.send(10879, text(1, "Public message") + integer(2, 22) + integer(9, 41))
+                for client in (sender, recipient):
+                    message = self.take(client, 12560)
+                    self.assertEqual((message[1], message[2], message[9]), (b"Public message", 22, 41))
+                    self.assertEqual(dict(scalar_fields(message[5]))[1], author["id"])
+
+                sender.send(10879, text(1, "Too soon") + integer(2, 22))
+                self.flush_commands(sender)
+                self.flush_commands(recipient)
+                sender.send(10879, text(1, "World still open") + integer(2, 1))
+                for client in (sender, recipient):
+                    message = self.take(client, 12560)
+                    self.assertEqual((message[1], message[2]), (b"World still open", 1))
+
+    def test_bigworld_chat_rejects_an_underlevel_world(self):
+        """Keep the advertised channel closed until the configured server level is reached."""
+        profile = {"server_level": 14, "minimum_server_level": 15, "minimum_role_level": 1,
+                   "cooldown_seconds": 0}
+        factory = partial(GlobalGameServer, bigworld_chat=profile)
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LockedPublic")
+                self.read_scene(client, role, config={587: 0, 2207: 1, 2208: 15, 2209: 1})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 79: 14})
+                client.send(10879, text(1, "Below world level") + integer(2, 22))
+                self.flush_commands(client)
+
     def test_world_chat_waits_for_scene_ack_after_role_selection(self):
         """Keep the newly selected role out of World until it confirms the scene."""
         config = {223: 1, 587: 0, 592: 0, 733: 0}

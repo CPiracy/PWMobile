@@ -67,7 +67,7 @@ class LocalAccount:
         self.access_key = access_key
         self.lock = RLock()
         self.game_socket = None
-        self.world_chat_deadline = 0
+        self.public_chat_deadlines = {}
         self.character_id = None
         self.signal_selections = {}
         self.practice_counter_buffs = {}
@@ -2013,6 +2013,7 @@ def main(argv=None, *, game_factory=None):
                         help="expose the local guild bidding ledger as a read-only game auction list")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
+    parser.add_argument("--game-bigworld-chat", type=Path, help="JSON profile for local BigWorld text chat")
     parser.add_argument("--game-nearby-chat-radius", type=float,
                         help="enable local Nearby chat within this distance (requires --game-scene-players)")
     parser.add_argument("--game-artifacts", type=Path, help="JSON catalog for the authored artifact pack")
@@ -2057,6 +2058,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
             or args.game_tournament_lottery is not None
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
+            or args.game_bigworld_chat is not None
             or args.game_home_scene is not None
             or args.game_guild_training is not None or args.game_partnership_snapshots
             or args.game_guild_alliance_accept or args.game_guild_alliance_propose or args.game_fate_presets
@@ -2286,11 +2288,17 @@ def main(argv=None, *, game_factory=None):
                     cards = json.loads(args.game_card_formations.read_text(encoding="utf-8-sig"))
                     if not isinstance(cards, dict):
                         raise ValueError("--game-card-formations requires a JSON object")
+                bigworld_chat = None
+                if args.game_bigworld_chat is not None:
+                    bigworld_chat = json.loads(args.game_bigworld_chat.read_text(encoding="utf-8-sig"))
+                    if not isinstance(bigworld_chat, dict):
+                        raise ValueError("--game-bigworld-chat requires a JSON object")
                 game = (game_factory or GlobalGameServer)(
                     server, args.game_port, scene, world_id=args.game_world_id,
                     send_mask=load_send_mask(args.game_send_mask_file), extra_scenes=extra_scenes,
                     progression=progression, quest=quest, starting_stats=starting_stats,
                     world_chat_cooldown=args.game_world_chat_cooldown, bag=bag,
+                    **({"bigworld_chat": bigworld_chat} if bigworld_chat is not None else {}),
                     **({"title_luck_bonuses": title_luck_bonuses} if title_luck_bonuses is not None else {}),
                     **({"practice": practice} if practice is not None else {}),
                     **({"cultivation": cultivation} if cultivation is not None else {}),

@@ -17,6 +17,7 @@ from time import monotonic, time, time_ns
 
 import global_achievements
 import global_auction
+import global_bigworld_chat
 import global_card_formation
 import global_chat_frames
 import global_common_limit_shop as limited_shop
@@ -1642,7 +1643,7 @@ class GameHandler(BaseRequestHandler):
                     return
                 chat = self.dispatch(message, body, sequence=sequence)
             if chat is not None:
-                self.server.broadcast_world_chat(chat)
+                self.server.broadcast_public_chat(chat)
 
     def dispatch(self, message, body, *, sequence=None):
         """Handle a game frame for the authenticated socket.
@@ -1653,7 +1654,7 @@ class GameHandler(BaseRequestHandler):
             sequence: Sequence number of the client frame, when present.
 
         Returns:
-            A World chat message to deliver after releasing the account lock,
+            A public chat message to deliver after releasing the account lock,
             or None when no deferred delivery is needed.
         """
         if message == HEARTBEAT:
@@ -1763,7 +1764,8 @@ class GameHandler(BaseRequestHandler):
                 arguments = attack_arguments(transform(body, self.nonce))
                 record("game_auto_probe_attack_attempt", role_id=self.role_id,
                        target_id=arguments[1] if arguments is not None else None)
-        if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None):
+        if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None
+                                           or self.server.bigworld_chat is not None):
             payload = transform(body, self.nonce)
             if self.server.scene_players and (tell := tell_chat_request(payload)) is not None:
                 self.deliver_addressed_chat(*tell, message=RECEIVE_WORLD_CHAT)
@@ -1776,8 +1778,14 @@ class GameHandler(BaseRequestHandler):
             elif (self.server.nearby_chat_radius is not None
                   and (nearby_chat := plain_chat_request(payload, NEARBY_CHAT_CHANNEL)) is not None):
                 self.server.send_nearby_chat(self, nearby_chat[0])
-            elif self.server.world_chat_cooldown is not None:
-                return self.prepare_world_chat(payload)
+            elif ((bigworld := self.server.bigworld_chat) is not None
+                  and bigworld.server_level >= bigworld.minimum_server_level
+                  and (chat := plain_chat_request(payload, global_bigworld_chat.CHANNEL)) is not None):
+                return self.prepare_public_chat(chat, global_bigworld_chat.CHANNEL, bigworld.cooldown_seconds,
+                                                minimum_level=bigworld.minimum_role_level)
+            elif (self.server.world_chat_cooldown is not None
+                  and (chat := plain_chat_request(payload, WORLD_CHAT_CHANNEL)) is not None):
+                return self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
             return
         if message == global_chat_frames.SET_CHAT_FRAME:
             if self.server.chat_frame and self.scene_acknowledged:
@@ -4626,34 +4634,37 @@ class GameHandler(BaseRequestHandler):
             self.publish_level(role)
         self.reply(GET_EXPERIENCE, integer(1, amount))
 
-    def prepare_world_chat(self, payload):
-        """Prepare a World message from the current role in a confirmed scene.
+    def prepare_public_chat(self, chat, channel, cooldown, *, minimum_level=0):
+        """Prepare a public message from the current role in a confirmed scene.
+
+        Each channel has its own cooldown so sending in BigWorld leaves ordinary
+        World available. Defer the fanout until the account lock is released.
 
         Args:
-            payload: Encoded request containing the message and channel.
+            chat: Validated text and optional frame style.
+            channel: Channel to encode in the outgoing message.
+            cooldown: Minimum interval in seconds for this channel and account.
+            minimum_level: Lowest role level allowed to send in this channel.
 
         Returns:
             The broadcast payload, or None if the request was rejected.
         """
-        cooldown = self.server.world_chat_cooldown
         now = monotonic()
-        if not self.scene_acknowledged or (cooldown and now < self.account.world_chat_deadline):
+        if not self.scene_acknowledged or now < self.account.public_chat_deadlines.get(channel, 0):
             return None
-        request = plain_chat_request(payload, WORLD_CHAT_CHANNEL)
-        if request is None:
-            return None
-        content, style = request
+        content, style = chat
         role = self.server.role(self.account.id, self.role_id)
-        if role is None:
+        if role is None or role["level"] < minimum_level:
             return None
         if self.server.chat_frame:
             with closing(self.server.world.connect()) as database:
                 style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
-        message = blob(1, content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, chat_actor(role))
+        message = blob(1, content) + integer(2, channel) + blob(5, chat_actor(role))
         if style is not None:
             message += integer(9, style)
-        self.world_chat_author = (role["id"], role["level"])
-        self.account.world_chat_deadline = now + cooldown
+        if channel == WORLD_CHAT_CHANNEL:
+            self.world_chat_author = (role["id"], role["level"])
+        self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
     def change_chat_frame(self, payload):
@@ -5432,6 +5443,8 @@ class GameHandler(BaseRequestHandler):
             if self.server.world_chat_cooldown is not None:
                 config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
                 config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
+            if self.server.bigworld_chat is not None:
+                config += self.server.bigworld_chat.config_packet()
             if self.server.nearby_chat_radius is not None:
                 config += integer(OPEN_NEARBY_CHAT, 1)
             if self.server.chat_frame:
@@ -5727,7 +5740,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False,
-                 cultivation=None, card_formations=None, tournament_lottery=None):
+                 cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
         """Initialize the game service with scene and feature profiles.
 
         Validate referenced maps and positions before opening the listener.
@@ -5744,6 +5757,7 @@ class GlobalGameServer(ThreadingTCPServer):
             quest: Mission and copy-scene configuration.
             starting_stats: Initial role attributes by profession and profile.
             world_chat_cooldown: Minimum interval between World messages.
+            bigworld_chat: Authored BigWorld chat levels and independent cooldown.
             homestead_map: Enable the homestead map branch on this server.
             bag: Backpack catalog and capacity.
             shop: NPC shop configuration.
@@ -5845,6 +5859,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
+        self.bigworld_chat = global_bigworld_chat.BigWorldChat.parse(bigworld_chat)
+        if (self.bigworld_chat is not None and self.level_limits is not None
+                and self.bigworld_chat.server_level != self.level_limits.server_level):
+            raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
         if self.card_formation is not None and self.card_formation.upgrade_material_id is not None:
             material = self.bag.items.get(self.card_formation.upgrade_material_id) if self.bag is not None else None
@@ -7084,7 +7102,12 @@ class GlobalGameServer(ThreadingTCPServer):
             peer, player = peers[recipient]
             peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
 
-    def broadcast_world_chat(self, payload):
+    def broadcast_public_chat(self, payload):
+        """Send a prepared public message to the active accounts in this world.
+
+        Args:
+            payload: Encoded public chat from the dispatching account.
+        """
         with self.connections_lock:
             connections = tuple(self.connections)
         for handler in connections:
@@ -7917,6 +7940,10 @@ class GlobalGameServer(ThreadingTCPServer):
             The live attributes, or None if the role has none to send.
         """
         attributes = live_attributes(self.role_with_effective_luck(role), self.level_limits)
+        if self.bigworld_chat is not None and self.level_limits is None:
+            attributes = (attributes or {1: role["id"]}) | {
+                global_bigworld_chat.SERVER_LEVEL: self.bigworld_chat.server_level,
+            }
         if self.has_fixed_weapon_attack:
             attack = attack or self.physical_attack_report(role["id"])
             return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack["effective"][0]}

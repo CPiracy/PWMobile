@@ -13376,6 +13376,35 @@ class GlobalGameTest(unittest.TestCase):
                 roles = self.take(client, 10003)
                 self.assertEqual((roles[11], roles[12], roles[14], roles[13]), (77, 71, 2**64 - 1, 2**64 - 2))
 
+    def test_role_creator_requests_two_name_lists_without_reserving_names(self):
+        """Suggest unused names during role creation without writing any reservation."""
+        with self.serve() as (web, game):
+            game.create_role("second", "AlderBrook", {2: 0, 3: 1}, [])
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(12293, integer(1, 0))
+                self.flush_commands(client)
+                with patch("global_character_names.sample", side_effect=lambda names, count: names[:count]):
+                    client.send(12293)
+                    suggestions = self.take(client, 11972, repeated=True)
+                male_names = [value.decode() for field, value in suggestions if field == 1]
+                female_names = [value.decode() for field, value in suggestions if field == 2]
+                self.assertEqual([value for field, value in suggestions if field == 3], [1])
+                self.assertGreater(len(male_names), 1)
+                self.assertGreater(len(female_names), 1)
+                self.assertEqual(len(set(male_names + female_names)), len(male_names + female_names))
+                self.assertNotIn("alderbrook", [name.casefold() for name in male_names + female_names])
+                self.assertTrue(all(name.isascii() and name.isalpha() for name in male_names + female_names))
+
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM characters").fetchone()[0], 1)
+                role = self.create(client, female_names[0])
+                self.read_scene(client, role)
+                self.assertEqual(game.role("local", role)["name"], female_names[0])
+                client.send(12293)
+                self.flush_commands(client)
+
     def test_role_creation_rolls_back_if_its_game_record_is_not_saved(self):
         """Do not reserve the name when the game role cannot be written.
 

@@ -19,6 +19,7 @@ import global_achievements
 import global_auction
 import global_bigworld_chat
 import global_card_formation
+import global_character_names
 import global_chat_frames
 import global_common_limit_shop as limited_shop
 import global_constellation
@@ -1659,6 +1660,12 @@ class GameHandler(BaseRequestHandler):
         """
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if message == global_character_names.REQUEST_NAMES:
+            if not body and self.role_id is None:
+                with closing(self.server.world.connect()) as database:
+                    suggestions = global_character_names.random_names_packet(database)
+                self.reply(global_character_names.NAME_SUGGESTIONS, suggestions)
             return
         if (message in (global_guild_training.LEVEL_UP, global_guild_training.REQUEST_GUILD_INFO)
                 and self.server.guild_training is not None):

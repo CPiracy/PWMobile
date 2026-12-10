@@ -6,7 +6,7 @@ import secrets
 from sqlite3 import IntegrityError
 
 from global_inventory import MAX_BAG_GUID, Stack, add_items, consume_item_stack, load_bag, positive_item_integer
-from global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+from global_shop import BOUND_INGOTS, MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import MAX_FRAME, blob, integer, scalar_fields
 from local_rules import require
 
@@ -37,12 +37,13 @@ MAIL_SCHEMA = """
         bound INTEGER NOT NULL DEFAULT 0,
         deleted INTEGER NOT NULL DEFAULT 0,
         bound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (bound_ingots >= 0),
-        favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
+        favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
+        unbound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (unbound_ingots >= 0)
     )
 """
 MAIL_COLUMNS = """
     SELECT guid, role_id, writer, content, sent_at, item_id, quantity, silver, read_at, claimed, expires_at, bound,
-           bound_ingots, favorite
+           bound_ingots, favorite, unbound_ingots
     FROM global_mail
     WHERE role_id = ? AND deleted = 0 AND sent_at <= ? AND (expires_at IS NULL OR expires_at > ?)
 """
@@ -76,10 +77,13 @@ class Mail:
     bound: bool = False
     bound_ingots: int = 0
     favorite: bool = False
+    unbound_ingots: int = 0
 
     @property
     def has_attachment(self):
-        return self.item_id is not None or self.silver > 0 or self.bound_ingots > 0
+        """Return whether the letter has an item or any currency to claim."""
+        return (self.item_id is not None or self.silver > 0
+                or self.bound_ingots > 0 or self.unbound_ingots > 0)
 
     def packet(self):
         """Encode a complete GC_MAIL_UPDATE; a partial update resets client attachments."""
@@ -96,6 +100,8 @@ class Mail:
         )
         if self.silver:
             payload += integer(9, self.silver)
+        if self.unbound_ingots:
+            payload += integer(11, self.unbound_ingots)
         if self.bound_ingots:
             payload += integer(12, self.bound_ingots)
         if self.item_id is not None:
@@ -112,6 +118,11 @@ class MailClaim:
 
 
 def initialize_mail(database):
+    """Create the mailbox and add missing columns without rewriting existing letters.
+
+    Args:
+        database: SQLite connection used for schema initialization.
+    """
     database.execute(MAIL_SCHEMA)
     database.execute(PLAYER_SEND_SCHEMA)
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_mail)")}
@@ -123,16 +134,33 @@ def initialize_mail(database):
         database.execute("""
             ALTER TABLE global_mail ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1))
         """)
+    if "unbound_ingots" not in columns:
+        database.execute("""
+            ALTER TABLE global_mail ADD COLUMN unbound_ingots INTEGER NOT NULL DEFAULT 0 CHECK (unbound_ingots >= 0)
+        """)
     database.execute("CREATE INDEX IF NOT EXISTS global_mail_by_role ON global_mail (role_id)")
 
 
 def parse_mail(config, bag, now):
+    """Validate authored system letters before the server delivers them.
+
+    Args:
+        config: List of letters, or None to disable the local mailbox.
+        bag: Backpack profile for validating item attachments.
+        now: Current time in Unix seconds for validating delivery times.
+
+    Returns:
+        Validated letters in delivery order, or None when mail is disabled.
+
+    Raises:
+        ValueError: A letter has an invalid shape, identifier, time, or attachment.
+    """
     if config is None:
         return None
     if not isinstance(config, list):
         raise ValueError("A mailbox profile requires a list of system deliveries")
     required = {"guid", "role_id", "writer", "content", "sent_at"}
-    allowed = required | {"item_id", "quantity", "silver", "bound_ingots"}
+    allowed = required | {"item_id", "quantity", "silver", "bound_ingots", "unbound_ingots"}
     deliveries = {}
     for entry in config:
         if not isinstance(entry, dict) or not required <= entry.keys() <= allowed:
@@ -141,7 +169,7 @@ def parse_mail(config, bag, now):
         if not (type(mail.guid) is int and 0 < mail.guid <= MAX_BALANCE and positive_item_integer(mail.role_id)
                 and type(mail.sent_at) is int and 0 < mail.sent_at <= now
                 and all(type(amount) is int and 0 <= amount <= MAX_BALANCE
-                        for amount in (mail.silver, mail.bound_ingots))):
+                        for amount in (mail.silver, mail.bound_ingots, mail.unbound_ingots))):
             raise ValueError("Invalid system delivery identifiers, time or currency")
         if (not isinstance(mail.writer, str) or not mail.writer.strip() or not isinstance(mail.content, str)
                 or len(mail.writer.encode()) + len(mail.content.encode()) >= MAX_FRAME - 128):
@@ -193,9 +221,9 @@ def deliver(database, mail):
         ValueError: The GUID already belongs to a different delivery.
     """
     delivery = (mail.role_id, mail.writer, mail.content, mail.sent_at, mail.item_id, mail.quantity,
-                mail.silver, mail.bound_ingots)
+                mail.silver, mail.bound_ingots, mail.unbound_ingots)
     previous = database.execute("""
-        SELECT role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots
+        SELECT role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots
         FROM global_mail WHERE guid = ?
     """, (mail.guid,)).fetchone()
     if previous is not None:
@@ -210,13 +238,14 @@ def deliver(database, mail):
     """, (mail.role_id, mail.sent_at, mail.sent_at)).fetchone()[0]
     expires_at = None
     if count >= MAIL_RETENTION_THRESHOLD:
-        retention = 21 if mail.bound_ingots else (10 if mail.has_attachment else 4)
+        retention = 21 if mail.bound_ingots or mail.unbound_ingots else (10 if mail.has_attachment else 4)
         expires_at = mail.sent_at + retention * DAY
     saved = database.execute("""
         INSERT INTO global_mail (
-            guid, role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, expires_at, bound
+            guid, role_id, writer, content, sent_at, item_id, quantity, silver, bound_ingots, unbound_ingots,
+            expires_at, bound
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (mail.guid, *delivery, expires_at, mail.bound))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save mail delivery")
@@ -425,7 +454,8 @@ def claim(database, role_id, guid, now, bag, wallet_defaults):
         return None
     balances = {
         currency: wallet_balance(database, role_id, currency, wallet_defaults.get(currency, 0)) + amount
-        for currency, amount in ((SILVER_COIN, mail.silver), (BOUND_INGOTS, mail.bound_ingots))
+        for currency, amount in ((SILVER_COIN, mail.silver), (YUANBAO, mail.unbound_ingots),
+                                 (BOUND_INGOTS, mail.bound_ingots))
         if amount
     }
     if any(balance > MAX_BALANCE for balance in balances.values()):

@@ -3,7 +3,7 @@ import unittest
 
 import global_mail
 from global_inventory import BAG_SCHEMA, load_bag, parse_bag
-from global_shop import MAX_BALANCE, WALLET_SCHEMA, save_wallet_balance, wallet_balance
+from global_shop import BOUND_INGOTS, MAX_BALANCE, WALLET_SCHEMA, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import scalar_fields
 
 
@@ -81,23 +81,28 @@ class MailStateTest(unittest.TestCase):
         self.assertIsNone(m.read(db, 7, 51, 101 + 4 * 86400))
         self.assertIsNone(m.claim(db, 7, 52, 101 + 10 * 86400, self.bag, {}))
 
-    def test_bound_ingots_use_the_market_payout_field_and_long_retention(self):
+    def test_each_ingot_uses_its_own_wallet_field_and_long_retention(self):
+        """Keep both kinds of ingot letters for the same extended period."""
         m, db = global_mail, self.database
-        for guid in range(1, 51):
-            m.deliver(db, m.Mail(guid, 7, "Market", "Earlier notice", 100))
-        payout = m.Mail(51, 7, "Market", "Sale proceeds", 101, bound_ingots=17)
-        self.assertTrue(m.deliver(db, payout))
-        stored = m.inbox(db, 7, 101 + 10 * m.DAY)[0]
-        self.assertEqual(stored.expires_at, 101 + 21 * m.DAY)
-        self.assertEqual(dict(scalar_fields(stored.packet()))[12], 17)
-        self.assertNotIn(9, dict(scalar_fields(stored.packet())))
+        for role, currency, attachment, tag in ((7, BOUND_INGOTS, "bound_ingots", 12),
+                                                (8, YUANBAO, "unbound_ingots", 11)):
+            with self.subTest(attachment=attachment):
+                first_guid = 100 * role
+                for guid in range(first_guid, first_guid + 50):
+                    m.deliver(db, m.Mail(guid, role, "Market", "Earlier notice", 100))
+                guid = first_guid + 50
+                self.assertTrue(m.deliver(db, m.Mail(guid, role, "Market", "Sale proceeds", 101, **{attachment: 17})))
+                stored = m.inbox(db, role, 101 + 10 * m.DAY)[0]
+                self.assertEqual(stored.expires_at, 101 + 21 * m.DAY)
+                fields = dict(scalar_fields(stored.packet()))
+                self.assertEqual({key: fields[key] for key in fields.keys() & {9, 11, 12}}, {tag: 17})
 
-        result = m.claim(db, 7, 51, 102, self.bag, {4: 5})
-        self.assertEqual(result.balances, {4: 22})
-        self.assertEqual(wallet_balance(db, 7, 4, 0), 22)
-        self.assertEqual(wallet_balance(db, 7, 0, 0), 0)
-        self.assertIsNone(m.claim(db, 7, 51, 103, self.bag, {4: 5}))
-        self.assertIsNone(m.find_mail(db, 7, 51, 101 + 21 * m.DAY))
+                result = m.claim(db, role, guid, 102, self.bag, {currency: 5})
+                self.assertEqual(result.balances, {currency: 22})
+                self.assertEqual(wallet_balance(db, role, currency, 0), 22)
+                self.assertEqual(wallet_balance(db, role, 0, 0), 0)
+                self.assertIsNone(m.claim(db, role, guid, 103, self.bag, {currency: 5}))
+                self.assertIsNone(m.find_mail(db, role, guid, 101 + 21 * m.DAY))
 
     def test_currency_overflow_rejects_the_entire_attachment(self):
         m, db = global_mail, self.database
@@ -111,9 +116,10 @@ class MailStateTest(unittest.TestCase):
         self.assertFalse(m.inbox(db, 7, 101)[0].claimed)
 
     def test_existing_mailbox_keeps_previous_delivery_when_schema_is_upgraded(self):
+        """Keep a claimed legacy letter when adding the ingot and favorite columns."""
         m, db = global_mail, self.database
         db.execute("DROP TABLE global_mail")
-        legacy_schema = m.MAIL_SCHEMA.rsplit(",\n", 2)[0] + ")"
+        legacy_schema = m.MAIL_SCHEMA.rsplit(",\n", 3)[0] + ")"
         db.execute(legacy_schema)
         db.execute("""
             INSERT INTO global_mail (guid, role_id, writer, content, sent_at, silver, read_at, claimed)
@@ -123,7 +129,8 @@ class MailStateTest(unittest.TestCase):
         m.initialize_mail(db)
         previous = m.inbox(db, 7, 120)[0]
         self.assertEqual((previous.guid, previous.read_at, previous.claimed, previous.silver,
-                          previous.bound_ingots, previous.favorite), (100, 110, True, 5, 0, False))
+                          previous.bound_ingots, previous.favorite, previous.unbound_ingots),
+                         (100, 110, True, 5, 0, False, 0))
         self.assertTrue(m.toggle_favorite(db, 7, 100, 121).favorite)
         m.initialize_mail(db)
         self.assertTrue(m.inbox(db, 7, 122)[0].favorite)

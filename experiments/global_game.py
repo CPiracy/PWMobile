@@ -2053,6 +2053,10 @@ class GameHandler(BaseRequestHandler):
                                 currency: wallet_balance(database, self.role_id, currency, initial)
                                 for currency, initial in sorted(self.server.wallet_defaults.items())
                             }
+                            if self.server.mail is not None and YUANBAO not in balances:
+                                ordinary_ingots = wallet_balance(database, self.role_id, YUANBAO, None)
+                                if ordinary_ingots is not None:
+                                    balances[YUANBAO] = ordinary_ingots
                             contribution = (contribution_balance(database, self.role_id,
                                                                  self.server.starting_contribution)
                                             if self.server.guild_training is not None else None)

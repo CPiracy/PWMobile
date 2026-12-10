@@ -3696,6 +3696,42 @@ class GlobalGameTest(unittest.TestCase):
                         client.send(10210, request)
                     self.flush_commands(client)
 
+    def test_unbound_ingot_mail_credits_only_the_ordinary_wallet_once(self):
+        """Claim an ordinary ingot letter through TCP and keep the result across restart."""
+        with self.serve(mail=[]) as (web, game):
+            role = game.create_role("local", "OrdinaryPayout", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            with closing(web.connect()) as database, database:
+                database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
+                                     [(role, 0, 5), (role, 2, 8), (role, 4, 17)])
+
+        delivery = {"guid": 910004, "role_id": role, "writer": "Lab", "content": "Ordinary gold ingots",
+                    "sent_at": int(time()) - 1, "unbound_ingots": 37}
+        claim = integer(1, 1) + integer(2, delivery["guid"])
+        for restart in (False, True):
+            with self.serve(mail=[] if restart else [delivery]) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.read_scene(client, role, config={587: 0, 2147: 1})
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: 5, 12: 45 if restart else 8, 51: 17})
+                    letter = self.take(client, 10041)
+                    self.assertEqual((letter[11], letter[19]), (37, int(restart)))
+                    self.assertFalse(letter.keys() & {9, 12, 16})
+                    if not restart:
+                        client.send(10210, claim)
+                        self.assertEqual(self.take(client, 12432), {1: role, 12: 45})
+                        self.assertEqual(self.take(client, 10041), letter | {19: 1})
+                    client.send(10210, claim)
+                    self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    balances = dict(database.execute("""
+                        SELECT currency_type, balance FROM global_wallet WHERE character_id = ?
+                    """, (role,)))
+                    self.assertEqual(balances, {0: 5, 2: 45, 4: 17})
+
     def test_mail_batch_delete_rolls_back_if_one_deletion_is_skipped(self):
         """Restore the selected letters on failed deletion and accept retry once."""
         with self.serve() as (web, game):

@@ -23643,6 +23643,216 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(local_party.party_for(database, leader_id)["leader_id"], member_id)
                 self.assertEqual(local_party.party_for(database, member_id)["leader_id"], member_id)
 
+    def test_native_team_join_request_notifies_current_leader_and_admits_applicant(self):
+        """Bind the prompt to the selected entry and retry after a failed commit."""
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
+        with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for index, key in enumerate((TEST_KEY, OTHER_KEY, accounts["third"])):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                roles.append(self.create(client, ("JoinLeader", "JoinMember", "JoinApplicant")[index]))
+                self.read_scene(client, roles[-1])
+                client.send(10276, integer(1, 1))
+                for peer, peer_id in zip(clients, roles[:-1], strict=True):
+                    self.assertEqual(self.take(client, 12507)[4], peer_id)
+                    self.assertEqual(self.take(peer, 12507)[4], roles[-1])
+                self.flush_commands(client)
+                clients.append(client)
+
+            leader, member, applicant = clients
+            leader_id, member_id, applicant_id = roles
+            game.next_heartbeat = monotonic() + 60
+            no_team = 2**64 - 1
+            leader.send(11649, integer(1, no_team) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+            team_id = dict(self.take(leader, 11665, repeated=True))[1]
+            leader.send(11649, integer(1, member_id) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+            invitation = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            self.take(member, 11665, repeated=True)
+            self.take(leader, 11665, repeated=True)
+            self.take(member, 10936)
+            for client in clients:
+                self.flush_commands(client)
+
+            for rejected in (integer(1, 1) + integer(2, member_id) * 2 + integer(3, 0),
+                             integer(1, 1) + integer(2, member_id) + integer(3, 1)):
+                applicant.send(10058, rejected)
+                self.flush_commands(applicant)
+                self.flush_commands(leader)
+            application = integer(1, 1) + integer(2, member_id) + integer(3, 0)
+            consent = integer(1, applicant_id) + integer(2, 1)
+            applicant.send(10058, application)
+            prompt = {1: applicant_id, 2: b"JoinApplicant", 3: 1, 4: 11, 5: 1, 8: 1}
+            self.assertEqual(self.take(leader, 11993), prompt)
+            self.assertEqual(self.take(applicant, 12563), {2: team_id, 3: 1})
+            self.flush_commands(member)
+
+            member.send(12994, consent)
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertIsNone(local_party.party_for(database, applicant_id))
+
+            leader.send(12994, integer(1, applicant_id) + integer(2, 0))
+            self.flush_commands(leader)
+            self.flush_commands(applicant)
+
+            applicant.send(11386, integer(1, 2))
+            self.assertEqual(self.take(applicant, 12737), {1: 2})
+            for client in (leader, member):
+                self.assertEqual(self.take(client, 10528), {1: applicant_id})
+            applicant.send(11271, integer(1, applicant_id))
+            self.assertEqual(self.take(applicant, 12354), {1: 0, 2: applicant_id})
+            self.read_scene(applicant, applicant_id)
+            applicant.send(10276, integer(1, 1))
+            self.assertCountEqual([self.take(applicant, 12507)[4] for _ in range(2)], [leader_id, member_id])
+            for client in (leader, member):
+                self.assertEqual(self.take(client, 12507)[4], applicant_id)
+            leader.send(12994, consent)
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertIsNone(local_party.party_for(database, applicant_id))
+            applicant.send(10058, application)
+            self.assertEqual(self.take(leader, 11993), prompt)
+            self.assertEqual(self.take(applicant, 12563), {2: team_id, 3: 1})
+
+            with closing(web.connect()) as database:
+                database.executescript(f"""
+                    CREATE TABLE reject_join (character_id INTEGER REFERENCES characters(id)
+                        DEFERRABLE INITIALLY DEFERRED);
+                    CREATE TRIGGER reject_native_join AFTER INSERT ON party_members
+                    WHEN NEW.character_id = {applicant_id}
+                    BEGIN INSERT INTO reject_join VALUES (0); END;
+                """)
+            leader.send(12994, consent)
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertIsNone(local_party.party_for(database, applicant_id))
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM reject_join").fetchone()[0], 0)
+                database.execute("DROP TRIGGER reject_native_join")
+
+            leader.send(12994, consent)
+            expected_members = [leader_id, member_id, applicant_id]
+            for client in (leader, member, applicant):
+                roster = self.take(client, 11665, repeated=True)
+                self.assertEqual([value for field, value in roster if field == 5], expected_members)
+            self.assertEqual(self.take(applicant, 12563), {2: team_id, 3: 0})
+            leader.send(12994, consent)
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(local_party.party_for(database, applicant_id)["id"], team_id)
+
+    def test_native_team_join_requests_are_queued_in_memory_and_admitted_in_order(self):
+        """Show one leader prompt at a time without persisting pending requests."""
+        accounts = ACCOUNTS | {
+            "third": "third-account-test-key-for-native-protocol",
+            "fourth": "fourth-account-test-key-for-native-protocol",
+        }
+        with self.serve(accounts=accounts, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game), ExitStack() as stack:
+            now = web.clock()
+            web.clock = lambda: now
+            clients = []
+            roles = []
+            for index, key in enumerate((TEST_KEY, OTHER_KEY, accounts["third"], accounts["fourth"])):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                roles.append(self.create(client, ("QueueLeader", "QueueMember", "QueueA", "QueueB")[index]))
+                self.read_scene(client, roles[-1])
+                client.send(10276, integer(1, 1))
+                for peer, peer_id in zip(clients, roles[:-1], strict=True):
+                    self.take(client, 12507)
+                    self.take(peer, 12507)
+                self.flush_commands(client)
+                clients.append(client)
+
+            leader, member, applicant_a, applicant_b = clients
+            leader_id, member_id, applicant_a_id, applicant_b_id = roles
+            leader.send(11649, integer(1, 2**64 - 1) + integer(2, 2**64 - 1) + integer(3, 1) + integer(4, 60))
+            team_id = dict(self.take(leader, 11665, repeated=True))[1]
+            leader.send(11649, integer(1, member_id) + integer(2, 2**64 - 1) + integer(3, 1) + integer(4, 60))
+            invitation = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            self.take(member, 11665, repeated=True)
+            self.take(leader, 11665, repeated=True)
+            self.take(member, 10936)
+            for client in clients:
+                self.flush_commands(client)
+
+            apply_a = integer(1, 1) + integer(2, member_id) + integer(3, 0)
+            apply_b = integer(1, 1) + integer(2, leader_id) + integer(3, 0)
+            consent_a = integer(1, applicant_a_id) + integer(2, 1)
+            consent_b = integer(1, applicant_b_id) + integer(2, 1)
+            applicant_a.send(10058, apply_a)
+            self.assertEqual(self.take(leader, 11993)[1], applicant_a_id)
+            self.assertEqual(self.take(applicant_a, 12563), {2: team_id, 3: 1})
+            for _ in range(2):
+                applicant_b.send(10058, apply_b)
+                self.flush_commands(applicant_b)
+            leader.send(12994, consent_b)
+            self.flush_commands(leader)
+            self.flush_commands(applicant_a)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM party_join_requests").fetchone()[0], 0)
+                self.assertIsNone(local_party.party_for(database, applicant_b_id))
+
+            now += 31
+            applicant_b.send(10058, apply_b)
+            self.assertEqual(self.take(applicant_a, 12563), {2: team_id, 3: 0})
+            self.assertEqual(self.take(leader, 11993)[1], applicant_b_id)
+            self.assertEqual(self.take(applicant_b, 12563), {2: team_id, 3: 1})
+            leader.send(12994, consent_a)
+            self.flush_commands(leader)
+
+            with game.team_lock, closing(web.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                original = local_party.party_for(database, leader_id)
+                local_party.transfer_leadership(database, leader_id, member_id, original["membership_id"])
+                current = local_party.party_for(database, member_id)
+                local_party.transfer_leadership(database, member_id, leader_id, current["membership_id"])
+                restored = local_party.party_for(database, leader_id)
+                self.assertEqual(restored["membership_id"], original["membership_id"])
+                self.assertGreater(restored["leadership_revision"], original["leadership_revision"])
+            leader.send(12994, consent_b)
+            self.flush_commands(leader)
+            self.assertEqual(self.take(applicant_b, 12563), {2: team_id, 3: 0})
+            with closing(web.connect()) as database:
+                self.assertIsNone(local_party.party_for(database, applicant_a_id))
+                self.assertIsNone(local_party.party_for(database, applicant_b_id))
+
+            applicant_a.send(10058, apply_a)
+            self.assertEqual(self.take(leader, 11993)[1], applicant_a_id)
+            self.assertEqual(self.take(applicant_a, 12563), {2: team_id, 3: 1})
+            applicant_b.send(10058, apply_b)
+            self.flush_commands(applicant_b)
+            self.flush_commands(leader)
+            leader.send(12994, consent_a)
+            roster_a = self.take(leader, 11665, repeated=True)
+            self.assertEqual([value for field, value in roster_a if field == 5],
+                             [leader_id, member_id, applicant_a_id])
+            for client in (member, applicant_a):
+                self.assertEqual(self.take(client, 11665, repeated=True), roster_a)
+            self.assertEqual(self.take(applicant_a, 12563), {2: team_id, 3: 0})
+            self.assertEqual(self.take(leader, 11993)[1], applicant_b_id)
+            self.assertEqual(self.take(applicant_b, 12563), {2: team_id, 3: 1})
+
+            leader.send(12994, consent_b)
+            roster_b = self.take(leader, 11665, repeated=True)
+            for client in (member, applicant_a, applicant_b):
+                self.assertEqual(self.take(client, 11665, repeated=True), roster_b)
+            self.assertEqual([value for field, value in roster_b if field == 5],
+                             [leader_id, member_id, applicant_a_id, applicant_b_id])
+            self.assertEqual(self.take(applicant_b, 12563), {2: team_id, 3: 0})
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM party_join_requests").fetchone()[0], 0)
+                self.assertEqual(local_party.party_for(database, applicant_b_id)["id"], team_id)
+
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
         """Verify role-bound invites, queue cleanup, and a rejoin whose reply was lost."""
         accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}

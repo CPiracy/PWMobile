@@ -14,6 +14,12 @@ SYNC_TEAM = 11665
 LEAVE = 10775
 KICK_MEMBER = 12245
 CHANGE_LEADER = 10109
+REQUEST_JOIN = 10058
+JOIN_REQUEST_PROMPT = 11993
+ACCEPT_JOIN_REQUEST = 12994
+JOIN_APPLICANT_STATE = 12563
+JOIN_REQUEST_SECONDS = 30
+JOIN_REQUEST_QUEUE_SIZE = 16
 INVITE_SECONDS = 30
 INVITE_QUEUE_SIZE = 16
 TEAM_SIZE = 6
@@ -59,6 +65,83 @@ def member_target(payload):
         return None
     target = fields[0][1]
     return target if 0 < target <= INT32_MAX else None
+
+
+def join_request_target(payload):
+    """Read the selected member from one ordinary-team application.
+
+    Args:
+        payload: Encoded request with single-member and ordinary-team flags.
+
+    Returns:
+        The selected member ID, or None for any other request shape.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    target = values.get(2, 0)
+    if len(fields) == len(values) == 3 and values[1] == 1 and values[3] == 0 and 0 < target <= INT32_MAX:
+        return target
+    return None
+
+
+def accepted_applicant(payload):
+    """Read the applicant from the native affirmative leader decision.
+
+    Args:
+        payload: Encoded applicant ID and consent value.
+
+    Returns:
+        The accepted applicant ID, or None for a malformed or unobserved decision.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == len(values) == 2 and values[2] == 1 and 0 < values[1] <= INT32_MAX:
+        return values[1]
+    return None
+
+
+def join_request_prompt(database, applicant_id, room):
+    """Encode the current applicant details for an ordinary-team prompt.
+
+    Args:
+        database: SQLite connection used to read the applicant.
+        applicant_id: Character submitting the request.
+        room: Confirmed scene class and instance of the applicant.
+
+    Returns:
+        The prompt body, or None if the selected character is unavailable.
+    """
+    applicant = database.execute("""
+        SELECT c.name, COALESCE(s.level, 1) AS level, g.profession
+        FROM characters c JOIN global_roles g ON c.id = g.character_id
+        LEFT JOIN global_role_stats s ON c.id = s.character_id
+        WHERE c.id = ?
+    """, (applicant_id,)).fetchone()
+    if applicant is None:
+        return None
+    return (integer(1, applicant_id) + blob(2, applicant["name"].encode("utf-8"))
+            + integer(3, applicant["level"]) + integer(4, room[0]) + integer(5, room[1])
+            + integer(8, applicant["profession"]))
+
+
+def join_applicant_state(applicant_id, team_id, active):
+    """Build the applicant's ordinary-team state update.
+
+    Args:
+        applicant_id: Character receiving the state update.
+        team_id: Ordinary team to which the character applied.
+        active: Whether the application is being shown to the leader.
+
+    Returns:
+        Recipient ID, opcode and payload for the team update queue.
+    """
+    return applicant_id, JOIN_APPLICANT_STATE, integer(2, team_id) + integer(3, int(active))
 
 
 def invite_response(payload):

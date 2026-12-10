@@ -1117,6 +1117,19 @@ class TeamInvitation:
     shown_until: float | None = None
 
 
+@dataclass
+class TeamJoinRequest:
+    """Bind one in-memory application to the two scene entries and team leadership."""
+
+    applicant: ScenePlayer
+    leader: ScenePlayer
+    team_id: int
+    membership_id: str
+    leadership_revision: int
+    wait_until: float
+    shown_until: float | None = None
+
+
 class GameHandler(BaseRequestHandler):
     def handle(self):
         """Serve the game session and refresh party presence when it closes.
@@ -1416,7 +1429,9 @@ class GameHandler(BaseRequestHandler):
                         continue
                     check_player = (echo is not None or guild_id is not None
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
-                                                   FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE)
+                                                   FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE,
+                                                   global_party.JOIN_REQUEST_PROMPT,
+                                                   global_party.JOIN_APPLICANT_STATE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
                                         BROADCAST_ATTRIBUTES,
@@ -1842,7 +1857,7 @@ class GameHandler(BaseRequestHandler):
             self.send_personal_chat(transform(body, self.nonce))
             return
         if (message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE, global_party.KICK_MEMBER,
-                        global_party.CHANGE_LEADER)
+                        global_party.CHANGE_LEADER, global_party.REQUEST_JOIN, global_party.ACCEPT_JOIN_REQUEST)
                 and self.server.scene_players):
             self.server.update_team(self, message, transform(body, self.nonce))
             return
@@ -6595,6 +6610,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.duels = global_duels.Duels()
         self.team_lock = self.world.team_lock
         self.team_invites = {}
+        self.team_join_requests = {}
         self.team_invite_signs = count(secrets.randbelow(global_party.INT32_MAX) + 1)
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
         self.tickets = {}
@@ -7352,6 +7368,152 @@ class GlobalGameServer(ThreadingTCPServer):
             del self.team_invites[role_id]
         return self.next_team_invitation(role_id, peers)
 
+    def reconcile_team_join_requests(self, database, leader_id, peers, now, *, addition=None):
+        """Retire invalid applications and schedule the oldest eligible prompt.
+
+        The caller holds the team lock. Only the displayed applicant gets an
+        active state and its matching clear. Both recipients are bound to their
+        acknowledged scene entries.
+
+        Args:
+            database: SQLite connection reading current membership.
+            leader_id: Role owning the decision queue.
+            peers: Snapshot of ready game handlers and scene players.
+            now: Current server timestamp in seconds.
+            addition: An eligible application to append after retiring stale entries.
+
+        Returns:
+            Applicant state updates and, if needed, one new leader prompt.
+        """
+        remaining = deque()
+        updates = []
+        leader = peers.get(leader_id, (None, None))[1]
+        for request in self.team_join_requests.get(leader_id, ()):
+            applicant_id = request.applicant.role["id"]
+            applicant = peers.get(applicant_id, (None, None))[1]
+            if (request.applicant is not applicant or request.leader is not leader
+                    or (request.shown_until or request.wait_until) <= now
+                    or local_party.party_for(database, applicant_id) is not None
+                    or not global_party.can_honor_invite(
+                        database, leader_id, request.team_id, request.membership_id, request.leadership_revision,
+                    )):
+                if request.shown_until is not None and request.applicant is applicant:
+                    updates.append(global_party.join_applicant_state(applicant_id, request.team_id, False))
+                continue
+            remaining.append(request)
+        if (addition is not None and len(remaining) < global_party.JOIN_REQUEST_QUEUE_SIZE
+                and all(request.applicant is not addition.applicant for request in remaining)):
+            remaining.append(addition)
+        while remaining and remaining[0].shown_until is None:
+            request = remaining[0]
+            applicant_id = request.applicant.role["id"]
+            body = global_party.join_request_prompt(database, applicant_id, request.applicant.room)
+            if body is None:
+                remaining.popleft()
+                continue
+            request.shown_until = now + global_party.JOIN_REQUEST_SECONDS
+            updates.extend(((leader_id, global_party.JOIN_REQUEST_PROMPT, body),
+                            global_party.join_applicant_state(applicant_id, request.team_id, True)))
+            break
+        if remaining:
+            self.team_join_requests[leader_id] = remaining
+        else:
+            self.team_join_requests.pop(leader_id, None)
+        return updates
+
+    def advance_team_join_requests(self, now):
+        """Refresh pending application queues while holding the team lock.
+
+        Args:
+            now: Current server timestamp in seconds.
+        """
+        if not self.team_join_requests:
+            return
+        peers = self.team_peers()
+        try:
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                for leader_id in tuple(self.team_join_requests):
+                    updates = self.reconcile_team_join_requests(database, leader_id, peers, now)
+                    self.send_team_updates(peers, updates)
+        except sqlite3.Error as error:
+            record("game_team_join_queue_read_delayed", reason=type(error).__name__)
+
+    def request_team_join(self, applicant_id, target_id, peers):
+        """Queue a request for the selected member's current leader.
+
+        Args:
+            applicant_id: Role applying to join a team.
+            target_id: Ready selected member of that team, or None.
+            peers: Snapshot of ready game handlers and scene players.
+
+        Returns:
+            Applicant state updates and the next prompt, if one is needed.
+        """
+        if target_id not in peers or target_id == applicant_id:
+            return []
+        applicant = peers[applicant_id][1]
+        now = self.world.clock()
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
+            membership = local_party.party_for(database, target_id)
+            if membership is None:
+                return []
+            leader_id = membership["leader_id"]
+            addition = None
+            if (leader_id in peers and local_party.party_for(database, applicant_id) is None
+                    and (leader := local_party.party_for(database, leader_id)) is not None
+                    and global_party.can_honor_invite(
+                        database, leader_id, membership["id"], leader["membership_id"],
+                        leader["leadership_revision"],
+                    )):
+                wait_until = now + global_party.JOIN_REQUEST_SECONDS * global_party.JOIN_REQUEST_QUEUE_SIZE
+                addition = TeamJoinRequest(applicant, peers[leader_id][1], leader["id"], leader["membership_id"],
+                                           leader["leadership_revision"], wait_until)
+            return self.reconcile_team_join_requests(database, leader_id, peers, now, addition=addition)
+
+    def accept_team_join_request(self, leader_id, applicant_id, peers):
+        """Commit the shown approval before consuming the application.
+
+        Args:
+            leader_id: Role answering the oldest request.
+            applicant_id: Applicant in an affirmative reply, or None.
+            peers: Snapshot of ready game handlers and scene players.
+
+        Returns:
+            Committed roster and applicant updates, or an empty list.
+        """
+        queue = self.team_join_requests.get(leader_id)
+        if applicant_id is None or not queue or queue[0].applicant.role["id"] != applicant_id:
+            return []
+        request = queue[0]
+        leader, leader_player = peers[leader_id]
+        applicant, applicant_player = peers.get(applicant_id, (None, None))
+        updates = []
+        joined = False
+        try:
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                if (request.shown_until is not None and request.shown_until > self.world.clock()
+                        and request.leader is leader_player and leader.owns_scene_player(request.leader)
+                        and request.applicant is applicant_player and applicant.owns_scene_player(request.applicant)):
+                    joined = global_party.accept_invite(
+                        database, applicant_id, leader_id, request.team_id, request.membership_id,
+                        request.leadership_revision,
+                    )
+                    if joined:
+                        updates = self.team_updates(database, request.team_id, peers)
+        except sqlite3.Error as error:
+            record("game_team_join_write_rejected", leader_id=leader_id, applicant_id=applicant_id,
+                   reason=type(error).__name__)
+            return []
+        if joined:
+            queue.popleft()
+            local_party.cancel_matchmaking(self.world.matchmaking_queue, applicant_id)
+            self.team_invites.pop(applicant_id, None)
+            updates.append(global_party.join_applicant_state(applicant_id, request.team_id, False))
+        return updates
+
     def update_team(self, handler, message, payload):
         """Apply a native team request and publish the resulting updates.
 
@@ -7371,6 +7533,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     return
                 if message == global_party.RESPOND:
                     updates = self.respond_to_team_invite(role_id, global_party.invite_response(payload), peers)
+                elif message == global_party.REQUEST_JOIN:
+                    updates = self.request_team_join(role_id, global_party.join_request_target(payload), peers)
+                elif message == global_party.ACCEPT_JOIN_REQUEST:
+                    updates = self.accept_team_join_request(role_id, global_party.accepted_applicant(payload), peers)
                 elif target is not None and target != global_party.NO_TARGET:
                     if target not in peers or target == role_id:
                         return
@@ -7384,6 +7550,11 @@ class GlobalGameServer(ThreadingTCPServer):
             except RuleError:
                 return
             self.send_team_updates(peers, updates)
+            if message == global_party.ACCEPT_JOIN_REQUEST or (updates and message in (
+                global_party.INVITE, global_party.RESPOND, global_party.CHANGE_LEADER,
+                global_party.LEAVE, global_party.KICK_MEMBER,
+            )):
+                self.advance_team_join_requests(self.world.clock())
             if updates:
                 record("game_team_updated", role_id=role_id, request=message,
                        recipients=sorted({recipient for recipient, _, _ in updates}))
@@ -7585,6 +7756,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 for role_id, queue in tuple(self.team_invites.items()):
                     if all((offer.shown_until or offer.wait_until) <= wall_time for offer in queue):
                         del self.team_invites[role_id]
+                self.advance_team_join_requests(wall_time)
         wall_time = self.world.clock() if has_timers else None
         with self.connections_lock:
             connections = tuple(self.connections)

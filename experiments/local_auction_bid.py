@@ -184,6 +184,18 @@ def active_guild_item_lots(database, guild_id, now):
     """, (guild_id, now))
 
 
+def guild_item_lot(database, guild_id, lot_id):
+    """Read a guild item and its current bid or saved settlement receipt."""
+    return database.execute("""
+        SELECT l.id, l.owner_id, l.expires_at, l.closed_at, d.item_id,
+               bidder.id AS bidder_id, bidder.name AS bidder_name, COALESCE(d.price, l.amount) AS amount
+        FROM lab_auction_bid_lots AS l
+        JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
+        LEFT JOIN characters AS bidder ON bidder.id = CASE WHEN d.price > 0 THEN d.recipient_id ELSE l.bidder_id END
+        WHERE l.guild_id = ? AND l.id = ? AND (l.closed_at IS NULL OR l.closed_at >= l.expires_at)
+    """, (guild_id, lot_id)).fetchone()
+
+
 def active_world_item_lots(database, now):
     """Read active non-guild item lots for the opt-in World view.
 
@@ -285,7 +297,8 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
     return remaining
 
 
-def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=None, bag=None, role_selected=True):
+def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=None, bag=None,
+                  role_selected=True, required_guild_id=None):
     """Close a synthetic lot, settling delivery or releasing the hold once.
 
     An expired lot with an item and a winner pays the seller and delivers the
@@ -301,7 +314,8 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
         owner_id: Seller requesting closure before the deadline, if any.
         viewer_id: Role triggering automatic settlement when reading, if any.
         bag: Catalogue used to deliver or return an item to a backpack.
-        role_selected: Whether the actor is the session's selected HTTP role.
+        role_selected: Whether the actor is the session's selected role.
+        required_guild_id: Require current membership in this guild for a native refresh.
     Returns:
         Whether the lot was closed by this call.
     Raises:
@@ -321,7 +335,10 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
             return False
         seller, expires_at, bidder_id, amount, item_id, guild_id = lot
         actor_id = owner_id if owner_id is not None else viewer_id
-        if not _can_view(database, guild_id, seller, actor_id, role_selected):
+        if required_guild_id is not None:
+            if guild_id != required_guild_id or not role_selected or not _is_guild_member(database, guild_id, actor_id):
+                return False
+        elif not _can_view(database, guild_id, seller, actor_id, role_selected):
             return False
         sold = item_id is not None and bidder_id is not None and now >= expires_at
         if bidder_id is not None:

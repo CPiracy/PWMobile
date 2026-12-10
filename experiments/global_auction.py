@@ -27,7 +27,8 @@ BUY = 12500
 BUY_RESULT = 10550
 GUILD_INFO_REQUEST = 11928
 GUILD_INFO_RESULT = 12862
-GUILD_BID_UPDATE = 10771
+GUILD_LOT_REFRESH = 11955
+GUILD_LOT_UPDATE = 10771
 GUILD_WAR_ACTIVITY = 0
 WORLD_TYPE = 1
 OPEN_GUILD_AUCTION = 484
@@ -35,6 +36,8 @@ OPEN_WORLD_AUCTION = 485
 BIDDING_VIEW = 3
 PRESENTED_VIEW = 4
 BIDDING_STATE = 1
+FINISHED_STATE = 2
+FAILED_STATE = 3
 PRESENTED_STATE = 4
 BOUGHT_RECORD = 1
 SOLD_RECORD = 3
@@ -250,20 +253,35 @@ def guild_bid_arguments(payload):
             and positive_item_integer(values.get(3)) and positive_item_integer(values.get(5)) else None)
 
 
-def guild_auction_item(lot, now):
+def guild_lot_refresh_guid(payload):
+    """Decode the Guild War row refresh sent by the auction countdown."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    guid = values.get(2, 0)
+    if (len(fields) == len(values) == 2 and values.get(1) == GUILD_WAR_ACTIVITY
+            and MAX_BAG_GUID < guid <= 2 * MAX_BAG_GUID):
+        return guid
+    return None
+
+
+def guild_auction_item(lot, now, *, state=BIDDING_STATE):
     """Encode one saved Guild War lot as its native auction row.
 
     Args:
-        lot: An active item lot returned by ``active_guild_item_lots``.
+        lot: A saved guild item lot.
         now: Unix time used to encode the remaining duration.
+        state: Native auction state shown for this row.
 
     Returns:
         The serialized ``_AUCTIONITEM`` protobuf body.
     """
     guid = MAX_BAG_GUID + lot["id"]
     item = Stack(lot["item_id"], guid, False, 1)
-    remaining = min(lot["expires_at"] - now, MAX_ITEM_INTEGER)
-    entry = (integer(1, guid) + integer(2, BIDDING_STATE) + integer(3, lot["owner_id"])
+    remaining = max(0, min(lot["expires_at"] - now, MAX_ITEM_INTEGER))
+    entry = (integer(1, guid) + integer(2, state) + integer(3, lot["owner_id"])
              + blob(4, item.packet()) + integer(5, remaining) + integer(6, 1))
     if lot["bidder_id"] is not None:
         entry += (blob(8, lot["bidder_name"].encode("utf-8")) + integer(9, lot["amount"])
@@ -271,17 +289,9 @@ def guild_auction_item(lot, now):
     return entry + integer(14, GUILD_WAR_ACTIVITY)
 
 
-def guild_bid_update(lot, now):
-    """Encode a successful Guild War bid as a single-row update packet.
-
-    Args:
-        lot: The updated active lot returned by ``active_guild_item_lots``.
-        now: Unix time used to encode the remaining duration.
-
-    Returns:
-        The ``GC_RES_UPDATE_AUCTION_ONE`` body for Guild War.
-    """
-    return integer(1, GUILD_WAR_ACTIVITY) + blob(2, guild_auction_item(lot, now))
+def guild_lot_update(lot, now, *, state=BIDDING_STATE):
+    """Encode one Guild War row for ``GC_RES_UPDATE_AUCTION_ONE``."""
+    return integer(1, GUILD_WAR_ACTIVITY) + blob(2, guild_auction_item(lot, now, state=state))
 
 
 def eligible_stack(database, profile, role_id, guid):

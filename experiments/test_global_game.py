@@ -3766,6 +3766,9 @@ class GlobalGameTest(unittest.TestCase):
         """Withhold a captured guild list from a viewer who leaves before delivery."""
         self.guild_auction_list_scenario(scene_players=True)
 
+    def test_authored_guild_auction_refresh_settles_one_expired_lot(self):
+        self.guild_auction_list_scenario(scene_players=True, expire_lots=True)
+
     def test_authored_world_bid_uses_native_request_and_synthetic_credits(self):
         """Use a World type-1 request on the isolated item-bid ledger."""
         import global_auction
@@ -4024,11 +4027,12 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(clients[1])
             self.assertEqual(bid_action(1, "balance"), (200, {"available": 53}))
 
-    def guild_auction_list_scenario(self, *, scene_players):
+    def guild_auction_list_scenario(self, *, scene_players, expire_lots=False):
         """Check guild listings in one game reply mode.
 
         Args:
             scene_players: Whether to send game replies through the scene queue.
+            expire_lots: Whether to check the separate countdown refresh after the list.
         """
         from global_inventory import MAX_BAG_GUID
 
@@ -4109,9 +4113,9 @@ class GlobalGameTest(unittest.TestCase):
             delivered = self.take(clients[0], 10408)
             item_guid = dict(scalar_fields(delivered[3]))[2]
             lot_id = bid_action(0, "create", expires_at=now + 90, item_guid=item_guid, guild_only=True)["lot_id"]
-            bid_action(0, "create", expires_at=now + 90, item_guid=item_guid)
+            world_lot = bid_action(0, "create", expires_at=now + 90, item_guid=item_guid)["lot_id"]
             bid_action(0, "create", expires_at=now + 90, guild_only=True)
-            bid_action(0, "create", expires_at=now + 7, item_guid=item_guid, guild_only=True)
+            unsold_lot = bid_action(0, "create", expires_at=now + 7, item_guid=item_guid, guild_only=True)["lot_id"]
             bid_action(1, "bid", lot_id=lot_id, amount=37)
             now += 7
             before = saved_state()
@@ -4163,6 +4167,54 @@ class GlobalGameTest(unittest.TestCase):
             clients[1].send(11928, integer(1, 0))
             self.flush_commands(clients[1])
             self.assertEqual(saved_state(), before)
+            if not expire_lots:
+                return
+
+            def refresh(viewer, guid, *, visible=True):
+                client = clients[viewer]
+                client.send(11955, integer(1, 0) + integer(2, guid))
+                if not visible:
+                    self.flush_commands(client)
+                    return None
+                update = self.take(client, 10771)
+                self.assertEqual(update[1], 0)
+                return dict(scalar_fields(update[2]))
+
+            self.assertEqual(refresh(0, lot_guid), expected)
+            self.assertEqual(saved_state(), before)
+            refresh(1, MAX_BAG_GUID + unsold_lot, visible=False)
+            refresh(2, MAX_BAG_GUID + unsold_lot, visible=False)
+            refresh(0, local_auction_bid.WORLD_BID_GUID_BASE + world_lot, visible=False)
+            refresh(0, 2**64 - 1, visible=False)
+            clients[0].send(11955, integer(1, 1) + integer(2, MAX_BAG_GUID + unsold_lot))
+            self.flush_commands(clients[0])
+            self.assertEqual(saved_state(), before)
+            failed = refresh(0, MAX_BAG_GUID + unsold_lot)
+            self.assertEqual((failed[1], failed[2], failed[5]), (MAX_BAG_GUID + unsold_lot, 3, 0))
+            self.assertEqual(bid_action(0, "read", lot_id=unsold_lot)["delivery"], {
+                "item_id": 184561, "recipient_id": roles[0], "price": 0,
+            })
+
+            now += 83
+            ready_to_settle = saved_state()
+            refresh(2, lot_guid, visible=False)
+            with patch.object(local_auction_bid, "add_items", return_value=None):
+                refresh(0, lot_guid, visible=False)
+            self.assertEqual(saved_state(), ready_to_settle)
+
+            finish = refresh(0, lot_guid)
+            self.assertEqual(finish, expected | {2: 2, 5: 0})
+            settled = saved_state()
+            self.assertEqual(refresh(0, lot_guid), finish)
+            self.assertEqual(saved_state(), settled)
+            self.assertEqual(bid_action(0, "balance"), {"available": 128})
+            self.assertEqual(bid_action(1, "balance"), {"available": 54})
+            self.assertEqual(bid_action(2, "balance"), {"available": 91})
+            with closing(web.connect()) as database:
+                won = database.execute("""
+                    SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = 184561
+                """, (roles[1],)).fetchone()
+            self.assertEqual(won[0], 1)
 
     def test_authored_guild_bid_requires_an_accepted_invitation(self):
         """Grant access to a guild lot only after the invited role joins."""

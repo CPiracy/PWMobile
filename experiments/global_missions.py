@@ -239,6 +239,7 @@ class MissionProfile:
     title_id: int | None = None
     client_accept: MissionClientAccept | None = None
     can_abandon: bool = False
+    unlock_function: int | None = None
 
     @property
     def copy_source_scene_class(self):
@@ -399,6 +400,9 @@ def parse_missions(profile):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
         missions[mission.mission_id] = mission
         prerequisite_id = mission.mission_id
+    unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]
+    if len(unlocks) != len(set(unlocks)):
+        raise ValueError("An unlocked function must have one mission prerequisite")
     for mission in missions.values():
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
@@ -487,7 +491,7 @@ def parse_mission(profile, previous_mission_id):
         ValueError: The profile is inconsistent or uses unsupported settings.
     """
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
-                "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul"}
+                "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul", "unlock_function"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -499,6 +503,9 @@ def parse_mission(profile, previous_mission_id):
     can_abandon = profile.get("can_abandon", False)
     if type(can_abandon) is not bool:
         raise ValueError("Mission can_abandon must be a boolean")
+    unlock_function = profile.get("unlock_function")
+    if unlock_function is not None and not positive_item_integer(unlock_function):
+        raise ValueError("Invalid mission unlock function ID")
     action = profile["action"]
     experience = profile.get("experience", 0)
     silver = profile.get("silver", 0)
@@ -618,4 +625,5 @@ def parse_mission(profile, previous_mission_id):
                           loot=loot, copy_scene=copy_scene,
                           complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
                           start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
-                          title_id=title_id, client_accept=client_accept, can_abandon=can_abandon)
+                          title_id=title_id, client_accept=client_accept, can_abandon=can_abandon,
+                          unlock_function=unlock_function)

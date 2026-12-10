@@ -261,6 +261,7 @@ QUIT_GAME = 11386
 QUIT_GAME_RESULT = 12737
 QUIT_TO_ROLE_LIST = 2
 GAME_CONFIG = 12035
+UNLOCK_FUNCTION = 10433
 OPEN_ACHIEVEMENT = 448
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
@@ -2225,6 +2226,8 @@ class GameHandler(BaseRequestHandler):
             if (self.server.missions and role is not None and self.scene_acknowledged
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
                 self.sync_missions(send_list=not self.mission_list_sent)
+            if first_ack and role is not None and self.server.mission_function_unlocks:
+                self.sync_mission_function_unlocks()
             if first_ack and role is not None:
                 if self.server.scene_players:
                     visual = self.server.weapon_visual(self.role_id)
@@ -4752,19 +4755,33 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
             if attributes:
                 self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
-            return
-        if experience_only:
-            self.reply(GET_EXPERIENCE, integer(1, quest.experience))
-        self.publish_bag_slots(slots)
-        if follow_up is not None:
-            record("game_mission_accepted", role_id=self.role_id, mission_id=follow_up.mission_id,
-                   predecessor_mission_id=mission_id)
-            self.publish_mission_acceptance(follow_up)
-        if experience_only:
-            attributes = {9: role["experience"]} | attributes
-        if attributes:
-            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
-        self.reply(MISSION_COMMIT_RESULT, response)
+        else:
+            if experience_only:
+                self.reply(GET_EXPERIENCE, integer(1, quest.experience))
+            self.publish_bag_slots(slots)
+            if follow_up is not None:
+                record("game_mission_accepted", role_id=self.role_id, mission_id=follow_up.mission_id,
+                       predecessor_mission_id=mission_id)
+                self.publish_mission_acceptance(follow_up)
+            if experience_only:
+                attributes = {9: role["experience"]} | attributes
+            if attributes:
+                self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
+            self.reply(MISSION_COMMIT_RESULT, response)
+        if quest.unlock_function is not None:
+            self.reply(UNLOCK_FUNCTION, integer(1, quest.unlock_function) + integer(2, 0))
+
+    def sync_mission_function_unlocks(self):
+        """Restore function access from the selected role's completed missions.
+
+        Include the login flag even when the list is empty, so the client can
+        restore the current functions without repeating a first-unlock notice.
+        """
+        with closing(self.server.world.connect()) as database:
+            unlocked = b"".join(integer(1, function_id)
+                                for mission_id, function_id in self.server.mission_function_unlocks
+                                if mission_is_turned_in(database, self.role_id, mission_id))
+        self.reply(UNLOCK_FUNCTION, unlocked + integer(2, 1))
 
     def abandon_mission(self, payload):
         """Reply to a native request to abandon a quest.
@@ -6520,6 +6537,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.mission_function_unlocks = tuple((mission.mission_id, mission.unlock_function)
+                                              for mission in self.missions.values()
+                                              if mission.unlock_function is not None)
         self.cultivation = None
         if cultivation is not None:
             if (not isinstance(cultivation, dict) or cultivation.keys() != {"target_level", "mission_id"}

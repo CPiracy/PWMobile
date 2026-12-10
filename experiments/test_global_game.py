@@ -19394,6 +19394,74 @@ class GlobalGameTest(unittest.TestCase):
                     word, bit = divmod(mission_id, 32)
                     self.assertTrue(snapshot[word][1] & (1 << bit))
 
+    def test_mission_turn_in_announces_and_restores_the_configured_function(self):
+        """Publish the unlock only after the role has turned in its own mission."""
+        function_id, mission_id = 92, 1988
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        quest = dict(LAB_QUEST, mission_id=mission_id, unlock_function=function_id,
+                     action={"complete_on_accept": True})
+        mission = integer(1, mission_id)
+        transition = {"exp_required": 7, "stat_increases_by_profession": {"1": {}}}
+        progression = {"automatic": {"max_auto_level": 3, "server_level": 3,
+                                     "levels": {"1": transition, "2": transition}}}
+        options = dict(quest=quest, progression=progression, starting_stats=LAB_STARTING_STATS)
+
+        def unlocks(client, message, body):
+            """Read function notices through a heartbeat after a mission or scene request."""
+            client.send(message, body)
+            client.send(1)
+            events = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                opcode, payload = packet
+                if opcode == 1:
+                    client.send(2)
+                elif opcode in (10433, 12550):
+                    events.append((opcode, dict(scalar_fields(payload))))
+            return events
+
+        def result(success):
+            return 12550, {1: mission_id, 2: int(success)}
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PetButtonQuest")
+                self.read_scene(client, role, class_id=scene.class_id)
+                self.assertEqual(unlocks(client, 10276, integer(1, 1)), [(10433, {2: 1})])
+                self.assertTrue(game.grant_experience("local", role, 7))
+                self.assertTrue(game.grant_experience("local", role, 7))
+                self.assertEqual(game.role("local", role)["level"], 3)
+                self.assertEqual(unlocks(client, 12895, mission), [result(False)])
+                self.assertEqual(unlocks(client, 11257, mission), [])
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_quest_unlock BEFORE UPDATE OF stage ON global_missions
+                        WHEN NEW.stage = 3 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                self.assertEqual(unlocks(client, 12895, mission), [result(False)])
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_quest_unlock")
+                self.assertEqual(unlocks(client, 12895, mission), [result(True), (10433, {1: function_id, 2: 0})])
+                self.assertEqual(unlocks(client, 12895, mission), [result(False)])
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, class_id=scene.class_id, level=3)
+                self.assertEqual(unlocks(client, 10276, integer(1, 1)), [(10433, {1: function_id, 2: 1})])
+            for key, name in ((TEST_KEY, "PetButtonSibling"), (OTHER_KEY, "PetButtonWitness")):
+                _, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    other = self.create(client, name)
+                    self.read_scene(client, other, class_id=scene.class_id)
+                    self.assertEqual(unlocks(client, 10276, integer(1, 1)), [(10433, {2: 1})])
+
     def test_native_mission_requires_configured_turn_in_npc_in_its_scene(self):
         giver = Scene(41, (0.0, 0.0, 0.0))
         receiver = Scene(42, (3.0, 0.0, 0.0))

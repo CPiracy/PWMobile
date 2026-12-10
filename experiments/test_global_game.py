@@ -9171,11 +9171,18 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(storage(second), received)
 
     def test_depot_round_trip_preserves_backpack_and_knapsack_stacks(self):
+        """Restore Depot stacks and require the role to return to the banker.
+
+        A connected role can leave reach of the banker while retaining a
+        formerly visible Depot slot. The attempted withdrawal must preserve
+        both inventory packs and the stored item until the role comes back.
+        """
         from global_depot import depot_from_tables, load_depot
         from global_inventory import add_items, load_bag, parse_bag
 
         bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
         scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
+        far = (181.0, 300.01, 182.04)
         bag_counts = {6000: 9999, 6100: 9999, 2000: 9999, 5100: 999, 5000: 999, 5200: 999}
         bag = parse_bag({"slots": 60, "items": {str(item): {"max_stack": count, "bound": True}
                                                 for item, count in bag_counts.items()}})
@@ -9223,7 +9230,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 3})
 
                 healing, crimson = ordinary.pop(0), materials.pop(1)
-                client.send(13032, position((181.0, 300.01, 182.04)))
+                client.send(13032, position(far))
                 client.send(10404, integer(1, crimson.guid))
                 self.flush_commands(client)
                 client.send(13032, position(scene.spawn))
@@ -9259,6 +9266,16 @@ class GlobalGameTest(unittest.TestCase):
                 read_stack(client, 3, 1, crimson)
                 self.flush_commands(client)
 
+                client.send(13032, position(far))
+                client.send(12535, integer(1, crimson.guid))
+                self.flush_commands(client)
+                self.assertEqual(game.role("local", role)["x"], far[0])
+                with closing(web.connect()) as database:
+                    self.assertEqual(load_bag(database, role), ordinary)
+                    self.assertEqual(load_bag(database, role, kitbag=True), materials)
+                    self.assertEqual(load_depot(database, role), {0: healing, 1: crimson})
+
+                client.send(13032, position(scene.spawn))
                 client.send(12535, integer(1, crimson.guid))
                 read_stack(client, 3, 1, None)
                 read_stack(client, 0, 0, crimson)

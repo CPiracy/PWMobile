@@ -1164,6 +1164,7 @@ class GameHandler(BaseRequestHandler):
         self.exchange_day = None
         self.activeness_day = None
         self.daily_sign_in_day = None
+        self.weekly_recharge_start = None
         self.copy_mount = None
         self.send_lock = Lock()
         self.nonce = secrets.randbelow(2**30 - 1) + 1
@@ -1474,6 +1475,7 @@ class GameHandler(BaseRequestHandler):
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
                 self.sync_daily_sign_in(effect_time)
+                self.sync_weekly_recharge(effect_time)
                 if self.server.scene_players:
                     self.server.refresh_team_invite(self)
                 if self.scene.party_ground_loot:
@@ -1915,6 +1917,10 @@ class GameHandler(BaseRequestHandler):
                 and self.scene_acknowledged):
             self.claim_daily_sign_in(transform(body, self.nonce))
             return
+        if message == lab_test_recharges.CLAIM_WEEKLY_REWARD:
+            if self.server.weekly_recharge is not None and self.scene_acknowledged and not self.role_selection_pending:
+                self.claim_weekly_recharge(transform(body, self.nonce))
+            return
         if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
             if not transform(body, self.nonce):
                 self.reply(RECHARGE_CATALOG_VISIBILITY, integer(1, int(self.server.recharge_catalog)))
@@ -2106,6 +2112,7 @@ class GameHandler(BaseRequestHandler):
                     self.sync_exchange_count(now)
                     self.sync_activeness(now)
                     self.sync_daily_sign_in(self.server.world.clock())
+                    self.sync_weekly_recharge(self.server.world.clock())
                     if self.server.recharge_catalog:
                         self.reply(SYNC_RECHARGE_DATA, integer(36, 1))
                     if self.server.mail is not None:
@@ -3137,6 +3144,49 @@ class GameHandler(BaseRequestHandler):
                 self.publish_wallet({SILVER_COIN: balance})
         self.reply(global_daily_sign_in.SYNC_DAILY_SIGN_IN, calendar.packet(day, claims))
         self.daily_sign_in_day = day
+
+    def sync_weekly_recharge(self, now, *, force=False):
+        """Publish the authored account state on entry or a test checkout change.
+
+        The normal session tick refreshes the state after the week rolls over.
+
+        Args:
+            now: World clock time in Unix seconds.
+            force: Refresh after a confirmed or refunded test checkout.
+        """
+        if self.server.weekly_recharge is None:
+            return
+        week = lab_test_recharges.week_start(now)
+        if not force and week == self.weekly_recharge_start:
+            return
+        with closing(self.server.world.connect()) as database:
+            snapshot = lab_test_recharges.weekly_snapshot(database, self.account.id, week)
+        self.reply(lab_test_recharges.SYNC_ACCOUNT_RECHARGES, integer(2, snapshot[1]))
+        self.reply(lab_test_recharges.SYNC_WEEKLY_REWARD, lab_test_recharges.weekly_packet(snapshot))
+        self.weekly_recharge_start = week
+
+    def claim_weekly_recharge(self, payload):
+        """Send the bag and weekly progress only after a test bonus claim commits.
+
+        Args:
+            payload: Protobuf request containing the chosen weekly reward tab.
+        """
+        now = self.server.world.clock()
+        week = lab_test_recharges.week_start(now)
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                slots, snapshot = lab_test_recharges.claim_weekly_bonus(
+                    database, self.account.id, self.role_id, week, self.server.weekly_recharge,
+                    self.server.bag, payload,
+                )
+        except sqlite3.IntegrityError:
+            self.sync_weekly_recharge(now, force=True)
+            return
+        if slots:
+            self.publish_bag_slots(slots)
+        self.reply(lab_test_recharges.SYNC_WEEKLY_REWARD, lab_test_recharges.weekly_packet(snapshot))
+        self.weekly_recharge_start = week
 
     def publish_wallet(self, balances, *, contribution=None):
         """Publish the role's current wallet and optional Contribution balance.
@@ -5493,6 +5543,7 @@ class GameHandler(BaseRequestHandler):
             self.exchange_day = None
             self.activeness_day = None
             self.daily_sign_in_day = None
+            self.weekly_recharge_start = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None
                 self.mail_expirations.clear()
@@ -5561,6 +5612,8 @@ class GameHandler(BaseRequestHandler):
             config = integer(OPEN_ZHIBO, 0)
             if self.server.daily_sign_in:
                 config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
+            if self.server.weekly_recharge is not None:
+                config += integer(lab_test_recharges.OPEN_WEEKLY_REWARD, 1)
             if self.server.show_achievement_level:
                 config += integer(OPEN_ACHIEVEMENT, 1)
             if self.server.wardrobe_enabled:
@@ -6091,7 +6144,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.activeness = parse_activeness(activeness, self.bag)
         self.recharge_catalog = recharge_catalog
         self.vouchers = lab_vouchers.parse_vouchers(vouchers)
-        self.test_recharges = lab_test_recharges.parse_test_recharges(test_recharges)
+        self.test_recharges = lab_test_recharges.parse_test_recharges(test_recharges, self.bag)
+        self.weekly_recharge = self.test_recharges.weekly_bonus if self.test_recharges is not None else None
         if test_bid_credits is not None and (type(test_bid_credits) is not int
                                              or not 0 <= test_bid_credits <= local_auction_bid.MAX_BID_CREDITS):
             raise ValueError("Invalid starting credits for local test bids")
@@ -6496,6 +6550,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(lab_vouchers.VOUCHER_SCHEMA)
             if self.test_recharges is not None:
                 lab_test_recharges.create_test_recharge_schema(database)
+            if self.weekly_recharge is not None:
+                database.execute(lab_test_recharges.WEEKLY_REWARD_SCHEMA)
             if self.depot is not None:
                 database.execute(DEPOT_SCHEMA)
             if self.tournament_lottery is not None:
@@ -8222,10 +8278,20 @@ class GlobalGameServer(ThreadingTCPServer):
                 value = sum(skin.charm_value for skin in skins)
         return dict(role, mount_charm_value=value)
 
-    def active_handler(self, account, role_id):
+    def active_handler(self, account, role_id=None):
+        """Find the account's confirmed game connection, optionally for an exact role.
+
+        Args:
+            account: Authenticated owner of the current game connection.
+            role_id: Exact role required for a role-specific update, if any.
+
+        Returns:
+            The acknowledged session, or None when no eligible role is online.
+        """
         with self.connections_lock:
             return next((handler for handler in self.connections if handler.account is account
-                         and handler.request is account.game_socket and handler.role_id == role_id
+                         and handler.request is account.game_socket and handler.role_id is not None
+                         and (role_id is None or handler.role_id == role_id)
                          and handler.scene_acknowledged and self.session_valid(account, handler.token)), None)
 
     def active_friend_handler(self, account_id, role_id):
@@ -8299,10 +8365,15 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE")
             receipt, changed = lab_test_recharges.apply_test_recharge(
                 database, account.id, role_id, body, self.test_recharges, self.wallet_defaults[BOUND_INGOTS],
+                self.world.clock(),
             )
         if changed:
             balance = receipt.get("balance_after_refund", receipt["balance_after"])
             self.publish_test_wallet_credit(account, role_id, balance)
+            if self.weekly_recharge is not None and (handler := self.active_handler(account)) is not None:
+                if not handler.role_selection_pending:
+                    with suppress(OSError):
+                        handler.sync_weekly_recharge(self.world.clock(), force=True)
         return receipt
 
     def publish_test_wallet_credit(self, account, role_id, balance):

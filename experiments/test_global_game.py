@@ -3271,6 +3271,126 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 17})
                 self.flush_commands(client)
 
+    def test_weekly_test_recharge_reward_requires_confirmed_orders_and_survives_restart(self):
+        """Publish the synthetic weekly state and deliver its item once per account."""
+        start = 1_767_571_200  # Monday 00:00 UTC
+        item = 820019
+        tab = 9
+        profile = {"products": {"paper-pack": 17}, "first_bonus": 99, "weekly_bonus": {
+            "tab_id": tab, "total_charge": 20, "week_charge": 20, "item_id": item, "quantity": 2,
+        }}
+        bag = {"slots": 2, "items": {str(item): {"bound": True, "max_stack": 5}}}
+        serve = partial(self.serve, bag=bag, game_factory=partial(GlobalGameServer, test_recharges=profile))
+
+        def purchase(web, token, role, action, order):
+            """Apply one order action through the local test checkout."""
+            body = {"action": action, "order_id": order}
+            if action == "start":
+                body["product"] = "paper-pack"
+            self.assertEqual(request(web.server_port, "POST", f"/characters/{role}/wallet/test-recharges",
+                                     token, body)[0], 200)
+
+        def open_role(client, name=None):
+            """Confirm the role's scene before testing weekly reward state."""
+            self.take(client, 10003)
+            if name is not None:
+                selected = self.create(client, name)
+            else:
+                selected = role
+                client.send(11271, integer(1, selected))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: selected})
+            self.read_scene(client, selected, config={587: 0, 1082: 1})
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            return selected
+
+        with serve() as (web, game):
+            web.clock = lambda: start + 10
+            bearer, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                role = open_role(client, "WeekReward")
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 0})
+                self.assertEqual(self.take(client, 10705), {2: 0})
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 0})
+                purchase(web, bearer, role, "start", "first")
+                purchase(web, bearer, role, "confirm", "first")
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 116})
+                self.assertEqual(self.take(client, 10705), {2: 17})
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 17})
+                client.send(12869, integer(1, tab))
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 17})
+                purchase(web, bearer, role, "start", "second")
+                purchase(web, bearer, role, "confirm", "second")
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 133})
+                self.assertEqual(self.take(client, 10705), {2: 34})
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 34})
+                client.send(12869, integer(1, tab + 1))
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 34})
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_weekly_reward BEFORE INSERT ON lab_test_recharge_weekly_claims
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(12869, integer(1, tab))
+                self.assertEqual(self.take(client, 10705), {2: 34})
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 34})
+                with closing(web.connect()) as database, database:
+                    self.assertIsNone(database.execute("SELECT 1 FROM global_bag WHERE character_id = ?",
+                                                       (role,)).fetchone())
+                    database.execute("DROP TRIGGER skip_weekly_reward")
+                client.send(12869, integer(1, tab))
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 11476), {1: tab, 2: 34})
+                client.send(12869, integer(1, tab))
+                self.assertEqual(self.take(client, 11476), {1: tab, 2: 34})
+                self.flush_commands(client)
+                purchase(web, bearer, role, "refund", "second")
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 116})
+                self.assertEqual(self.take(client, 10705), {2: 17})
+                self.assertEqual(self.take(client, 11476), {1: tab, 2: 17})
+
+        with serve() as (web, game):
+            web.clock = lambda: start + 60
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                open_role(client)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 116})
+                self.assertEqual(self.take(client, 10705), {2: 17})
+                self.assertEqual(self.take(client, 11476), {1: tab, 2: 17})
+                self.flush_commands(client)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                alternate = open_role(client, "SameAccount")
+                self.assertEqual(self.take(client, 12432), {1: alternate, 51: 0})
+                self.assertEqual(self.take(client, 10705), {2: 17})
+                self.assertEqual(self.take(client, 11476), {1: tab, 2: 17})
+                client.send(12869, integer(1, tab))
+                self.assertEqual(self.take(client, 11476), {1: tab, 2: 17})
+                self.flush_commands(client)
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                other = open_role(client, "AnotherWeek")
+                self.assertEqual(self.take(client, 12432), {1: other, 51: 0})
+                self.assertEqual(self.take(client, 10705), {2: 0})
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 0})
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            web.clock = lambda: start + 7 * 86_400
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                open_role(client)
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 116})
+                self.assertEqual(self.take(client, 10705), {2: 17})
+                self.assertEqual(self.take(client, 11476), {1: 0, 2: 0})
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                row = database.execute("SELECT item_id, bound, quantity FROM global_bag WHERE character_id = ?",
+                                       (role,)).fetchone()
+                self.assertEqual(tuple(row), (item, 1, 2))
+
     def test_authored_bid_settlement_escrows_one_item_and_retries_failed_delivery(self):
         """Settle one authored sale and recover the same delivery after restart."""
         item = 820701

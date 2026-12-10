@@ -8172,7 +8172,21 @@ class GlobalGameServer(ThreadingTCPServer):
             if recipient in audience and role_id not in blocked:
                 peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=recipient)
 
-    def team_updates(self, database, team_id, peers):
+    def team_updates(self, database, team_id, peers, *, include_attributes=True):
+        """Build queued roster and actor updates for a team's active roles.
+
+        Presence and partnership refreshes keep the actor state established
+        by the last membership change or scene entry.
+
+        Args:
+            database: Connection containing the team's current state.
+            team_id: ID of the team whose roster changed.
+            peers: Live role connections and their scene players.
+            include_attributes: Whether to also report each actor's team and leader flag.
+
+        Returns:
+            Role IDs paired with packet IDs and serialized payloads.
+        """
         members = global_party.team_members(database, team_id)
         if not members or len(members) > global_party.TEAM_SIZE:
             return []
@@ -8187,7 +8201,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     partner_guids = (second, first)
         body = global_party.roster_message(team_id, members, rooms, self.scenes, self.scene,
                                           partner_guids=partner_guids)
-        return [(member["id"], global_party.SYNC_TEAM, body) for member in members]
+        updates = []
+        leader_id = members[0]["id"]
+        for member in members:
+            role_id = member["id"]
+            updates.append((role_id, global_party.SYNC_TEAM, body))
+            if include_attributes:
+                attributes = global_party.membership_attributes(role_id, team_id, leader=role_id == leader_id)
+                updates.append((role_id, BROADCAST_ATTRIBUTES, attributes))
+        return updates
 
     @staticmethod
     def send_team_updates(peers, updates):
@@ -8206,7 +8228,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 membership = local_party.party_for(database, role_id)
                 if membership is None:
                     return
-                updates = self.team_updates(database, membership["id"], peers)
+                updates = self.team_updates(database, membership["id"], peers, include_attributes=False)
             self.send_team_updates(peers, updates)
 
     def send_team_chat(self, handler, content):
@@ -8594,6 +8616,7 @@ class GlobalGameServer(ThreadingTCPServer):
             team_id = local_party.kick_member(database, role_id, target_id)
             local_campaign.clear_party_follow(database, (member[0] for member in team_members), target_id)
             return [(target_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
+                    (target_id, BROADCAST_ATTRIBUTES, global_party.membership_attributes(target_id)),
                     *self.team_updates(database, team_id, peers)]
         if message == global_party.CHANGE_LEADER:
             target_id = global_party.member_target(payload)
@@ -8606,6 +8629,7 @@ class GlobalGameServer(ThreadingTCPServer):
             team_id = membership["id"]
             local_party.leave(database, role_id, team_id, membership["membership_id"])
             return [(role_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
+                    (role_id, BROADCAST_ATTRIBUTES, global_party.membership_attributes(role_id)),
                     *self.team_updates(database, team_id, peers)]
         return []
 

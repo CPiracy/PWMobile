@@ -183,6 +183,23 @@ def team_members(database, team_id):
     """, (team_id,)).fetchall()
 
 
+def membership_attributes(role_id, team_id=NO_TEAM, *, leader=False):
+    """Encode a character's ordinary team state for GC_BROADCAST_ATTR.
+
+    The team panel uses the roster. Actions such as divorce use the actor's
+    separate team ID and leader flag, including after a role leaves the team.
+
+    Args:
+        role_id: Object ID of the character whose state changed.
+        team_id: Committed team ID or the client sentinel for no team.
+        leader: Whether this character leads that team.
+
+    Returns:
+        The character ID, team ID, and explicit leader flag on the wire.
+    """
+    return integer(1, role_id) + integer(21, team_id) + integer(32, leader)
+
+
 def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_guids=()):
     """Encode one complete team with the partner IDs aligned to its members.
 

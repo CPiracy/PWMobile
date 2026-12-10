@@ -1,0 +1,34 @@
+{"time": "2026-12-10T14:52:38+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:00:23+00:00", "event": "marriage60_snapshot", "role": 1, "message": 12003, "partner": 2, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:01:57+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:03:50+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:07:27+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:10:04+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:11:54+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:12:59+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:17:41+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 1, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:19:41+00:00", "event": "marriage60_snapshot", "role": 1, "message": 12003, "partner": 2, "accepted_at": 1796914260, "last_marry_time": 1796914260, "profession": 9, "appearance": []}
+{"time": "2026-12-10T15:22:11+00:00", "event": "marriage60_wire", "direction": "request", "role": 1, "message": 11034, "sequence": 61, "fields": [[1, 5], [2, 2]]}
+{"time": "2026-12-10T15:22:11+00:00", "event": "marriage60_wire", "direction": "response", "role": 2, "message": 12333, "action": 6, "peer": 1, "peer_name": "LabUnionA"}
+{"time": "2026-12-10T15:22:11+00:00", "event": "marriage60_wire", "direction": "request", "role": 2, "message": 11034, "sequence": 57, "fields": [[1, 8], [2, 1]]}
+{"partnerships": [[1, 1, 2, 1, 1796914260]]}
+{"time": "2026-12-10T15:03:50+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [2], "spouses": [18446744073709551615]}
+{"time": "2026-12-10T15:07:27+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [2], "spouses": [18446744073709551615]}
+{"time": "2026-12-10T15:07:28+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [], "spouses": []}
+{"time": "2026-12-10T15:10:04+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [2], "spouses": [18446744073709551615]}
+{"time": "2026-12-10T15:11:54+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [2], "spouses": [18446744073709551615]}
+{"time": "2026-12-10T15:11:54+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [], "spouses": []}
+{"time": "2026-12-10T15:13:52+00:00", "event": "marriage60_roster", "role": 1, "message": 11665, "members": [1, 2], "spouses": [2, 1]}
+{"time": "2026-12-10T15:13:52+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [1, 2], "spouses": [2, 1]}
+{"time": "2026-12-10T15:17:07+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [1, 2], "spouses": [2, 1]}
+{"time": "2026-12-10T15:17:41+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [1, 2], "spouses": [2, 1]}
+{"time": "2026-12-10T15:19:41+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [1, 2], "spouses": [2, 1]}
+{"time": "2026-12-10T15:19:41+00:00", "event": "marriage60_roster", "role": 1, "message": 11665, "members": [1, 2], "spouses": [2, 1]}
+{"time": "2026-12-10T15:23:04+00:00", "event": "marriage60_wire", "direction": "request", "role": 1, "message": 11034, "sequence": 80, "fields": [[1, 5], [2, 2]]}
+{"time": "2026-12-10T15:23:04+00:00", "event": "marriage60_wire", "direction": "response", "role": 2, "message": 12333, "action": 6, "peer": 1, "peer_name": "LabUnionA"}
+{"time": "2026-12-10T15:23:04+00:00", "event": "marriage60_wire", "direction": "request", "role": 2, "message": 11034, "sequence": 68, "fields": [[1, 7], [2, 1]]}
+{"time": "2026-12-10T15:23:04+00:00", "event": "marriage60_snapshot", "role": 2, "message": 12003, "partner": 18446744073709551615, "accepted_at": null, "last_marry_time": null, "profession": null, "appearance": []}
+{"time": "2026-12-10T15:23:04+00:00", "event": "marriage60_snapshot", "role": 1, "message": 12003, "partner": 18446744073709551615, "accepted_at": null, "last_marry_time": null, "profession": null, "appearance": []}
+{"time": "2026-12-10T15:23:04+00:00", "event": "marriage60_roster", "role": 2, "message": 11665, "members": [1, 2], "spouses": [18446744073709551615, 18446744073709551615]}
+{"time": "2026-12-10T15:23:04+00:00", "event": "marriage60_roster", "role": 1, "message": 11665, "members": [1, 2], "spouses": [18446744073709551615, 18446744073709551615]}
+{"partnerships": []}

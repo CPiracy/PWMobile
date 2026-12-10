@@ -210,6 +210,8 @@ class GlobalGameTest(unittest.TestCase):
         while packet is not None and packet[0] != message:
             if packet[0] == 1:
                 client.send(2)
+            elif packet[0] == 10716 and tuple(field for field, _ in scalar_fields(packet[1])) == (1, 21, 32):
+                pass
             elif packet not in ((10615, b""), (12261, b"")):
                 break
             packet = client.receive()
@@ -260,6 +262,8 @@ class GlobalGameTest(unittest.TestCase):
             message, body = packet
             if message == 1:
                 client.send(2)
+                continue
+            if message == 10716 and tuple(field for field, _ in scalar_fields(body)) == (1, 21, 32):
                 continue
             self.assertIn(message, {scene_message, 11665} - updates.keys())
             updates[message] = list(scalar_fields(body))
@@ -25090,6 +25094,9 @@ class GlobalGameTest(unittest.TestCase):
             member_roster = self.take(member, 11665, repeated=True)
             self.assertEqual([value for field, value in leader_roster if field == 5], [member_id, leader_id])
             self.assertEqual(member_roster, leader_roster)
+            team_id = dict(leader_roster)[1]
+            self.assertEqual(self.take(leader, 10716), {1: leader_id, 21: team_id, 32: 0})
+            self.assertEqual(self.take(member, 10716), {1: member_id, 21: team_id, 32: 1})
 
             leader.send(10109, integer(1, member_id))
             for client in clients:
@@ -25433,6 +25440,7 @@ class GlobalGameTest(unittest.TestCase):
                 leader.send(11649, create_request)
                 solo = self.take(leader, 11665, repeated=True)
                 self.assertEqual([value for field, value in solo if field == 5], [leader_id])
+                self.assertEqual(self.take(leader, 10716), {1: leader_id, 21: dict(solo)[1], 32: 1})
                 self.assertEqual(request(web.server_port, "GET", route, observer_token), idle)
                 self.assertEqual(request(web.server_port, "POST", route, observer_token, stale),
                                  (409, {"error": "match_proposal_unavailable"}))
@@ -25482,6 +25490,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(leader, 11665, repeated=True), roster)
                 party_id = dict(roster)[1]
                 self.assertEqual(party_id, dict(solo)[1])
+                self.assertEqual(self.take(leader, 10716), {1: leader_id, 21: party_id, 32: 1})
+                self.assertEqual(self.take(invitee, 10716), {1: invitee_id, 21: party_id, 32: 0})
                 self.assertGreater(party_id, 0)
                 self.assertEqual([value for field, value in roster if field == 5], [leader_id, invitee_id])
                 self.assertEqual([value for field, value in roster if field == 6], [b"West", b"North"])
@@ -25503,6 +25513,7 @@ class GlobalGameTest(unittest.TestCase):
                 invitee.send(10775)
                 cleared = self.take(invitee, 11665, repeated=True)
                 self.assertEqual(dict(cleared)[1], 2**64 - 1)
+                self.assertEqual(self.take(invitee, 10716), {1: invitee_id, 21: 2**64 - 1, 32: 0})
                 for field in (21, 22):
                     self.assertEqual([value for tag, value in cleared if tag == field], [0] * 6)
                 remaining = self.take(leader, 11665, repeated=True)
@@ -25686,6 +25697,7 @@ class GlobalGameTest(unittest.TestCase):
                 party_id, members = roster(member)
                 self.assertEqual(members, [leader_id, member_id])
                 self.assertEqual(roster(leader), (party_id, members))
+                self.assertEqual(self.take(leader, 10716), {1: leader_id, 21: party_id, 32: 1})
                 self.assertEqual(self.take(member, 10936), {1: member_id, 2: party_id})
                 pending = invite(leader, candidate, candidate_id)
                 original = (leader_id, members, [])

@@ -487,7 +487,7 @@ class GlobalGameTest(unittest.TestCase):
             acknowledge(clients[0])
 
     def test_authored_match_scores_one_committed_defeat_for_its_participants(self):
-        """Check scoped score snapshots, the deadline result and TCP restoration."""
+        """Check score snapshots, an active TCP reconnect and the deadline result."""
         self.check_authored_match_result(tie=False)
 
     def test_authored_match_with_equal_scores_does_not_report_a_winner(self):
@@ -714,6 +714,32 @@ class GlobalGameTest(unittest.TestCase):
                     second.send(12890, attack)
                     self.assertEqual(scores(commands(second)), [one | {4: 1}])
                     self.assertEqual(scores(commands(first)), [one | {4: 1}])
+                if not tie and not reward:
+                    second.socket.shutdown(socket.SHUT_RDWR)
+                    self.assertEqual(self.take(first, 10528), {1: roles[1]})
+                    now = initial + 13
+                    _, ticket = self.ticket(web, keys[1])
+                    second = stack.enter_context(self.connect(game, ticket))
+                    clients[1] = second
+                    self.take(second, 10003)
+                    second.send(11271, integer(1, roles[1]))
+                    self.assertEqual(self.take(second, 12354), {1: 0, 2: roles[1]})
+                    self.take(second, 12035)
+                    assigned = self.take(second, 10954)
+                    self.assertEqual((assigned[1], assigned[2], assigned[5]),
+                                     (match.class_id, match.instance, roles[1]))
+                    self.take(second, 12507)
+                    self.assertEqual(scores(commands(second)), [])
+                    second.send(10276, integer(1, 1))
+                    battle = [(message, body) for message, body in commands(second)
+                              if message in (11155, 13057, 10943)]
+                    self.assertEqual([message for message, _ in battle], [11155, 13057])
+                    start = dict(scalar_fields(battle[0][1]))
+                    self.assertEqual({tag: start[tag] for tag in range(1, 5)},
+                                     {1: army_a, 2: army_b, 3: initial, 4: now})
+                    self.assertEqual(scores(battle), [one])
+                    self.assertFalse(any(message in (11155, 13057, 10943)
+                                         for message, _ in commands(first)))
                 now = initial + 899
                 for client in clients:
                     self.assertFalse(any(message == 10943 for message, _ in commands(client)))

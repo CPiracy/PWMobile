@@ -13824,7 +13824,9 @@ class GlobalGameTest(unittest.TestCase):
 
         def flight(client, flying, at):
             snapshot = self.take(client, 10721)
-            self.assertEqual((snapshot[1], snapshot[2], snapshot[6]), (pilot_id, flying, aircraft))
+            expected_aircraft = aircraft if flying else 2**64 - 1
+            self.assertEqual((snapshot[1], snapshot[2], snapshot[6]),
+                             (pilot_id, flying, expected_aircraft))
             self.assertEqual(b"".join(snapshot[tag] for tag in (3, 4, 5)), struct.pack("<fff", *at))
 
         closed = Scene(scene_id + 1, floor, ground=ground, require_ground_contact=True)
@@ -14152,7 +14154,9 @@ class GlobalGameTest(unittest.TestCase):
 
         def mode(client, role, flying, xyz):
             payload = self.take(client, 10721)
-            self.assertEqual((payload[1], payload[2], payload[6]), (role, flying, aircraft))
+            expected_aircraft = aircraft if flying else 2**64 - 1
+            self.assertEqual((payload[1], payload[2], payload[6]),
+                             (role, flying, expected_aircraft))
             self.assertEqual(tuple(struct.unpack("<f", payload[tag])[0] for tag in (3, 4, 5)), xyz)
 
         def saved(web, role):

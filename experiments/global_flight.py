@@ -214,8 +214,24 @@ def aircraft_mark_request(payload):
 
 
 def flight_data(role_id, flying, position, aircraft):
+    """Encode a role's flight state for the scene.
+
+    The client uses the signed aircraft ID to remove the aircraft and
+    restore ground controls. Landing sends -1 while the role retains its
+    selected aircraft for the next takeoff.
+
+    Args:
+        role_id: ID of the role whose flight state changed.
+        flying: Whether the role is airborne.
+        position: Current scene coordinates in X, Y, Z order.
+        aircraft: ID of the aircraft selected for the role.
+
+    Returns:
+        The serialized 10721 flight state payload.
+    """
     return (integer(1, role_id) + integer(2, flying)
-            + b"".join(real(tag, value) for tag, value in enumerate(position, 3)) + integer(6, aircraft))
+            + b"".join(real(tag, value) for tag, value in enumerate(position, 3))
+            + integer(6, aircraft if flying else -1))
 
 
 def fast_flight_request(payload):

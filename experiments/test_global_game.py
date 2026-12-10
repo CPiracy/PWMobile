@@ -20045,6 +20045,122 @@ class GlobalGameTest(unittest.TestCase):
                                                  include_config=False), source.spawn)
                 self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
 
+    def test_authored_maze_wall_phase_uses_notice_and_restores_per_role(self):
+        source = Scene(41, (0.0, 0.0, 0.0), practice_maze=True)
+        maze = Scene(463, (6.0, 0.0, 4.0), exit_to=source.class_id,
+                     maze_phase_checkpoint=(10.0, 0.0, 10.0))
+        factory = GlobalGameServer
+        start = integer(1, 1) + integer(2, 312)
+        leave = integer(1, 1) + integer(2, 283)
+        transition = {"exp_required": 1, "stat_increases_by_profession": {"1": {}}}
+        progression = {"automatic": {"max_auto_level": 20, "server_level": 20,
+                                      "levels": {str(level): transition for level in range(1, 20)}}}
+
+        def notice(client, event):
+            packet = client.receive()
+            while packet is not None and packet[0] != 10111:
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    self.assertIn(packet[0], (10615, 10716, 11468, 12035, 12261, 12432))
+                packet = client.receive()
+            self.assertIsNotNone(packet)
+            self.assertEqual(dict(scalar_fields(packet[1])), {1: maze.class_id, 2: event, 3: 1})
+
+        def finish_commands(client):
+            client.send(1)
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    self.assertIn(packet[0], (10615, 10716, 11468, 12261, 12432))
+
+        with self.serve(source, game_factory=factory, extra_scenes=(maze,), progression=progression,
+                        starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MazePhaseOne")
+                self.read_scene(client, role, class_id=source.class_id)
+                client.send(10276, integer(1, 1))
+                finish_commands(client)
+                self.assertTrue(game.grant_experience("local", role, 18))
+                finish_commands(client)
+                self.assertTrue(game.grant_experience("local", role, 1))
+                finish_commands(client)
+                client.send(11899)
+                self.assertEqual(self.read_scene(client, role, class_id=maze.class_id, level=20,
+                                                 include_config=False), maze.spawn)
+                client.send(10276, integer(1, 1))
+                finish_commands(client)
+                with patch.object(game.world, "connect", side_effect=sqlite3.OperationalError("busy")):
+                    client.send(11637, start)
+                    finish_commands(client)
+                client.send(11637, start)
+                notice(client, 1)
+                client.send(11637, start)
+                finish_commands(client)
+                client.send(13032, position((10.0, 0.0, 10.0)))
+                notice(client, 2)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute(
+                        "SELECT phase FROM global_maze_phase WHERE character_id = ?", (role,),
+                    ).fetchone()[0], 2)
+                _, second_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, second_ticket) as second:
+                    self.take(second, 10003)
+                    second_role = self.create(second, "MazePhaseTwo")
+                    self.read_scene(second, second_role, class_id=source.class_id)
+                    second.send(10276, integer(1, 1))
+                    finish_commands(second)
+                    self.assertTrue(game.grant_experience("second", second_role, 18))
+                    finish_commands(second)
+                    self.assertTrue(game.grant_experience("second", second_role, 1))
+                    finish_commands(second)
+                    second.send(11899)
+                    self.assertEqual(self.read_scene(second, second_role, class_id=maze.class_id,
+                                                     level=20, include_config=False), maze.spawn)
+                    second.send(10276, integer(1, 1))
+                    finish_commands(second)
+                    second.send(11637, start)
+                    notice(second, 1)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(dict(database.execute(
+                            "SELECT character_id, phase FROM global_maze_phase ORDER BY character_id"
+                        ).fetchall()), {role: 2, second_role: 1})
+
+        with self.serve(source, game_factory=factory, extra_scenes=(maze,), progression=progression,
+                        starting_stats=LAB_STARTING_STATS) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=maze.class_id, level=20),
+                                 (10.0, 0.0, 10.0))
+                client.send(10276, integer(1, 1))
+                notice(client, 2)
+                _, second_ticket = self.ticket(web, OTHER_KEY)
+                with self.connect(game, second_ticket) as second:
+                    self.take(second, 10003)
+                    second.send(11271, integer(1, second_role))
+                    self.take(second, 12354)
+                    self.assertEqual(self.read_scene(second, second_role, class_id=maze.class_id, level=20),
+                                     (6.0, 0.0, 4.0))
+                    second.send(10276, integer(1, 1))
+                    notice(second, 1)
+                client.send(11637, leave)
+                self.assertEqual(self.read_scene(client, role, class_id=source.class_id, level=20,
+                                                 include_config=False), source.spawn)
+                with closing(web.connect()) as database:
+                    self.assertIsNone(database.execute(
+                        "SELECT phase FROM global_maze_phase WHERE character_id = ?", (role,),
+                    ).fetchone())
+                    self.assertEqual(database.execute(
+                        "SELECT phase FROM global_maze_phase WHERE character_id = ?", (second_role,),
+                    ).fetchone()[0], 1)
+
     def test_native_mission_requires_configured_turn_in_npc_in_its_scene(self):
         giver = Scene(41, (0.0, 0.0, 0.0))
         receiver = Scene(42, (3.0, 0.0, 0.0))

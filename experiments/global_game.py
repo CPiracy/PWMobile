@@ -270,6 +270,16 @@ SCENE_TRIGGER = 11637
 MAZE_SCENE_CLASS = 463
 MAZE_MIN_LEVEL = 20
 MAZE_LEAVE_TRIGGER = 283
+MAZE_START_TRIGGER = 312
+MAZE_PHASE_NOTICE = 10111
+MAZE_PHASE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_maze_phase (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        phase INTEGER NOT NULL CHECK (phase IN (1, 2))
+    )
+"""
+
+
 OPEN_ACHIEVEMENT = 448
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
@@ -707,6 +717,11 @@ class PracticeAdmission:
 
 
 @dataclass(frozen=True)
+class PositionSaveResult:
+    missions: tuple[int, ...]
+    maze_event: int | None = None
+
+@dataclass(frozen=True)
 class Scene:
     class_id: int
     spawn: tuple[float, float, float]
@@ -725,6 +740,7 @@ class Scene:
     practice_pet: PracticePet | dict[str, int | str] | None = None
     practice_admission: PracticeAdmission | dict[str, object] | None = None
     practice_maze: bool = False
+    maze_phase_checkpoint: tuple[float, float, float] | None = None
     party_ground_loot: bool = False
     copy_deadline: int | None = None
     copy_progress: bool = False
@@ -749,6 +765,10 @@ class Scene:
             raise ValueError("Party ground loot must be explicitly enabled")
         if type(self.practice_maze) is not bool:
             raise ValueError("Practice maze entry must be explicitly enabled")
+        if self.maze_phase_checkpoint is not None:
+            if self.class_id != MAZE_SCENE_CLASS or not valid_position(self.maze_phase_checkpoint):
+                raise ValueError("Maze phase checkpoint requires a valid maze-scene position")
+            object.__setattr__(self, "maze_phase_checkpoint", tuple(self.maze_phase_checkpoint))
         if self.practice_pet is not None and not isinstance(self.practice_pet, PracticePet):
             object.__setattr__(self, "practice_pet", PracticePet(**self.practice_pet))
         if self.practice_admission is not None and not isinstance(self.practice_admission, PracticeAdmission):
@@ -2170,6 +2190,10 @@ class GameHandler(BaseRequestHandler):
         if message in COPY_SCENE_EVENT_REQUESTS and self.scene_acknowledged:
             payload = transform(body, self.nonce)
             if (message == SCENE_TRIGGER and self.scene.class_id == MAZE_SCENE_CLASS
+                    and self.server.maze_phase_checkpoint is not None
+                    and payload == integer(1, 1) + integer(2, MAZE_START_TRIGGER)):
+                self.start_maze_phase()
+            elif (message == SCENE_TRIGGER and self.scene.class_id == MAZE_SCENE_CLASS
                     and payload == integer(1, 1) + integer(2, MAZE_LEAVE_TRIGGER)
                     and (source := self.server.scenes.get(self.scene.exit_to)) is not None
                     and source.practice_maze):
@@ -2373,6 +2397,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_fate_preset()
                 if (formation := self.server.card_formation) is not None and self.role_id == formation.role_id:
                     self.sync_card_formation()
+                if self.scene.maze_phase_checkpoint is not None:
+                    self.sync_maze_phase()
                 self.sync_practice_life_state(role)
                 if self.server.has_practice_counter_buffs:
                     self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
@@ -6165,6 +6191,33 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_maze_scene_write_rejected", role_id=self.role_id, reason=type(error).__name__)
 
+    def start_maze_phase(self):
+        if (self.server.maze_phase_checkpoint is None or self.scene.class_id != MAZE_SCENE_CLASS
+                or not self.scene_acknowledged or self.role_selection_pending
+                or self.server.active_handler(self.account, self.role_id) is not self):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                saved = database.execute(
+                    "INSERT OR IGNORE INTO global_maze_phase (character_id, phase) VALUES (?, 1)",
+                    (self.role_id,),
+                )
+        except sqlite3.Error as error:
+            record("game_maze_phase_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if saved.rowcount == 1:
+            self.reply(MAZE_PHASE_NOTICE, integer(1, self.scene.class_id) + integer(2, 1) + integer(3, 1))
+
+    def sync_maze_phase(self):
+        if self.scene.maze_phase_checkpoint is None or self.scene.class_id != MAZE_SCENE_CLASS:
+            return
+        with closing(self.server.world.connect()) as database:
+            row = database.execute("SELECT phase FROM global_maze_phase WHERE character_id = ?",
+                                   (self.role_id,)).fetchone()
+        if row is not None:
+            self.reply(MAZE_PHASE_NOTICE, integer(1, self.scene.class_id) + integer(2, row[0]) + integer(3, 1))
+
     def board_airbus(self, payload):
         """Start the configured ride at an eligible boarding point in this scene.
 
@@ -6400,6 +6453,9 @@ class GameHandler(BaseRequestHandler):
         try:
             selected_mount_skin = self.server.persist_scene_entry(
                 self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
+                clear_maze_phase=(self.server.maze_phase_checkpoint is not None
+                                  and getattr(self, "scene", None) is not None
+                                  and self.scene.class_id == MAZE_SCENE_CLASS and scene.practice_maze),
             )
         except sqlite3.Error as error:
             if airbus_ride is None:
@@ -6732,6 +6788,7 @@ class GameHandler(BaseRequestHandler):
                 completed = self.server.save_position(
                     self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
                     mission_progress=self.scene_acknowledged and moved, move_from=self.position,
+                    maze_walk=self.scene_acknowledged and moved and fields.get(5, 0) == 0,
                 )
         except sqlite3.OperationalError as error:
             if (getattr(error, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_BUSY:
@@ -6748,8 +6805,11 @@ class GameHandler(BaseRequestHandler):
         self.position = position
         if moved and fields.get(5, 0) == 0:
             self.publish_scene_movement()
-        for mission_id in completed:
+        for mission_id in completed.missions:
             self.publish_completed_mission(mission_id)
+        if completed.maze_event is not None:
+            self.reply(MAZE_PHASE_NOTICE, integer(1, scene.class_id) + integer(2, completed.maze_event)
+                       + integer(3, 1))
         record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
 
 
@@ -7221,6 +7281,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(profile.practice_maze and (profile.exit_to is not None or profile is maze or maze is None
                                           or maze.exit_to != profile.class_id) for profile in profiles):
             raise ValueError("Practice maze requires one world entry and a maze scene with the matching exit")
+        self.maze_phase_checkpoint = maze.maze_phase_checkpoint if maze is not None else None
         admissions = {profile.class_id: profile.practice_admission for profile in profiles
                       if profile.practice_admission is not None}
         if any(admission.scene_class == origin or admission.scene_class not in self.scenes
@@ -7393,6 +7454,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
                 )
             """)
+            if self.maze_phase_checkpoint is not None:
+                database.execute(MAZE_PHASE_SCHEMA)
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
             if self.home_scene is not None:
                 database.execute(PERSONAL_HOME_SCHEMA)
@@ -9261,7 +9324,8 @@ class GlobalGameServer(ThreadingTCPServer):
             restored = dict(role, hp=role["max_hp"], mp=role["max_mp"])
             return self.save_copy_position(database, account_id, restored, scene)
 
-    def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False):
+    def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False,
+                            clear_maze_phase=False):
         """Save the destination and reconcile travel state before sending scene packets.
 
         Args:
@@ -9270,6 +9334,7 @@ class GlobalGameServer(ThreadingTCPServer):
             scene: Destination profile.
             position: Position to write, or None to keep the saved position.
             clear_flight: Whether the saved flight is invalid at this entry.
+            clear_maze_phase: Whether this verified exit clears the maze phase.
 
         Returns:
             The selected mount appearance for the destination, if available.
@@ -9277,7 +9342,8 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             sqlite3.Error: The scene or mount update could not be committed.
         """
-        if position is None and not clear_flight and (self.bag is None or not self.bag.mount_skins_enabled):
+        if (position is None and not clear_flight and not clear_maze_phase
+                and (self.bag is None or not self.bag.mount_skins_enabled)):
             return None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -9291,6 +9357,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
                 if deleted.rowcount != 1:
                     raise sqlite3.IntegrityError("Could not clear practice flight")
+            if clear_maze_phase:
+                database.execute("DELETE FROM global_maze_phase WHERE character_id = ?", (role["id"],))
             return self.restore_mount(database, role, scene)
 
     def restore_mount(self, database, role, scene):
@@ -10860,7 +10928,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
 
     def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None,
-                      mission_progress=False, move_from=None):
+                      mission_progress=False, move_from=None, maze_walk=False):
         """Store a position before publishing it and advance any reached objectives.
 
         Args:
@@ -10871,10 +10939,11 @@ class GlobalGameServer(ThreadingTCPServer):
             ground_profile: Identifier for the ground used to validate the position.
             mission_progress: Whether to advance objectives reached by this move.
             move_from: Starting position of a walking request, if this save is a move.
+            maze_walk: Whether the move is an ordinary client walk in the opt-in maze.
 
         Returns:
-            Mission identifiers completed in the position transaction, or None
-            if the move crossed a closed passage.
+            Completed missions and any newly reached authored maze event, or
+            None if the move crossed a closed passage.
 
         Raises:
             sqlite3.IntegrityError: The position update did not affect exactly one row.
@@ -10890,8 +10959,13 @@ class GlobalGameServer(ThreadingTCPServer):
         copy_quest = self.copy_event_quests.get(scene.class_id) if move_from is not None else None
         events = copy_quest.copy_scene.events if copy_quest else ()
         check_passage = any(event.closed_passage is not None for event in events)
+        checkpoint = scene.maze_phase_checkpoint
+        crossed_maze_checkpoint = (maze_walk and checkpoint is not None and move_from is not None
+                                   and math.dist(move_from, checkpoint) > 1.0
+                                   and math.dist(position, checkpoint) <= 1.0)
+        maze_event = None
         with closing(self.world.connect()) as database, database:
-            if quests or check_passage:
+            if quests or check_passage or crossed_maze_checkpoint:
                 database.execute("BEGIN IMMEDIATE")
             if check_passage:
                 phase = current_copy_event(database, role_id, copy_quest.mission_id)
@@ -10902,4 +10976,13 @@ class GlobalGameServer(ThreadingTCPServer):
             updated = update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
                 raise sqlite3.IntegrityError("Could not save role position")
-            return tuple(quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED))
+            if crossed_maze_checkpoint:
+                changed = database.execute(
+                    "UPDATE global_maze_phase SET phase = 2 WHERE character_id = ? AND phase = 1",
+                    (role_id,),
+                )
+                if changed.rowcount == 1:
+                    maze_event = 2
+            completed = tuple(quest.mission_id for quest in quests
+                              if quest.advance(database, role_id, ACCEPTED, COMPLETED))
+            return PositionSaveResult(completed, maze_event)

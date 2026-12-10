@@ -7713,10 +7713,10 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game), self.gem_socket_client(web, game, role, level=109) as (_, _, slots):
             self.assertEqual(slots, {(0, 0): sack, (0, 1): spare})
 
-    def test_native_sack_withdrawal_updates_both_packs_and_preserves_the_guid(self):
-        """View an owned Sack and withdraw one full stack through the opted-in TCP profile."""
+    def test_native_sack_round_trip_updates_both_packs_and_preserves_the_guid(self):
+        """Equip the Sack and move one whole eligible stack in both directions."""
         sack_id, material_id = 962563, 962564
-        bag = {"slots": 2, "container": {"item_id": sack_id, "slots": 2,
+        bag = {"slots": 3, "container": {"item_id": sack_id, "slots": 2,
                                          "native_sack_slot": True, "advertise_kitpack": True},
                "items": {str(sack_id): {"max_stack": 1, "bound": True},
                          str(material_id): {"max_stack": 5, "bound": True}}}
@@ -7726,25 +7726,54 @@ class GlobalGameTest(unittest.TestCase):
             role = game.create_role("local", "WithdrawingSack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             with closing(web.connect()) as database, database:
                 database.execute("UPDATE global_role_stats SET level = 109 WHERE character_id = ?", (role,))
-            self.assertTrue(game.grant_item("local", role, sack_id, 1))
+            self.assertTrue(game.grant_item("local", role, sack_id, 2))
             self.assertTrue(game.grant_item("local", role, material_id, 3))
             owner, _ = self.ticket(web, TEST_KEY)
             endpoint = f"/characters/{role}/equipped-container"
             _, initial = request(web.server_port, "GET", endpoint, owner)
-            sack, material = initial["bag"]["items"]
-            for operation, guid in (("equip", sack["guid"]), ("deposit", material["guid"])):
-                self.assertEqual(request(web.server_port, "POST", endpoint, owner,
-                                         {"action": operation, "guid": guid})[0], 200)
+            sack, spare, material = initial["bag"]["items"]
+            move = integer(1, material["guid"]) + integer(2, 3)
             with connect(web, game, role) as (token, client, _):
+                client.send(11498, move)
+                self.flush_commands(client)
+                client.send(11816, integer(1, sack["guid"]))
+                self.take(client, 10408)
+                equipped = self.take(client, 10408)
+                self.assertEqual((equipped[1], equipped[2]), (1, 14))
                 client.send(11690, integer(1, material["guid"]))
                 self.flush_commands(client)
                 client.send(11690, integer(1, sack["guid"]))
+                empty = self.take(client, 11555, repeated=True)
+                self.assertEqual([dict(scalar_fields(entry))[4] for tag, entry in empty if tag == 2], [0] * 8)
+
+                for guid, quantity in ((spare["guid"], 1), (sack["guid"], 1), (material["guid"], 2)):
+                    client.send(11498, integer(1, guid) + integer(2, quantity))
+                    self.flush_commands(client)
+                before = request(web.server_port, "GET", endpoint, token)[1]
+                self.assertEqual(before["bag"]["items"], [spare, material])
+                self.assertEqual(before["container"]["items"], [])
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_sack_deposit BEFORE INSERT ON global_equipped_container
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(11498, move)
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "GET", endpoint, token)[1], before)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER skip_sack_deposit")
+
+                client.send(11498, move)
+                erased = self.take(client, 10408)
+                self.assertEqual((erased[1], erased[2], dict(scalar_fields(erased[3]))[4]), (0, 2, 0))
                 slots = self.take(client, 11555, repeated=True)
                 packed = [dict(scalar_fields(entry)) for tag, entry in slots if tag == 2]
                 self.assertEqual(packed[0], {1: material_id, 2: material["guid"], 3: 1, 4: 3})
                 self.assertEqual([entry[4] for entry in packed[1:]], [0] * 7)
                 self.assertEqual([count for tag, count in slots if tag == 1], [2])
                 self.assertEqual([flag for tag, flag in slots if tag == 3], [0, 0, 1, 1, 1, 1, 1, 1])
+                client.send(11498, move)
+                self.flush_commands(client)
 
                 withdrawal = integer(1, material["guid"])
                 client.send(11788, withdrawal + integer(2, 2))
@@ -7760,7 +7789,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11788, withdrawal + integer(2, 3))
                 self.flush_commands(client)
                 _, final = request(web.server_port, "GET", endpoint, token)
-                self.assertEqual(final["bag"]["items"], [material | {"slot": 0}])
+                self.assertEqual(final["bag"]["items"], [material | {"slot": 0}, spare])
                 self.assertEqual(final["container"]["items"], [])
 
         with serve() as (web, game), connect(web, game, role) as (_, client, slots):

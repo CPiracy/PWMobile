@@ -9,6 +9,7 @@ from global_wire import blob, integer, scalar_fields
 EQUIP_ITEM = 11816
 UNEQUIP_ITEM = 10657
 START_KIT_PACK = 11690
+PUT_KIT_PACK = 11498
 TAKE_KIT_PACK = 11788
 SYNC_KIT_PACK = 11555
 KIT_PACK_SLOTS = 8
@@ -107,8 +108,8 @@ def move_container_stack(database, profile, role_id, container_guid, guid, *, de
     return {slot: None} if deposit else {free_slot: stack}
 
 
-def kit_pack_withdrawal(payload):
-    """Decode an authored KitPack withdrawal with an explicit positive quantity.
+def kit_pack_transfer(payload):
+    """Decode the shared payload for KitPack deposit and withdrawal.
 
     Args:
         payload: Protobuf body carrying the stack GUID and whole-stack count.

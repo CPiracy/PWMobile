@@ -5106,10 +5106,24 @@ class GameHandler(BaseRequestHandler):
                 return
             self.publish_mission_acceptance(quest if result is not None else None)
             return
-        response = integer(1, mission_id) + integer(2, result is not None)
         if result is None:
-            self.reply(MISSION_COMMIT_RESULT, response)
+            self.reply(MISSION_COMMIT_RESULT, integer(1, mission_id) + integer(2, 0))
             return
+        self.publish_mission_turn_in(quest, result)
+
+    def publish_mission_turn_in(self, quest, result):
+        """Publish the rewards and follow-up for a committed mission turn-in.
+
+        NPC and interaction turn-ins share the reward packets and their order.
+        The interaction handler publishes objective completion first because
+        that request acknowledges the objective and turn-in together.
+
+        Args:
+            quest: Mission profile whose rewards were committed.
+            result: Committed role, rewards, and progression from change_mission.
+        """
+        mission_id = quest.mission_id
+        response = integer(1, mission_id) + integer(2, 1)
         role, slots, balances, follow_up, advanced, title_acquired_at = result
         experience_only = quest.experience and not advanced
         sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
@@ -5441,9 +5455,25 @@ class GameHandler(BaseRequestHandler):
         self.reply(BUFF_CLEAR, b"")
 
     def complete_mission_interaction(self, payload):
+        """Complete an active objective at its configured interaction point.
+
+        Some objectives also turn in the mission. Commit their rewards and
+        follow-up in the same transaction before notifying the client.
+
+        Args:
+            payload: Protobuf state request identifying the completed objective.
+        """
         quest = self.server.missions.get(interaction_mission_id(payload))
         if (quest is None or not quest.requires_interaction or quest.scene_class != self.scene.class_id
                 or not quest.action.contains(self.position, inclusive=False)):
+            return
+        if quest.turn_in_on_interaction:
+            result = self.server.change_mission(self.account.id, self.role_id, quest, commit=True,
+                                                from_interaction=True)
+            if result is not None:
+                self.publish_completed_mission(quest.mission_id)
+                record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+                self.publish_mission_turn_in(quest, result)
             return
         with closing(self.server.world.connect()) as database, database:
             updated = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
@@ -10084,7 +10114,7 @@ class GlobalGameServer(ThreadingTCPServer):
             handler.enter_scene(role, destination=scene)
         return True
 
-    def change_mission(self, account_id, role_id, quest, *, commit):
+    def change_mission(self, account_id, role_id, quest, *, commit, from_interaction=False):
         """Accept a mission or commit one turn-in and its rewards.
 
         Advance the mission and record its rewards in the same write
@@ -10095,6 +10125,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Character accepting or turning in the mission.
             quest: Validated profile for the requested mission.
             commit: Whether to turn in a completed mission instead of accepting it.
+            from_interaction: Whether the interaction completes and turns in the mission together.
 
         Returns:
             Acceptance status, a tuple of committed rewards and follow-up
@@ -10134,7 +10165,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 if balance > MAX_BALANCE - quest.silver:
                     return None
                 balances[SILVER_COIN] = balance + quest.silver
-            if not quest.advance(database, role_id, COMPLETED, TURNED_IN):
+            previous_stage = ACCEPTED if from_interaction else COMPLETED
+            if not quest.advance(database, role_id, previous_stage, TURNED_IN):
                 return None
             previous_level = role["level"]
             slots = {}

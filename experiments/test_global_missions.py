@@ -15,6 +15,16 @@ LOST_SWORD = dict(GUIDE, mission_id=2447, prerequisite_id=None,
 
 
 class MissionPrerequisiteTest(unittest.TestCase):
+    def test_interaction_turn_in_requires_an_interaction_objective(self):
+        profiles = (
+            dict(GUIDE, mission_id=311, turn_in_on_interaction=True),
+            dict(GUIDE, mission_id=311, turn_in_on_interaction="yes",
+                 action=dict(GUIDE["action"], requires_interaction=True)),
+        )
+        for profile in profiles:
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "turn_in_on_interaction"):
+                parse_missions(profile)
+
     def test_accepts_independent_branch_and_checks_configured_turn_in_on_the_same_role(self):
         missions = parse_missions([
             dict(GUIDE, mission_id=105),

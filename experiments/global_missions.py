@@ -224,7 +224,7 @@ class MissionProfile:
     scene_class: int
     mission_id: int
     npc: MissionNpc | None
-    turn_in_npc: MissionNpc
+    turn_in_npc: MissionNpc | None
     action: MissionArea | None
     experience: int
     prerequisite_id: int | None
@@ -243,6 +243,7 @@ class MissionProfile:
     can_abandon: bool = False
     unlock_function: int | None = None
     unlock_function_min_level: int = 1
+    turn_in_on_interaction: bool = False
 
     @property
     def copy_source_scene_class(self):
@@ -497,7 +498,7 @@ def parse_mission(profile, previous_mission_id):
     """
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
                 "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul", "unlock_function",
-                "unlock_function_min_level"}
+                "unlock_function_min_level", "turn_in_on_interaction"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -535,7 +536,10 @@ def parse_mission(profile, previous_mission_id):
             or (start_professions and (npc is not None or prerequisite_id is not None))):
         raise ValueError("An automatic starting mission requires unique professions and no acceptance NPC or prerequisite")
     turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
-    if turn_in_npc is None:
+    turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
+    if type(turn_in_on_interaction) is not bool:
+        raise ValueError("Mission turn_in_on_interaction must be a boolean")
+    if turn_in_npc is None and not turn_in_on_interaction:
         raise ValueError("A mission requires a turn-in NPC")
     if not isinstance(action, dict):
         raise ValueError("Expected a mission action object")
@@ -608,6 +612,8 @@ def parse_mission(profile, previous_mission_id):
         requires_interaction = action.get("requires_interaction", False)
         if type(requires_interaction) is not bool:
             raise ValueError("Mission requires_interaction must be a boolean")
+    if turn_in_on_interaction and not requires_interaction:
+        raise ValueError("Mission turn_in_on_interaction requires an interaction objective")
     client_accept = None
     if "client_accept" in profile:
         values = profile["client_accept"]
@@ -642,4 +648,5 @@ def parse_mission(profile, previous_mission_id):
                           complete_on_accept=complete_on_accept, auto_accept_next=auto_accept_next,
                           start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
                           title_id=title_id, client_accept=client_accept, can_abandon=can_abandon,
-                          unlock_function=unlock_function, unlock_function_min_level=unlock_function_min_level)
+                          unlock_function=unlock_function, unlock_function_min_level=unlock_function_min_level,
+                          turn_in_on_interaction=turn_in_on_interaction)

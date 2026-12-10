@@ -159,7 +159,8 @@ from global_personal_chat import (
 from global_shop import (
     ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN,
     GOLD_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
-    WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
+    WALLET_FIELDS, YUANBAO, ZHENBAO_COIN, ZHENBAO_COIN_FIELD, initialize_wallet, load_buyback, parse_shop,
+    save_wallet_balance, shop_arguments, wallet_balance,
 )
 from global_star_shift import (
     CONFIRM_STAR_SHIFT, REQUEST_STAR_SHIFT, STAR_SHIFT_PREVIEW, STAR_SHIFT_SCHEMA, shift_request,
@@ -3276,7 +3277,7 @@ class GameHandler(BaseRequestHandler):
         """Publish item, balance, and quota after the purchase commits.
 
         Args:
-            payload: Encoded goods index, unit count, and quoted silver cost.
+            payload: Encoded goods index, unit count, and quoted cost.
         """
         request = limited_shop.common_limit_arguments(payload, 3)
         if request is None:
@@ -3563,7 +3564,8 @@ class GameHandler(BaseRequestHandler):
             balances: Current amounts keyed by the wallet currency type.
             contribution: Optional shared Contribution amount.
         """
-        fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
+        fields = {ZHENBAO_COIN_FIELD if currency == ZHENBAO_COIN else WALLET_FIELDS[currency]: balance
+                  for currency, balance in balances.items()}
         if contribution is not None:
             fields[GUILD_CONTRIBUTION_FIELD] = contribution
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
@@ -7270,6 +7272,8 @@ class GlobalGameServer(ThreadingTCPServer):
             silver = self.common_limit_shop.starting_silver
             if self.wallet_defaults.setdefault(SILVER_COIN, silver) != silver:
                 raise ValueError("Common Limit Shop and NPC shop require the same starting silver")
+            if self.common_limit_shop.starting_zhenbao_coin is not None:
+                self.wallet_defaults[ZHENBAO_COIN] = self.common_limit_shop.starting_zhenbao_coin
         if self.limit_shop is not None:
             initial = self.limit_shop.starting_bound_ingots
             if self.wallet_defaults.setdefault(BOUND_INGOTS, initial) != initial:

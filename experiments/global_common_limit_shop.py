@@ -4,8 +4,10 @@ from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from global_inventory import add_items, positive_item_integer
-from global_shop import MAX_BALANCE, MAX_PURCHASE_QUANTITY, SILVER_COIN, Trade, configured_id
-from global_shop import save_wallet_balance, wallet_balance
+from global_shop import (
+    CURRENCY_BALANCE_LIMITS, MAX_BALANCE, MAX_PURCHASE_QUANTITY, SILVER_COIN, Trade, ZHENBAO_COIN,
+    configured_id, save_wallet_balance, wallet_balance,
+)
 from global_wire import integer, scalar_fields
 
 
@@ -47,6 +49,7 @@ class LimitOffer:
     limit: int
     expires_at: int
     min_level: int
+    currency: int = SILVER_COIN
 
     def available(self, level, now):
         """Check the offer's role level and exclusive end of sale."""
@@ -58,6 +61,7 @@ class CommonLimitShop:
     starting_silver: int
     offers: dict[int, LimitOffer]
     weekly_quota: bool = False
+    starting_zhenbao_coin: int | None = None
 
     def snapshot(self, database, role, shop_type, now, *, bought=False):
         """Report eligible offers and their current personal purchase limits.
@@ -84,7 +88,7 @@ class CommonLimitShop:
         fields = []
         for index, offer in sorted(self.offers.items()):
             if offer.shop_type == shop_type and offer.available(role["level"], now):
-                values = (offer.shop_type, offer.item_id, offer.tab_type, SILVER_COIN, offer.price,
+                values = (offer.shop_type, offer.item_id, offer.tab_type, offer.currency, offer.price,
                           max(0, offer.limit - counts.get(index, 0)), index, index, int(offer.expires_at - now), 0)
                 fields.extend(integer(tag, value) for tag, value in enumerate(values, 1))
         return b"".join(fields) + integer(11, bought)
@@ -98,7 +102,7 @@ class CommonLimitShop:
             bag: Backpack profile for item and capacity rules.
             index: Goods index sent by the client.
             count: Number of units requested.
-            quote: Client's total expected silver cost.
+            quote: Client's total expected cost in the offer currency.
             now: World clock time in Unix seconds.
         Returns:
             The trade and updated offer snapshot, or None on rejection.
@@ -122,13 +126,14 @@ class CommonLimitShop:
                 SELECT quantity FROM global_common_limit_purchases WHERE character_id = ? AND goods_index = ?
             """, (role_id, index)).fetchone()
         purchased = (row[0] if row else 0) + count
-        balance = wallet_balance(database, role_id, SILVER_COIN, self.starting_silver) - quote
+        initial = self.starting_zhenbao_coin if offer.currency == ZHENBAO_COIN else self.starting_silver
+        balance = wallet_balance(database, role_id, offer.currency, initial) - quote
         if purchased > offer.limit or balance < 0:
             return None
         slots = add_items(database, role_id, bag, offer.item_id, count)
         if slots is None:
             return None
-        save_wallet_balance(database, role_id, SILVER_COIN, balance)
+        save_wallet_balance(database, role_id, offer.currency, balance)
         if self.weekly_quota:
             saved = database.execute("""
                 INSERT INTO global_common_limit_weekly_purchases
@@ -143,7 +148,7 @@ class CommonLimitShop:
             """, (role_id, index, purchased))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the limited shop quota")
-        return Trade(slots, SILVER_COIN, balance), self.snapshot(database, role, offer.shop_type, now, bought=True)
+        return Trade(slots, offer.currency, balance), self.snapshot(database, role, offer.shop_type, now, bought=True)
 
 
 def parse_common_limit_shop(config, bag):
@@ -151,7 +156,7 @@ def parse_common_limit_shop(config, bag):
     if config is None:
         return None
     if (bag is None or not isinstance(config, dict)
-            or config.keys() - {"starting_silver", "offers", "weekly_quota"}
+            or config.keys() - {"starting_silver", "starting_zhenbao_coin", "offers", "weekly_quota"}
             or not {"starting_silver", "offers"} <= config.keys()
             or type(config.get("weekly_quota", False)) is not bool):
         raise ValueError("Common Limit Shop requires a backpack, starting silver and offers")
@@ -159,8 +164,12 @@ def parse_common_limit_shop(config, bag):
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE or not isinstance(entries, dict) or not entries:
         raise ValueError("Invalid Common Limit Shop balance or offers")
     offers = {}
+    required_fields = LimitOffer.__dataclass_fields__.keys() - {"currency"}
     for key, entry in entries.items():
-        if (not isinstance(entry, dict) or entry.keys() != LimitOffer.__dataclass_fields__.keys()
+        if not isinstance(entry, dict) or entry.keys() - {"currency"} != required_fields:
+            raise ValueError("Invalid Common Limit Shop offer")
+        currency = entry.get("currency", SILVER_COIN)
+        if (type(currency) is not int or currency not in (SILVER_COIN, ZHENBAO_COIN)
                 or not all(positive_item_integer(entry[key])
                            for key in ("shop_type", "item_id", "price", "limit", "min_level"))
                 or type(entry["tab_type"]) is not int or not 0 <= entry["tab_type"] < 2**31
@@ -168,7 +177,13 @@ def parse_common_limit_shop(config, bag):
                 or entry["item_id"] not in bag.items):
             raise ValueError("Invalid Common Limit Shop offer")
         offers[configured_id(key)] = LimitOffer(**entry)
-    return CommonLimitShop(silver, offers, config.get("weekly_quota", False))
+    starting_zhenbao = config.get("starting_zhenbao_coin")
+    if "starting_zhenbao_coin" in config:
+        if type(starting_zhenbao) is not int or not 0 <= starting_zhenbao <= CURRENCY_BALANCE_LIMITS[ZHENBAO_COIN]:
+            raise ValueError("Invalid Common Limit Shop starting_zhenbao_coin balance")
+    elif any(offer.currency == ZHENBAO_COIN for offer in offers.values()):
+        raise ValueError("ZhenBaoCoin offers require an explicit starting_zhenbao_coin balance")
+    return CommonLimitShop(silver, offers, config.get("weekly_quota", False), starting_zhenbao)
 
 
 def common_limit_arguments(payload, count):

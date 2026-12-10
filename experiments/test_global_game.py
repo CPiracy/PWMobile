@@ -5820,6 +5820,65 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12846, integer(1, 1))
                 self.assertEqual(self.take(client, 11547), {11: 0})
 
+    def test_common_limit_shop_uses_zhenbao_coin_and_persists_it_independently(self):
+        """Spend only the configured secondary currency and retain its quota after restart."""
+        bag = {"slots": 2, "items": {"73191": {"max_stack": 10, "bound": True}}}
+        offer = {"shop_type": 1, "tab_type": 2, "item_id": 73191, "price": 7, "limit": 1,
+                 "expires_at": 200, "min_level": 1, "currency": 20}
+        profile = {"starting_silver": 50, "starting_zhenbao_coin": 5,
+                   "offers": {"73": offer}}
+        now = 150
+        purchase = integer(1, 73) + integer(2, 1) + integer(3, 7)
+        snapshot = {1: 1, 2: 73191, 3: 2, 4: 20, 5: 7, 6: 1, 7: 73, 8: 73, 9: 50, 10: 0, 11: 0}
+
+        def game_factory(world, *args, **kwargs):
+            """Use a controlled catalog clock and the real game listener."""
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, common_limit_shop=profile, **kwargs)
+
+        serve = partial(self.serve, bag=bag, game_factory=game_factory)
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ZhenbaoShelf")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 50, 112: 5})
+                client.send(12846, integer(1, 1))
+                self.assertEqual(self.take(client, 11547), snapshot)
+
+                client.send(11120, purchase)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    self.assertFalse(database.execute(
+                        "SELECT 1 FROM global_wallet WHERE character_id = ?", (role,),
+                    ).fetchall())
+                    self.assertFalse(database.execute(
+                        "SELECT 1 FROM global_bag WHERE character_id = ?", (role,),
+                    ).fetchall())
+                    database.execute("INSERT INTO global_wallet (character_id, currency_type, balance) VALUES (?, 20, 20)",
+                                     (role,))
+                client.send(11120, purchase)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((item[1], item[4]), (73191, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 112: 13})
+                self.assertEqual(self.take(client, 11547), snapshot | {6: 0, 11: 1})
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), item)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 50, 112: 13})
+                client.send(12846, integer(1, 1))
+                self.assertEqual(self.take(client, 11547), snapshot | {6: 0})
     def test_common_limit_shop_weekly_quota_is_an_opt_in_profile(self):
         """Accept only the named weekly quota mode and keep cumulative mode default."""
         from global_common_limit_shop import monday_utc_start, parse_common_limit_shop

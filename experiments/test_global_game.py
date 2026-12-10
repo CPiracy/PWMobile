@@ -25789,6 +25789,147 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 expect_formation(client, 0)
 
+    def test_authored_card_battle_array_switches_between_two_configured_presets(self):
+        """Migrate one saved array, then persist separate positions in two arrays."""
+        guid, card_id = 74091031, 74091
+        upgrade = {"item_id": 74092, "quantity": 1}
+        bag = {"slots": 1, "items": {"74092": {"max_stack": 2, "bound": True}}}
+        single = {"role_id": 1, "guid": guid, "card_id": card_id, "slots": [0], "upgrade": upgrade}
+        dual = single | {"slots": [0, 2], "array_count": 2}
+        single_serve = partial(self.serve, game_factory=partial(GlobalGameServer, card_formations=single),
+                               bag=bag, starting_stats=LAB_STARTING_STATS)
+        dual_serve = partial(self.serve, game_factory=partial(GlobalGameServer, card_formations=dual),
+                             bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        def verify(client, active_index, sync_type, slots):
+            fields = list(scalar_fields(self.take_body(client, 11656)))
+            values = dict(fields)
+            self.assertEqual((values[3], values[5]), (active_index & (2**64 - 1), sync_type))
+            self.assertEqual(dict(scalar_fields(values[1])), {1: guid, 2: card_id, 3: 1, 4: 1, 6: 1})
+            arrays = [list(scalar_fields(value)) for tag, value in fields if tag == 2]
+            expected = [[(1, guid if index == slot else 0) for index in range(6)] if slot is not None
+                        else [(1, 0)] * 6 for slot in slots]
+            self.assertEqual(arrays, expected)
+
+        with single_serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CardArrays")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                client.send(10498, integer(1, 0) + integer(2, guid) + integer(4, 0) * 2)
+                self.take(client, 11656)
+
+        with closing(sqlite3.connect(self.database)) as database:
+            database.execute("DROP TABLE global_card_formation_slot")
+            database.execute("DROP TABLE global_card_formation_active")
+            database.execute("""
+                CREATE TABLE global_card_formation_slot (
+                    character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
+                    card_guid INTEGER NOT NULL,
+                    slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 4)
+                )
+            """)
+            database.execute("INSERT INTO global_card_formation_slot VALUES (?, ?, ?)", (role, guid, 0))
+            database.execute("""
+                CREATE TABLE global_card_formation_active (
+                    character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
+                    active_idx INTEGER NOT NULL CHECK (active_idx IN (-1, 0))
+                )
+            """)
+            database.execute("INSERT INTO global_card_formation_active VALUES (?, ?)", (role, 0))
+            database.commit()
+
+        with dual_serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                self.take(client, 11656)
+                client.send(10498, integer(1, 7) + integer(4, 2))
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    active = database.execute(
+                        "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?", (role,),
+                    ).fetchone()
+                    self.assertEqual(active[0], 0)
+                client.send(10498, integer(1, 7) + integer(4, 1))
+                verify(client, 1, 6, [0, None])
+                client.send(10498, integer(1, 0) + integer(2, guid) + integer(4, 1) + integer(4, 2))
+                verify(client, 1, 4, [0, 2])
+
+        with single_serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                verify(client, 0, 0, [0])
+                self.assertEqual(request(web.server_port, "GET", f"/characters/{role}/card-formation", token),
+                                 (200, {"guid": guid, "card_id": card_id, "rank": 0, "equipped_slot": 0}))
+                with closing(web.connect()) as database:
+                    active = database.execute(
+                        "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?", (role,),
+                    ).fetchone()
+                    self.assertEqual(active[0], 1)
+
+        with dual_serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                verify(client, 1, 0, [0, 2])
+                self.assertEqual(request(web.server_port, "GET", f"/characters/{role}/card-formation", token),
+                                 (200, {"guid": guid, "card_id": card_id, "rank": 0, "equipped_slot": 2}))
+
+        with single_serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                verify(client, 0, 0, [0])
+                client.send(10498, integer(1, 8) + integer(4, 0))
+                verify(client, -1, 6, [0])
+                with closing(web.connect()) as database:
+                    active = database.execute(
+                        "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?", (role,),
+                    ).fetchone()
+                    self.assertEqual(active[0], -1)
+
+        with dual_serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                verify(client, -1, 0, [0, 2])
+
     def test_authored_card_battle_array_can_close_and_reopen_its_active_preset(self):
         """Keep the prepared card while a single authored preset closes and reopens."""
         guid, card_id = 74091021, 74091

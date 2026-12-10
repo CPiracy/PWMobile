@@ -1,4 +1,4 @@
-"""Maintain a prepared card and its position in one local formation."""
+"""Maintain a prepared card across configured local formations."""
 
 from dataclasses import dataclass
 
@@ -20,9 +20,11 @@ ORDINARY_SLOT_COUNT = 5
 SLOT_COUNT = 6
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_card_formation_slot (
-        character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        array_idx INTEGER NOT NULL CHECK (array_idx IN (0, 1)),
         card_guid INTEGER NOT NULL,
-        slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 4)
+        slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 4),
+        PRIMARY KEY (character_id, array_idx)
     )
 """
 RANK_SCHEMA = """
@@ -36,19 +38,62 @@ RANK_SCHEMA = """
 ACTIVE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_card_formation_active (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
-        active_idx INTEGER NOT NULL CHECK (active_idx IN (-1, 0))
+        active_idx INTEGER NOT NULL CHECK (active_idx IN (-1, 0, 1))
     )
 """
 
 
+def initialize(database):
+    """Create card state tables and migrate saved single-array state.
+
+    Args:
+        database: Open SQLite connection inside the server startup transaction.
+
+    Returns:
+        None.
+
+    Raises:
+        sqlite3.Error: A schema migration or table creation fails.
+    """
+    slot_columns = {row[1] for row in database.execute("PRAGMA table_info(global_card_formation_slot)")}
+    if slot_columns and "array_idx" not in slot_columns:
+        database.execute("ALTER TABLE global_card_formation_slot RENAME TO global_card_formation_slot_legacy")
+        database.execute(SCHEMA)
+        database.execute("""
+            INSERT INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
+            SELECT character_id, 0, card_guid, slot FROM global_card_formation_slot_legacy
+        """)
+        database.execute("DROP TABLE global_card_formation_slot_legacy")
+    else:
+        database.execute(SCHEMA)
+
+    active_sql = database.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'global_card_formation_active'"
+    ).fetchone()
+    normalized_sql = "".join(active_sql[0].lower().split()) if active_sql else ""
+    if active_sql and "active_idxin(-1,0,1)" not in normalized_sql:
+        database.execute(
+            "ALTER TABLE global_card_formation_active RENAME TO global_card_formation_active_legacy"
+        )
+        database.execute(ACTIVE_SCHEMA)
+        database.execute("""
+            INSERT INTO global_card_formation_active (character_id, active_idx)
+            SELECT character_id, active_idx FROM global_card_formation_active_legacy
+        """)
+        database.execute("DROP TABLE global_card_formation_active_legacy")
+    else:
+        database.execute(ACTIVE_SCHEMA)
+
+
 @dataclass(frozen=True)
 class CardFormation:
-    """Define the card owned by one role and its available ordinary slots."""
+    """Define one role's authored card and its available position in each array."""
 
     role_id: int
     guid: int
     card_id: int
     slots: frozenset[int]
+    array_count: int = 1
     upgrade_material_id: int | None = None
     upgrade_material_quantity: int = 0
 
@@ -67,7 +112,8 @@ class CardFormation:
         """
         if config is None:
             return None
-        if not isinstance(config, dict) or config.keys() - {"upgrade"} != {"role_id", "guid", "card_id", "slots"}:
+        if (not isinstance(config, dict)
+                or config.keys() - {"upgrade", "array_count"} != {"role_id", "guid", "card_id", "slots"}):
             raise ValueError("Card formation requires role_id, guid, card_id and slots")
         for field in ("role_id", "guid", "card_id"):
             limit = 2**31 if field == "card_id" else 2**63
@@ -78,6 +124,9 @@ class CardFormation:
             type(slot) is not int or slot not in range(ORDINARY_SLOT_COUNT) for slot in slots
         ) or len(set(slots)) != len(slots):
             raise ValueError("Card formation requires distinct ordinary slots")
+        array_count = config.get("array_count", 1)
+        if type(array_count) is not int or array_count not in (1, 2):
+            raise ValueError("Card formation array_count must be one or two")
         upgrade = config.get("upgrade")
         if upgrade is None:
             material_id, quantity = None, 0
@@ -86,7 +135,10 @@ class CardFormation:
             raise ValueError("Card upgrade requires a positive material item and quantity")
         else:
             material_id, quantity = upgrade["item_id"], upgrade["quantity"]
-        return cls(config["role_id"], config["guid"], config["card_id"], frozenset(slots), material_id, quantity)
+        return cls(
+            config["role_id"], config["guid"], config["card_id"], frozenset(slots), array_count,
+            material_id, quantity,
+        )
 
     def requested_change(self, payload):
         """Accept placement or removal of the prepared card in a valid slot.
@@ -95,7 +147,7 @@ class CardFormation:
             payload: Encoded client operation and formation coordinates.
 
         Returns:
-            The operation and slot in formation zero, or None for a refusal.
+            The operation, array index and slot, or None for a refusal.
         """
         try:
             fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
@@ -104,29 +156,46 @@ class CardFormation:
         values = dict(fields)
         coordinates = [value for tag, value in fields if tag == 4]
         if (len(fields) == 4 and values.get(1) in (EQUIP, UNEQUIP) and values.get(2) == self.guid
-                and len(coordinates) == 2 and coordinates[0] == 0 and coordinates[1] in self.slots):
-            return values[1], coordinates[1]
+                and len(coordinates) == 2 and coordinates[0] in range(self.array_count)
+                and coordinates[1] in self.slots):
+            return values[1], coordinates[0], coordinates[1]
         return None
 
     def requested_active_array(self, payload):
-        """Decode the native open or close operation for the authored array zero."""
+        """Decode a native open or close operation for a configured array."""
         try:
             fields = list(scalar_fields(payload, wire_types={1: 0, 4: 0}))
         except (IndexError, ValueError):
             return None
         values = dict(fields)
         if (len(fields) == 2 and len(values) == 2 and set(values) == {1, 4}
-                and values[1] in (OPEN_ARRAY, CLOSE_ARRAY) and values[4] == 0):
+                and values[1] in (OPEN_ARRAY, CLOSE_ARRAY) and values[4] in range(self.array_count)):
             return values[1], values[4]
         return None
+
+    def active_index(self, database):
+        """Resolve the stored active array within the configured profile.
+
+        Args:
+            database: World database used to read the saved array index.
+
+        Returns:
+            The saved index when configured, zero for an unavailable saved index, or -1 when closed.
+        """
+        row = database.execute(
+            "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?",
+            (self.role_id,),
+        ).fetchone()
+        active_idx = row[0] if row is not None else 0
+        return active_idx if active_idx == -1 or active_idx in range(self.array_count) else 0
 
     def snapshot(self, database, *, change=None, active_change=None):
         """Encode the current formation after committing any requested change.
 
         Args:
             database: World database in the caller's transaction.
-            change: Validated placement or removal, or None when restoring the formation.
-            active_change: Validated open or close operation for array zero.
+            change: Validated placement or removal with its array index, or None to restore state.
+            active_change: Validated open or close operation for a configured array.
 
         Returns:
             Encoded card information and six slot positions, or None for a stale removal.
@@ -135,11 +204,7 @@ class CardFormation:
             sqlite3.Error: SQLite could not record or read the placement.
         """
         sync_type = INITIAL
-        active_row = database.execute(
-            "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?",
-            (self.role_id,),
-        ).fetchone()
-        active_idx = active_row[0] if active_row is not None else 0
+        active_idx = self.active_index(database)
         if active_change is not None:
             operation, array_idx = active_change
             if operation == CLOSE_ARRAY and active_idx != array_idx:
@@ -155,25 +220,33 @@ class CardFormation:
             active_idx = next_active_idx
             sync_type = BATTLEARRAY
         if change is not None:
-            operation, slot = change
+            operation, array_idx, slot = change
             if operation == EQUIP:
                 database.execute("""
-                    INSERT INTO global_card_formation_slot (character_id, card_guid, slot) VALUES (?, ?, ?)
-                    ON CONFLICT(character_id) DO UPDATE SET card_guid = excluded.card_guid, slot = excluded.slot
+                    INSERT INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(character_id, array_idx) DO UPDATE
+                    SET card_guid = excluded.card_guid, slot = excluded.slot
                     WHERE card_guid <> excluded.card_guid OR slot <> excluded.slot
-                """, (self.role_id, self.guid, slot))
+                """, (self.role_id, array_idx, self.guid, slot))
                 sync_type = EQUIPPED
             else:
                 removed = database.execute("""
-                    DELETE FROM global_card_formation_slot WHERE character_id = ? AND card_guid = ? AND slot = ?
-                """, (self.role_id, self.guid, slot))
+                    DELETE FROM global_card_formation_slot
+                    WHERE character_id = ? AND array_idx = ? AND card_guid = ? AND slot = ?
+                """, (self.role_id, array_idx, self.guid, slot))
                 if removed.rowcount != 1:
                     return None
                 sync_type = UNEQUIPPED
-        row = database.execute("""
-            SELECT slot FROM global_card_formation_slot WHERE character_id = ? AND card_guid = ?
-        """, (self.role_id, self.guid)).fetchone()
-        selected = row[0] if row is not None and row[0] in self.slots else None
+        rows = database.execute("""
+            SELECT array_idx, slot FROM global_card_formation_slot
+            WHERE character_id = ? AND card_guid = ?
+        """, (self.role_id, self.guid)).fetchall()
+        selected_slots = {array_idx: slot for array_idx, slot in rows if slot in self.slots}
         card = integer(1, self.guid) + integer(2, self.card_id) + integer(3, 1) + integer(4, 1) + integer(6, 1)
-        formation = b"".join(integer(1, self.guid if index == selected else 0) for index in range(SLOT_COUNT))
-        return blob(1, card) + blob(2, formation) + integer(3, active_idx) + integer(4, 0) + integer(5, sync_type)
+        arrays = b"".join(
+            blob(2, b"".join(integer(1, self.guid if index == selected_slots.get(array_idx) else 0)
+                              for index in range(SLOT_COUNT)))
+            for array_idx in range(self.array_count)
+        )
+        return blob(1, card) + arrays + integer(3, active_idx) + integer(4, 0) + integer(5, sync_type)

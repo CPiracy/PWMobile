@@ -7606,8 +7606,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.fate_presets:
                 database.execute(global_fate_presets.SCHEMA)
             if self.card_formation is not None:
-                database.execute(global_card_formation.SCHEMA)
-                database.execute(global_card_formation.ACTIVE_SCHEMA)
+                global_card_formation.initialize(database)
                 if self.card_formation.upgrade_material_id is not None:
                     database.execute(global_card_formation.RANK_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
@@ -10304,9 +10303,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 """, (role_id, formation.guid))
                 if saved.rowcount != 1:
                     raise sqlite3.IntegrityError("Could not save the card rank")
-            slot = database.execute("""
-                SELECT slot FROM global_card_formation_slot WHERE character_id = ? AND card_guid = ?
-            """, (role_id, formation.guid)).fetchone()
+            active_idx = formation.active_index(database)
+            slot = None if active_idx < 0 else database.execute("""
+                SELECT slot FROM global_card_formation_slot
+                WHERE character_id = ? AND array_idx = ? AND card_guid = ?
+            """, (role_id, active_idx, formation.guid)).fetchone()
         return {"guid": formation.guid, "card_id": formation.card_id, "rank": int(upgrade or rank is not None),
                 "equipped_slot": slot[0] if slot else None}
 

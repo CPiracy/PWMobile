@@ -1,0 +1,34 @@
+{"time": "2026-12-10T14:17:38+00:00", "event": "quest53_native", "direction": "written", "message": 10954, "role_id": 1, "scene": 11, "fields": {"1": 11, "2": 1, "3": 1, "5": 1}}
+{"time": "2026-12-10T14:17:43+00:00", "event": "quest53_native", "direction": "read", "message": 10276, "role_id": 1, "scene": 11, "fields": {"1": 1}}
+{"time": "2026-12-10T14:23:52+00:00", "event": "quest53_native", "direction": "read", "message": 12895, "role_id": 1, "scene": 11, "fields": {"1": 224}}
+{"time": "2026-12-10T14:23:52+00:00", "event": "game_mission_turned_in", "role_id": 1, "mission_id": 224, "npc_data_id": 5658}
+{"time": "2026-12-10T14:23:52+00:00", "event": "quest53_native", "direction": "written", "message": 12550, "role_id": 1, "scene": 11, "fields": {"1": 224, "2": 1}}
+{"time": "2026-12-10T14:23:58+00:00", "event": "quest53_native", "direction": "read", "message": 11257, "role_id": 1, "scene": 11, "fields": {"1": 1977}}
+{"time": "2026-12-10T14:23:58+00:00", "event": "quest53_native", "direction": "written", "message": 10482, "role_id": 1, "scene": 11, "fields": {"2": 1}}
+{"time": "2026-12-10T14:23:58+00:00", "event": "quest53_native", "direction": "written", "message": 11827, "role_id": 1, "scene": 11, "fields": {"1": 1977, "2": 0, "3": 1}}
+{"time": "2026-12-10T14:23:58+00:00", "event": "quest53_native", "direction": "written", "message": 11827, "role_id": 1, "scene": 11, "fields": {"1": 1977, "2": 0, "3": 3}}
+{"time": "2026-12-10T14:23:58+00:00", "event": "quest53_native", "direction": "written", "message": 10954, "role_id": 1, "scene": 191, "fields": {"1": 191, "2": 1, "3": 1, "5": 1}}
+{"time": "2026-12-10T14:23:58+00:00", "event": "quest53_native", "direction": "written", "message": 11370, "role_id": 1, "scene": 191, "fields": {"1": 303}}
+{"time": "2026-12-10T14:23:58+00:00", "event": "quest53_native", "direction": "written", "message": 11827, "role_id": 1, "scene": 191, "fields": {"1": 1977, "2": 0, "3": 1}}
+{"time": "2026-12-10T14:23:59+00:00", "event": "quest53_native", "direction": "read", "message": 10276, "role_id": 1, "scene": 191, "fields": {"1": 1}}
+{"time": "2026-12-10T14:24:07+00:00", "event": "quest53_native", "direction": "read", "message": 11841, "role_id": 1, "scene": 191, "fields": {"1": 303}}
+{"time": "2026-12-10T14:24:07+00:00", "event": "quest53_native", "direction": "written", "message": 10870, "role_id": 1, "scene": 191, "fields": {"1": 11880, "2": 6273, "12": 1337}}
+{"time": "2026-12-10T14:26:39+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 42001, "target_id": 11880, "hp": 862, "damage": 475}
+{"time": "2026-12-10T14:27:10+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 42001, "target_id": 11880, "hp": 387, "damage": 475}
+{"time": "2026-12-10T14:27:41+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 42001, "target_id": 11880, "hp": 0, "damage": 387}
+{"time": "2026-12-10T14:27:41+00:00", "event": "quest53_native", "direction": "written", "message": 11461, "role_id": 1, "scene": 191, "fields": {"1": 1796912866}}
+{"time": "2026-12-10T14:27:41+00:00", "event": "quest53_native", "direction": "written", "message": 11977, "role_id": 1, "scene": 191, "fields": {"1": 1, "2": 191, "11": 4982}}
+{"time": "2026-12-10T14:27:46+00:00", "event": "game_mission_completed", "role_id": 1, "mission_id": 1977}
+{"time": "2026-12-10T14:27:46+00:00", "event": "quest53_native", "direction": "written", "message": 11827, "role_id": 1, "scene": 191, "fields": {"1": 1977, "2": 0, "3": 2}}
+{"time": "2026-12-10T14:27:46+00:00", "event": "quest53_native", "direction": "written", "message": 10954, "role_id": 1, "scene": 11, "fields": {"1": 11, "2": 1, "3": 1, "5": 1}}
+{"time": "2026-12-10T14:27:46+00:00", "event": "quest53_native", "direction": "read", "message": 10276, "role_id": 1, "scene": 11, "fields": {"1": 1}}
+{"time": "2026-12-10T14:29:31+00:00", "event": "quest53_native", "direction": "read", "message": 10254, "role_id": 1, "scene": 11, "fields": {"1": 1977, "3": 3, "4": 2010053}}
+{"time": "2026-12-10T14:39:51+00:00", "event": "quest53_native", "direction": "written", "message": 10954, "role_id": 1, "scene": 11, "fields": {"1": 11, "2": 1, "3": 1, "5": 1}}
+{"time": "2026-12-10T14:39:55+00:00", "event": "quest53_native", "direction": "read", "message": 10276, "role_id": 1, "scene": 11, "fields": {"1": 1}}
+{"time": "2026-12-10T14:41:35+00:00", "event": "quest53_native", "direction": "read", "message": 10254, "role_id": 1, "scene": 11, "fields": {"1": 1977, "3": 3, "4": 2010053}}
+{"time": "2026-12-10T14:41:48+00:00", "event": "quest53_native", "direction": "read", "message": 12895, "role_id": 1, "scene": 11, "fields": {"1": 1977}}
+{"time": "2026-12-10T14:41:48+00:00", "event": "game_mission_turned_in", "role_id": 1, "mission_id": 1977, "npc_data_id": 5658}
+{"time": "2026-12-10T14:41:48+00:00", "event": "quest53_native", "direction": "written", "message": 12550, "role_id": 1, "scene": 11, "fields": {"1": 1977, "2": 1}}
+{"time": "2026-12-10T14:42:01+00:00", "event": "quest53_native", "direction": "read", "message": 11257, "role_id": 1, "scene": 11, "fields": {"1": 311}}
+{"time": "2026-12-10T14:42:01+00:00", "event": "quest53_native", "direction": "written", "message": 10482, "role_id": 1, "scene": 11, "fields": {"2": 0}}
+{"event": "quest53_final_state", "scene": 11, "instance": 1, "experience": 116, "silver": 242, "spirit": 30, "stages": [[224, 3], [257, 3], [1977, 3]]}

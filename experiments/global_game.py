@@ -7305,7 +7305,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if (self.mail is not None or any(quest.silver for quest in self.missions.values())
                 or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
-        self.practice = global_practice.parse_nodes(practice)
+        self.practice, self.practice_xiu_zhen = global_practice.parse_profile(practice)
         self.practice_breakthroughs = {node.breakthrough.stage: node for node in self.practice.values()
                                        if node.breakthrough is not None}
         if self.practice or self.starting_contribution is not None:
@@ -9641,6 +9641,10 @@ class GlobalGameServer(ThreadingTCPServer):
             attributes = (attributes or {1: role["id"]}) | {
                 global_bigworld_chat.SERVER_LEVEL: self.bigworld_chat.server_level,
             }
+        if self.practice_xiu_zhen is not None:
+            role_id, level = self.practice_xiu_zhen
+            if role["id"] == role_id:
+                attributes = (attributes or {1: role_id}) | {global_practice.XIU_ZHEN_LEVEL_FIELD: level}
         if self.has_fixed_weapon_attack:
             attack = attack or self.physical_attack_report(role["id"])
             return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack["effective"][0]}

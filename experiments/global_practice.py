@@ -13,6 +13,7 @@ from global_wire import blob, integer, scalar_fields
 UPGRADE_REQUEST = 11710
 UPGRADE_RESPONSE = 10377
 SYNC_PRACTICE = 11515
+XIU_ZHEN_LEVEL_FIELD = 43
 BREAKTHROUGH_REQUEST = 10393
 BREAKTHROUGH_UPDATE = 10481
 BREAKTHROUGH_SYNC = 10698
@@ -278,6 +279,29 @@ def parse_nodes(config):
              for node in nodes.values()}
     tuple(TopologicalSorter(graph).static_order())
     return nodes
+
+
+def parse_profile(config):
+    """Parse Practice nodes and an optional role-scoped XiuZhen display level.
+
+    Args:
+        config: Legacy node object/list, or an object with ``xiu_zhen`` and
+            ``nodes`` keys. The role ID is required for the latter format.
+    Returns:
+        A pair of the indexed nodes and an optional ``(role_id, level)``.
+    Raises:
+        ValueError: The profile envelope or its role-scoped level is invalid.
+    """
+    if not isinstance(config, dict) or "xiu_zhen" not in config:
+        return parse_nodes(config), None
+    if config.keys() != {"xiu_zhen", "nodes"}:
+        raise ValueError("Invalid Practice profile envelope")
+    xiu_zhen = config["xiu_zhen"]
+    if (not isinstance(xiu_zhen, dict) or xiu_zhen.keys() != {"role_id", "level"}
+            or not positive_item_integer(xiu_zhen["role_id"])
+            or not positive_item_integer(xiu_zhen["level"])):
+        raise ValueError("Invalid Practice XiuZhen role or level")
+    return parse_nodes(config["nodes"]), (xiu_zhen["role_id"], xiu_zhen["level"])
 
 
 def learned_nodes(database, role_id):

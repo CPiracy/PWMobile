@@ -68,6 +68,55 @@ class GlobalPracticeTest(unittest.TestCase):
                 attrs.update(fields)
         self.assertEqual((attrs[10], attrs[55]), (silver, luck))
 
+    def test_xiu_zhen_field_is_scoped_to_authored_role_and_survives_reentry(self):
+        """Publish field 43 only for the configured role, including empty stats."""
+        profile = {"xiu_zhen": {"role_id": 1, "level": 1}, "nodes": [PROFILE]}
+        factory = partial(GlobalGameServer, practice=profile)
+        with self.serve(starting_stats=STATS, game_factory=factory) as (web, game):
+            _, target_ticket = self.ticket(web, fixture.TEST_KEY)
+            _, other_ticket = self.ticket(web, fixture.OTHER_KEY)
+            with self.connect(game, target_ticket) as target, self.connect(game, other_ticket) as other, \
+                    closing(web.connect()) as database:
+                self.take(target, 10003)
+                target_role = self.create(target, "TargetPractice")
+                self.take(target, 12035)
+                self.take_body(target, 11515)
+                self.read_scene(target, target_role, include_config=False)
+                self.take(other, 10003)
+                other_role = self.create(other, "OtherPractice")
+                self.take(other, 12035)
+                self.take_body(other, 11515)
+                self.read_scene(other, other_role, include_config=False)
+                self.assertEqual((target_role, other_role), (1, 2))
+                database.execute("DELETE FROM global_role_stats WHERE character_id = ?", (target_role,))
+
+                target.send(10276, integer(1, 1))
+                target_packets = self.replies(target)
+                target_fields = [dict(scalar_fields(body)) for message, body in target_packets
+                                 if message == 12432]
+                self.assertIn({1: target_role, 43: 1}, target_fields)
+
+                other.send(10276, integer(1, 1))
+                other_packets = self.replies(other)
+                other_fields = [dict(scalar_fields(body)) for message, body in other_packets
+                                if message == 12432]
+                self.assertTrue(any(fields.get(1) == other_role for fields in other_fields))
+                self.assertFalse(any(43 in fields for fields in other_fields))
+
+            _, target_ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, target_ticket) as target:
+                self.take(target, 10003)
+                target.send(11271, integer(1, target_role))
+                self.assertEqual(self.take(target, 12354), {1: 0, 2: target_role})
+                self.take(target, 12035)
+                self.take_body(target, 11515)
+                self.read_scene(target, target_role, include_config=False)
+                target.send(10276, integer(1, 1))
+                packets = self.replies(target)
+                self.assertIn({1: target_role, 43: 1}, [dict(scalar_fields(body))
+                                                          for message, body in packets
+                                                          if message == 12432])
+
     def test_practice_rejects_invalid_upgrades_and_restores_committed_rank(self):
         """Verify the Practice packets, atomic purchase, and re-entry state."""
         factory = partial(GlobalGameServer, practice=PROFILE)
@@ -88,7 +137,10 @@ class GlobalPracticeTest(unittest.TestCase):
                 self.assertEqual(tuple(database.iterdump()), before)
 
                 client.send(10276, integer(1, 1))
-                self.check_balance_and_luck(self.replies(client), role, 100, 7)
+                packets = self.replies(client)
+                self.check_balance_and_luck(packets, role, 100, 7)
+                self.assertFalse(any(43 in dict(scalar_fields(body)) for message, body in packets
+                                     if message == 12432))
                 client.send(11710, UPGRADE)
                 self.assertEqual(self.replies(client), [])
                 self.assertEqual(tuple(database.iterdump()), before)

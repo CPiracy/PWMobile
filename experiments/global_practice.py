@@ -36,17 +36,18 @@ BREAKTHROUGH_SCHEMA = """
 
 @dataclass(frozen=True)
 class Breakthrough:
-    """Define one authored breakthrough for a learned Practice node."""
+    """Define one authored breakthrough and its optional luck bonus."""
 
     stage: int
     silver_cost: int
+    luck_bonus: int = 0
 
     @classmethod
     def parse(cls, config):
-        """Validate the optional stage selector and separate price.
+        """Validate the stage, separate price, and optional luck bonus.
 
         Args:
-            config: Mapping with the cultivation stage and silver cost, or None.
+            config: Stage, silver cost and optional luck bonus, or None.
         Returns:
             The configured breakthrough, or None if disabled.
         Raises:
@@ -54,11 +55,12 @@ class Breakthrough:
         """
         if config is None:
             return None
-        if (not isinstance(config, dict) or config.keys() != {"stage", "silver_cost"}
+        if (not isinstance(config, dict) or config.keys() - {"luck_bonus"} != {"stage", "silver_cost"}
                 or not positive_item_integer(config["stage"])
-                or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE):
-            raise ValueError("Invalid Practice breakthrough stage or silver cost")
-        return cls(**config)
+                or type(config["silver_cost"]) is not int or not 0 < config["silver_cost"] <= MAX_BALANCE
+                or ("luck_bonus" in config and not positive_item_integer(config["luck_bonus"]))):
+            raise ValueError("Invalid Practice breakthrough stage, silver cost or luck bonus")
+        return cls(config["stage"], config["silver_cost"], config.get("luck_bonus", 0))
 
     def completed(self, database, role_id, node_id):
         """Check the selected character's saved breakthrough.

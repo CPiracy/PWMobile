@@ -7898,6 +7898,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 bonus = self.title_luck_bonuses.get(title_id, 0)
             if practice is not None and practice.learned(database, role["id"]):
                 bonus += practice.luck_bonus
+                breakthrough = practice.breakthrough
+                if (breakthrough is not None and breakthrough.luck_bonus
+                        and breakthrough.completed(database, role["id"], practice.node_id)):
+                    bonus += breakthrough.luck_bonus
             if self.sacred_books:
                 books = global_sacred_books.active_books(database, role["id"], self.sacred_books)
                 bonus += sum(self.sacred_books[book_id].luck_at(rank) for book_id, rank in books)

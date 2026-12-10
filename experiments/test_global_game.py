@@ -13207,6 +13207,40 @@ class GlobalGameTest(unittest.TestCase):
                     flight(pilot, 1, air)
                     self.flush_commands(observer)
 
+    def test_practice_flight_mark_selects_only_the_authorized_aircraft(self):
+        """Store the configured choice in the client before an eligible takeoff."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        aircraft = 867401
+        start = (0.25, 2.5, 0.25)
+        scene = Scene(74211, start, ground=ground, require_ground_contact=True,
+                      practice_flight={"aircraft_id": aircraft, "profession": 1})
+
+        with self.serve(scene, starting_stats=LAB_STARTING_STATS) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "PracticeFlightMark")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+
+                client.send(10033, integer(1, aircraft + 1))
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_roles SET profession = 2 WHERE character_id = ?", (role,))
+                client.send(10033, integer(1, aircraft))
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_roles SET profession = 1 WHERE character_id = ?", (role,))
+                client.send(10033, integer(1, aircraft))
+                self.assertEqual(self.take(client, 11332), {1: aircraft})
+
+                client.send(10285, position(start) + integer(4, aircraft))
+                flying = self.take(client, 10721)
+                self.assertEqual((flying[1], flying[2], flying[6]), (role, 1, aircraft))
+
     def test_authored_flight_round_trips_takeoff_position_landing_and_closed_scene(self):
         from inspect_poles import PoleGrid
 

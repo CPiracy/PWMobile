@@ -11,6 +11,8 @@ from global_wire import integer, real, scalar_fields
 TAKEOFF = 10285
 LAND = 10944
 FLIGHT_DATA = 10721
+AIRCRAFT_MARK = 10033
+AIRCRAFT_MARK_RESULT = 11332
 TOGGLE_FAST_FLIGHT = 11782
 FAST_FLIGHT_RESULT = 10445
 AIR_STEP_LIMIT = 2.0
@@ -65,6 +67,24 @@ def flight_request(payload):
     position = tuple(struct.unpack("<f", values[tag])[0] for tag in (1, 2, 3))
     if all(isfinite(coordinate) and abs(coordinate) <= 1e7 for coordinate in position):
         return values[4], position
+
+
+def aircraft_mark_request(payload):
+    """Read the single aircraft ID sent by the wardrobe selection.
+
+    Args:
+        payload: Protobuf body carrying the requested aircraft ID.
+
+    Returns:
+        The requested positive ID, or None for a malformed request.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0}))
+    except (IndexError, ValueError):
+        return None
+    if len(fields) != 1 or not positive_item_integer(fields[0][1]):
+        return None
+    return fields[0][1]
 
 
 def flight_data(role_id, flying, position, aircraft):

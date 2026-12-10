@@ -57,9 +57,10 @@ from global_artifacts import (
     EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC, ArtifactPack, pack_position_request, sync_request,
 )
 from global_flight import (
-    AIR_STEP_LIMIT, FAST_FLIGHT_RESULT, FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, TOGGLE_FAST_FLIGHT, PracticeFlight,
-    fast_flight_request, flight_data, flight_request, flight_state, practice_air_move, practice_air_position,
-    practice_surface,
+    AIRCRAFT_MARK, AIRCRAFT_MARK_RESULT, AIR_STEP_LIMIT, FAST_FLIGHT_RESULT, FLIGHT_DATA, FLIGHT_SCHEMA, LAND,
+    TAKEOFF, TOGGLE_FAST_FLIGHT, PracticeFlight,
+    aircraft_mark_request, fast_flight_request, flight_data, flight_request, flight_state, practice_air_move,
+    practice_air_position, practice_surface,
 )
 from global_combat import (
     ASSIGN_SKILL_BAR, BREAK_CURRENT_SKILL, BREAK_FINISH, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT,
@@ -1762,6 +1763,11 @@ class GameHandler(BaseRequestHandler):
         if (message in (TAKEOFF, LAND) and self.scene_acknowledged and not self.role_selection_pending
                 and self.server.has_practice_flight and self.scene.practice_flight is not None):
             self.change_practice_flight(message, transform(body, self.nonce))
+            return
+        if message == AIRCRAFT_MARK:
+            if (self.scene_acknowledged and not self.role_selection_pending and self.server.has_practice_flight
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.mark_practice_aircraft(transform(body, self.nonce))
             return
         if message == TOGGLE_FAST_FLIGHT and self.server.has_fast_flight:
             if (self.scene_acknowledged and not self.role_selection_pending
@@ -5759,6 +5765,23 @@ class GameHandler(BaseRequestHandler):
         self.reply(FLIGHT_DATA, update)
         if was_fast:
             self.reply(FAST_FLIGHT_RESULT, integer(1, 0))
+
+    def mark_practice_aircraft(self, payload):
+        """Acknowledge only the aircraft authorized by the current practice profile.
+
+        The authored scene grants a fixed aircraft to one profession. Use the same
+        profession and life checks as the takeoff handler.
+
+        Args:
+            payload: Protobuf request from the wardrobe aircraft selector.
+        """
+        aircraft = aircraft_mark_request(payload)
+        profile = self.scene.practice_flight
+        if aircraft is None or profile is None or aircraft != profile.aircraft_id:
+            return
+        role = self.server.role(self.account.id, self.role_id)
+        if role is not None and role["hp"] and role["profession"] == profile.profession:
+            self.reply(AIRCRAFT_MARK_RESULT, integer(1, aircraft))
 
     def move(self, payload):
         """Save valid movement before updating the player and notifying peers.

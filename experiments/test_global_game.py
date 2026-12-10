@@ -26312,6 +26312,112 @@ class GlobalGameTest(unittest.TestCase):
         """Synchronize confirmed HTTP membership before exchanging Guild text over TCP."""
         self.guild_chat_membership_scenario(3)
 
+    def test_authored_loudspeaker_spends_one_bag_item_and_rejects_replay(self):
+        """Charge one configured Horn, ignore blocked recipients, and reject replays."""
+        third_key = "third-account-key-for-loudspeaker"
+        accounts = ACCOUNTS | {"third": third_key}
+        account_ids = ("local", "second", "third")
+        bag = {"slots": 4, "items": {"35004": {"max_stack": 5, "bound": True}}}
+        factory = partial(GlobalGameServer, scene_players=True, loudspeaker_item_id=35004)
+        chat_config = {223: 1, 587: 0, 592: 0, 733: 10}
+
+        with self.serve(accounts=accounts, bag=bag, world_chat_cooldown=10, game_factory=factory) as (web, game):
+            tokens, tickets = zip(*(self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY, third_key)))
+            with (self.connect(game, tickets[0]) as author, self.connect(game, tickets[1]) as listener,
+                  self.connect(game, tickets[2]) as blocked):
+                roles = []
+                peers = (author, listener, blocked)
+                for index, (client, name) in enumerate(zip(
+                        peers, ("HornAuthor", "HornListener", "HornBlocker"))):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role, config=chat_config)
+                    status, state = request(web.server_port, "POST", "/world/enter", tokens[index],
+                                            {"character_id": role, "locale": "EN"})
+                    self.assertEqual(status, 200, state)
+                    if client is listener:
+                        with closing(web.connect()) as database, database:
+                            database.execute("BEGIN IMMEDIATE")
+                            self.assertTrue(add_items(database, role, game.bag, 35004, 1))
+                        client.send(10879, text(1, "Before scene acknowledgment") + integer(2, 6) + integer(9, 1))
+                        self.flush_commands(client)
+                        with closing(web.connect()) as database:
+                            self.assertEqual(database.execute(
+                                "SELECT sum(quantity) FROM global_bag WHERE character_id=? AND item_id=35004",
+                                (role,),
+                            ).fetchone()[0], 1)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    if client is listener:
+                        self.take(client, 10408)
+                    for peer, peer_id in zip(peers[:index], roles):
+                        self.assertEqual(self.take(client, 12507)[4], peer_id)
+                        self.assertEqual(self.take(peer, 12507)[4], role)
+                    roles.append(role)
+                    self.flush_commands(client)
+
+                status, state = request(web.server_port, "POST", "/world/friends", tokens[2],
+                                        {"action": "block", "target": roles[0]})
+                self.assertEqual(status, 200, state)
+                self.assertTrue(game.grant_item("local", roles[0], 35004, 2))
+                self.take(author, 10408)
+
+                payload = text(1, "Authored Horn") + integer(2, 6) + integer(9, 1)
+                replay_sequence = author.sequence
+                author.send(10879, payload)
+                self.take(author, 10408)
+                self.assertEqual(self.take(author, 11284), {})
+                for receiver in (author, listener):
+                    message = self.take(receiver, 12560)
+                    self.assertEqual((message[1], message[2], message[9]), (b"Authored Horn", 6, 1))
+                    self.assertEqual(dict(scalar_fields(message[5]))[1], roles[0])
+                self.flush_commands(blocked)
+
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute(
+                        "SELECT sum(quantity) FROM global_bag WHERE character_id=? AND item_id=35004",
+                        (roles[0],),
+                    ).fetchone()[0], 1)
+
+                with web.account_for_session("local").lock:
+                    web.account_for_session("local").public_chat_deadlines[6] = 0
+                author.sequence = replay_sequence
+                author.send(10879, payload)
+                for client in (author, listener, blocked):
+                    self.flush_commands(client)
+
+                author.send(10879, text(1, "Invalid style") + integer(2, 6) + integer(9, 4))
+                blocked.send(10879, text(1, "No Horn item") + integer(2, 6) + integer(9, 1))
+                for client in (author, listener, blocked):
+                    self.flush_commands(client)
+
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_horn_spend BEFORE DELETE ON global_bag
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                author.send(10879, text(1, "Rolled back") + integer(2, 6) + integer(9, 1))
+                for client in (author, listener, blocked):
+                    self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute(
+                        "SELECT sum(quantity) FROM global_bag WHERE character_id=? AND item_id=35004",
+                        (roles[0],),
+                    ).fetchone()[0], 1)
+                    database.execute("DROP TRIGGER reject_horn_spend")
+
+    def test_loudspeaker_channel_stays_disabled_without_its_profile(self):
+        """Keep the new public channel opt-in for existing profiles."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "NoLoudspeaker")
+                self.read_scene(client, role)
+                client.send(10879, text(1, "No authored profile") + integer(2, 6) + integer(9, 1))
+                self.flush_commands(client)
+
     def test_authored_guild_horn_reuses_membership_without_changing_channel(self):
         """Deliver an opted-in Guild Horn on its own channel to accepted members."""
         self.guild_chat_membership_scenario(17, guild_horn=True)

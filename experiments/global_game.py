@@ -280,6 +280,7 @@ WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
 SEND_WORLD_CHAT = 10879
 RECEIVE_WORLD_CHAT = 12560
+USE_LOUDSPEAKER = 11284
 REQUEST_CHAT_PLAYER_INFO = 11926
 CHAT_PLAYER_INFO = 11820
 ADD_FRIEND = 12433
@@ -296,6 +297,7 @@ REMOVE_FRIEND = 12920
 FRIEND_REMOVED = 10800
 FRIEND_LIST_UPDATE = 10889
 WORLD_CHAT_CHANNEL = 1
+LOUDSPEAKER_CHANNEL = 6
 TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
 GUILD_HORN_CHANNEL = 17
@@ -1157,6 +1159,15 @@ class TeamJoinRequest:
     shown_until: float | None = None
 
 
+@dataclass(frozen=True)
+class PreparedLoudspeakerChat:
+    """Defer bag confirmation, Horn acknowledgment and fanout after commit."""
+
+    payload: bytes
+    bag_slots: dict
+    blocked_role_ids: frozenset
+
+
 class GameHandler(BaseRequestHandler):
     def handle(self):
         """Serve the game session and refresh party presence when it closes.
@@ -1204,6 +1215,7 @@ class GameHandler(BaseRequestHandler):
         self.equipment_slots = set()
         self.mail_expirations = {}
         self.attack_sequence = None
+        self.loudspeaker_sequence = None
         self.pending_cast = None
         self.practice_score_snapshot = None
         self.practice_result_player = None
@@ -1730,7 +1742,15 @@ class GameHandler(BaseRequestHandler):
                         not self.server.session_valid(self.account, self.token)):
                     return
                 chat = self.dispatch(message, body, sequence=sequence)
-            if chat is not None:
+            if isinstance(chat, PreparedLoudspeakerChat):
+                try:
+                    self.publish_bag_slots(chat.bag_slots)
+                    self.reply(USE_LOUDSPEAKER, b"")
+                finally:
+                    for role_id, (peer, player) in self.server.team_peers().items():
+                        if role_id not in chat.blocked_role_ids:
+                            peer.write_reply(RECEIVE_WORLD_CHAT, chat.payload, expected_player=player)
+            elif chat is not None:
                 self.server.broadcast_public_chat(chat)
 
     def dispatch(self, message, body, *, sequence=None):
@@ -1878,6 +1898,10 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None
                                            or self.server.bigworld_chat is not None):
             payload = transform(body, self.nonce)
+            if self.server.loudspeaker_item_id is not None and (
+                horn := plain_chat_request(payload, LOUDSPEAKER_CHANNEL)
+            ) is not None:
+                return self.prepare_loudspeaker_chat(horn, sequence)
             if self.server.scene_players and (tell := tell_chat_request(payload)) is not None:
                 self.deliver_addressed_chat(*tell, message=RECEIVE_WORLD_CHAT)
             elif self.server.scene_players and (team_chat := plain_chat_request(payload, TEAM_CHAT_CHANNEL)) is not None:
@@ -5250,6 +5274,49 @@ class GameHandler(BaseRequestHandler):
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
+    def prepare_loudspeaker_chat(self, chat, sequence):
+        """Spend one configured Horn and prepare its authored public message.
+
+        Args:
+            chat: Validated plain text and frame style from channel 6.
+            sequence: Client frame sequence used to reject a replay.
+
+        Returns:
+            Bag changes and a public message for deferred delivery, or None when
+            the role, request, item, cooldown or write is ineligible.
+        """
+        if (sequence is None or self.loudspeaker_sequence is not None
+                and not 0 < (sequence - self.loudspeaker_sequence) % (2**32) < 2**31):
+            return None
+        self.loudspeaker_sequence = sequence
+        if (not self.scene_acknowledged or self.role_selection_pending
+                or self.server.active_handler(self.account, self.role_id) is not self):
+            return None
+        content, style = chat
+        if style not in (1, 2, 3):
+            return None
+        now = monotonic()
+        cooldown = self.server.world_chat_cooldown
+        if cooldown is None or now < self.account.public_chat_deadlines.get(LOUDSPEAKER_CHANNEL, 0):
+            return None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return None
+                slots = spend_material(database, self.role_id, self.server.loudspeaker_item_id, 1)
+                if slots is None:
+                    return None
+                blocked = local_friends.blocked_chat_recipient_ids(database, self.role_id)
+        except sqlite3.Error as error:
+            record("game_loudspeaker_failed", role_id=self.role_id, reason=type(error).__name__)
+            return None
+        self.account.public_chat_deadlines[LOUDSPEAKER_CHANNEL] = now + cooldown
+        payload = (blob(1, content) + integer(2, LOUDSPEAKER_CHANNEL) + blob(5, chat_actor(role))
+                   + integer(9, style))
+        return PreparedLoudspeakerChat(payload, slots, frozenset(blocked))
+
     def change_chat_frame(self, payload):
         """Apply a valid frame selection for the active role and acknowledge it.
 
@@ -6527,7 +6594,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  test_guild_auction=False,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
-                 guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
+                 guild_horn=False, loudspeaker_item_id=None, guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
         """Initialize the game service with scene and feature profiles.
@@ -6582,6 +6649,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
+            loudspeaker_item_id: Backpack item charged for authored normal Horn messages.
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             fate_presets: Enable the three selectable presets for each local role.
             card_formations: Optional authored owner, card and ordinary slot positions.
@@ -6614,6 +6682,11 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Nearby chat requires scene players and a positive finite radius")
         if guild_horn and not scene_players:
             raise ValueError("Guild Horn requires scene players")
+        if loudspeaker_item_id is not None and (
+            not positive_item_integer(loudspeaker_item_id) or loudspeaker_item_id > MAX_ITEM_INTEGER
+            or not scene_players or world_chat_cooldown is None
+        ):
+            raise ValueError("Loudspeaker requires scene players, a configured item ID and World cooldown")
         self.world = world
         self.scene = scene
         self.scene_players = scene_players
@@ -6657,6 +6730,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 and self.bigworld_chat.server_level != self.level_limits.server_level):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        if loudspeaker_item_id is not None and (self.bag is None or loudspeaker_item_id not in self.bag.items):
+            raise ValueError("Loudspeaker item is missing from the backpack catalogue")
+        self.loudspeaker_item_id = loudspeaker_item_id
         if self.card_formation is not None and self.card_formation.upgrade_material_id is not None:
             material = self.bag.items.get(self.card_formation.upgrade_material_id) if self.bag is not None else None
             if material is None:

@@ -299,6 +299,11 @@ MARRIAGE_APPLY = 1
 MARRIAGE_MESSAGEBOX = 2
 MARRIAGE_OK = 3
 MARRIAGE_REFUSE = 4
+MARRIAGE_DIVORCE_APPLY = 5
+MARRIAGE_DIVORCE_MESSAGEBOX = 6
+MARRIAGE_DIVORCE_OK = 7
+MARRIAGE_DIVORCE_REFUSE = 8
+DEFAULT_PARTNERSHIP_DIVORCE_SECONDS = 300
 GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
 PROPOSE_GUILD_ALLIANCE = 0
@@ -1219,6 +1224,7 @@ class GameHandler(BaseRequestHandler):
                 departing_player = self.scene_player
                 with self.server.connections_lock:
                     self.server.connections.discard(self)
+                self.server.cancel_partnership_divorces_for_handler(self)
                 self.set_scene_player(None)
                 if self.scene_update_thread is not None:
                     self.stop_scene_updates()
@@ -4084,11 +4090,33 @@ class GameHandler(BaseRequestHandler):
             return
         values = dict(fields)
         action, target = values.get(1), values.get(2)
-        if (len(values) != len(fields) or action not in (MARRIAGE_APPLY, MARRIAGE_OK, MARRIAGE_REFUSE)
+        if (len(values) != len(fields) or action not in (
+                MARRIAGE_APPLY, MARRIAGE_OK, MARRIAGE_REFUSE, MARRIAGE_DIVORCE_APPLY,
+                MARRIAGE_DIVORCE_OK, MARRIAGE_DIVORCE_REFUSE,
+        )
                 or not isinstance(target, int) or not 0 < target < 2**63):
             return
         now = self.server.world.clock()
+        if action in (MARRIAGE_DIVORCE_OK, MARRIAGE_DIVORCE_REFUSE):
+            try:
+                result = self.server.settle_partnership_divorce(
+                    self.account.id, self.role_id, target, handler=self,
+                    accept=action == MARRIAGE_DIVORCE_OK,
+                )
+            except RuleError:
+                return
+            except sqlite3.Error as error:
+                record("game_partnership_divorce_failed", role_id=self.role_id, target_id=target,
+                       error=type(error).__name__)
+                return
+            if result is not None and result[0]:
+                self.sync_partnership(role_id=self.role_id)
+                if (partner := self.server.active_friend_handler(result[1], target)) is not None:
+                    with suppress(OSError):
+                        partner.sync_partnership(role_id=target)
+            return
         proposal_notice = None
+        divorce_notice = None
         accepted_partner_account = None
         try:
             with closing(self.server.world.connect()) as database, database:
@@ -4107,6 +4135,21 @@ class GameHandler(BaseRequestHandler):
                                            self.server.world.partnership_proposal_seconds)
                     proposal_notice = recipient["account_id"], target, (
                         integer(1, MARRIAGE_MESSAGEBOX) + integer(2, self.role_id)
+                        + blob(3, author["name"].encode("utf-8")))
+                elif action == MARRIAGE_DIVORCE_APPLY:
+                    pair = database.execute("""
+                        SELECT id FROM local_partnerships
+                        WHERE accepted = 1 AND ((proposer_id = ? AND recipient_id = ?)
+                                                OR (proposer_id = ? AND recipient_id = ?))
+                    """, (self.role_id, target, target, self.role_id)).fetchone()
+                    recipient = database.execute(
+                        "SELECT account_id FROM characters WHERE id = ?", (target,),
+                    ).fetchone()
+                    if (pair is None or recipient is None
+                            or self.server.active_friend_handler(recipient["account_id"], target) is None):
+                        return
+                    divorce_notice = pair["id"], recipient["account_id"], target, (
+                        integer(1, MARRIAGE_DIVORCE_MESSAGEBOX) + integer(2, self.role_id)
                         + blob(3, author["name"].encode("utf-8")))
                 else:
                     proposal = database.execute("""
@@ -4139,6 +4182,23 @@ class GameHandler(BaseRequestHandler):
             if (peer := self.server.active_friend_handler(account_id, role_id)) is not None:
                 with suppress(OSError):
                     peer.reply_to_friend_role(role_id, MARRIAGE_PROCESS_UPDATE, notification)
+            return
+        if divorce_notice is not None:
+            partnership_id, account_id, role_id, notification = divorce_notice
+            peer = self.server.active_friend_handler(account_id, role_id)
+            if peer is None:
+                return
+            lifetime = (self.server.world.partnership_proposal_seconds
+                        or DEFAULT_PARTNERSHIP_DIVORCE_SECONDS)
+            pending = self.server.begin_partnership_divorce(partnership_id, self, peer, lifetime)
+            if pending is None:
+                return
+            try:
+                delivered = peer.reply_to_friend_role(role_id, MARRIAGE_PROCESS_UPDATE, notification)
+            except OSError:
+                delivered = False
+            if not delivered:
+                self.server.cancel_partnership_divorce(pending)
             return
         self.sync_partnership(role_id=self.role_id)
         if accepted_partner_account is not None and (
@@ -6653,6 +6713,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.send_mask = send_mask
         self.connections = set()
         self.connections_lock = Lock()
+        self.partnership_divorce_requests = {}
+        self.partnership_divorce_lock = Lock()
         self.practice_score_lock = Lock()
         self.duels = global_duels.Duels()
         self.team_lock = self.world.team_lock
@@ -8777,6 +8839,82 @@ class GlobalGameServer(ThreadingTCPServer):
         account = self.world.account_for_session(account_id)
         handler = self.active_handler(account, role_id) if account is not None else None
         return handler if handler is not None and not handler.role_selection_pending else None
+
+    def begin_partnership_divorce(self, partnership_id, requester, recipient, lifetime):
+        """Keep one short-lived request for the exact pair of live handlers."""
+        requester_id, recipient_id = requester.role_id, recipient.role_id
+        if (requester_id == recipient_id
+                or self.active_friend_handler(requester.account.id, requester_id) is not requester
+                or self.active_friend_handler(recipient.account.id, recipient_id) is not recipient):
+            return None
+        now = self.world.clock()
+        key = tuple(sorted((requester_id, recipient_id)))
+        with self.partnership_divorce_lock:
+            for expired in [pair for pair, request in self.partnership_divorce_requests.items()
+                            if request[3] <= now]:
+                del self.partnership_divorce_requests[expired]
+            if key in self.partnership_divorce_requests:
+                return None
+            if (self.active_friend_handler(requester.account.id, requester_id) is not requester
+                    or self.active_friend_handler(recipient.account.id, recipient_id) is not recipient):
+                return None
+            pending = (partnership_id, requester, recipient, now + lifetime)
+            self.partnership_divorce_requests[key] = pending
+            return pending
+
+    def cancel_partnership_divorce(self, pending):
+        """Remove a request only when it is still the exact pending attempt."""
+        key = tuple(sorted((pending[1].role_id, pending[2].role_id)))
+        with self.partnership_divorce_lock:
+            if self.partnership_divorce_requests.get(key) is pending:
+                del self.partnership_divorce_requests[key]
+
+    def cancel_partnership_divorces_for_handler(self, handler):
+        """Drop pending divorce requests interrupted by a handler disconnect."""
+        with self.partnership_divorce_lock:
+            for key, pending in list(self.partnership_divorce_requests.items()):
+                if pending[1] is handler or pending[2] is handler:
+                    del self.partnership_divorce_requests[key]
+
+    def settle_partnership_divorce(self, account_id, role_id, target_id, *, handler, accept):
+        """Accept or refuse a live request from the exact recipient session."""
+        key = tuple(sorted((role_id, target_id)))
+        with self.partnership_divorce_lock:
+            pending = self.partnership_divorce_requests.get(key)
+            if pending is None:
+                return None
+            partnership_id, requester, recipient, expires_at = pending
+            requester_id, recipient_id = requester.role_id, recipient.role_id
+            if expires_at <= self.world.clock():
+                del self.partnership_divorce_requests[key]
+                return None
+            if (requester.role_id != target_id or recipient.role_id != role_id
+                    or recipient is not handler
+                    or self.active_friend_handler(handler.account.id, role_id) is not handler
+                    or self.active_friend_handler(requester.account.id, target_id) is not requester):
+                del self.partnership_divorce_requests[key]
+                return None
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                pair = database.execute("""
+                    SELECT proposer_id, recipient_id FROM local_partnerships
+                    WHERE id = ? AND accepted = 1
+                      AND ((proposer_id = ? AND recipient_id = ?) OR (proposer_id = ? AND recipient_id = ?))
+                """, (partnership_id, requester_id, recipient_id, recipient_id, requester_id)).fetchone()
+                if author is None or pair is None:
+                    del self.partnership_divorce_requests[key]
+                    return None
+                partner_account = database.execute(
+                    "SELECT account_id FROM characters WHERE id = ?", (target_id,),
+                ).fetchone()["account_id"]
+                if accept:
+                    local_partners.apply(
+                        database, role_id, account_id, {"action": "end", "target": partnership_id},
+                        self.world.clock(), self.world.partnership_proposal_seconds,
+                    )
+            del self.partnership_divorce_requests[key]
+            return accept, partner_account
 
     def friend_presence_handler(self, role_id):
         """Find the role's valid game session across scene changes.

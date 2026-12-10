@@ -10,7 +10,7 @@ import sqlite3
 import struct
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread, current_thread
-from time import monotonic, time
+from time import monotonic, sleep, time
 import unittest
 from unittest.mock import Mock, call, patch
 import zlib
@@ -24784,6 +24784,195 @@ class GlobalGameTest(unittest.TestCase):
                 clients[1].send(11034, integer(1, 3) + integer(2, first))
                 self.assertEqual(self.take(clients[0], 12003), {1: second, 2: b"NativeRecipient"})
                 self.assertEqual(self.take(clients[1], 12003), {1: first, 2: b"NativeProposer"})
+
+    def test_native_divorce_request_is_ephemeral_and_requires_partner_acceptance(self):
+        factory = partial(GlobalGameServer, partnership_snapshots=True)
+        accounts = ACCOUNTS | {"third": "third-native-divorce-account-key"}
+        names = ((TEST_KEY, "DivorceFirst"), (OTHER_KEY, "DivorceSecond"),
+                 (accounts["third"], "DivorceOutsider"))
+        with self.serve(accounts=accounts, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            web.partnership_proposal_seconds = 3
+            now = [1000]
+            web.clock = lambda: now[0]
+            clients, tokens, roles = [], [], []
+            with ExitStack() as sockets:
+                for key, name in names:
+                    token, ticket = self.ticket(web, key)
+                    client = sockets.enter_context(self.connect(game, ticket))
+                    clients.append(client)
+                    tokens.append(token)
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    roles.append(role)
+                    self.read_scene(client, role)
+                    status, result = request(web.server_port, "POST", "/world/enter", token,
+                                             {"character_id": role, "locale": "EN"})
+                    self.assertEqual(status, 200, result)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                    client.send(1)
+                    self.take(client, 12003)
+                    self.take(client, 2)
+                first, second, outsider = roles
+
+                status, result = request(web.server_port, "POST", "/world/partner", tokens[0],
+                                         {"action": "propose", "target": second})
+                self.assertEqual(status, 200, result)
+                status, result = request(web.server_port, "POST", "/world/partner", tokens[1],
+                                         {"action": "accept", "target": result["outgoing"][0]["id"]})
+                self.assertEqual(status, 200, result)
+
+                recipient_handler = game.active_friend_handler(web.account_for_session("second").id, second)
+                with patch.object(recipient_handler, "reply_to_friend_role", return_value=False):
+                    clients[0].send(11034, integer(1, 5) + integer(2, second))
+                    self.flush_commands(clients[0])
+                clients[0].send(11034, integer(1, 5) + integer(2, second))
+                self.assertEqual(self.take(clients[1], 12333), {1: 6, 2: first, 3: b"DivorceFirst"})
+
+                # После переподключения отправителя старый сеанс адресата не принимает ответ.
+                clients[0].socket.shutdown(socket.SHUT_RDWR)
+                clients[0].stream.close()
+                clients[0].socket.close()
+                deadline = monotonic() + 2
+                while game.active_friend_handler(web.account_for_session("local").id, first) is not None:
+                    if monotonic() >= deadline:
+                        self.fail("Disconnected proposer session remained active")
+                    sleep(0.01)
+                token, ticket = self.ticket(web, TEST_KEY)
+                tokens[0] = token
+                replacement = sockets.enter_context(self.connect(game, ticket))
+                clients[0] = replacement
+                self.take(replacement, 10003)
+                replacement.send(11271, integer(1, first))
+                self.assertEqual(self.take(replacement, 12354), {1: 0, 2: first})
+                self.read_scene(replacement, first)
+                replacement.send(10276, integer(1, 1))
+                self.take(replacement, 12432)
+                replacement.send(1)
+                self.assertEqual(self.take(replacement, 12003), {1: second, 2: b"DivorceSecond"})
+                self.take(replacement, 2)
+                clients[1].send(11034, integer(1, 7) + integer(2, first))
+                self.flush_commands(clients[1])
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT count(*) FROM local_partnerships").fetchone()[0], 1)
+
+                # Новый сеанс адресата также не принимает ответ на старое уведомление.
+                clients[1].socket.shutdown(socket.SHUT_RDWR)
+                clients[1].stream.close()
+                clients[1].socket.close()
+                deadline = monotonic() + 2
+                while game.active_friend_handler(web.account_for_session("second").id, second) is not None:
+                    if monotonic() >= deadline:
+                        self.fail("Disconnected recipient session remained active")
+                    sleep(0.01)
+                token, ticket = self.ticket(web, OTHER_KEY)
+                tokens[1] = token
+                replacement = sockets.enter_context(self.connect(game, ticket))
+                clients[1] = replacement
+                self.take(replacement, 10003)
+                replacement.send(11271, integer(1, second))
+                self.assertEqual(self.take(replacement, 12354), {1: 0, 2: second})
+                self.read_scene(replacement, second)
+                replacement.send(10276, integer(1, 1))
+                self.take(replacement, 12432)
+                replacement.send(1)
+                self.assertEqual(self.take(replacement, 12003), {1: first, 2: b"DivorceFirst"})
+                self.take(replacement, 2)
+                replacement.send(11034, integer(1, 7) + integer(2, first))
+                self.flush_commands(replacement)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT count(*) FROM local_partnerships").fetchone()[0], 1)
+
+                clients[0].send(11034, integer(1, 5) + integer(2, second))
+                self.assertEqual(self.take(replacement, 12333), {1: 6, 2: first, 3: b"DivorceFirst"})
+                clients[0].send(11034, integer(1, 5) + integer(2, second))
+                self.flush_commands(clients[0])
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute(
+                        "SELECT accepted FROM local_partnerships WHERE proposer_id = ? AND recipient_id = ?",
+                        (first, second),
+                    ).fetchone()[0], 1)
+
+                clients[1].send(11034, integer(1, 8) + integer(2, first))
+                self.flush_commands(clients[1])
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT count(*) FROM local_partnerships").fetchone()[0], 1)
+
+                clients[0].send(11034, integer(1, 5) + integer(2, second))
+                self.assertEqual(self.take(clients[1], 12333), {1: 6, 2: first, 3: b"DivorceFirst"})
+                now[0] += 4
+                clients[1].send(11034, integer(1, 7) + integer(2, first))
+                self.flush_commands(clients[1])
+                clients[2].send(11034, integer(1, 7) + integer(2, first))
+                self.flush_commands(clients[2])
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT count(*) FROM local_partnerships").fetchone()[0], 1)
+
+                clients[0].send(11034, integer(1, 5) + integer(2, second))
+                self.assertEqual(self.take(clients[1], 12333), {1: 6, 2: first, 3: b"DivorceFirst"})
+                clients[1].send(11034, integer(1, 7) + integer(2, first))
+                self.assertEqual(self.take(clients[0], 12003), {1: 2**64 - 1})
+                self.assertEqual(self.take(clients[1], 12003), {1: 2**64 - 1})
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT count(*) FROM local_partnerships").fetchone()[0], 0)
+
+    def test_native_divorce_request_can_be_restarted_after_game_server_restart(self):
+        factory = partial(GlobalGameServer, partnership_snapshots=True)
+        roles = []
+        with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game), ExitStack() as sockets:
+            tokens, clients = [], []
+            for key, name in ((TEST_KEY, "DivorceRestartFirst"), (OTHER_KEY, "DivorceRestartSecond")):
+                token, ticket = self.ticket(web, key)
+                tokens.append(token)
+                client = sockets.enter_context(self.connect(game, ticket))
+                clients.append(client)
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role)
+                status, result = request(web.server_port, "POST", "/world/enter", token,
+                                         {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, result)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(1)
+                self.take(client, 12003)
+                self.take(client, 2)
+            status, result = request(web.server_port, "POST", "/world/partner", tokens[0],
+                                    {"action": "propose", "target": roles[1]})
+            self.assertEqual(status, 200, result)
+            status, result = request(web.server_port, "POST", "/world/partner", tokens[1],
+                                    {"action": "accept", "target": result["outgoing"][0]["id"]})
+            self.assertEqual(status, 200, result)
+            clients[0].send(11034, integer(1, 5) + integer(2, roles[1]))
+            self.assertEqual(self.take(clients[1], 12333)[1], 6)
+
+        with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game), ExitStack() as sockets:
+            clients = []
+            for key, role, partner, partner_name in (
+                    (TEST_KEY, roles[0], roles[1], b"DivorceRestartSecond"),
+                    (OTHER_KEY, roles[1], roles[0], b"DivorceRestartFirst")):
+                _, ticket = self.ticket(web, key)
+                client = sockets.enter_context(self.connect(game, ticket))
+                clients.append(client)
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(1)
+                self.assertEqual(self.take(client, 12003), {1: partner, 2: partner_name})
+                self.take(client, 2)
+            clients[1].send(11034, integer(1, 7) + integer(2, roles[0]))
+            self.flush_commands(clients[1])
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT count(*) FROM local_partnerships").fetchone()[0], 1)
+            clients[0].send(11034, integer(1, 5) + integer(2, roles[1]))
+            self.assertEqual(self.take(clients[1], 12333), {1: 6, 2: roles[0], 3: b"DivorceRestartFirst"})
+            clients[1].send(11034, integer(1, 7) + integer(2, roles[0]))
+            self.assertEqual(self.take(clients[0], 12003), {1: 2**64 - 1})
+            self.assertEqual(self.take(clients[1], 12003), {1: 2**64 - 1})
 
     def test_native_team_invite_stays_revoked_after_http_leadership_round_trip(self):
         """Discard the old prompt and advance the queue after leadership returns."""

@@ -26453,6 +26453,7 @@ class GlobalGameTest(unittest.TestCase):
         starting_stats = LAB_STARTING_STATS | {"2:0": LAB_STARTING_STATS["1:0"]}
         roles = ((TEST_KEY, "FirstPartner", 1), (OTHER_KEY, "SecondPartner", 2),
                  (third_key, "IndependentRole", 1))
+        accepted_at = 1_800_000_123
 
         def select_http(web, token, identifier):
             status, state = request(web.server_port, "POST", "/world/enter", token,
@@ -26494,7 +26495,10 @@ class GlobalGameTest(unittest.TestCase):
                 select_http(web, token, identifier)
             proposal = action(web, tokens[0], "propose", second)["outgoing"][0]["id"]
             action(web, tokens[2], "accept", proposal, status=404)
+            web.clock = lambda: accepted_at + 0.875
             action(web, tokens[1], "accept", proposal)
+            web.clock = lambda: accepted_at + 20
+            action(web, tokens[1], "accept", proposal, status=404)
             with closing(web.connect()) as database, database:
                 database.execute("UPDATE global_roles SET appearance = ? WHERE character_id = ?",
                                  (struct.pack("<II", 7, 131), second))
@@ -26504,14 +26508,38 @@ class GlobalGameTest(unittest.TestCase):
             _, first_view = snapshot(web, game, TEST_KEY, first)
             recipient, second_view = snapshot(web, game, OTHER_KEY, second)
             _, other_view = snapshot(web, game, third_key, outsider)
-            self.assertEqual(first_view, {1: second, 2: b"SecondPartner", 8: b"\x08\x07\x08\x83\x01", 9: 2})
-            self.assertEqual(second_view, {1: first, 2: b"FirstPartner", 8: LAB_PARTNER_APPEARANCE, 9: 1})
+            self.assertEqual(first_view, {
+                1: second, 2: b"SecondPartner", 3: accepted_at, 8: b"\x08\x07\x08\x83\x01", 9: 2, 14: accepted_at,
+            })
+            self.assertEqual(second_view, {
+                1: first, 2: b"FirstPartner", 3: accepted_at, 8: LAB_PARTNER_APPEARANCE, 9: 1, 14: accepted_at,
+            })
             self.assertEqual(other_view, {1: 2**64 - 1})
             select_http(web, recipient, second)
             action(web, recipient, "end", proposal)
             action(web, recipient, "propose", first)
             _, cleared = snapshot(web, game, TEST_KEY, first)
             self.assertEqual(cleared, {1: 2**64 - 1})
+
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.executescript("""
+                DROP TABLE local_partnerships;
+                CREATE TABLE local_partnerships (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    proposer_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+                    recipient_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+                    accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1)),
+                    expires_at REAL,
+                    CHECK (proposer_id <> recipient_id)
+                );
+            """)
+            database.execute("""
+                INSERT INTO local_partnerships (proposer_id, recipient_id, accepted) VALUES (?, ?, 1)
+            """, (first, second))
+        with self.serve(accounts=accounts, starting_stats=starting_stats, game_factory=factory) as (web, game):
+            del first_view[3], first_view[14], second_view[3], second_view[14]
+            self.assertEqual(snapshot(web, game, TEST_KEY, first)[1], first_view)
+            self.assertEqual(snapshot(web, game, OTHER_KEY, second)[1], second_view)
 
     def test_partnership_notice_is_discarded_after_recipient_role_switch(self):
         factory = partial(GlobalGameServer, scene_players=True, partnership_snapshots=True)
@@ -26609,12 +26637,13 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertIsNone(database.execute("SELECT 1 FROM local_partnerships").fetchone())
 
                 propose()
+                now[0] += 0.875
                 clients[1].send(11034, integer(1, 3) + integer(2, first))
                 self.assertEqual(self.take(clients[0], 12003), {
-                    1: second, 2: b"NativeRecipient", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                    1: second, 2: b"NativeRecipient", 3: 1004, 8: LAB_PARTNER_APPEARANCE, 9: 1, 14: 1004,
                 })
                 self.assertEqual(self.take(clients[1], 12003), {
-                    1: first, 2: b"NativeProposer", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                    1: first, 2: b"NativeProposer", 3: 1004, 8: LAB_PARTNER_APPEARANCE, 9: 1, 14: 1004,
                 })
 
     def test_native_divorce_request_is_ephemeral_and_requires_partner_acceptance(self):
@@ -26682,7 +26711,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(replacement, 12432)
                 replacement.send(1)
                 self.assertEqual(self.take(replacement, 12003), {
-                    1: second, 2: b"DivorceSecond", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                    1: second, 2: b"DivorceSecond", 3: 1000, 8: LAB_PARTNER_APPEARANCE, 9: 1, 14: 1000,
                 })
                 self.take(replacement, 2)
                 clients[1].send(11034, integer(1, 7) + integer(2, first))
@@ -26711,7 +26740,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(replacement, 12432)
                 replacement.send(1)
                 self.assertEqual(self.take(replacement, 12003), {
-                    1: first, 2: b"DivorceFirst", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                    1: first, 2: b"DivorceFirst", 3: 1000, 8: LAB_PARTNER_APPEARANCE, 9: 1, 14: 1000,
                 })
                 self.take(replacement, 2)
                 replacement.send(11034, integer(1, 7) + integer(2, first))
@@ -26755,7 +26784,9 @@ class GlobalGameTest(unittest.TestCase):
     def test_native_divorce_request_can_be_restarted_after_game_server_restart(self):
         factory = partial(GlobalGameServer, partnership_snapshots=True)
         roles = []
+        accepted_at = 1_800_000_000
         with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game), ExitStack() as sockets:
+            web.clock = lambda: accepted_at
             tokens, clients = [], []
             for key, name in ((TEST_KEY, "DivorceRestartFirst"), (OTHER_KEY, "DivorceRestartSecond")):
                 token, ticket = self.ticket(web, key)
@@ -26799,7 +26830,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 client.send(1)
                 self.assertEqual(self.take(client, 12003), {
-                    1: partner, 2: partner_name, 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                    1: partner, 2: partner_name, 3: accepted_at, 8: LAB_PARTNER_APPEARANCE, 9: 1, 14: accepted_at,
                 })
                 self.take(client, 2)
             clients[1].send(11034, integer(1, 7) + integer(2, roles[0]))

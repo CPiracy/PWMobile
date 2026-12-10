@@ -4340,7 +4340,7 @@ class GameHandler(BaseRequestHandler):
         selected = self.role_id if role_id is None else role_id
         with closing(self.server.world.connect()) as database:
             partner = database.execute("""
-                SELECT other.id, other.name, model.profession, model.appearance
+                SELECT other.id, other.name, pair.accepted_at, model.profession, model.appearance
                 FROM local_partnerships AS pair
                 JOIN characters AS other ON other.id = CASE
                     WHEN pair.proposer_id = ?1 THEN pair.recipient_id ELSE pair.proposer_id
@@ -4352,6 +4352,9 @@ class GameHandler(BaseRequestHandler):
             body = integer(1, NO_PARTNER)
         else:
             body = integer(1, partner["id"]) + blob(2, partner["name"].encode("utf-8"))
+            accepted_at = partner["accepted_at"]
+            if accepted_at is not None:
+                body += integer(3, accepted_at) + integer(14, accepted_at)
             if partner["profession"] is not None:
                 appearance = b"".join(integer(1, value) for value in appearance_values(partner))
                 body += blob(8, appearance) + integer(9, partner["profession"])

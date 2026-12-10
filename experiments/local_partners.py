@@ -25,12 +25,15 @@ def initialize(database):
                 recipient_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
                 accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1)),
                 expires_at REAL,
+                accepted_at INTEGER,
                 CHECK (proposer_id <> recipient_id)
             )
         """)
         columns = {row["name"] for row in database.execute("PRAGMA table_info(local_partnerships)")}
         if "expires_at" not in columns:
             database.execute("ALTER TABLE local_partnerships ADD COLUMN expires_at REAL")
+        if "accepted_at" not in columns:
+            database.execute("ALTER TABLE local_partnerships ADD COLUMN accepted_at INTEGER")
         database.execute("""
             CREATE TABLE IF NOT EXISTS local_partnership_appointments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -298,7 +301,8 @@ def apply(database, character_id, account_id, body, now, proposal_seconds):
     if action == "accept":
         require_available(database, proposer_id, recipient_id)
         changed = database.execute(
-            "UPDATE local_partnerships SET accepted = 1, expires_at = NULL WHERE id = ?", (target,),
+            "UPDATE local_partnerships SET accepted = 1, expires_at = NULL, accepted_at = ? WHERE id = ?",
+            (int(now), target),
         )
         database.execute("""
             DELETE FROM local_partnerships

@@ -1,0 +1,6 @@
+{"time": "2026-12-10T16:34:44+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11}
+{"time": "2026-12-10T16:34:44+00:00", "event": "flight79_native", "utc_ns": 1796920484082795193, "direction": "written", "message": 10431, "scene": 11, "position": [120.25, 299.48, 72.34], "aircraft": null, "fields": {"2": 18446744073709551615, "3": 0}}
+{"time": "2026-12-10T16:34:44+00:00", "event": "flight79_native", "utc_ns": 1796920484083065804, "direction": "written", "message": 10248, "scene": 11, "position": [120.25, 299.48, 72.34], "aircraft": null, "fields": {"1": 1}}
+{"time": "2026-12-10T16:36:19+00:00", "event": "flight79_native", "utc_ns": 1796920579479270742, "direction": "read", "message": 10033, "scene": 11, "position": [120.25, 299.48, 72.34], "aircraft": null, "fields": {"1": 53}}
+{"time": "2026-12-10T16:36:19+00:00", "event": "flight79_native", "utc_ns": 1796920579480090231, "direction": "written", "message": 11332, "scene": 11, "position": [120.25, 299.48, 72.34], "aircraft": null, "fields": {"1": 53}}
+{"event": "flight79_state", "aircraft": [], "wardrobe": [[124]], "position": [[11, 1, 122.0604248046875, 299.4800109863281, 70.04257202148438]]}

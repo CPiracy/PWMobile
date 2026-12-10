@@ -1,0 +1,126 @@
+{
+  "cancel_ms": 208.579,
+  "completion_ms": 1004.709,
+  "states": {
+    "pre-cancel": {
+      "cooldown": [],
+      "group_cooldown": [],
+      "learned": [],
+      "panel": [
+        [
+          2,
+          41701
+        ]
+      ],
+      "ranks": [],
+      "silver": [],
+      "spirit": [
+        [
+          null
+        ]
+      ],
+      "target": [],
+      "vitals": [
+        [
+          89,
+          49,
+          61,
+          0
+        ]
+      ]
+    },
+    "post-cancel": {
+      "cooldown": [],
+      "group_cooldown": [],
+      "learned": [],
+      "panel": [
+        [
+          2,
+          41701
+        ]
+      ],
+      "ranks": [],
+      "silver": [],
+      "spirit": [
+        [
+          null
+        ]
+      ],
+      "target": [],
+      "vitals": [
+        [
+          89,
+          49,
+          61,
+          0
+        ]
+      ]
+    },
+    "pre-control": {
+      "cooldown": [],
+      "group_cooldown": [],
+      "learned": [],
+      "panel": [
+        [
+          2,
+          41701
+        ]
+      ],
+      "ranks": [],
+      "silver": [],
+      "spirit": [
+        [
+          null
+        ]
+      ],
+      "target": [],
+      "vitals": [
+        [
+          89,
+          49,
+          61,
+          0
+        ]
+      ]
+    },
+    "post-control": {
+      "cooldown": [],
+      "group_cooldown": [
+        [
+          618,
+          1796891201524
+        ]
+      ],
+      "learned": [],
+      "panel": [
+        [
+          2,
+          41701
+        ]
+      ],
+      "ranks": [],
+      "silver": [],
+      "spirit": [
+        [
+          null
+        ]
+      ],
+      "target": [
+        [
+          2006667,
+          103,
+          120,
+          1
+        ]
+      ],
+      "vitals": [
+        [
+          89,
+          49,
+          58,
+          0
+        ]
+      ]
+    }
+  }
+}

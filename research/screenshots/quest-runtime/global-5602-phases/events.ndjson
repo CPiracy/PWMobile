@@ -1,0 +1,12 @@
+{"time": "2026-12-10T09:53:35+00:00", "event": "flute54_wire", "utc_ns": 1796896415695474129, "role": 2, "message": 10528, "direction": "written", "scene": 592, "instance": 1, "fields": {"1": 1}}
+{"time": "2026-12-10T10:27:25+00:00", "event": "flute54_wire", "utc_ns": 1796898445594512154, "role": 3, "message": 10528, "direction": "written", "scene": 592, "instance": 1, "fields": {"1": 2}}
+{"time": "2026-12-10T10:28:11+00:00", "event": "flute54_wire", "utc_ns": 1796898491284153177, "role": 3, "message": 11257, "direction": "read", "scene": 592, "instance": 1, "fields": {"1": 5602}}
+{"time": "2026-12-10T10:28:12+00:00", "event": "flute54_wire", "utc_ns": 1796898492478865568, "role": 2, "message": 12507, "direction": "written", "scene": 605, "instance": 1, "fields": {"2": 1, "3": 605, "4": 3}}
+{"time": "2026-12-10T10:28:12+00:00", "event": "flute54_wire", "utc_ns": 1796898492478449931, "role": 3, "message": 12507, "direction": "written", "scene": 605, "instance": 1, "fields": {"2": 1, "3": 605, "4": 2}}
+{"time": "2026-12-10T10:27:44+00:00", "event": "flute54_wire", "utc_ns": 1796898464587190953, "role": 2, "message": 12974, "direction": "written", "scene": 605, "instance": 1, "fields": {"1": 294}}
+{"time": "2026-12-10T10:28:12+00:00", "event": "flute54_wire", "utc_ns": 1796898492475301839, "role": 3, "message": 12974, "direction": "written", "scene": 605, "instance": 1, "fields": {"1": 293}}
+{"time": "2026-12-10T10:31:40+00:00", "event": "flute54_wire", "utc_ns": 1796898700394311829, "role": 2, "message": 11468, "direction": "written", "scene": 592, "instance": 1, "fields": {"1": 64}}
+{"time": "2026-12-10T10:31:40+00:00", "event": "flute54_wire", "utc_ns": 1796898700394345181, "role": 2, "message": 12550, "direction": "written", "scene": 592, "instance": 1, "fields": {"1": 5602, "2": 1}}
+{"time": "2026-12-10T10:37:33+00:00", "event": "game_role_selected", "role_id": 2}
+{"time": "2026-12-10T10:38:35+00:00", "event": "game_role_selected", "role_id": 3}
+{"time": "2026-12-10T10:38:54+00:00", "event": "flute54_wire", "utc_ns": 1796899134862242463, "role": 3, "message": 12974, "direction": "written", "scene": 605, "instance": 1, "fields": {"1": 294}}

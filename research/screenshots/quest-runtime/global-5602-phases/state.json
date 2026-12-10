@@ -1,0 +1,152 @@
+{
+  "shared_scene": [
+    {
+      "copy_event": 2,
+      "experience": 28,
+      "id": 2,
+      "level": 1,
+      "name": "PhaseNorth",
+      "scene_class": 605,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 1,
+      "x": 92.35466003417969,
+      "y": 298.2838439941406,
+      "z": 93.82485961914062
+    },
+    {
+      "copy_event": 0,
+      "experience": 28,
+      "id": 3,
+      "level": 1,
+      "name": "PhaseWest",
+      "scene_class": 605,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 1,
+      "x": 92.35466003417969,
+      "y": 298.2838439941406,
+      "z": 93.82485961914062
+    }
+  ],
+  "before_west_disconnect": [
+    {
+      "copy_event": 2,
+      "experience": 28,
+      "id": 2,
+      "level": 1,
+      "name": "PhaseNorth",
+      "scene_class": 592,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 2,
+      "x": 92.33000183105469,
+      "y": 298.2900085449219,
+      "z": 93.81999969482422
+    },
+    {
+      "copy_event": 2,
+      "experience": 28,
+      "id": 3,
+      "level": 1,
+      "name": "PhaseWest",
+      "scene_class": 605,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 1,
+      "x": 92.35466003417969,
+      "y": 298.2838439941406,
+      "z": 93.82485961914062
+    }
+  ],
+  "after_west_disconnect": [
+    {
+      "copy_event": 2,
+      "experience": 28,
+      "id": 2,
+      "level": 1,
+      "name": "PhaseNorth",
+      "scene_class": 592,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 2,
+      "x": 92.33000183105469,
+      "y": 298.2900085449219,
+      "z": 93.81999969482422
+    },
+    {
+      "copy_event": 2,
+      "experience": 28,
+      "id": 3,
+      "level": 1,
+      "name": "PhaseWest",
+      "scene_class": 605,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 1,
+      "x": 92.35466003417969,
+      "y": 298.2838439941406,
+      "z": 93.82485961914062
+    }
+  ],
+  "after_north_turn_in": [
+    {
+      "copy_event": 2,
+      "experience": 51,
+      "id": 2,
+      "level": 2,
+      "name": "PhaseNorth",
+      "scene_class": 592,
+      "scene_instance": 1,
+      "silver": 153,
+      "stage": 3,
+      "x": 92.09986877441406,
+      "y": 298.2541198730469,
+      "z": 93.54550170898438
+    },
+    {
+      "copy_event": 2,
+      "experience": 28,
+      "id": 3,
+      "level": 1,
+      "name": "PhaseWest",
+      "scene_class": 605,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 1,
+      "x": 92.35466003417969,
+      "y": 298.2838439941406,
+      "z": 93.82485961914062
+    }
+  ],
+  "after_both_reenter": [
+    {
+      "copy_event": 2,
+      "experience": 51,
+      "id": 2,
+      "level": 2,
+      "name": "PhaseNorth",
+      "scene_class": 592,
+      "scene_instance": 1,
+      "silver": 153,
+      "stage": 3,
+      "x": 92.09986877441406,
+      "y": 298.2541198730469,
+      "z": 93.54550170898438
+    },
+    {
+      "copy_event": 2,
+      "experience": 28,
+      "id": 3,
+      "level": 1,
+      "name": "PhaseWest",
+      "scene_class": 605,
+      "scene_instance": 1,
+      "silver": 50,
+      "stage": 1,
+      "x": 92.35466003417969,
+      "y": 298.2838439941406,
+      "z": 93.82485961914062
+    }
+  ]
+}

@@ -22,6 +22,7 @@ import global_card_formation
 import global_character_names
 import global_chat_frames
 import global_common_limit_shop as limited_shop
+import global_limit_shop
 import global_constellation
 import global_costumes
 import global_currency_exchange
@@ -1918,13 +1919,17 @@ class GameHandler(BaseRequestHandler):
             self.use_world_auction(message, transform(body, self.nonce))
             return
         if (message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK, MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS,
-                        limited_shop.BUY_COMMON_LIMIT_SHOP, global_currency_exchange.REQUEST)
+                        limited_shop.BUY_COMMON_LIMIT_SHOP, global_currency_exchange.REQUEST, global_limit_shop.BUY)
                 and self.scene_acknowledged):
             self.trade_at_store(message, transform(body, self.nonce), sequence)
             return
         if (message == limited_shop.REQUEST_COMMON_LIMIT_SHOP and self.server.common_limit_shop is not None
                 and self.scene_acknowledged):
             self.sync_common_limit_shop(transform(body, self.nonce))
+            return
+        if message == global_limit_shop.REQUEST:
+            if self.scene_acknowledged and not self.role_selection_pending and not transform(body, self.nonce):
+                self.sync_limit_shop()
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, transform(body, self.nonce), sequence)
@@ -2148,6 +2153,7 @@ class GameHandler(BaseRequestHandler):
                                                                  self.server.starting_contribution)
                                             if self.server.guild_training is not None else None)
                         self.publish_wallet(balances, contribution=contribution)
+                    self.sync_limit_shop()
                     now = time()
                     self.sync_exchange_count(now)
                     self.sync_activeness(now)
@@ -2867,6 +2873,9 @@ class GameHandler(BaseRequestHandler):
         elif message == limited_shop.BUY_COMMON_LIMIT_SHOP and self.server.common_limit_shop is not None:
             self.store_trade_sequence = sequence
             self.buy_at_common_limit_shop(payload)
+        elif message == global_limit_shop.BUY and self.server.limit_shop is not None:
+            self.store_trade_sequence = sequence
+            self.buy_at_limit_shop(payload)
 
     def sync_life_skills(self, role):
         profile = self.server.craft
@@ -3014,6 +3023,38 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(trade.bag_slots)
         self.publish_wallet({trade.currency: trade.balance})
         self.reply(limited_shop.SYNC_COMMON_LIMIT_SHOP, snapshot)
+
+    def sync_limit_shop(self):
+        """Send the catalogue for this character when the profile is enabled."""
+        if self.server.limit_shop is None:
+            return
+        with closing(self.server.world.connect()) as database:
+            body = self.server.limit_shop.snapshot(database, self.role_id, self.server.world.clock())
+        self.reply(global_limit_shop.SYNC, body)
+
+    def buy_at_limit_shop(self, payload):
+        """Publish the delivery, balance and quota after the purchase commits.
+
+        Args:
+            payload: Encoded order using the previously published list version.
+        """
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or role["level"] > global_limit_shop.MAX_ROLE_LEVEL:
+                    return
+                result = self.server.limit_shop.buy(
+                    database, self.role_id, self.server.bag, payload, now=self.server.world.clock(),
+                )
+        except sqlite3.Error as error:
+            record("game_limit_shop_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if result is not None:
+            trade, body = result
+            self.publish_bag_slots(trade.bag_slots)
+            self.publish_wallet({trade.currency: trade.balance})
+            self.reply(global_limit_shop.SYNC, body)
 
     def buy_at_mall(self, payload):
         arguments = mall_arguments(payload)
@@ -6147,7 +6188,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  test_guild_auction=False,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
-                 home_scene=None, home_min_level=None, common_limit_shop=None, guild_training=None,
+                 home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
                  guild_horn=False, guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
@@ -6209,6 +6250,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
             guild_alliance_propose: Allow guild leaders to submit authored alliance proposals over TCP.
             common_limit_shop: Optional dynamic offer and personal quota profile.
+            limit_shop: Optional ordinary catalogue with bound-ingot offers and daily quotas.
             practice: Optional authored Practice node and rank purchase rules.
             cultivation: Optional authored stage ID and mission copy route.
             sacred_books: Authored first-rank activations and optional upgrades by book ID.
@@ -6361,6 +6403,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Mission reward item is missing from the backpack catalogue")
         self.shop = parse_shop(shop, self.bag)
         self.common_limit_shop = limited_shop.parse_common_limit_shop(common_limit_shop, self.bag)
+        self.limit_shop = global_limit_shop.parse_limit_shop(limit_shop, self.bag)
         self.mall = parse_mall(mall, self.bag)
         self.exchange = parse_exchange(exchange, self.bag)
         self.currency_exchange = global_currency_exchange.parse_profile(currency_exchange)
@@ -6387,6 +6430,10 @@ class GlobalGameServer(ThreadingTCPServer):
             silver = self.common_limit_shop.starting_silver
             if self.wallet_defaults.setdefault(SILVER_COIN, silver) != silver:
                 raise ValueError("Common Limit Shop and NPC shop require the same starting silver")
+        if self.limit_shop is not None:
+            initial = self.limit_shop.starting_bound_ingots
+            if self.wallet_defaults.setdefault(BOUND_INGOTS, initial) != initial:
+                raise ValueError("Limit Shop and NPC shop require the same starting bound ingots")
         if self.market is not None:
             for currency, balance in self.market.catalog.starting_balances.items():
                 if self.wallet_defaults.setdefault(currency, balance) != balance:
@@ -6773,6 +6820,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_wallet(database, self.wallet_defaults)
             if self.common_limit_shop is not None:
                 database.execute(limited_shop.PURCHASE_SCHEMA)
+            if self.limit_shop is not None:
+                database.execute(global_limit_shop.PURCHASE_SCHEMA)
             if self.practice is not None:
                 database.execute(global_practice.PRACTICE_SCHEMA)
                 if self.practice.breakthrough is not None:

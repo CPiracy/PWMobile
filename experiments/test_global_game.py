@@ -5234,6 +5234,91 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12151, integer(1, 1) + integer(2, 1) + integer(3, 1))
                     self.flush_commands(client)
 
+    def test_limit_shop_uses_its_catalogue_version_and_renews_a_daily_allowance(self):
+        """Check dynamic price, one bound-wallet purchase and daily renewal."""
+        bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+        offer = {"item_id": 4950, "stack": 1, "price": 170, "discount": 98, "limit": 1,
+                 "expires_at": 200000, "show_sort": 41, "shop_type": 0}
+        profile = {"version": 6, "starting_bound_ingots": 300, "offers": {"37": offer}}
+        now = 86399
+
+        def game_factory(world, *args, **kwargs):
+            """Use a controlled clock for the same open game connection."""
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, limit_shop=profile, **kwargs)
+
+        def catalogue(client, *, quota=1, bought=0):
+            """Read the parallel fields of the one authored offer."""
+            self.assertEqual(self.take(client, 10158, repeated=True), [
+                (1, 6), (2, 4950), (3, 1), (4, 4), (5, 170), (6, 98), (7, quota),
+                (8, 2**64 - 1), (9, 37), (10, 41), (11, now), (12, 1),
+                (14, 0), (15, 0), (16, 200), (17, 2**64 - 1), (13, bought),
+            ])
+
+        order = integer(1, 6) + integer(2, 37) + integer(3, 1) + integer(4, 0)
+        old_order = integer(1, 5) + integer(2, 37) + integer(3, 1) + integer(4, 0)
+        serve = partial(self.serve, bag=bag, game_factory=game_factory)
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "BoundOffer")
+            self.read_scene(client, role)
+            client.send(12396)
+            self.flush_commands(client)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
+            catalogue(client)
+            client.send(12396, integer(1, 6))
+            client.send(10941, old_order)
+            self.flush_commands(client)
+            client.send(12396)
+            catalogue(client)
+
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_limit_shop_quota BEFORE INSERT ON global_limit_shop_purchases
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                client.send(10941, order)
+                self.flush_commands(client)
+                self.assertIsNone(database.execute("SELECT 1 FROM global_bag").fetchone())
+                self.assertIsNone(database.execute("SELECT 1 FROM global_wallet").fetchone())
+                database.execute("DROP TRIGGER skip_limit_shop_quota")
+
+            client.send(10941, order)
+            self.take_body(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 51: 202})
+            catalogue(client, quota=0, bought=1)
+            client.send(10941, order)
+            self.flush_commands(client)
+            now += 1
+            client.send(12396)
+            catalogue(client)
+            client.send(10941, order)
+            self.take_body(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 51: 104})
+            catalogue(client, quota=0, bought=1)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take_body(client, 10408)
+            self.assertEqual(self.take(client, 12432), {1: role, 51: 104})
+            catalogue(client, quota=0)
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT currency_type, balance FROM global_wallet WHERE character_id = ?", (role,),
+                )], [(4, 104)])
+            now = offer["expires_at"]
+            client.send(12396)
+            self.assertEqual(self.take(client, 10158), {1: 6, 13: 0})
+            client.send(10941, order)
+            self.flush_commands(client)
+
     def test_common_limit_shop_publishes_offers_and_spends_one_role_quota(self):
         """Check dynamic stock, quoted price, rollback, replay, and expiration."""
         bag = {"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}}

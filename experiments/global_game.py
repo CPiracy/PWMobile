@@ -1864,6 +1864,13 @@ class GameHandler(BaseRequestHandler):
             if self.server.test_guild_auction and self.scene_acknowledged and not self.role_selection_pending:
                 self.view_guild_auction(transform(body, self.nonce))
             return
+        if (message == global_auction.BUY and self.server.test_guild_auction
+                and self.server.test_bid_credits is not None and self.scene_acknowledged
+                and not self.role_selection_pending):
+            request = global_auction.guild_bid_arguments(transform(body, self.nonce))
+            if request is not None:
+                self.bid_on_guild_auction(request)
+                return
         if (message in global_auction.REQUEST_FIELDS and self.server.auction is not None
                 and self.scene_acknowledged):
             self.use_world_auction(message, transform(body, self.nonce))
@@ -3249,6 +3256,59 @@ class GameHandler(BaseRequestHandler):
             self.reply(global_auction.GUILD_INFO_RESULT, body)
         elif self.scene_player is not None:
             self.write_reply(global_auction.GUILD_INFO_RESULT, body, expected_player=self.scene_player,
+                             guild_id=guild_id)
+
+    def bid_on_guild_auction(self, request):
+        """Apply an eligible native bid using the authored credit ledger.
+
+        The route is available only in the opt-in Guild Auction test profile.
+        Its currency is the synthetic bid-credit ledger and does not touch the
+        role's game wallet.
+
+        Args:
+            request: Validated fields from a native type-0 bid request.
+        """
+        lot_id = request[2] - MAX_BAG_GUID
+        expected_player = self.scene_player
+        if self.scene_update_thread is not None and expected_player is None:
+            return
+        now = int(self.server.world.clock())
+        try:
+            with closing(self.server.world.connect()) as database:
+                membership = local_guild.membership(database, self.role_id)
+                if membership is None:
+                    return
+                guild_id = membership["id"]
+                lot = next((row for row in local_auction_bid.active_guild_item_lots(database, guild_id, now)
+                            if row["id"] == lot_id), None)
+                if lot is None or lot["item_id"] != request[5]:
+                    return
+            with closing(self.server.world.connect()) as database:
+                local_auction_bid.place_bid(
+                    database, lot_id, self.role_id, request[3], self.server.world.clock,
+                    initial=self.server.test_bid_credits, bag=self.server.bag,
+                    role_selected=self.account.character_id == self.role_id,
+                )
+            now = int(self.server.world.clock())
+            with closing(self.server.world.connect()) as database:
+                database.execute("BEGIN")
+                membership = local_guild.membership(database, self.role_id)
+                if membership is None or membership["id"] != guild_id:
+                    return
+                updated = next((row for row in local_auction_bid.active_guild_item_lots(database, guild_id, now)
+                                if row["id"] == lot_id), None)
+                if updated is None:
+                    return
+                body = global_auction.guild_bid_update(updated, now)
+        except RuleError:
+            return
+        except sqlite3.Error as error:
+            record("game_guild_auction_bid_failed", role_id=self.role_id, error=type(error).__name__)
+            return
+        if self.scene_update_thread is None:
+            self.reply(global_auction.GUILD_BID_UPDATE, body)
+        else:
+            self.write_reply(global_auction.GUILD_BID_UPDATE, body, expected_player=expected_player,
                              guild_id=guild_id)
 
     def use_world_auction(self, message, payload):

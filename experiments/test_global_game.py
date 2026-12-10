@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 import zlib
 
+import local_auction_bid
 import local_friends
 import local_party
 from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
@@ -3375,6 +3376,141 @@ class GlobalGameTest(unittest.TestCase):
     def test_authored_guild_auction_checks_membership_again_before_the_queued_list(self):
         """Withhold a captured guild list from a viewer who leaves before delivery."""
         self.guild_auction_list_scenario(scene_players=True)
+
+    def test_authored_guild_bid_uses_native_request_and_returns_updated_row(self):
+        """Apply a native Guild War bid only to an active member's synthetic lot."""
+        from global_inventory import MAX_BAG_GUID
+
+        third_key = "guild-auction-native-outsider-account-key"
+        accounts = ACCOUNTS | {"third": third_key}
+        bag = {"slots": 4, "items": {"184561": {"max_stack": 10, "bound": False}}}
+        factory = partial(GlobalGameServer, test_bid_credits=91, test_guild_auction=True, scene_players=True)
+        clients, tokens, roles = [], [], []
+
+        def action(player, path, body):
+            """Post one authored setup or balance action."""
+            return request(web.server_port, "POST", path, tokens[player], body)
+
+        def guild(player, operation, *, observe=True, **fields):
+            """Apply one synthetic guild membership operation."""
+            status, state = action(player, "/world/guild", {"action": operation, **fields})
+            self.assertEqual(status, 200, state)
+            if observe and operation in ("create", "accept", "leave"):
+                membership = state["guild"]
+                self.assertEqual(self.take(clients[player], 11279),
+                                 {1: membership["id"] if membership is not None else NO_GUILD})
+            return state["guild"]
+
+        def bid_action(player, operation, **fields):
+            """Use the authored HTTP route only to prepare the lot and inspect credits."""
+            return action(player, f"/characters/{roles[player]}/auction/test-bids",
+                          {"action": operation, **fields})
+
+        def native_bid(player, price, item_id):
+            """Send the tagged Guild War bid request for the prepared lot."""
+            clients[player].send(12500, integer(1, 0) + integer(2, MAX_BAG_GUID + lot_id)
+                                + integer(3, price) + integer(4, 0) + integer(5, item_id))
+
+        def saved_bid():
+            """Read the current lot and synthetic credit rows."""
+            with closing(web.connect()) as database:
+                lot = tuple(database.execute("""
+                    SELECT bidder_id, amount FROM lab_auction_bid_lots WHERE id = ?
+                """, (lot_id,)).fetchone())
+                wallets = [tuple(row) for row in database.execute("""
+                    SELECT character_id, currency_type, balance FROM global_wallet ORDER BY character_id, currency_type
+                """)]
+                return lot, wallets
+
+        with self.serve(bag=bag, game_factory=factory, accounts=accounts) as (web, game), ExitStack() as stack:
+            now = 1_800_300_000
+            web.clock = lambda: now
+            for key, name in zip((TEST_KEY, OTHER_KEY, third_key),
+                                 ("GuildBidOwner", "GuildBidMember", "GuildBidOutsider")):
+                token, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                tokens.append(token)
+                clients.append(client)
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role, config={587: 0, 484: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for peer, peer_role in zip(clients[:-1], roles[:-1]):
+                    self.assertEqual(self.take(client, 12507)[4], peer_role)
+                    self.assertEqual(self.take(peer, 12507)[4], role)
+                self.flush_commands(client)
+                status, state = action(len(roles) - 1, "/world/enter",
+                                       {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, state)
+
+            guild_id = guild(0, "create", name="Native Bid Guild")["id"]
+            guild(0, "invite", target=roles[1])
+            self.assertEqual(guild(1, "accept", guild_id=guild_id)["id"], guild_id)
+            guild(2, "create", name="Other Guild")
+            self.assertTrue(game.grant_item("local", roles[0], 184561, 1))
+            item = dict(scalar_fields(self.take(clients[0], 10408)[3]))
+            lot_id = bid_action(0, "create", expires_at=now + 90, item_guid=item[2], guild_only=True)[1]["lot_id"]
+
+            before = saved_bid()
+            native_bid(2, 45, 184561)
+            self.flush_commands(clients[2])
+            self.assertEqual(saved_bid(), before)
+            self.assertEqual(bid_action(2, "balance"), (200, {"available": 91}))
+
+            native_bid(1, 45, 184562)
+            self.flush_commands(clients[1])
+            self.assertEqual(saved_bid(), before)
+            self.assertEqual(bid_action(1, "balance"), (200, {"available": 91}))
+
+            native_bid(1, 37, 184561)
+            update = self.take(clients[1], 10771)
+            self.assertEqual(set(update), {1, 2})
+            self.assertEqual(update[1], 0)
+            row = dict(scalar_fields(update[2]))
+            self.assertEqual((row[1], row[2], row[3], row[9], row[11], row[14]),
+                             (MAX_BAG_GUID + lot_id, 1, roles[0], 37, roles[1], 0))
+            self.assertEqual(bid_action(1, "balance"), (200, {"available": 54}))
+            self.assertEqual([row for row in saved_bid()[1] if row[1] != local_auction_bid.BID_CREDIT_CURRENCY],
+                             [row for row in before[1] if row[1] != local_auction_bid.BID_CREDIT_CURRENCY])
+
+            clients[1].send(11928, integer(1, 0))
+            snapshot = self.take(clients[1], 12862)
+            self.assertEqual(snapshot[1], 0)
+            saved_row = dict(scalar_fields(snapshot[2]))
+            self.assertEqual((saved_row[1], saved_row[9], saved_row[11]),
+                             (MAX_BAG_GUID + lot_id, 37, roles[1]))
+
+            after_bid = saved_bid()
+            native_bid(1, 36, 184561)
+            self.flush_commands(clients[1])
+            self.assertEqual(saved_bid(), after_bid)
+            native_bid(1, 37, 184561)
+            self.flush_commands(clients[1])
+            self.assertEqual(saved_bid(), after_bid)
+            self.assertEqual(bid_action(1, "balance"), (200, {"available": 54}))
+
+            waiting, release = Event(), Event()
+            current_membership = game.has_guild_membership
+
+            def pause_membership_check(role_id, current_guild_id):
+                """Pause queued update delivery while the bidder leaves the guild."""
+                if role_id == roles[1] and current_guild_id == guild_id:
+                    waiting.set()
+                    release.wait(3)
+                return current_membership(role_id, current_guild_id)
+
+            with patch.object(game, "has_guild_membership", pause_membership_check):
+                try:
+                    native_bid(1, 38, 184561)
+                    self.assertTrue(waiting.wait(2))
+                    guild(1, "leave", observe=False)
+                finally:
+                    release.set()
+                self.assertEqual(self.take(clients[1], 11279), {1: NO_GUILD})
+                self.flush_commands(clients[1])
+            self.assertEqual(bid_action(1, "balance"), (200, {"available": 53}))
 
     def guild_auction_list_scenario(self, *, scene_players):
         """Check guild listings in one game reply mode.

@@ -32,6 +32,13 @@ FLIGHT_TUTORIAL_SCHEMA = """
         character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE
     )
 """
+FLIGHT_WARDROBE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_flight_wardrobe (
+        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        fashion_base_id INTEGER NOT NULL,
+        PRIMARY KEY (character_id, fashion_base_id)
+    )
+"""
 
 
 @dataclass(frozen=True)
@@ -40,6 +47,7 @@ class FlightTutorialReward:
 
     mission_id: int
     item_id: int
+    fashion_base_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -72,9 +80,11 @@ class PracticeFlight:
                 raise ValueError("Fast flight step limit must be greater than 2 and at most 8")
         if "tutorial_reward" in profile:
             reward = profile["tutorial_reward"]
-            if (not isinstance(reward, dict) or reward.keys() != {"mission_id", "item_id"}
+            required_reward = {"mission_id", "item_id"}
+            if (not isinstance(reward, dict)
+                    or not required_reward <= reward.keys() <= required_reward | {"fashion_base_id"}
                     or not all(map(positive_item_integer, reward.values()))):
-                raise ValueError("Flight tutorial requires a completed mission and a reward item")
+                raise ValueError("Flight tutorial requires a completed mission, reward item and optional FashionBase ID")
             profile = profile | {"tutorial_reward": FlightTutorialReward(**reward)}
         return cls(**profile)
 
@@ -92,6 +102,56 @@ def flight_tutorial_claimed(database, role_id):
     return database.execute(
         "SELECT 1 FROM global_flight_tutorial_claims WHERE character_id = ?", (role_id,),
     ).fetchone() is not None
+
+
+def flight_reward_allows_aircraft(database, role_id, reward):
+    """Check the current profile's tutorial prerequisite for selecting or flying.
+
+    Args:
+        database: Open game database connection.
+        role_id: Current character identifier.
+        reward: The tutorial reward configured for the chosen aircraft.
+
+    Returns:
+        Whether the required receipt or opted-in wardrobe ownership exists.
+    """
+    if reward.fashion_base_id is None:
+        return flight_tutorial_claimed(database, role_id)
+    return database.execute("""
+        SELECT 1 FROM global_flight_wardrobe WHERE character_id = ? AND fashion_base_id = ?
+    """, (role_id, reward.fashion_base_id)).fetchone() is not None
+
+
+def register_flight_fashion(database, role_id, fashion_base_id):
+    """Insert one permanent aerogear appearance in the caller's item transaction.
+
+    Args:
+        database: Connection holding the inventory write transaction.
+        role_id: Character using the reward.
+        fashion_base_id: FashionBase entry granted by the authored item.
+
+    Returns:
+        Whether a new appearance was registered.
+    """
+    return database.execute("""
+        INSERT INTO global_flight_wardrobe (character_id, fashion_base_id) VALUES (?, ?)
+        ON CONFLICT (character_id, fashion_base_id) DO NOTHING
+    """, (role_id, fashion_base_id)).rowcount == 1
+
+
+def load_flight_fashions(database, role_id):
+    """Return durable aircraft appearances for the role's wardrobe snapshot.
+
+    Args:
+        database: Open game database connection.
+        role_id: Current character identifier.
+
+    Returns:
+        Owned FashionBase IDs in stable order.
+    """
+    return tuple(row[0] for row in database.execute("""
+        SELECT fashion_base_id FROM global_flight_wardrobe WHERE character_id = ? ORDER BY fashion_base_id
+    """, (role_id,)))
 
 
 def save_flight_tutorial_reward(database, role_id, bag, reward):

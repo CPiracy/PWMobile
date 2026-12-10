@@ -61,10 +61,10 @@ from global_artifacts import (
 )
 from global_flight import (
     AIRCRAFT_MARK, AIRCRAFT_MARK_RESULT, AIR_STEP_LIMIT, CLAIM_FLIGHT_TUTORIAL_REWARD, FAST_FLIGHT_RESULT,
-    FLIGHT_DATA, FLIGHT_SCHEMA, FLIGHT_TUTORIAL_SCHEMA, LAND, SYNC_FLIGHT_TUTORIAL_REWARD, TAKEOFF,
-    TOGGLE_FAST_FLIGHT, PracticeFlight, aircraft_mark_request, fast_flight_request, flight_data, flight_request,
-    flight_state, flight_tutorial_claimed, practice_air_move, practice_air_position, practice_surface,
-    save_flight_tutorial_reward,
+    FLIGHT_DATA, FLIGHT_SCHEMA, FLIGHT_TUTORIAL_SCHEMA, FLIGHT_WARDROBE_SCHEMA, LAND, SYNC_FLIGHT_TUTORIAL_REWARD,
+    TAKEOFF, TOGGLE_FAST_FLIGHT, PracticeFlight, aircraft_mark_request, fast_flight_request, flight_data,
+    flight_request, flight_reward_allows_aircraft, flight_state, flight_tutorial_claimed, load_flight_fashions,
+    practice_air_move, practice_air_position, practice_surface, register_flight_fashion, save_flight_tutorial_reward,
 )
 from global_combat import (
     ASSIGN_SKILL_BAR, BREAK_CURRENT_SKILL, BREAK_FINISH, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT,
@@ -4570,19 +4570,22 @@ class GameHandler(BaseRequestHandler):
         Returns:
             Active mount entries used to publish the selected mount.
         """
-        skins, costumes, worn = [], (), -1
+        skins, costumes, worn, aircraft_fashions = [], (), -1, ()
         with closing(self.server.world.connect()) as database:
             if self.server.bag.mount_skins_enabled:
                 skins = load_mount_skins(database, self.role_id, now=now)
             if self.server.costumes_enabled:
                 costumes, worn = global_costumes.load_costumes(database, self.role_id)
+            if self.server.flight_activations:
+                aircraft_fashions = load_flight_fashions(database, self.role_id)
         self.next_mount_skin_deadline = min((skin.expires_at for skin in skins if skin.expires_at), default=None)
         transient_fashion = self.copy_mount[1] if self.copy_mount is not None else None
         visible = skins
         if transient_fashion is not None:
             visible = [skin for skin in skins if skin.fashion_id != self.copy_mount[0].fashion_id]
         self.reply(FASHION_SYNC, fashion_sync(visible, transient_fashion=transient_fashion,
-                                             costumes=costumes, equipped_costume=worn))
+                                             costumes=costumes, equipped_costume=worn,
+                                             aircraft_fashions=aircraft_fashions))
         return skins
 
     def change_body_costume(self, payload):
@@ -4654,6 +4657,12 @@ class GameHandler(BaseRequestHandler):
             record("game_wallet_item_used", role_id=self.role_id, guid=guid, count=count, balances=balances)
             self.publish_bag_slots(slots)
             self.publish_wallet(balances)
+            return
+        if "flight_fashion_base_id" in role.keys():
+            fashion_base_id = role["flight_fashion_base_id"]
+            record("game_flight_fashion_registered", role_id=self.role_id, fashion_base_id=fashion_base_id)
+            self.publish_bag_slots(slots)
+            self.reply(FASHION_ADD, blob(1, global_costumes.costume_entry(fashion_base_id)))
             return
         if item.costume is not None:
             self.publish_bag_slots(slots)
@@ -6218,8 +6227,8 @@ class GameHandler(BaseRequestHandler):
     def mark_practice_aircraft(self, payload):
         """Acknowledge only the aircraft authorized by the current practice profile.
 
-        The authored scene grants a fixed aircraft to one profession. Use the same
-        profession and life checks as the takeoff handler.
+        The authored scene provides one aircraft for an eligible profession.
+        Enforce the opted-in ownership or the legacy tutorial prerequisite.
 
         Args:
             payload: Protobuf request from the wardrobe aircraft selector.
@@ -6233,7 +6242,7 @@ class GameHandler(BaseRequestHandler):
             return
         if profile.tutorial_reward is not None:
             with closing(self.server.world.connect()) as database:
-                if not flight_tutorial_claimed(database, self.role_id):
+                if not flight_reward_allows_aircraft(database, self.role_id, profile.tutorial_reward):
                     return
         self.reply(AIRCRAFT_MARK_RESULT, integer(1, aircraft))
 
@@ -6754,6 +6763,12 @@ class GlobalGameServer(ThreadingTCPServer):
                for reward in flight_rewards):
             raise ValueError("Flight tutorial rewards require a configured mission and backpack item")
         self.has_flight_tutorial = bool(flight_rewards)
+        self.flight_activations = {
+            profile.class_id: flight for profile in profiles
+            if (flight := profile.practice_flight) is not None and flight.tutorial_reward is not None
+            and flight.tutorial_reward.fashion_base_id is not None
+        }
+        self.wardrobe_enabled = self.wardrobe_enabled or bool(self.flight_activations)
         self.has_fast_flight = any(scene.practice_flight is not None and scene.practice_flight.fast_step_limit is not None
                                    for scene in profiles)
         if len(self.scenes) != len(profiles):
@@ -7003,6 +7018,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(FLIGHT_SCHEMA)
             if self.has_flight_tutorial:
                 database.execute(FLIGHT_TUTORIAL_SCHEMA)
+            if self.flight_activations:
+                database.execute(FLIGHT_WARDROBE_SCHEMA)
             if self.has_practice_tames:
                 database.execute(PRACTICE_TAME_SCHEMA)
                 columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
@@ -8614,6 +8631,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Use the server's surface at the saved horizontal coordinates. The
         request confirms that surface but cannot move the role on its own.
+        Opted-in training aircraft require a registered appearance for takeoff.
 
         Args:
             account_id: Account expected to own the current role.
@@ -8639,7 +8657,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if (role is None or not role["hp"] or role["profession"] != profile.profession
                     or role["scene_class"] != scene.class_id or role["ground_profile"] != scene.ground_profile):
                 return None
-            if takeoff and profile.tutorial_reward is not None and not flight_tutorial_claimed(database, role_id):
+            if (takeoff and profile.tutorial_reward is not None
+                    and not flight_reward_allows_aircraft(database, role_id, profile.tutorial_reward)):
                 return None
             current_flight = flight_state(database, role_id)
             if (takeoff and current_flight is not None
@@ -10078,6 +10097,9 @@ class GlobalGameServer(ThreadingTCPServer):
     def use_inventory_item(self, account_id, role_id, guid, count=1):
         """Commit a consumable's effect, stack and any cooldown together.
 
+        An opted-in aerogear reward registers wardrobe ownership before the
+        item is removed. Catch failure at commit so the same use can be retried.
+
         Args:
             account_id: Account expected to own the current role.
             role_id: Current role using the item.
@@ -10093,11 +10115,28 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None or (role["hp"] is not None and role["hp"] <= 0):
                 return None
             acquisitions = self.artifacts.acquisitions if self.artifacts is not None else {}
-            prepared = item_for_use(database, role, self.bag, guid, count,
-                                    additional_item_ids=acquisitions)
+            flight = self.flight_activations.get(role["scene_class"] or self.scene.class_id)
+            reward_item = flight.tutorial_reward.item_id if flight is not None else None
+            additional_items = acquisitions.keys() | {reward_item} if flight is not None else acquisitions
+            prepared = item_for_use(database, role, self.bag, guid, count, additional_item_ids=additional_items)
             if prepared is None:
                 return None
             slot, stack, item = prepared
+            if stack.item_id == reward_item:
+                if (not role["hp"] or role["profession"] != flight.profession
+                        or not flight_tutorial_claimed(database, role_id)):
+                    return None
+                fashion_base_id = flight.tutorial_reward.fashion_base_id
+                try:
+                    if not register_flight_fashion(database, role_id, fashion_base_id):
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                    database.commit()
+                except sqlite3.Error as error:
+                    database.rollback()
+                    record("game_flight_wardrobe_write_rejected", role_id=role_id, reason=type(error).__name__)
+                    return None
+                return dict(role, flight_fashion_base_id=fashion_base_id), slots, item, {}
             if (acquisition := acquisitions.get(stack.item_id)) is not None:
                 data_id, position = acquisition
                 try:

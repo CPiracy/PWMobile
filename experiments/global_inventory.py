@@ -227,8 +227,7 @@ def parse_bag(config):
         if "costume_visual" in entry and (effect != {"costume"}
                                           or not positive_item_integer(entry["costume_visual"])):
             raise ValueError("A costume visual requires a costume and a positive visual ID")
-        frame_item = chat_frame and item_id == CHAT_FRAME_ITEM and item_fields == required | levels
-        if item_fields != required and not frame_item and (len(effect) != 1 or item_fields - effect not in allowed):
+        if item_fields not in (required, required | levels) and (len(effect) != 1 or item_fields - effect not in allowed):
             raise ValueError("A backpack item requires max_stack and bound and supports one use effect")
         if not positive_item_integer(entry["max_stack"]) or type(entry["bound"]) is not bool:
             raise ValueError("Invalid backpack item stack limit or binding")

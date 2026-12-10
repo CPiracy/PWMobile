@@ -13725,6 +13725,9 @@ class GlobalGameTest(unittest.TestCase):
             client.send(12926)
             received = self.take_body(client, 10408)
             self.assertEqual(self.take(client, 10248), {1: 1})
+            stack = dict(scalar_fields(dict(scalar_fields(received))[3]))
+            client.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+            self.flush_commands(client)
             client.send(12926)
             self.flush_commands(client)
             client.send(10033, integer(1, 124))
@@ -13755,6 +13758,144 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in database.execute(
                     "SELECT character_id, item_id, quantity FROM global_bag",
                 )], [(role, reward, 1)])
+
+    def test_authored_aerogear_reward_requires_native_use_to_unlock_flight(self):
+        """Keep the one-time reward and owned wardrobe distinct across a failed commit."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+        aircraft, reward, fashion_base, mission_id = 53, 20237, 124, 697
+        outfit_item, outfit_fashion, outfit_visual = 85071, 85072, 85073
+        scene = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                      practice_flight={"aircraft_id": aircraft, "profession": 4,
+                                       "tutorial_reward": {"mission_id": mission_id, "item_id": reward,
+                                                           "fashion_base_id": fashion_base}})
+        quest = {"mission_id": mission_id, "scene_class": scene.class_id,
+                 "npc": {"data_id": 5657, "position": list(scene.spawn), "radius": 3},
+                 "action": {"position": list(scene.spawn), "radius": 2}}
+        bag = {"slots": 2, "items": {
+            str(reward): {"max_stack": 1, "bound": True, "min_level": 15, "max_level": 999},
+            str(outfit_item): {"max_stack": 1, "bound": True, "costume": outfit_fashion,
+                               "costume_visual": outfit_visual},
+        }}
+        serve = partial(self.serve, scene, bag=bag, quest=quest,
+                        starting_stats={"4:0": LAB_STARTING_STATS["1:0"]})
+        none_selected = (1 << 64) - 1
+        empty_wardrobe = [(2, none_selected)] * 9 + [(3, 0)] * 9
+        fashion_entry = integer(1, fashion_base) + integer(2, none_selected)
+        outfit_entry = integer(1, outfit_fashion) + integer(2, none_selected)
+        selectable_aircraft = integer(1, aircraft)
+        takeoff = position(scene.spawn) + integer(4, aircraft)
+
+        def acknowledge(client, wardrobe, claimed):
+            """Read the flight scene's bag, wardrobe and tutorial state.
+
+            Args:
+                client: Connected TCP client.
+                wardrobe: Expected collection and selection flags.
+                claimed: Expected tutorial reward flag.
+            """
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 10431, repeated=True), wardrobe)
+            self.assertEqual(self.take(client, 10248), {1: int(claimed)})
+            self.take(client, 12432)
+            self.take(client, 11306)
+            self.flush_commands(client)
+
+        with serve() as (web, game), ExitStack() as stack:
+            owner = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+            other = stack.enter_context(self.connect(game, self.ticket(web, OTHER_KEY)[1]))
+            roles = []
+            for client, name in ((owner, "AerogearPilot"), (other, "AerogearWitness")):
+                self.take(client, 10003)
+                roles.append(self.create(client, name, profession=4))
+                self.read_scene(client, roles[-1], config={587: 0, 801: 1})
+                acknowledge(client, empty_wardrobe, False)
+            role, other_role = roles
+            with closing(web.connect()) as database:
+                database.execute(
+                    "INSERT INTO global_missions(character_id, mission_id, stage) VALUES(?, ?, 3)", (role, mission_id),
+                )
+                database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id = ?", (other_role,))
+            owner.send(12926)
+            slot = dict(scalar_fields(self.take(owner, 10408)[3]))
+            self.assertEqual((slot[1], slot[4]), (reward, 1))
+            self.assertEqual(self.take(owner, 10248), {1: 1})
+            use = integer(1, 0) + integer(2, slot[2]) + integer(3, 1)
+            for message, payload in ((12926, b""), (10033, selectable_aircraft), (10285, takeoff), (10894, use)):
+                owner.send(message, payload)
+                self.flush_commands(owner)
+            other.send(10894, use)
+            other.send(10033, selectable_aircraft)
+            self.flush_commands(other)
+
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT character_id, item_id, quantity FROM global_bag",
+                )], [(role, reward, 1)])
+                database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id = ?", (role,))
+                database.executescript("""
+                    CREATE TABLE reject_aerogear_use (character_id INTEGER REFERENCES characters(id)
+                        DEFERRABLE INITIALLY DEFERRED);
+                    CREATE TRIGGER reject_aerogear_ownership AFTER INSERT ON global_flight_wardrobe
+                    BEGIN INSERT INTO reject_aerogear_use VALUES (0); END;
+                """)
+            owner.send(10894, use)
+            self.flush_commands(owner)
+            owner.send(10033, selectable_aircraft)
+            self.flush_commands(owner)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_flight_wardrobe").fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM reject_aerogear_use").fetchone()[0], 0)
+                self.assertEqual(database.execute("SELECT guid FROM global_bag").fetchone()[0], slot[2])
+                database.execute("DROP TRIGGER reject_aerogear_ownership")
+
+            owner.send(10894, use)
+            self.assertEqual(dict(scalar_fields(self.take(owner, 10408)[3]))[4], 0)
+            self.assertEqual(self.take(owner, 13062), {1: fashion_entry})
+            self.assertTrue(game.grant_item("local", role, outfit_item, 1))
+            outfit = dict(scalar_fields(self.take(owner, 10408)[3]))
+            owner.send(10894, integer(1, 0) + integer(2, outfit[2]) + integer(3, 1))
+            self.assertEqual(dict(scalar_fields(self.take(owner, 10408)[3]))[4], 0)
+            self.assertEqual(self.take(owner, 13062), {1: outfit_entry})
+            owner.send(10631, integer(1, outfit_fashion))
+            self.assertEqual(self.take(owner, 10540), {1: 2, 2: outfit_fashion})
+            self.assertEqual(self.take(owner, 10716), {1: role, 42: outfit_visual})
+            for message, payload in ((10894, use), (12926, b""), (10033, integer(1, fashion_base)),
+                                     (10631, integer(1, fashion_base))):
+                owner.send(message, payload)
+                self.flush_commands(owner)
+            owner.send(10033, selectable_aircraft)
+            self.assertEqual(self.take(owner, 11332), {1: aircraft})
+            owner.send(10285, takeoff)
+            self.assertEqual(self.take(owner, 10721)[2], 1)
+            owner.send(10944, takeoff)
+            self.assertEqual(self.take(owner, 10721)[2], 0)
+            other.send(10033, selectable_aircraft)
+            other.send(10285, takeoff)
+            self.flush_commands(other)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as owner:
+            self.take(owner, 10003)
+            owner.send(11271, integer(1, role))
+            self.assertEqual(self.take(owner, 12354), {1: 0, 2: role})
+            self.assertEqual(self.take(owner, 12035), {587: 0, 801: 1})
+            self.assertEqual(self.take(owner, 10954)[5], role)
+            self.assertEqual(self.take(owner, 12507)[54], outfit_visual)
+            selected = empty_wardrobe.copy()
+            selected[2], selected[11] = (2, outfit_fashion), (3, 1)
+            acknowledge(owner, [(1, outfit_entry), (1, fashion_entry)] + selected, True)
+            owner.send(10033, selectable_aircraft)
+            self.assertEqual(self.take(owner, 11332), {1: aircraft})
+            owner.send(12926)
+            self.flush_commands(owner)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT character_id, fashion_base_id FROM global_flight_wardrobe",
+                )], [(role, fashion_base)])
 
     def test_authored_flight_round_trips_takeoff_position_landing_and_closed_scene(self):
         from inspect_poles import PoleGrid

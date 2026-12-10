@@ -1,6 +1,6 @@
 """Persist authored meridian nodes and their manual level."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sqlite3 import IntegrityError
 
 from global_inventory import positive_item_integer, spend_material
@@ -50,6 +50,7 @@ class MeridianProfile:
     nodes: dict[int, tuple[int, int | None]]
     upgrade_cost: int | None = None
     learn_material_id: int | None = None
+    node_luck_bonuses: dict[int, int] = field(default_factory=dict)
 
 
 def parse_profile(raw, bag):
@@ -84,16 +85,21 @@ def parse_profile(raw, bag):
                 or material == raw["material_id"] or raw["manual_level"] != 1):
             raise ValueError("Learning a manual requires a distinct backpack material and starting level one")
     nodes = {}
+    luck_bonuses = {}
     for node in raw["nodes"]:
-        if (not isinstance(node, dict) or node.keys() - {"requires"} != {"slot_id", "cost"}
+        if (not isinstance(node, dict) or node.keys() - {"requires", "luck_bonus"} != {"slot_id", "cost"}
                 or not positive_item_integer(node["slot_id"]) or node["slot_id"] >= SLOT_COUNT
                 or node["slot_id"] in nodes or not positive_item_integer(node["cost"])):
             raise ValueError("Invalid or duplicate meridian slot or cost")
+        if "luck_bonus" in node:
+            if not positive_item_integer(node["luck_bonus"]):
+                raise ValueError("Meridian luck bonus must be a positive integer")
+            luck_bonuses[node["slot_id"]] = node["luck_bonus"]
         prerequisite = node.get("requires")
         if "requires" in node and (not positive_item_integer(prerequisite) or prerequisite not in nodes):
             raise ValueError("Meridian prerequisite must refer to an earlier slot")
         nodes[node["slot_id"]] = (node["cost"], prerequisite)
-    return MeridianProfile(**(raw | {"nodes": nodes}))
+    return MeridianProfile(**(raw | {"nodes": nodes, "node_luck_bonuses": luck_bonuses}))
 
 
 def request_slot(payload, profile):

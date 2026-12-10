@@ -359,6 +359,65 @@ class AuthoredMeridianTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.assert_snapshot(self.replies(client))
 
+    def test_active_node_luck_bonus_is_role_scoped_and_restored_after_restart(self):
+        """Apply an opted-in node bonus only to its activated role."""
+        profile = PROFILE | {"nodes": [
+            {"slot_id": ROOT, "cost": 3, "luck_bonus": 13},
+            {"slot_id": CHILD, "cost": 7, "requires": ROOT},
+        ]}
+        factory = partial(GlobalGameServer, meridians=profile)
+
+        def verify_luck(client, expected):
+            """Read the selected character's displayed luck.
+
+            Args:
+                client: Authenticated TCP connection with a selected role.
+                expected: The expected effective luck.
+            """
+            client.send(12356)
+            attributes = dict(scalar_fields(self.take(client, 10333)[1]))
+            self.assertEqual(attributes.get(104), expected)
+
+        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS,
+                        game_factory=factory) as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MeridianLuck")
+                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.set_level(game, role, MIN_LEVEL)
+                with closing(game.world.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET luck = 4 WHERE character_id = ?", (role,))
+                self.assertTrue(game.grant_item("local", role, MATERIAL, 3))
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client))
+                verify_luck(client, 4)
+                client.send(12272, self.request(ROOT))
+                self.assert_snapshot(self.replies(client), ROOT, sync_type=2)
+                verify_luck(client, 17)
+
+                sibling = self.create(client, "MeridianLuckSibling")
+                self.read_scene(client, sibling, class_id=SCENE.class_id)
+                self.set_level(game, sibling, MIN_LEVEL)
+                with closing(game.world.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET luck = 4 WHERE character_id = ?", (sibling,))
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client))
+                verify_luck(client, 4)
+
+        with self.serve(SCENE, bag=BAG, starting_stats=game_tests.LAB_STARTING_STATS,
+                        game_factory=factory) as (web, game):
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), ROOT)
+                verify_luck(client, 17)
+
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, sibling)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client))
+                verify_luck(client, 4)
+
     def enter_role(self, client, role):
         """Select an existing test role and read its scene assignment.
 

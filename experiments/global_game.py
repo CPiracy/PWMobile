@@ -7881,7 +7881,8 @@ class GlobalGameServer(ThreadingTCPServer):
         has_stats = role["hp"] is not None
         title_enabled = has_stats and bool(self.title_luck_bonuses)
         practice = self.practice if has_stats else None
-        if not title_enabled and practice is None and not self.sacred_books:
+        meridian_enabled = has_stats and bool(self.meridians and self.meridians.node_luck_bonuses)
+        if not title_enabled and practice is None and not self.sacred_books and not meridian_enabled:
             return role
         bonus = 0
         with closing(self.world.connect()) as database:
@@ -7894,6 +7895,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.sacred_books:
                 books = global_sacred_books.active_books(database, role["id"], self.sacred_books)
                 bonus += sum(self.sacred_books[book_id].luck_at(rank) for book_id, rank in books)
+            if meridian_enabled:
+                slots = global_meridians.active_slots(database, role["id"], self.meridians)
+                bonus += sum(self.meridians.node_luck_bonuses.get(slot, 0) for slot in slots)
         if not bonus and not title_enabled:
             return role
         return dict(role, luck=min(MAX_STAT, (role["luck"] or 0) + bonus))

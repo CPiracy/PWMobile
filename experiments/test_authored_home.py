@@ -87,6 +87,75 @@ class AuthoredHomeTest(unittest.TestCase):
             if packet == (1, b""):
                 client.send(2)
 
+    def test_paid_or_occupied_plot_is_unchanged_and_free_claim_survives_restart(self):
+        """Keep one public plot per home and one owner per plot on the authored map."""
+        factory = partial(GlobalGameServer, home_scene=HOME, home_min_level=1, homestead_map=True)
+        serve = partial(self.serve, START, game_factory=factory)
+        keys = game_tests.TEST_KEY, game_tests.OTHER_KEY
+        config = {587: 0, 824: 1, 825: 1}
+        region, plot = 2, 7
+        requested = integer(1, region) + integer(2, 0)
+        free = integer(4, 0)
+        expected_empty = {1: region, 2: 0, 6: 2**64 - 1}
+        roles, homes = [], []
+
+        def map_for(client):
+            client.send(10051, requested)
+            return self.take(client, 11251, repeated=True)
+
+        with serve() as (web, game):
+            tickets = [self.ticket(web, key)[1] for key in keys]
+            with self.connect(game, tickets[0]) as first, self.connect(game, tickets[1]) as second:
+                for client, name in ((first, "CedarParcel"), (second, "LarkParcel")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.assertEqual(self.take(client, 12035), config)
+                    self.assertEqual(self.take(client, 12640), {1: 1})
+                    homes.append(self.assigned_home(client, role))
+                    self.expect_scene(client, role, START)
+                    roles.append(role)
+
+                first.send(10677, requested + integer(3, plot) + free)
+                self.flush_commands(first)
+                for client in (first, second):
+                    self.acknowledge(client)
+                    self.assertEqual(dict(map_for(client)), expected_empty)
+
+                first.send(10677, requested + integer(3, plot) + integer(4, 10))
+                self.flush_commands(first)
+                self.assertEqual(dict(map_for(second)), expected_empty)
+                first.send(10677, requested + integer(3, plot) + free)
+                self.assertEqual(self.take(first, 12640), {1: 0})
+                expected_first = expected_empty | {3: plot, 4: homes[0], 5: 1, 7: 0, 8: 1, 9: 0, 10: b""}
+                self.assertEqual(dict(map_for(second)), expected_first)
+
+                second.send(10677, requested + integer(3, plot) + free)
+                self.flush_commands(second)
+                first.send(10677, requested + integer(3, plot + 1) + free)
+                self.flush_commands(first)
+                self.assertEqual(dict(map_for(second)), expected_first)
+                second.send(10677, requested + integer(3, plot + 1) + free)
+                self.assertEqual(self.take(second, 12640), {1: 0})
+
+        with serve() as (web, game):
+            for role, home, key in zip(roles, homes, keys):
+                _, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.assertEqual(self.take(client, 12035), config)
+                    self.assertEqual(self.take(client, 12640), {1: 0})
+                    self.assertEqual(self.assigned_home(client, role), home)
+                    self.expect_scene(client, role, START)
+                    self.acknowledge(client)
+                    snapshot = map_for(client)
+                    self.assertEqual([value for field, value in snapshot if field == 3], [plot, plot + 1])
+                    self.assertEqual([value for field, value in snapshot if field == 4], homes)
+                    client.send(11795)
+                    counts = self.take(client, 12766, repeated=True)
+                    self.assertEqual([value for _, value in counts], [0, 0, 2] + [0] * 9)
+
     def test_owner_gets_a_private_home_and_reenters_after_restart(self):
         """Assign once, gate early requests, and keep the two owners separate."""
         factory = partial(GlobalGameServer, home_scene=HOME, home_min_level=MIN_LEVEL)

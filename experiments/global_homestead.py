@@ -1,4 +1,4 @@
-"""Empty Homestead Tribe map and private homes for the authored TCP profile."""
+"""Homestead Tribe maps and private homes for the authored TCP profile."""
 
 from math import floor
 from struct import unpack
@@ -14,6 +14,7 @@ REGION_CHANNELS_REQUEST = 11162
 REGION_CHANNELS = 11847
 CHANNEL_MAP_REQUEST = 10051
 CHANNEL_MAP = 11251
+SETTLE_HOME = 10677
 FREE_SETTLEMENT = 12640
 SYNC_HOME_DATA = 12510
 ENTER_HOME = 11866
@@ -27,12 +28,21 @@ OPEN_HOME_FIELD = 824
 OPEN_HOME_LEVEL_FIELD = 825
 OPEN_HOME_LEVEL = 79
 REGION_COUNT = 12
+PLOTS_PER_REGION = 20
 NO_HOME_GUID = 2**64 - 1
 MAP_REQUESTS = (REGION_HOME_COUNTS_REQUEST, REGION_CHANNELS_REQUEST, CHANNEL_MAP_REQUEST)
 PERSONAL_HOME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_personal_homes (
         home_guid INTEGER PRIMARY KEY AUTOINCREMENT,
         character_id INTEGER NOT NULL UNIQUE REFERENCES global_roles (character_id) ON DELETE CASCADE
+    )
+"""
+HOME_SETTLEMENT_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_home_settlements (
+        home_guid INTEGER PRIMARY KEY REFERENCES global_personal_homes (home_guid) ON DELETE CASCADE,
+        region INTEGER NOT NULL CHECK (region >= 0),
+        plot INTEGER NOT NULL CHECK (plot >= 0),
+        UNIQUE (region, plot)
     )
 """
 
@@ -208,9 +218,70 @@ def move_home_building(payload, home_guid, owner_id, campaign, spawn):
     return integer(2, home_guid) + integer(3, MOVE_BUILDING) + blob(4, request[4])
 
 
-def empty_map_reply(message, payload):
+def free_home_settlement(database, home_guid):
+    """Check whether an assigned personal home still has its free plot claim.
+
+    Args:
+        database: Open world connection.
+        home_guid: The current role's assigned home identifier.
+
+    Returns:
+        True when the assigned home has no settled plot.
+    """
+    occupied = database.execute("SELECT 1 FROM global_home_settlements WHERE home_guid = ?", (home_guid,)).fetchone()
+    return occupied is None
+
+
+def settle_home(database, role_id, payload):
+    """Assign a free plot to the current role's already issued home.
+
+    The world exposes one channel per region. Its uniqueness constraints
+    protect both a plot and a home's first free settlement in one write.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_id: Selected character requesting the plot.
+        payload: Encoded region, channel, plot and client cost.
+
+    Returns:
+        True when the home successfully settles at a previously free plot.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
+    except (IndexError, ValueError):
+        return False
+    values = dict(fields)
+    if len(fields) != 4 or values.keys() != {1, 2, 3, 4}:
+        return False
+    region, channel, plot, cost = (values[tag] for tag in range(1, 5))
+    if not (region in range(REGION_COUNT) and channel == 0 and plot in range(PLOTS_PER_REGION) and cost == 0):
+        return False
+    inserted = database.execute("""
+        INSERT INTO global_home_settlements (home_guid, region, plot)
+        SELECT home_guid, ?, ? FROM global_personal_homes WHERE character_id = ?
+        ON CONFLICT DO NOTHING
+    """, (region, plot, role_id))
+    return inserted.rowcount == 1
+
+
+def map_reply(message, payload, database=None):
+    """Read one region, channel, or occupancy snapshot from the authored map.
+
+    Args:
+        message: Opcode identifying the requested part of the map.
+        payload: Encoded region and channel when the request uses them.
+        database: SQLite connection with personal homes, or None for an empty map.
+
+    Returns:
+        Response opcode and body, or None for an invalid request.
+    """
     if message == REGION_HOME_COUNTS_REQUEST:
-        return (REGION_HOME_COUNTS, integer(1, 0) * REGION_COUNT) if not payload else None
+        if payload:
+            return None
+        counts = {}
+        if database is not None:
+            counts = dict(database.execute("SELECT region, COUNT(*) FROM global_home_settlements GROUP BY region"))
+        return REGION_HOME_COUNTS, b"".join(integer(1, counts.get(region, 0)) for region in range(REGION_COUNT))
     try:
         fields = tuple(scalar_fields(payload, wire_types={1: 0, 2: 0}))
     except (IndexError, ValueError):
@@ -223,5 +294,16 @@ def empty_map_reply(message, payload):
         return REGION_CHANNELS, (integer(1, region) + integer(2, 0) + blob(3, b"")
                                  + integer(4, 0) + integer(5, 0) + blob(6, b""))
     if message == CHANNEL_MAP_REQUEST and len(fields) == 2 and values.get(2) == 0:
-        return CHANNEL_MAP, integer(1, region) + integer(2, 0) + integer(6, NO_HOME_GUID)
+        snapshot = integer(1, region) + integer(2, 0) + integer(6, NO_HOME_GUID)
+        if database is not None:
+            for plot, home_guid, profession, sex in database.execute("""
+                SELECT s.plot, s.home_guid, r.profession, r.sex
+                FROM global_home_settlements AS s
+                JOIN global_personal_homes AS h USING (home_guid)
+                JOIN global_roles AS r USING (character_id)
+                WHERE s.region = ? ORDER BY s.plot
+            """, (region,)):
+                snapshot += (integer(3, plot) + integer(4, home_guid) + integer(5, 1)
+                             + integer(7, 0) + integer(8, profession) + integer(9, sex) + blob(10, b""))
+        return CHANNEL_MAP, snapshot
     return None

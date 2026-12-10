@@ -93,10 +93,10 @@ from global_ground_items import (
     pickup_object_id, place_ground_drop,
 )
 from global_homestead import (
-    ENTER_HOME, FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD,
-    OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, SCENE_BUILDING_UPDATE, SYNC_HOME_DATA, can_visit_home,
-    empty_map_reply, home_layout_message, move_home_building, personal_home, personal_home_message,
-    personal_home_owner, prepare_personal_home, requested_home,
+    ENTER_HOME, FREE_SETTLEMENT, HOME_SETTLEMENT_SCHEMA, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL,
+    OPEN_HOME_LEVEL_FIELD, OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, SCENE_BUILDING_UPDATE, SETTLE_HOME,
+    SYNC_HOME_DATA, can_visit_home, free_home_settlement, home_layout_message, map_reply, move_home_building,
+    personal_home, personal_home_message, personal_home_owner, prepare_personal_home, requested_home, settle_home,
 )
 from global_inventory import (
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
@@ -1948,8 +1948,20 @@ class GameHandler(BaseRequestHandler):
             self.handle_mount_request(transform(body, self.nonce), riding=message == MOUNT_MOUNT)
             return
         if message in MAP_REQUESTS and self.server.homestead_map and self.scene_acknowledged:
-            if (response := empty_map_reply(message, transform(body, self.nonce))) is not None:
+            connection = closing(self.server.world.connect()) if self.server.home_scene is not None else nullcontext()
+            with connection as database:
+                response = map_reply(message, transform(body, self.nonce), database)
+            if response is not None:
                 self.reply(*response)
+            return
+        if message == SETTLE_HOME:
+            if (self.server.homestead_map and self.server.home_scene is not None and self.scene_acknowledged
+                    and not self.role_selection_pending):
+                with closing(self.server.world.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    claimed = settle_home(database, self.role_id, transform(body, self.nonce))
+                if claimed:
+                    self.reply(FREE_SETTLEMENT, integer(1, 0))
             return
         if message == OPERATE_SCENE_BUILDING:
             if (self.scene_acknowledged and not self.role_selection_pending
@@ -5312,12 +5324,15 @@ class GameHandler(BaseRequestHandler):
         """
         saved_class = role["scene_class"]
         home_guid = None
+        home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
         if destination is None and (home_scene := self.server.home_scene) is not None:
             with closing(self.server.world.connect()) as database:
                 home_guid = prepare_personal_home(
                     database, role["id"], eligible=role["level"] >= self.server.home_min_level,
                 )
+                if self.server.homestead_map and home_guid is not None:
+                    home_can_settle = free_home_settlement(database, home_guid)
                 if saved_class == home_scene.class_id:
                     owner = role["scene_instance"] or role["id"]
                     if (personal_home(database, owner) is not None
@@ -5479,7 +5494,7 @@ class GameHandler(BaseRequestHandler):
                 with closing(self.server.world.connect()) as database:
                     self.reply(lab_gem_socket.SYNC_GEM_SLOTS, lab_gem_socket.role_gem_slots(database, role["id"]))
             if self.server.homestead_map:
-                self.reply(FREE_SETTLEMENT, integer(1, 0))
+                self.reply(FREE_SETTLEMENT, integer(1, home_can_settle))
             if home_guid is not None:
                 self.reply(SYNC_HOME_DATA, personal_home_message(home_guid, role["id"]))
             if titles or self.server.has_title_rewards:
@@ -6220,6 +6235,8 @@ class GlobalGameServer(ThreadingTCPServer):
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
             if self.home_scene is not None:
                 database.execute(PERSONAL_HOME_SCHEMA)
+                if self.homestead_map:
+                    database.execute(HOME_SETTLEMENT_SCHEMA)
             if "appearance" not in columns:
                 database.execute("ALTER TABLE global_roles ADD COLUMN appearance BLOB NOT NULL DEFAULT X''")
             if "ground_profile" not in columns:

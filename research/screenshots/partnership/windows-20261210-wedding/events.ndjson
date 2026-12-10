@@ -1,0 +1,11 @@
+{"time":"2026-12-10T20:46:48+03:00","event":"marriage60_seed","roles":[1,2,3],"levels":[55,55,55],"sex":[0,1,0],"partnership":1,"spawn":[299.6,303.6,327.49],"appointment":{"starts_at":1796924777,"ends_at":1796928407},"wedding_npc":3485,"wedding_npc_position":[299.0,303.6,328.59]}
+{"time":"2026-12-10T20:46:50+03:00","event":"marriage60_wire","direction":"request","role":3,"message":11557,"sequence":3,"fields":[]}
+{"time":"2026-12-10T20:46:50+03:00","event":"marriage60_wedding_list","role":3,"fields":[[1,300],[2,"LabWeddingA"],[3,"LabWeddingB"],[4,1],[5,2],[6,1]]}
+{"time":"2026-12-10T20:51:39+03:00","event":"marriage60_wire","direction":"request","role":1,"message":11557,"sequence":59,"fields":[]}
+{"time":"2026-12-10T20:51:39+03:00","event":"marriage60_wedding_list","role":1,"fields":[[1,300],[2,"LabWeddingA"],[3,"LabWeddingB"],[4,1],[5,2],[6,1]]}
+{"time":"2026-12-10T20:53:35+03:00","event":"marriage60_leadership","role":2,"message":10716,"object_id":2,"team_id":1,"leader":false}
+{"time":"2026-12-10T20:53:35+03:00","event":"marriage60_leadership","role":1,"message":10716,"object_id":1,"team_id":1,"leader":true}
+{"time":"2026-12-10T20:54:02+03:00","event":"marriage60_wire","direction":"request","role":1,"message":11911,"sequence":116,"fields":[[1,300],[2,2],[3,0],[3,1],[3,2],[3,3],[3,4],[3,5],[3,7],[3,8],[4,0],[4,0],[4,0],[4,0],[4,0],[4,0],[4,0],[4,0]]}
+{"time":"2026-12-10T20:54:46+03:00","event":"marriage60_wire","direction":"request","role":1,"message":11557,"sequence":137,"fields":[]}
+{"time":"2026-12-10T20:54:46+03:00","event":"marriage60_wedding_list","role":1,"fields":[[1,300],[2,"LabWeddingA"],[3,"LabWeddingB"],[4,1],[5,2],[6,1]]}
+{"event":"wedding_final_state","appointments":[[1,1,3,1796924777,1796928407]],"native_booking_receipts":0,"partnerships":[[1,2,1]]}

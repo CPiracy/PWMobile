@@ -514,6 +514,12 @@ HTTP подтвердил отказ изучения до разговора, �
 получают одну строку с индексом брони. До и после окна, для постороннего
 и после расторжения отношений список пуст. [TCP-тест](../experiments/test_global_game.py).
 
+#### Календарь у Golden Boy в Global
+
+10 декабря Global AppGallery 17990 / ASTC 3715 открыл **Enter Wedding** у Golden Boy (`NpcAttr[3485]`) на авторской точке Archosaur City. APK отправил пустой `11557` и отобразил **Chinese Wedding #1**, имена обоих партнёров и подсказку входа. Третья приглашённая роль получила ту же строку `11962` по TCP. Пара и бронь были подготовлены на стенде. [Диалог Golden Boy](screenshots/partnership/windows-20261210-wedding/golden-boy.png) · [Календарь](screenshots/partnership/windows-20261210-wedding/wedding-list.png)
+
+**Hold Wedding** без группы показала `You need to team up to do this`. После штатного приглашения партнёра сервер отправил лидеру `10716` и открылось окно **Custom Wedding**. Подтверждение бесплатного набора отправило `11911` с типом 300, GUID партнёра и восемью парами категории и варианта. Календарь сохранил прежнюю запись, в SQLite осталась одна авторская бронь. Сохранение по `11911`, отмена и фактический переход гостя остаются в приёмке. [Подтверждение](screenshots/partnership/windows-20261210-wedding/wedding-confirm.png) · [События](screenshots/partnership/windows-20261210-wedding/events.ndjson)
+
 ### Вход гостя на авторскую церемонию
 
 `WeddingEntranceItem.OnClickItem` (`0x31BEA98`) передаёт выбранный индекс

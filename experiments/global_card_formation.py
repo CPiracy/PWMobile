@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from global_inventory import positive_item_integer
 from global_wire import blob, integer, scalar_fields
 
 
@@ -21,6 +22,14 @@ SCHEMA = """
         slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 4)
     )
 """
+RANK_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_card_formation_rank (
+        character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
+        card_guid INTEGER NOT NULL,
+        rank INTEGER NOT NULL CHECK (rank = 1),
+        PRIMARY KEY (character_id, card_guid)
+    )
+"""
 
 
 @dataclass(frozen=True)
@@ -31,6 +40,8 @@ class CardFormation:
     guid: int
     card_id: int
     slots: frozenset[int]
+    upgrade_material_id: int | None = None
+    upgrade_material_quantity: int = 0
 
     @classmethod
     def parse(cls, config):
@@ -47,7 +58,7 @@ class CardFormation:
         """
         if config is None:
             return None
-        if not isinstance(config, dict) or config.keys() != {"role_id", "guid", "card_id", "slots"}:
+        if not isinstance(config, dict) or config.keys() - {"upgrade"} != {"role_id", "guid", "card_id", "slots"}:
             raise ValueError("Card formation requires role_id, guid, card_id and slots")
         for field in ("role_id", "guid", "card_id"):
             limit = 2**31 if field == "card_id" else 2**63
@@ -58,7 +69,15 @@ class CardFormation:
             type(slot) is not int or slot not in range(ORDINARY_SLOT_COUNT) for slot in slots
         ) or len(set(slots)) != len(slots):
             raise ValueError("Card formation requires distinct ordinary slots")
-        return cls(config["role_id"], config["guid"], config["card_id"], frozenset(slots))
+        upgrade = config.get("upgrade")
+        if upgrade is None:
+            material_id, quantity = None, 0
+        elif (not isinstance(upgrade, dict) or upgrade.keys() != {"item_id", "quantity"}
+              or not all(map(positive_item_integer, upgrade.values()))):
+            raise ValueError("Card upgrade requires a positive material item and quantity")
+        else:
+            material_id, quantity = upgrade["item_id"], upgrade["quantity"]
+        return cls(config["role_id"], config["guid"], config["card_id"], frozenset(slots), material_id, quantity)
 
     def requested_change(self, payload):
         """Accept placement or removal of the prepared card in a valid slot.

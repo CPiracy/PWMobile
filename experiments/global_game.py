@@ -104,7 +104,7 @@ from global_inventory import (
     add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
     item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
-    reserve_bag_guids, resize_message, sort_bag, split_stack, stack_request_guid,
+    reserve_bag_guids, resize_message, sort_bag, spend_material, split_stack, stack_request_guid,
 )
 from global_item_combine import ITEM_COMBINE, combine_items, item_combine_request, parse_item_combine
 from global_mail import (
@@ -5791,6 +5791,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bag = parse_bag(bag)
+        if self.card_formation is not None and self.card_formation.upgrade_material_id is not None:
+            material = self.bag.items.get(self.card_formation.upgrade_material_id) if self.bag is not None else None
+            if material is None:
+                raise ValueError("Card upgrades require a configured backpack material")
         achievement_level_records = (
             self.automatic_progression.achievement_level_records if self.automatic_progression is not None else ()
         )
@@ -6340,6 +6344,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_fate_presets.SCHEMA)
             if self.card_formation is not None:
                 database.execute(global_card_formation.SCHEMA)
+                if self.card_formation.upgrade_material_id is not None:
+                    database.execute(global_card_formation.RANK_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
     def broadcast_gather_removed(self, scene, source):
@@ -8504,6 +8510,51 @@ class GlobalGameServer(ThreadingTCPServer):
             self.refresh_shared_rooms({(scene.class_id, scene.instance)})
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id
+
+    def card_formation_state(self, account_id, role_id, *, upgrade=False):
+        """Read or raise the authenticated role's authored card rank.
+
+        The optional purchase spends the backpack material and saves the rank
+        under the same write transaction. Reads use a consistent snapshot.
+
+        Args:
+            account_id: Authenticated account that owns the role.
+            role_id: Role whose prepared card is requested.
+            upgrade: Whether to spend material to raise the card once.
+
+        Returns:
+            The card identifier, rank, and current ordinary formation slot.
+
+        Raises:
+            RuleError: The role, material, or one-rank upgrade is unavailable.
+            sqlite3.Error: SQLite could not read or save the card state.
+        """
+        formation = self.card_formation
+        if formation is None or formation.upgrade_material_id is None or role_id != formation.role_id:
+            raise RuleError("card_formation_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if upgrade else "BEGIN")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            rank = database.execute("""
+                SELECT rank FROM global_card_formation_rank WHERE character_id = ? AND card_guid = ?
+            """, (role_id, formation.guid)).fetchone()
+            if upgrade:
+                if rank is not None:
+                    raise RuleError("card_upgrade_max_rank", 409)
+                if spend_material(database, role_id, formation.upgrade_material_id,
+                                  formation.upgrade_material_quantity) is None:
+                    raise RuleError("card_upgrade_material_unavailable", 409)
+                saved = database.execute("""
+                    INSERT INTO global_card_formation_rank (character_id, card_guid, rank) VALUES (?, ?, 1)
+                """, (role_id, formation.guid))
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save the card rank")
+            slot = database.execute("""
+                SELECT slot FROM global_card_formation_slot WHERE character_id = ? AND card_guid = ?
+            """, (role_id, formation.guid)).fetchone()
+        return {"guid": formation.guid, "card_id": formation.card_id, "rank": int(upgrade or rank is not None),
+                "equipped_slot": slot[0] if slot else None}
 
     def inventory_snapshot(self, account_id, role_id, restore):
         """Read an owned role's main bag with an optional restoration filter.

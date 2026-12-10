@@ -23231,6 +23231,70 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 expect_formation(client, 0)
 
+    def test_authored_card_upgrade_consumes_owned_material_and_restores_one_rank(self):
+        """Upgrade a placed card once and restore its rank, slot and bag after restart."""
+        card_guid, card_id, material_id = 74091011, 74092, 74093
+        profile = {"role_id": 1, "guid": card_guid, "card_id": card_id, "slots": [0],
+                   "upgrade": {"item_id": material_id, "quantity": 3}}
+        bag = {"slots": 2, "items": {str(material_id): {"max_stack": 2, "bound": True}}}
+        factory = partial(GlobalGameServer, card_formations=profile)
+        serve = partial(self.serve, game_factory=factory, bag=bag, starting_stats=LAB_STARTING_STATS)
+        upgrade = {"action": "upgrade"}
+        initial = {"guid": card_guid, "card_id": card_id, "rank": 0, "equipped_slot": 0}
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role_id = self.create(client, "RankCard")
+                self.read_scene(client, role_id)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                self.take(client, 11656)
+                client.send(10498, integer(1, 0) + integer(2, card_guid) + integer(4, 0) * 2)
+                self.assertEqual(self.take(client, 11656)[5], 4)
+            self.assertTrue(game.grant_item("local", role_id, material_id, 1))
+            path = f"/characters/{role_id}/card-formation"
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, initial))
+            status, outsider = request(web.server_port, "POST", "/session", OTHER_KEY)
+            self.assertEqual(status, 201)
+            for method, body in (("GET", None), ("POST", upgrade)):
+                self.assertEqual(request(web.server_port, method, path, outsider["token"], body)[0], 404)
+
+            self.assertEqual(request(web.server_port, "POST", path, token, upgrade),
+                             (409, {"error": "card_upgrade_material_unavailable"}))
+            self.assertTrue(game.grant_item("local", role_id, material_id, 3))
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_card_upgrade_rank BEFORE INSERT ON global_card_formation_rank
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            self.assertEqual(request(web.server_port, "POST", path, token, upgrade),
+                             (503, {"error": "storage_unavailable"}))
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, initial))
+            with closing(web.connect()) as database:
+                quantity = database.execute("SELECT sum(quantity) FROM global_bag WHERE character_id = ?",
+                                            (role_id,)).fetchone()[0]
+                self.assertEqual(quantity, 4)
+                database.execute("DROP TRIGGER skip_card_upgrade_rank")
+
+            upgraded = initial | {"rank": 1}
+            self.assertEqual(request(web.server_port, "POST", path, token, upgrade), (200, upgraded))
+            self.assertEqual(request(web.server_port, "POST", path, token, upgrade),
+                             (409, {"error": "card_upgrade_max_rank"}))
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT sum(quantity) FROM global_bag WHERE character_id = ?",
+                                                   (role_id,)).fetchone()[0], 1)
+
+        with serve() as (web, game):
+            status, session = request(web.server_port, "POST", "/session", TEST_KEY)
+            self.assertEqual(status, 201)
+            self.assertEqual(request(web.server_port, "GET", path, session["token"]), (200, upgraded))
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT sum(quantity) FROM global_bag WHERE character_id = ?",
+                                                   (role_id,)).fetchone()[0], 1)
+
     def test_fate_preset_switches_only_the_selected_roles_saved_preset(self):
         """Use the client preset selector and restore the saved choice after a restart."""
         factory = partial(GlobalGameServer, fate_presets=True)

@@ -240,6 +240,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.client_properties(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory(?:\?restore=([^&]*))?", self.path):
             self.inventory_snapshot(int(match[1]), match[2])
+        elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/card-formation", self.path):
+            self.card_formation(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/history", self.path):
             self.auction_history(int(match[1]))
         elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
@@ -386,6 +388,35 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "character_not_found"})
         else:
             self.reply(200, properties)
+
+    def card_formation(self, role_id, *, upgrade=False):
+        """Read or upgrade the authenticated role's authored card.
+
+        Args:
+            role_id: Role identified by the request path.
+            upgrade: Whether to spend the configured material on the one-rank upgrade.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "card_formation_unavailable"})
+                return
+            body = self.read_body() if upgrade else None
+            if upgrade and body is None:
+                return
+            if upgrade and body != {"action": "upgrade"}:
+                self.reply(400, {"error": "invalid_card_upgrade_request"})
+                return
+            try:
+                state = game.card_formation_state(account.id, role_id, upgrade=upgrade)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+            else:
+                self.reply(200, state)
 
     def inventory_snapshot(self, role_id, restore):
         """Send the authenticated role's filtered or complete backpack view.
@@ -591,6 +622,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory", self.path):
             self.change_inventory_stack(int(match[1]))
+            return
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/card-formation", self.path):
+            self.card_formation(int(match[1]), upgrade=True)
             return
         if match := REFINEMENT_ROUTE.fullmatch(self.path):
             self.refinement(int(match[1]), int(match[2]), improve=True)

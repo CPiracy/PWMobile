@@ -1,0 +1,14 @@
+{"event": "lab_private_attempt", "marker": "SevenMorningRetry", "recipient_id": 2, "role_id": 1, "route": "tell", "time": "2026-12-10T01:34:57+00:00"}
+{"event": "lab_private_written", "marker": "SevenMorningRetry", "role_id": 2, "route": "tell", "time": "2026-12-10T01:34:57+00:00"}
+{"event": "lab_sender_disconnected_after_delivery", "role_id": 1, "time": "2026-12-10T01:34:57+00:00"}
+{"event": "game_login_rejected", "time": "2026-12-10T01:34:58+00:00"}
+{"event": "game_login_rejected", "time": "2026-12-10T01:35:18+00:00"}
+{"event": "game_login_rejected", "time": "2026-12-10T01:35:39+00:00"}
+{"event": "game_login_rejected", "time": "2026-12-10T01:35:42+00:00"}
+{"event": "game_login_rejected", "time": "2026-12-10T01:36:02+00:00"}
+{"event": "game_login_accepted", "roles": 1, "time": "2026-12-10T01:39:17+00:00"}
+{"event": "game_role_selected", "role_id": 1, "time": "2026-12-10T01:40:09+00:00"}
+{"event": "game_scene_acknowledged", "role_id": 1, "scene": 592, "time": "2026-12-10T01:40:13+00:00"}
+{"event": "lab_private_attempt", "marker": "SevenMorningRetry", "recipient_id": 2, "role_id": 1, "route": "tell", "time": "2026-12-10T01:41:30+00:00"}
+{"event": "lab_private_written", "marker": "SevenMorningRetry", "role_id": 2, "route": "tell", "time": "2026-12-10T01:41:30+00:00"}
+{"event": "lab_private_written", "marker": "SevenMorningRetry", "role_id": 1, "route": "tell", "time": "2026-12-10T01:41:30+00:00"}

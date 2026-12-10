@@ -596,6 +596,29 @@ def leave(database, character_id, party_id, membership_id):
             raise sqlite3.IntegrityError("Could not disband the empty party")
 
 
+def kick_member(database, leader_id, target_id):
+    """Remove a current nonleader member using the ordinary leave transaction.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        leader_id: Character issuing the kick.
+        target_id: Nonleader character to remove.
+
+    Returns:
+        The unchanged party ID.
+
+    Raises:
+        local_rules.RuleError: The caller is not the current leader or the target is not a member.
+        sqlite3.IntegrityError: The membership removal was not recorded.
+    """
+    party = party_for(database, leader_id)
+    require(party is not None and party["leader_id"] == leader_id, "leader_required", 403)
+    target = party_for(database, target_id)
+    require(target_id != leader_id and target is not None and target["id"] == party["id"], "member_required")
+    leave(database, target_id, party["id"], target["membership_id"])
+    return party["id"]
+
+
 def apply(database, character_id, body, now):
     """Apply a party action submitted through the local HTTP API.
 

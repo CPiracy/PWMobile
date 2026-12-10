@@ -2478,6 +2478,36 @@ def save(database, character_id, campaign):
         database.execute("INSERT OR IGNORE INTO met_guide (character_id) VALUES (?)", (character_id,))
 
 
+def clear_party_follow(database, role_ids, removed_role_id):
+    """Clear follow selections owned by or directed at a removed party member.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role_ids: Members of the party before the removal.
+        removed_role_id: Character whose membership is being removed.
+
+    Raises:
+        IntegrityError: A changed follow selection could not be saved.
+    """
+    role_ids = tuple(role_ids)
+    placeholders = ", ".join("?" for _ in role_ids)
+    rows = database.execute(
+        f"SELECT character_id, state FROM campaign_state WHERE character_id IN ({placeholders})", role_ids,
+    ).fetchall()
+    for row in rows:
+        state = json.loads(row["state"])
+        selection = state.get("party_follow")
+        if ("party_follow" not in state or (row["character_id"] != removed_role_id
+                                           and (not isinstance(selection, dict)
+                                                or selection.get("target_id") != removed_role_id))):
+            continue
+        state.pop("party_follow")
+        saved = database.execute("UPDATE campaign_state SET state = ? WHERE character_id = ?",
+                                 (json.dumps(state), row["character_id"]))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not clear the removed party member's follow selection")
+
+
 def refresh(database, character_id, now, *, story_timing=None):
     """Load a campaign and reconcile its saved state.
 

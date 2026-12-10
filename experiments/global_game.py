@@ -1816,7 +1816,8 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
             return
-        if message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE) and self.server.scene_players:
+        if (message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE, global_party.KICK_MEMBER)
+                and self.server.scene_players):
             self.server.update_team(self, message, transform(body, self.nonce))
             return
         if (message in (global_duels.START_DUEL, global_duels.DUEL_REPLY)
@@ -7099,6 +7100,18 @@ class GlobalGameServer(ThreadingTCPServer):
             membership = local_party.party_for(database, role_id)
             team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
             return self.team_updates(database, team_id, peers)
+        if message == global_party.KICK_MEMBER:
+            target_id = global_party.kick_target(payload)
+            if target_id is None:
+                return []
+            membership = local_party.party_for(database, role_id)
+            if membership is None:
+                return []
+            team_members = local_party.members(database, membership["id"])
+            team_id = local_party.kick_member(database, role_id, target_id)
+            local_campaign.clear_party_follow(database, (member[0] for member in team_members), target_id)
+            return [(target_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
+                    *self.team_updates(database, team_id, peers)]
         if not payload and (membership := local_party.party_for(database, role_id)) is not None:
             team_id = membership["id"]
             local_party.leave(database, role_id, team_id, membership["membership_id"])

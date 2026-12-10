@@ -16,6 +16,7 @@ from unittest.mock import Mock, call, patch
 import zlib
 
 import local_auction_bid
+import local_campaign
 import local_friends
 import local_party
 from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
@@ -23159,6 +23160,91 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(tuple(database.execute("""
                             SELECT hp, experience FROM global_role_stats WHERE character_id = ?
                         """, (role,)).fetchone()), (49, 0))
+
+    def test_native_leader_kick_removes_only_member_and_stops_team_chat(self):
+        """Keep kick authorization, roster clearing, and team chat scoped to membership."""
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
+        factory = partial(GlobalGameServer, scene_players=True)
+        no_team = 2**64 - 1
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for index, key in enumerate((TEST_KEY, OTHER_KEY, accounts["third"])):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                roles.append(self.create(client, ("KickLeader", "KickMember", "KickObserver")[index]))
+                self.read_scene(client, roles[-1])
+                client.send(10276, integer(1, 1))
+                for peer, peer_id in zip(clients, roles[:-1], strict=True):
+                    self.assertEqual(self.take(client, 12507)[4], peer_id)
+                    self.assertEqual(self.take(peer, 12507)[4], roles[-1])
+                self.flush_commands(client)
+                clients.append(client)
+
+            leader, member, observer = clients
+            leader_id, member_id, observer_id = roles
+            create = integer(1, no_team) + integer(2, no_team) + integer(3, 1) + integer(4, 60)
+            leader.send(11649, create)
+            self.assertEqual([value for field, value in self.take(leader, 11665, repeated=True) if field == 5],
+                             [leader_id])
+            invite = integer(1, member_id) + integer(2, no_team) + integer(3, 1) + integer(4, 60)
+            leader.send(11649, invite)
+            invitation = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            team_id = dict(self.take(member, 11665, repeated=True))[1]
+            self.assertEqual([value for field, value in self.take(leader, 11665, repeated=True) if field == 5],
+                             [leader_id, member_id])
+            self.assertEqual(self.take(member, 10936), {1: member_id, 2: team_id})
+            for client in clients:
+                self.flush_commands(client)
+
+            member.send(12245, integer(1, leader_id))
+            leader.send(12245, integer(1, observer_id))
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual([row[0] for row in database.execute(
+                    "SELECT character_id FROM party_members WHERE party_id = ? ORDER BY character_id", (team_id,)
+                )], [leader_id, member_id])
+                for role_id, target_id in ((leader_id, member_id), (member_id, leader_id)):
+                    campaign = local_campaign.load(database, role_id, int(web.clock()))
+                    campaign.data["party_follow"] = {
+                        "target_id": target_id, "membership_id": "old-member",
+                        "target_membership_id": "old-target",
+                    }
+                    local_campaign.save(database, role_id, campaign)
+
+            leader.send(12245, integer(1, member_id))
+            cleared = self.take(member, 11665, repeated=True)
+            self.assertEqual(dict(cleared)[1], no_team)
+            for field in (21, 22):
+                self.assertEqual([value for tag, value in cleared if tag == field], [0] * 6)
+            retained = self.take(leader, 11665, repeated=True)
+            self.assertEqual([value for field, value in retained if field == 5], [leader_id])
+            self.flush_commands(observer)
+            with closing(web.connect()) as database:
+                self.assertEqual([row[0] for row in database.execute(
+                    "SELECT character_id FROM party_members WHERE party_id = ? ORDER BY character_id", (team_id,)
+                )], [leader_id])
+                for role_id in (leader_id, member_id):
+                    state = json.loads(database.execute(
+                        "SELECT state FROM campaign_state WHERE character_id = ?", (role_id,)
+                    ).fetchone()[0])
+                    self.assertNotIn("party_follow", state)
+
+            leader.send(12245, integer(1, member_id))
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual([row[0] for row in database.execute(
+                    "SELECT character_id FROM party_members WHERE party_id = ? ORDER BY character_id", (team_id,)
+                )], [leader_id])
+
+            leader.send(10879, text(1, "Still in the party") + integer(2, 2)
+                        + integer(7, no_team) + integer(9, 41))
+            self.assertEqual(self.take(leader, 12560)[1], b"Still in the party")
+            self.flush_commands(member)
 
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
         """Verify role-bound invites, queue cleanup, and a rejoin whose reply was lost."""

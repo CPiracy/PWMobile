@@ -14,6 +14,7 @@ from global_wire import integer, scalar_fields
 REQUEST_COMMON_LIMIT_SHOP = 12846
 SYNC_COMMON_LIMIT_SHOP = 11547
 BUY_COMMON_LIMIT_SHOP = 11120
+NO_EXPIRY = -1
 PURCHASE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_common_limit_purchases (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -52,8 +53,18 @@ class LimitOffer:
     currency: int = SILVER_COIN
 
     def available(self, level, now):
-        """Check the offer's role level and exclusive end of sale."""
-        return level >= self.min_level and now < self.expires_at
+        """Check an offer's role level and sale window.
+
+        The client catalog represents an offer without a countdown with -1.
+
+        Args:
+            level: The selected character's current level.
+            now: World clock time in Unix seconds.
+
+        Returns:
+            Whether the role can buy from the offer at this time.
+        """
+        return level >= self.min_level and (self.expires_at == NO_EXPIRY or now < self.expires_at)
 
 
 @dataclass(frozen=True)
@@ -65,6 +76,8 @@ class CommonLimitShop:
 
     def snapshot(self, database, role, shop_type, now, *, bought=False):
         """Report eligible offers and their current personal purchase limits.
+
+        Use the captured catalog sentinel for offers without a countdown.
 
         Args:
             database: SQLite connection used for the current purchase or read.
@@ -88,8 +101,9 @@ class CommonLimitShop:
         fields = []
         for index, offer in sorted(self.offers.items()):
             if offer.shop_type == shop_type and offer.available(role["level"], now):
+                remaining = NO_EXPIRY if offer.expires_at == NO_EXPIRY else int(offer.expires_at - now)
                 values = (offer.shop_type, offer.item_id, offer.tab_type, offer.currency, offer.price,
-                          max(0, offer.limit - counts.get(index, 0)), index, index, int(offer.expires_at - now), 0)
+                          max(0, offer.limit - counts.get(index, 0)), index, index, remaining, 0)
                 fields.extend(integer(tag, value) for tag, value in enumerate(values, 1))
         return b"".join(fields) + integer(11, bought)
 
@@ -152,7 +166,21 @@ class CommonLimitShop:
 
 
 def parse_common_limit_shop(config, bag):
-    """Load a configured dynamic catalog and validate its reference items."""
+    """Load an authored catalog and validate its reference items.
+
+    An offer can expire at a positive Unix timestamp or use -1 for no sale
+    deadline. The purchase quota is checked independently of that deadline.
+
+    Args:
+        config: Optional dictionary with offers and starting balances.
+        bag: The game's backpack profile for resolving offered items.
+
+    Returns:
+        The parsed catalog, or None when no catalog was configured.
+
+    Raises:
+        ValueError: A catalog or offer has unsupported fields or values.
+    """
     if config is None:
         return None
     if (bag is None or not isinstance(config, dict)
@@ -169,11 +197,12 @@ def parse_common_limit_shop(config, bag):
         if not isinstance(entry, dict) or entry.keys() - {"currency"} != required_fields:
             raise ValueError("Invalid Common Limit Shop offer")
         currency = entry.get("currency", SILVER_COIN)
+        expires_at = entry["expires_at"]
         if (type(currency) is not int or currency not in (SILVER_COIN, ZHENBAO_COIN)
                 or not all(positive_item_integer(entry[key])
                            for key in ("shop_type", "item_id", "price", "limit", "min_level"))
                 or type(entry["tab_type"]) is not int or not 0 <= entry["tab_type"] < 2**31
-                or type(entry["expires_at"]) is not int or not 0 < entry["expires_at"] < 2**53
+                or type(expires_at) is not int or not (expires_at == NO_EXPIRY or 0 < expires_at < 2**53)
                 or entry["item_id"] not in bag.items):
             raise ValueError("Invalid Common Limit Shop offer")
         offers[configured_id(key)] = LimitOffer(**entry)

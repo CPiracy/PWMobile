@@ -1922,6 +1922,12 @@ class GameHandler(BaseRequestHandler):
             if request is not None:
                 self.bid_on_guild_auction(request)
                 return
+        if (message == global_auction.BUY and self.server.test_bid_credits is not None
+                and self.scene_acknowledged and not self.role_selection_pending):
+            request = global_auction.world_bid_arguments(transform(body, self.nonce))
+            if request is not None:
+                self.bid_on_world_auction(request)
+                return
         if (message in global_auction.REQUEST_FIELDS and self.server.auction is not None
                 and self.scene_acknowledged):
             self.use_world_auction(message, transform(body, self.nonce))
@@ -3470,6 +3476,33 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(global_auction.GUILD_BID_UPDATE, body, expected_player=expected_player,
                              guild_id=guild_id)
 
+    def bid_on_world_auction(self, request):
+        """Apply a World type-1 bid to the opt-in synthetic credit ledger."""
+        guid, amount, item_id = request[2], request[3], request[5]
+        lot_id = guid - local_auction_bid.WORLD_BID_GUID_BASE
+        role_selected = self.account.character_id == self.role_id
+        now = int(self.server.world.clock())
+        try:
+            with closing(self.server.world.connect()) as database:
+                lot = local_auction_bid.read_bid_lot_for(
+                    database, lot_id, self.role_id, role_selected=role_selected,
+                )
+                delivery = lot.get("delivery")
+                if (lot.get("guild_id") is not None or lot["closed_at"] is not None
+                        or lot["expires_at"] <= now or delivery is None or delivery["item_id"] != item_id):
+                    return
+            with closing(self.server.world.connect()) as database:
+                local_auction_bid.place_bid(
+                    database, lot_id, self.role_id, amount, self.server.world.clock,
+                    initial=self.server.test_bid_credits, bag=self.server.bag, role_selected=role_selected,
+                )
+        except RuleError:
+            return
+        except sqlite3.Error as error:
+            record("game_world_auction_bid_failed", role_id=self.role_id, error=type(error).__name__)
+            return
+        self.reply(global_auction.BUY_RESULT, integer(1, guid))
+
     def use_world_auction(self, message, payload):
         """Update auctions and publish committed changes to the current role.
 
@@ -3510,7 +3543,8 @@ class GameHandler(BaseRequestHandler):
                     history = global_auction.sale_history_message(database, self.role_id)
                 self.reply(global_auction.HISTORY_RESULT, history)
             return
-        auction_clock = self.server.world.clock if local_fixed_price else time
+        auction_clock = (self.server.world.clock
+                         if local_fixed_price or self.server.test_bid_credits is not None else time)
         if message in (global_auction.SELL_INFO, global_auction.LOOK):
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN")
@@ -3519,8 +3553,11 @@ class GameHandler(BaseRequestHandler):
                     response = (global_auction.SELL_QUOTE, profile.quote(location[1].item_id)) if location else None
                 else:
                     now = int(auction_clock())
+                    world_bids = (local_auction_bid.active_world_item_lots(database, now).fetchall()
+                                  if self.server.test_bid_credits is not None
+                                  and request[2] == global_auction.BIDDING_VIEW else None)
                     response = global_auction.LOOK_RESULT, global_auction.look_message(
-                        database, request, now, fixed_price=local_fixed_price,
+                        database, request, now, fixed_price=local_fixed_price, world_bids=world_bids,
                     )
             if response is not None:
                 self.reply(*response)

@@ -3653,6 +3653,129 @@ class GlobalGameTest(unittest.TestCase):
         """Withhold a captured guild list from a viewer who leaves before delivery."""
         self.guild_auction_list_scenario(scene_players=True)
 
+    def test_authored_world_bid_uses_native_request_and_synthetic_credits(self):
+        """Use a World type-1 request on the isolated item-bid ledger."""
+        import global_auction
+
+        third_key = "third-world-auction-bid-account-key"
+        accounts = ACCOUNTS | {"third": third_key}
+        bag = {"slots": 4, "items": {"184561": {"max_stack": 10, "bound": False}}}
+        factory = partial(GlobalGameServer, test_bid_credits=91)
+        auction = {
+            "items": [184561], "starting_silver": 0, "max_lots": 1,
+            "base_min": 1, "base_max": 10, "buyout_min": 1, "buyout_max": 10,
+            "fee_rate": 0, "max_fee": 0, "step_percent": 1, "presentation_seconds": 90,
+        }
+        clients, tokens, roles = [], [], []
+        with self.serve(bag=bag, auction=auction, accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            self.assertIsNone(game.auction.buyout_starting_balance)
+            now = 1_800_300_000
+            web.clock = lambda: now
+            for key, name in ((TEST_KEY, "WorldBidSeller"), (OTHER_KEY, "WorldBidFirst"),
+                              (third_key, "WorldBidSecond")):
+                token, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                tokens.append(token)
+                clients.append(client)
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role, config={485: 1, 587: 0, 2147: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12432)
+                self.flush_commands(client)
+            seller_id, first_bidder_id, second_bidder_id = roles
+            self.assertTrue(game.grant_item("local", seller_id, 184561, 1))
+            with closing(web.connect()) as database:
+                stack_guid, = database.execute(
+                    "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = 184561", (seller_id,)).fetchone()
+            reserved_id = local_auction_bid.WORLD_BID_GUID_BASE - global_auction.LOT_GUID_BASE
+            with closing(web.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                database.execute("""
+                    INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('global_auction_lots', ?)
+                """, (reserved_id - 1,))
+                self.assertIsNone(global_auction.list_stack(database, game.auction, seller_id, stack_guid, 1, 1, now))
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_auction_lots").fetchone()[0], 0)
+                database.execute("DELETE FROM sqlite_sequence WHERE name = 'global_auction_lots'")
+            status, created = request(web.server_port, "POST", f"/characters/{seller_id}/auction/test-bids",
+                                      tokens[0], {"action": "create", "expires_at": now + 90,
+                                                  "item_guid": stack_guid})
+            self.assertEqual(status, 200, created)
+            lot_id = created["lot_id"]
+            lot_guid = 2**52 + lot_id
+            extra_lot_ids = []
+            with closing(web.connect()) as database, database:
+                for _ in range(24):
+                    result = database.execute("""
+                        INSERT INTO lab_auction_bid_lots (owner_id, expires_at) VALUES (?, ?)
+                    """, (seller_id, now + 90))
+                    extra_lot_ids.append(result.lastrowid)
+                    database.execute("""
+                        INSERT INTO lab_auction_bid_deliveries (lot_id, item_id) VALUES (?, ?)
+                    """, (result.lastrowid, 184561))
+
+            clients[1].send(11944, integer(1, 0) + integer(2, 3) + integer(4, 100))
+            listing = list(scalar_fields(self.take_body(clients[1], 10892)))
+            listed = dict(listing)
+            rows = [dict(scalar_fields(value)) for field, value in listing if field == 18]
+            self.assertEqual((listed[19], len(rows)), (25, 24))
+            self.assertEqual(rows[0][1], lot_guid)
+            self.assertEqual(rows[0][2], 1)
+            self.assertEqual(rows[0][7], 0)
+            self.assertEqual(dict(scalar_fields(rows[0][4]))[1], 184561)
+            clients[1].send(11944, integer(1, 1) + integer(2, 3) + integer(4, 100))
+            second_page = list(scalar_fields(self.take_body(clients[1], 10892)))
+            second_rows = [dict(scalar_fields(value)) for field, value in second_page if field == 18]
+            self.assertEqual(dict(second_page)[19], 25)
+            self.assertEqual([row[1] for row in second_rows], [2**52 + extra_lot_ids[-1]])
+            clients[1].send(11944, integer(1, 0) + integer(2, 3) + integer(4, 99))
+            filtered = list(scalar_fields(self.take_body(clients[1], 10892)))
+            self.assertEqual((dict(filtered)[19], [field for field, _ in filtered if field == 18]), (0, []))
+
+            clients[1].send(12500, integer(1, 1) + integer(2, lot_guid) + integer(3, 37)
+                            + integer(4, 0) + integer(5, 184562))
+            self.flush_commands(clients[1])
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute(
+                    "SELECT bidder_id, amount FROM lab_auction_bid_lots WHERE id = ?", (lot_id,)).fetchone()),
+                    (None, 0))
+            self.assertEqual(request(web.server_port, "POST", f"/characters/{first_bidder_id}/auction/test-bids",
+                                     tokens[1], {"action": "balance"}), (200, {"available": 91}))
+
+            clients[1].send(12500, integer(1, 1) + integer(2, lot_guid) + integer(3, 37)
+                            + integer(4, 0) + integer(5, 184561))
+            self.assertEqual(self.take(clients[1], 10550), {1: lot_guid})
+            clients[1].send(12500, integer(1, 1) + integer(2, lot_guid) + integer(3, 37)
+                            + integer(4, 0) + integer(5, 184561))
+            self.flush_commands(clients[1])
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute(
+                    "SELECT bidder_id, amount FROM lab_auction_bid_lots WHERE id = ?", (lot_id,)).fetchone()),
+                    (first_bidder_id, 37))
+            clients[2].send(12500, integer(1, 1) + integer(2, lot_guid) + integer(3, 45)
+                            + integer(4, 0) + integer(5, 184561))
+            self.assertEqual(self.take(clients[2], 10550), {1: lot_guid})
+            clients[2].send(11944, integer(1, 0) + integer(2, 3) + integer(4, 100))
+            listing = list(scalar_fields(self.take_body(clients[2], 10892)))
+            current_row = dict(scalar_fields(next(value for field, value in listing if field == 18)))
+            self.assertEqual((current_row[1], current_row[2], current_row[9]), (lot_guid, 1, 45))
+            self.assertEqual(request(web.server_port, "POST", f"/characters/{first_bidder_id}/auction/test-bids",
+                                     tokens[1], {"action": "balance"}), (200, {"available": 91}))
+            self.assertEqual(request(web.server_port, "POST", f"/characters/{second_bidder_id}/auction/test-bids",
+                                     tokens[2], {"action": "balance"}), (200, {"available": 46}))
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute(
+                    "SELECT bidder_id, amount FROM lab_auction_bid_lots WHERE id = ?", (lot_id,)).fetchone()),
+                    (second_bidder_id, 45))
+                self.assertEqual({row[0] for row in database.execute(
+                    "SELECT DISTINCT currency_type FROM global_wallet")}, {-1})
+            now += 90
+            clients[2].send(11944, integer(1, 0) + integer(2, 3) + integer(4, 100))
+            expired_listing = dict(scalar_fields(self.take_body(clients[2], 10892)))
+            self.assertEqual(expired_listing[19], 0)
+
     def test_authored_guild_bid_uses_native_request_and_returns_updated_row(self):
         """Apply a native Guild War bid only to an active member's synthetic lot."""
         from global_inventory import MAX_BAG_GUID
@@ -4651,9 +4774,12 @@ class GlobalGameTest(unittest.TestCase):
             def quote(*, mode=1, amount=price, item_id=item):
                 return integer(1, mode) + integer(2, lot_id) + integer(3, amount) + integer(5, item_id)
 
-            seller.send(12500, quote())
-            for payload in (quote(amount=price - 1), quote(item_id=item + 1), quote(mode=2),
-                            quote() + integer(4, 0), quote() + integer(3, price)):
+            native_quote = quote() + integer(4, 0)
+            seller.send(12500, native_quote)
+            for payload in (quote(amount=price - 1) + integer(4, 0),
+                            quote(item_id=item + 1) + integer(4, 0),
+                            quote(mode=2) + integer(4, 0), quote() + integer(4, 1),
+                            quote() + integer(3, price) + integer(4, 0)):
                 buyer.send(12500, payload)
             self.flush_commands(seller)
             self.flush_commands(buyer)
@@ -4665,7 +4791,7 @@ class GlobalGameTest(unittest.TestCase):
                     CREATE TRIGGER skip_buyout_receipt BEFORE INSERT ON lab_auction_sales
                     BEGIN SELECT RAISE(IGNORE); END
                 """)
-            buyer.send(12500, quote())
+            buyer.send(12500, native_quote)
             self.flush_commands(buyer)
             self.flush_commands(seller)
             with closing(web.connect()) as database, database:
@@ -4681,8 +4807,8 @@ class GlobalGameTest(unittest.TestCase):
                 return settle(*args, **kwargs)
 
             with patch.object(game, "buy_out_auction", new=settle_together):
-                buyer.send(12500, quote())
-                rival.send(12500, quote())
+                buyer.send(12500, native_quote)
+                rival.send(12500, native_quote)
                 self.assertEqual(self.take(seller, 12432), {1: seller_role, 12: 105})
             with closing(web.connect()) as database:
                 (sale,) = database.execute("SELECT buyer_id, price FROM lab_auction_sales").fetchall()
@@ -4696,7 +4822,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual((attachment[1], attachment[4]), (item, 2))
             self.assertEqual(self.take(winner, 10550), {1: lot_id})
             self.flush_commands(loser)
-            winner.send(12500, quote())
+            winner.send(12500, native_quote)
             self.assertEqual(self.take(winner, 10550), {1: lot_id})
             self.flush_commands(winner)
             self.flush_commands(seller)

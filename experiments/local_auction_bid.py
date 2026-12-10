@@ -13,6 +13,7 @@ from local_rules import require
 
 BID_CREDIT_CURRENCY = -1
 MAX_BID_CREDITS = MAX_ITEM_INTEGER
+WORLD_BID_GUID_BASE = 2**52
 SCHEMA = f"""
     CREATE TABLE IF NOT EXISTS lab_auction_bid_lots (
         id INTEGER PRIMARY KEY,
@@ -181,6 +182,27 @@ def active_guild_item_lots(database, guild_id, now):
         WHERE l.guild_id = ? AND l.closed_at IS NULL AND l.expires_at > ?
         ORDER BY l.id
     """, (guild_id, now))
+
+
+def active_world_item_lots(database, now):
+    """Read active non-guild item lots for the opt-in World view.
+
+    Args:
+        database: Connection that already opened a consistent read snapshot.
+        now: Unix time used to exclude expired lots.
+
+    Returns:
+        A cursor over active World lots in creation order.
+    """
+    return database.execute("""
+        SELECT l.id, l.owner_id, l.expires_at, l.bidder_id, l.amount,
+               d.item_id, bidder.name AS bidder_name
+        FROM lab_auction_bid_lots AS l
+        JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
+        LEFT JOIN characters AS bidder ON bidder.id = l.bidder_id
+        WHERE l.guild_id IS NULL AND l.closed_at IS NULL AND l.expires_at > ?
+        ORDER BY l.id
+    """, (now,))
 
 
 def sale_history(database, role_id):

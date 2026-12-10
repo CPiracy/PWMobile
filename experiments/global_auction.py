@@ -8,6 +8,7 @@ from global_item_data import read_selected_rows, require_rows
 from global_mail import Mail, deliver
 from global_shop import MAX_BALANCE, SILVER_COIN, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import HEADER, MAX_FRAME, blob, integer, scalar_fields
+import local_auction_bid
 from local_rules import require
 
 
@@ -50,7 +51,7 @@ REQUEST_FIELDS = {
     ASK_HISTORY: {},
     LOOK: {field: 2 if field == 22 else 0 for field in range(1, 25)},
     CANCEL: {1: 0},
-    BUY: {1: 0, 2: 0, 3: 0, 5: 0},
+    BUY: {1: 0, 2: 0, 3: 0, 4: 0, 5: 0},
 }
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_auction_lots (
@@ -169,12 +170,22 @@ def arguments(message, payload):
         return values
     if message == BUY:
         return values if (values.get(1) == WORLD_TYPE and LOT_GUID_BASE < values.get(2, 0) <= MAX_BAG_GUID
-                          and positive_item_integer(values.get(3)) and positive_item_integer(values.get(5))) else None
+                          and positive_item_integer(values.get(3)) and values.get(4, 0) == 0
+                          and positive_item_integer(values.get(5))) else None
     guid = values.get(1, 0)
     if not 0 < guid <= MAX_BAG_GUID:
         return None
     if message == SELL and (not positive_item_integer(values.get(2)) or not positive_item_integer(values.get(3))
                             or values.get(4, 0) != 0):
+        return None
+    return values
+
+
+def world_bid_arguments(payload):
+    """Select a type-1 request addressed to the isolated synthetic bid range."""
+    values = arguments(BUY, payload)
+    if (values is None or values.get(2, 0) < local_auction_bid.WORLD_BID_GUID_BASE
+            or values.get(4, 0) != 0):
         return None
     return values
 
@@ -321,6 +332,12 @@ def list_stack(database, profile, role_id, guid, base, buyout, now):
     if (location is None or len(owned_lots(database, role_id)) >= profile.max_lots
             or not profile.base_min <= base <= profile.base_max
             or not max(base, profile.buyout_min) <= buyout <= profile.buyout_max):
+        return None
+    current_id = database.execute("SELECT COALESCE(MAX(id), 0) FROM global_auction_lots").fetchone()[0]
+    sequence = database.execute("""
+        SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'global_auction_lots'), 0)
+    """).fetchone()[0]
+    if LOT_GUID_BASE + max(current_id, sequence) + 1 >= local_auction_bid.WORLD_BID_GUID_BASE:
         return None
     fee = min(base * profile.fee_rate, profile.max_fee)
     silver = wallet_balance(database, role_id, SILVER_COIN, profile.starting_silver)
@@ -566,7 +583,28 @@ def lot_message(lot, now, *, state=PRESENTED_STATE):
             + integer(7, lot["buyout_price"]) + integer(13, YUANBAO))
 
 
-def look_message(database, filters, now, *, fixed_price=False):
+def world_bid_lot_message(lot, now):
+    """Encode an opted-in synthetic bid lot as a World Auction row.
+
+    Args:
+        lot: Active lot and its escrowed item from the local bid ledger.
+        now: Unix time used to encode the remaining duration.
+
+    Returns:
+        The encoded `_AUCTIONITEM` fields consumed by the ordinary list view.
+    """
+    guid = local_auction_bid.WORLD_BID_GUID_BASE + lot["id"]
+    item = Stack(lot["item_id"], guid, False, 1)
+    body = (integer(1, guid) + integer(2, BIDDING_STATE) + integer(3, lot["owner_id"])
+            + blob(4, item.packet()) + integer(5, max(0, lot["expires_at"] - now))
+            + integer(6, 1) + integer(7, 0))
+    if lot["bidder_id"] is not None:
+        body += (blob(8, (lot["bidder_name"] or "").encode("utf-8")) + integer(9, lot["amount"])
+                 + integer(11, lot["bidder_id"]))
+    return body + integer(13, YUANBAO) + integer(14, 0)
+
+
+def look_message(database, filters, now, *, fixed_price=False, world_bids=None):
     """Return matching active lots from Presentation and opted-in buyout views.
 
     Fixed-price profiles already allow immediate purchases within a lot's
@@ -578,6 +616,7 @@ def look_message(database, filters, now, *, fixed_price=False):
         filters: Requested view, item and pagination fields.
         now: Current time in Unix seconds.
         fixed_price: Whether this local profile accepts immediate buyouts.
+        world_bids: Optional active synthetic lots enabled by the bid test profile.
 
     Returns:
         The encoded page, with the total number of matching lots.
@@ -590,18 +629,33 @@ def look_message(database, filters, now, *, fixed_price=False):
     page = filters.get(1, 0)
     view = filters[2]
     buyout_view = fixed_price and view == BIDDING_VIEW
-    if ((view == PRESENTED_VIEW or buyout_view) and filters.get(4, 100) in (0, 100, MISSING_INT)
-            and item <= MAX_ITEM_INTEGER and page <= MAX_ITEM_INTEGER):
+    bidding_view = view == BIDDING_VIEW and (fixed_price or world_bids is not None)
+    query_valid = ((view == PRESENTED_VIEW or bidding_view) and filters.get(4, 100) in (0, 100, MISSING_INT)
+                   and item <= MAX_ITEM_INTEGER and page <= MAX_ITEM_INTEGER)
+    synthetic = tuple(lot for lot in world_bids or ()
+                      if query_valid and bidding_view and item in (0, MISSING_INT, lot["item_id"]))
+    page_synthetic = ()
+    if query_valid:
+        regular_lots = view == PRESENTED_VIEW or buyout_view
         matching = """
             FROM global_auction_lots
             WHERE cancelled_at IS NULL AND presented_until > ? AND (? = 0 OR item_id = ?)
               AND id NOT IN (SELECT lot_id FROM lab_auction_sales)
         """
-        total, = database.execute("SELECT COUNT(*) " + matching, (now, item, item)).fetchone()
-        lots = database.execute("SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?",
-                                (now, item, item, LOOK_PAGE_SIZE, page * LOOK_PAGE_SIZE)).fetchall()
+        if regular_lots:
+            total, = database.execute("SELECT COUNT(*) " + matching, (now, item, item)).fetchone()
+        total += len(synthetic)
+        page_offset = min(page * LOOK_PAGE_SIZE, MAX_ITEM_INTEGER)
+        page_synthetic = synthetic[page_offset:page_offset + LOOK_PAGE_SIZE]
+        normal_offset = max(0, page_offset - len(synthetic))
+        page_limit = LOOK_PAGE_SIZE - len(page_synthetic)
+        if regular_lots:
+            lots = database.execute("SELECT * " + matching + " ORDER BY id LIMIT ? OFFSET ?",
+                                    (now, item, item, page_limit, normal_offset)).fetchall()
     body = b"".join(integer(field, value) for field, value in filters.items() if field <= 17)
     state = BIDDING_STATE if buyout_view else PRESENTED_STATE
+    if bidding_view:
+        body += b"".join(blob(18, world_bid_lot_message(lot, now)) for lot in page_synthetic)
     body += b"".join(blob(18, lot_message(lot, now, state=state)) for lot in lots)
     body += integer(19, total) + integer(20, YUANBAO)
     return body + b"".join(integer(field, filters[request_field])

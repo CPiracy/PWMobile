@@ -24339,7 +24339,7 @@ class GlobalGameTest(unittest.TestCase):
                         handler.scene_refresh_pending = True
                         handler.scene_update_condition.notify()
                     self.assertTrue(refresh_started.wait(2))
-                    self.assertTrue(handler.reply_to_friend_role(role, 10238, integer(1, 2)))
+                    self.assertTrue(handler.reply_to_friend_role(role, 12333, integer(1, 2)))
                     handler.set_friend_presence(role + 1)
                     release_refresh.set()
                 self.flush_commands(client)
@@ -24374,11 +24374,12 @@ class GlobalGameTest(unittest.TestCase):
                 first, second = roles
 
                 def propose():
-                    clients[0].send(10385, integer(1, 1) + integer(2, second))
-                    self.assertEqual(self.take(clients[1], 10238), {1: 2, 2: first, 3: b"NativeProposer"})
+                    clients[0].send(11034, integer(1, 1) + integer(2, second))
+                    self.assertEqual(self.take(clients[1], 12333), {1: 2, 2: first, 3: b"NativeProposer"})
 
-                clients[0].send(10385, integer(1, 1) + integer(2, first))
-                clients[0].send(10385, integer(1, 3) + integer(2, second))
+                clients[0].send(10385, integer(1, 1) + integer(2, second))
+                clients[0].send(11034, integer(1, 1) + integer(2, first))
+                clients[0].send(11034, integer(1, 3) + integer(2, second))
                 self.flush_commands(clients[0])
                 self.flush_commands(clients[1])
                 with closing(web.connect()) as database:
@@ -24386,7 +24387,7 @@ class GlobalGameTest(unittest.TestCase):
 
                 propose()
                 now[0] += 4
-                clients[1].send(10385, integer(1, 3) + integer(2, first))
+                clients[1].send(11034, integer(1, 3) + integer(2, first))
                 self.flush_commands(clients[0])
                 self.flush_commands(clients[1])
                 with closing(web.connect()) as database:
@@ -24395,14 +24396,14 @@ class GlobalGameTest(unittest.TestCase):
                     ).fetchone())
 
                 propose()
-                clients[1].send(10385, integer(1, 4) + integer(2, first))
+                clients[1].send(11034, integer(1, 4) + integer(2, first))
                 self.flush_commands(clients[0])
                 self.flush_commands(clients[1])
                 with closing(web.connect()) as database:
                     self.assertIsNone(database.execute("SELECT 1 FROM local_partnerships").fetchone())
 
                 propose()
-                clients[1].send(10385, integer(1, 3) + integer(2, first))
+                clients[1].send(11034, integer(1, 3) + integer(2, first))
                 self.assertEqual(self.take(clients[0], 12003), {1: second, 2: b"NativeRecipient"})
                 self.assertEqual(self.take(clients[1], 12003), {1: first, 2: b"NativeProposer"})
 

@@ -40,11 +40,11 @@ class LevelRecord:
 
 @dataclass(frozen=True)
 class PointReward:
-    """Define one authored backpack reward for a cumulative point threshold."""
+    """Define an authored bundle of items for a cumulative point threshold."""
 
     reward_id: int
     min_points: int
-    reward: tuple[int, int]
+    items: tuple[tuple[int, int], ...]
 
 
 def configured_id(value):
@@ -99,7 +99,7 @@ def parse_point_rewards(config, records):
     """Validate opt-in rewards against the maximum points of the authored records.
 
     Args:
-        config: JSON mapping from reward IDs to point thresholds and one item.
+        config: JSON mapping from reward IDs to point thresholds and item grants.
         records: Configured level achievement records.
     Returns:
         The reward definitions keyed by their encoded request bodies.
@@ -111,14 +111,23 @@ def parse_point_rewards(config, records):
     maximum = sum(record.points for record in records)
     rewards = {}
     for key, definition in config.items():
-        reward_id = configured_id(key)
-        if not isinstance(definition, dict) or definition.keys() != {"min_points", "item_id", "quantity"}:
+        reward_id = 0 if key == "0" else configured_id(key)
+        if not isinstance(definition, dict) or "min_points" not in definition:
             raise ValueError("Invalid achievement point reward fields")
         minimum = definition["min_points"]
-        item = definition["item_id"], definition["quantity"]
-        if not positive_item_integer(minimum) or minimum > maximum or not all(map(positive_item_integer, item)):
-            raise ValueError("Invalid achievement point threshold or item")
-        rewards[integer(1, reward_id)] = PointReward(reward_id, minimum, item)
+        if definition.keys() == {"min_points", "item_id", "quantity"}:
+            items = [{"item_id": definition["item_id"], "quantity": definition["quantity"]}]
+        elif definition.keys() == {"min_points", "items"}:
+            items = definition["items"]
+        else:
+            raise ValueError("Invalid achievement point reward fields")
+        if (not positive_item_integer(minimum) or minimum > maximum or not isinstance(items, list) or not items
+                or not all(isinstance(item, dict) and item.keys() == {"item_id", "quantity"}
+                           and all(map(positive_item_integer, item.values())) for item in items)):
+            raise ValueError("Invalid achievement point threshold or items")
+        rewards[integer(1, reward_id)] = PointReward(
+            reward_id, minimum, tuple((item["item_id"], item["quantity"]) for item in items),
+        )
     return rewards
 
 
@@ -152,6 +161,9 @@ def point_reward_snapshot(database, role_id):
 def claim_point_reward(database, role_id, bag, reward):
     """Grant a point reward and record the claim in the caller's write transaction.
 
+    Roll back the transaction when the function returns None. A bundle can
+    exhaust the backpack after its first items have been staged.
+
     Args:
         database: Connection holding the write transaction.
         role_id: Qualified character claiming the reward.
@@ -167,9 +179,12 @@ def claim_point_reward(database, role_id, bag, reward):
         SELECT 1 FROM global_achievement_point_claims WHERE character_id = ? AND reward_id = ?
     """, key).fetchone() is not None:
         return None
-    slots = add_items(database, role_id, bag, *reward.reward)
-    if slots is None:
-        return None
+    slots = {}
+    for item_id, quantity in reward.items:
+        changed = add_items(database, role_id, bag, item_id, quantity)
+        if changed is None:
+            return None
+        slots.update(changed)
     if database.execute("""
         INSERT INTO global_achievement_point_claims (character_id, reward_id) VALUES (?, ?)
     """, key).rowcount != 1:

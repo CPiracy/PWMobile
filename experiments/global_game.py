@@ -5119,6 +5119,7 @@ class GameHandler(BaseRequestHandler):
                     return
                 slots = global_achievements.claim_point_reward(database, self.role_id, self.server.bag, entry)
                 if slots is None:
+                    database.rollback()
                     return
                 snapshot = global_achievements.point_reward_snapshot(database, self.role_id)
         except sqlite3.Error as error:
@@ -6580,8 +6581,9 @@ class GlobalGameServer(ThreadingTCPServer):
         }
         self.achievement_point_rewards = (self.automatic_progression.achievement_point_rewards
                                           if self.automatic_progression is not None else {})
-        if any(self.bag is None or entry.reward[0] not in self.bag.items
-               for entry in (*self.achievement_reward_requests.values(), *self.achievement_point_rewards.values())):
+        achievement_items = {entry.reward[0] for entry in self.achievement_reward_requests.values()}
+        achievement_items.update(item_id for entry in self.achievement_point_rewards.values() for item_id, _ in entry.items)
+        if achievement_items and (self.bag is None or not achievement_items <= self.bag.items.keys()):
             raise ValueError("Achievement rewards require items configured for the backpack")
         self.meridians = global_meridians.parse_profile(meridians, self.bag)
         self.costumes_enabled = self.bag is not None and any(

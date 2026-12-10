@@ -14,6 +14,7 @@ START_DUEL = 10117
 DUEL_STATE = 10351
 DUEL_INVITATION = 11844
 DUEL_REPLY = 12117
+VISIBLE_HP_FIELD = 38
 OPEN_DUEL_FIELD = 1492
 OPEN_DUEL_LEVEL_FIELD = 1495
 OPEN_DUEL_LEVEL = 15
@@ -30,11 +31,15 @@ class DuelTiming:
     confirm_seconds: int
     prepare_seconds: int
     fight_seconds: int | None = None
+    hit_damage: int | None = None
 
     def __post_init__(self):
+        """Validate duel intervals and require a timed fight for practice damage."""
         if (not positive_item_integer(self.confirm_seconds) or type(self.prepare_seconds) is not int
                 or not 1 <= self.prepare_seconds < 60
-                or (self.fight_seconds is not None and not positive_item_integer(self.fight_seconds))):
+                or (self.fight_seconds is not None and not positive_item_integer(self.fight_seconds))
+                or (self.hit_damage is not None and (self.fight_seconds is None
+                                                    or not positive_item_integer(self.hit_damage)))):
             raise ValueError("Invalid Global duel timing")
 
     @classmethod
@@ -52,6 +57,16 @@ class DuelPair:
     deadline: float
     phase: int | None = None
     fight_seconds: int | None = None
+    hit_target: "ScenePlayer | None" = None
+
+
+@dataclass(frozen=True)
+class DuelHealth:
+    """Keep the saved health to check at delivery, or request the live baseline."""
+
+    account_id: str
+    role_id: int
+    before: int | None = None
 
 
 class Duels:

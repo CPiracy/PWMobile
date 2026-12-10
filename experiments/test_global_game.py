@@ -24281,6 +24281,134 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(a, 10351), {1: 2, 2: roles[1]})
                 self.assertEqual(self.take(a, 10528), {1: roles[1]})
 
+    def test_authored_spar_hit_is_limited_to_the_active_pair_and_restores_live_hp(self):
+        """Publish one nonfatal Spar hit and restore current health at either end."""
+        third_key = "third-account-key-for-authored-spar-test"
+        accounts = ACCOUNTS | {"third": third_key}
+        skill, npc_id = 77001, 8001
+        scene = Scene(11, SPAWN, duel={
+            "confirm_seconds": 12, "prepare_seconds": 3, "fight_seconds": 5, "hit_damage": 7,
+        }, npcs=(SceneNpc(npc_id, 2001, SPAWN, 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 4, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": npc_id, "hp": 10}],
+        }
+
+        with self.serve(scene, combat=combat, starting_stats=LAB_STARTING_STATS, accounts=accounts,
+                        game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game), ExitStack() as stack:
+            clock = Mock(return_value=1000)
+            web.clock = clock
+            clients, roles = [], []
+            for key, name in ((TEST_KEY, "SparA"), (OTHER_KEY, "SparB"), (third_key, "SparObserver")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, config={587: 0, 1492: 1, 1495: 15})
+                client.send(10276, integer(1, 1))
+                for message in (10870, 11754, 12914, 12432):
+                    self.take(client, message)
+                for peer, peer_role in zip(clients, roles):
+                    self.assertEqual(self.take(client, 12507)[4], peer_role)
+                    self.assertEqual(self.take(peer, 12507)[4], role)
+                clients.append(client)
+                roles.append(role)
+            a, b, spectator = clients
+            a_id, b_id, spectator_id = roles
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 15")
+
+            def start_spar(start_at):
+                """Confirm the invitation and verify both participants' countdowns.
+
+                Args:
+                    start_at: Expected epoch second at which the countdown ends.
+                """
+                a.send(10117, integer(1, b_id))
+                self.take(b, 11844)
+                b.send(12117, integer(1, 0))
+                self.assertEqual(self.take(a, 10351), {1: 0, 2: b_id, 3: start_at})
+                self.assertEqual(self.take(b, 10351), {1: 0, 2: a_id, 3: start_at})
+
+            start_spar(1003)
+            a.send(12890, integer(1, skill) + integer(2, b_id))
+            for client in clients:
+                self.flush_commands(client)
+            clock.return_value = 1003
+            game.service_actions()
+            self.assertEqual(self.take(a, 10351), {1: 1, 2: b_id})
+            self.assertEqual(self.take(b, 10351), {1: 1, 2: a_id})
+
+            for client, requested_skill, target in ((a, skill, spectator_id), (spectator, skill, a_id),
+                                                     (a, skill + 1, b_id), (a, skill, a_id)):
+                client.send(12890, integer(1, requested_skill) + integer(2, target))
+                self.flush_commands(client)
+            a.send(12890, integer(1, skill) + integer(2, b_id))
+            a.send(1)
+            self.assertEqual(self.take(a, 10716), {1: b_id, 38: 42})
+            self.assertEqual(self.take(b, 12432), {1: b_id, 2: 42})
+            self.assertEqual(self.take(a, 2), {})
+            b.send(12890, integer(1, skill) + integer(2, a_id))
+            a.send(12890, integer(1, skill) + integer(2, b_id))
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database, database:
+                stats = database.execute("SELECT hp, mp, experience FROM global_role_stats").fetchall()
+                self.assertEqual([tuple(row) for row in stats], [(49, 61, 0)] * 3)
+
+            sending_end, resume_end = Event(), Event()
+            write_frame = GameHandler.write_wire_frame
+
+            def pause_end(handler, message, body):
+                """Pause END before the already queued HP restoration reaches either client.
+
+                Args:
+                    handler: Connection sending the packet.
+                    message: Outgoing wire opcode.
+                    body: Packet payload prior to framing.
+                """
+                if message == 10351 and dict(scalar_fields(body))[1] == 2:
+                    sending_end.set()
+                    self.assertTrue(resume_end.wait(5))
+                write_frame(handler, message, body)
+
+            with patch.object(GameHandler, "write_wire_frame", pause_end):
+                try:
+                    clock.return_value = 1008
+                    game.service_actions()
+                    self.assertTrue(sending_end.wait(2))
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET hp = 36 WHERE character_id = ?", (b_id,))
+                finally:
+                    resume_end.set()
+            self.assertEqual(self.take(a, 10351), {1: 2, 2: b_id})
+            self.assertEqual(self.take(b, 10351), {1: 2, 2: a_id})
+            self.assertEqual(self.take(a, 10716), {1: b_id, 38: 36})
+            self.assertEqual(self.take(b, 12432), {1: b_id, 2: 36})
+            a.send(12890, integer(1, skill) + integer(2, b_id))
+            for client in clients:
+                self.flush_commands(client)
+
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET hp = 5 WHERE character_id = ?", (a_id,))
+            start_spar(1011)
+            clock.return_value = 1011
+            game.service_actions()
+            self.assertEqual(self.take(a, 10351), {1: 1, 2: b_id})
+            self.assertEqual(self.take(b, 10351), {1: 1, 2: a_id})
+            b.send(12890, integer(1, skill) + integer(2, a_id))
+            self.assertEqual(self.take(b, 10716), {1: a_id, 38: 1})
+            self.assertEqual(self.take(a, 12432), {1: a_id, 2: 1})
+            b.socket.shutdown(socket.SHUT_RDWR)
+            self.assertEqual(self.take(a, 10351), {1: 2, 2: b_id})
+            self.assertEqual(self.take(a, 12432), {1: a_id, 2: 5})
+            self.assertEqual(self.take(a, 10528), {1: b_id})
+            self.assertEqual(self.take(spectator, 10528), {1: b_id})
+            with closing(web.connect()) as database:
+                stats = database.execute("SELECT hp, mp, experience FROM global_role_stats ORDER BY character_id")
+                self.assertEqual([tuple(row) for row in stats], [(5, 61, 0), (36, 61, 0), (49, 61, 0)])
+
     def test_native_duel_invites_require_consent_and_prepare_only_the_two_peers(self):
         third_key = "third-account-key-for-native-duel"
         accounts = ACCOUNTS | {"third": third_key}

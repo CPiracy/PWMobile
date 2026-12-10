@@ -1283,11 +1283,25 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(message, body)
 
     def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None,
-                    expected_friend_role=None):
+                    expected_friend_role=None, duel_health=None):
+        """Queue a reply guarded by its optional scene and visibility requirements.
+
+        Args:
+            message: Outgoing wire opcode.
+            body: Encoded payload, empty when restoring live Spar health.
+            expected_player: Scene identity still required for the recipient.
+            echo: Sender and scene identity for a private-chat echo.
+            visible_player: Scene identity that the recipient must still see.
+            guild_id: Guild membership required for the reply.
+            expected_friend_role: Role still receiving relationship updates.
+            duel_health: Role and saved HP to revalidate before a Spar HP update.
+        """
         if self.scene_update_thread is None:
             self.write_wire_frame(message, body)
             return
         size = HEADER.size + len(body)
+        if duel_health is not None and duel_health.before is None:
+            size += len(integer(1, duel_health.role_id) + integer(global_duels.VISIBLE_HP_FIELD, MAX_STAT))
         with self.scene_update_condition:
             if self.scene_updates_closed:
                 return
@@ -1296,7 +1310,8 @@ class GameHandler(BaseRequestHandler):
                 self.stop_scene_updates()
                 return
             self.scene_replies.append(
-                (message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role)
+                (message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role,
+                 duel_health)
             )
             self.scene_reply_bytes += size
             self.scene_update_condition.notify()
@@ -1430,11 +1445,11 @@ class GameHandler(BaseRequestHandler):
                     self.scene_refresh_pending = self.scene_tick_pending = False
                     frame = None
                     expected_player = echo = visible_player = guild_id = expected_friend_role = None
+                    duel_health = None
                     if not (refresh or tick):
                         if self.scene_replies:
-                            message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role = (
-                                self.scene_replies.popleft()
-                            )
+                            (message, body, size, expected_player, echo, visible_player, guild_id,
+                             expected_friend_role, duel_health) = self.scene_replies.popleft()
                             self.scene_reply_bytes -= size
                             frame = message, body
                         else:
@@ -1467,7 +1482,7 @@ class GameHandler(BaseRequestHandler):
                     if guild_id is not None and not self.server.has_guild_membership(expected_player.role["id"],
                                                                                      guild_id):
                         continue
-                    check_player = (echo is not None or guild_id is not None
+                    check_player = (echo is not None or guild_id is not None or duel_health is not None
                                     or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
                                                    FRIEND_ADDED, GUILD_INFO, global_party.RECEIVE_INVITE,
                                                    global_party.JOIN_REQUEST_PROMPT,
@@ -1499,6 +1514,15 @@ class GameHandler(BaseRequestHandler):
                                 if not can_visit_home(database, expected_player.scene.instance, self.role_id,
                                                       int(self.server.world.clock())):
                                     continue
+                        if duel_health is not None:
+                            role = self.server.role(duel_health.account_id, duel_health.role_id)
+                            if role is None or role["hp"] is None:
+                                continue
+                            if duel_health.before is None:
+                                field = 2 if message == SYNC_ATTRIBUTES else global_duels.VISIBLE_HP_FIELD
+                                frame = message, integer(1, duel_health.role_id) + integer(field, role["hp"])
+                            elif role["hp"] != duel_health.before:
+                                continue
                         self.write_wire_frame(*frame)
                     if echo is not None:
                         sender.write_reply(*frame, expected_player=sender_player)
@@ -2746,6 +2770,8 @@ class GameHandler(BaseRequestHandler):
     def use_skill(self, payload, sequence):
         """Resolve one attack or announce an opted-in cast in preparation.
 
+        The Spar profile handles its visible player targets before NPC combat.
+
         Args:
             payload: Encoded attack arguments from the acting role.
             sequence: The client's current attack sequence, or None if absent.
@@ -2762,6 +2788,10 @@ class GameHandler(BaseRequestHandler):
             self.tame_practice_pet(pet, target_id)
             return
         if not self.server.attacks:
+            return
+        if (self.scene.duel is not None and self.scene.duel.hit_damage is not None
+                and target_id in self.visible_scene_players):
+            self.server.apply_spar_hit(self, skill_id, target_id)
             return
         shared = self.server.shared_targets.get(self.scene.class_id, {})
         seen = None
@@ -7481,8 +7511,79 @@ class GlobalGameServer(ThreadingTCPServer):
                 body = global_duels.invitation_packet(actor_role, timing.confirm_seconds)
                 peer.write_reply(global_duels.DUEL_INVITATION, body, expected_player=target, visible_player=player)
 
+    def apply_spar_hit(self, handler, skill_id, target_id):
+        """Publish one authored nonfatal hit from a current Spar participant.
+
+        Accept the configured basic attack only while both exact participants
+        remain present and in range. The hit changes the visible HP only.
+
+        Args:
+            handler: Connection requesting the attack.
+            skill_id: Requested skill ID from the native combat command.
+            target_id: Scene object ID selected by the attacker.
+        """
+        with self.connections_lock:
+            now = self.world.clock()
+            self.advance_duels_locked(now)
+            player = handler.scene_player
+            if not handler.owns_scene_player(player) or handler.role_selection_pending:
+                return
+            timing = player.scene.duel
+            if timing is None or timing.hit_damage is None:
+                return
+            pair = self.duels.active(player, now)
+            if (pair is None or pair.phase != global_duels.START_FIGHT or pair.deadline <= now
+                    or pair.hit_target is not None):
+                return
+            target = pair.recipient if pair.challenger is player else pair.challenger
+            if (target.role["id"] != target_id or target.room != player.room
+                    or handler.visible_scene_players.get(target_id) is not target):
+                return
+            peer = next((candidate for candidate in self.connections if candidate.owns_scene_player(target)), None)
+            if (peer is None or peer.role_selection_pending
+                    or peer.visible_scene_players.get(player.role["id"]) is not player):
+                return
+            actor_role = self.role(handler.account.id, player.role["id"])
+            target_role = self.role(peer.account.id, target_id)
+            if (actor_role is None or (actor_role["hp"] or 0) <= 0
+                    or target_role is None or (target_role["hp"] or 0) <= 1):
+                return
+            attack = self.basic_attack_for(actor_role)
+            if (attack is None or skill_id != attack.skill_id
+                    or math.dist(handler.position, peer.position) > attack.effect.radius):
+                return
+            now = self.world.clock()
+            if pair.deadline <= now:
+                self.advance_duels_locked(now)
+                return
+            before = target_role["hp"]
+            hp = max(1, before - timing.hit_damage)
+            self.duels.reserve(replace(pair, hit_target=target))
+            health = global_duels.DuelHealth(peer.account.id, target_id, before)
+            handler.write_reply(
+                BROADCAST_ATTRIBUTES, integer(1, target_id) + integer(global_duels.VISIBLE_HP_FIELD, hp),
+                expected_player=player, visible_player=target, duel_health=health,
+            )
+            peer.write_reply(SYNC_ATTRIBUTES, integer(1, target_id) + integer(2, hp),
+                             expected_player=target, visible_player=player, duel_health=health)
+
     def publish_duel_state_locked(self, pair, state, *, departed=None):
-        """Queue a duel phase for current participants under the connection lock."""
+        """Queue a duel phase for current participants under the connection lock.
+
+        Ended fights also restore ordinary health using the saved value at
+        delivery so an independent health change remains visible.
+
+        Args:
+            pair: Pair whose phase changed.
+            state: Native countdown, start or end value.
+            departed: Exact scene identity that left the fight, if any.
+        """
+        target = pair.hit_target if state == global_duels.END_FIGHT else None
+        health = None
+        if target is not None and target is not departed:
+            wounded = next((candidate for candidate in self.connections if candidate.owns_scene_player(target)), None)
+            if wounded is not None:
+                health = global_duels.DuelHealth(wounded.account.id, target.role["id"])
         for player, opponent in ((pair.challenger, pair.recipient), (pair.recipient, pair.challenger)):
             if player is departed:
                 continue
@@ -7492,6 +7593,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     global_duels.DUEL_STATE, global_duels.state_packet(state, opponent.role["id"]),
                     expected_player=player, visible_player=None if departed is not None else opponent,
                 )
+                if health is not None:
+                    own = player is target
+                    endpoint.write_reply(SYNC_ATTRIBUTES if own else BROADCAST_ATTRIBUTES, b"",
+                                         expected_player=player, visible_player=None if own else target,
+                                         duel_health=health)
 
     def advance_duels_locked(self, now):
         """Advance authored duel deadlines and publish each phase once."""

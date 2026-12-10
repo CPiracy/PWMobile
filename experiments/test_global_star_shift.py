@@ -17,6 +17,9 @@ PROFILE = constellation.PROFILE | {
     "minimum_level": 1,
     "star_shift": {"slot_id": FIRST, "initial": ORIGINAL, "replacement": REPLACEMENT},
 }
+COSTED_PROFILE = PROFILE | {"star_shift": PROFILE["star_shift"] | {"material": {
+    "item_id": constellation.CHIP, "quantity": 2,
+}}}
 FIRST_SLOT, SECOND_SLOT = integer(1, FIRST), integer(1, SECOND)
 PREVIEW = {1: FIRST, 2: 871003, 3: 871004}
 
@@ -181,6 +184,60 @@ class GlobalStarShiftTest(unittest.TestCase):
                 self.acknowledge(client, 1, REPLACEMENT, (1, 1))
                 client.send(12905, FIRST_SLOT)
                 self.flush_commands(client)
+
+    def test_costed_star_shift_previews_free_and_spends_only_on_confirm(self):
+        """Keep the free preview and commit material with the replacement once."""
+        factory = partial(GlobalGameServer, constellation=COSTED_PROFILE)
+        serve = partial(self.serve, bag=constellation.BAG, starting_stats=constellation.fixture.LAB_STARTING_STATS,
+                        game_factory=factory)
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, constellation.fixture.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CostedShift")
+                self.read_scene(client, role)
+                self.acknowledge(client, 0, ORIGINAL, (0, 0))
+                client.send(12493, FIRST_SLOT)
+                self.assertEqual(self.take(client, 10621), PREVIEW)
+                client.send(12905, FIRST_SLOT)
+                self.flush_commands(client)
+
+            self.assertTrue(game.grant_item("local", role, constellation.CHIP, 2))
+            _, ticket = self.ticket(web, constellation.fixture.TEST_KEY)
+            with self.connect(game, ticket) as client, closing(web.connect()) as database:
+                self.take(client, 10003)
+                self.select(client, role)
+                self.acknowledge(client, 1, ORIGINAL, (0, 0))
+                client.send(12493, FIRST_SLOT)
+                self.assertEqual(self.take(client, 10621), PREVIEW)
+                with database:
+                    database.execute("""
+                        CREATE TRIGGER reject_costed_shift BEFORE INSERT ON global_constellation_shifts
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                before = tuple(database.iterdump())
+                client.send(12905, FIRST_SLOT)
+                self.flush_commands(client)
+                self.assertEqual(tuple(database.iterdump()), before)
+                with database:
+                    database.execute("DROP TRIGGER reject_costed_shift")
+
+                client.send(12905, FIRST_SLOT)
+                self.take(client, 10408)
+                self.assert_current(client, REPLACEMENT, (0, 0))
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?",
+                                                  (role,)).fetchone()[0], 0)
+                settled = tuple(database.iterdump())
+                client.send(12905, FIRST_SLOT)
+                self.flush_commands(client)
+                self.assertEqual(tuple(database.iterdump()), settled)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, constellation.fixture.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                self.select(client, role)
+                self.acknowledge(client, 0, REPLACEMENT, (0, 0))
 
     def test_confirmed_properties_survive_loss_of_the_confirmation_snapshot(self):
         """Recover the confirmed state when the reply fails after the database commit."""

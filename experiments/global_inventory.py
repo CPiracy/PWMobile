@@ -628,6 +628,35 @@ def consume_item_stack(database, role_id, slot, stack, count):
     return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining) if remaining else None}
 
 
+def spend_material(database, role_id, item_id, cost):
+    """Spend the profile's material without committing the caller's transaction.
+
+    Args:
+        database: World database in the caller's write transaction.
+        role_id: Character whose backpack is charged.
+        item_id: Configured material identifier.
+        cost: Required positive quantity.
+
+    Returns:
+        Updated backpack slots, or None if the balance is insufficient.
+
+    Raises:
+        IntegrityError: A validated material spend was not saved.
+    """
+    stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
+              if stack.item_id == item_id]
+    if sum(stack.quantity for _, stack in stacks) < cost:
+        return None
+    changed = {}
+    for slot, stack in stacks:
+        quantity = min(cost, stack.quantity)
+        changed.update(consume_item_stack(database, role_id, slot, stack, quantity))
+        cost -= quantity
+        if not cost:
+            break
+    return changed
+
+
 def consume_restorative(database, role, slot, stack, item, count, now_ms):
     """Consume an item with a resource effect inside the caller's write transaction."""
     role_id = role["id"]

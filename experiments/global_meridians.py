@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
-from global_inventory import consume_item_stack, load_bag, positive_item_integer
+from global_inventory import positive_item_integer, spend_material
 from global_wire import blob, integer, scalar_fields
 
 
@@ -239,8 +239,6 @@ def activate_node(database, role_id, profile, slot_id):
         raise IntegrityError("Could not save the validated meridian activation")
     slots.add(slot_id)
     return changed, sync_payload(profile, slots, sync_type=MANUAL_UPDATE, level=level)
-
-
 def learn_manual(database, role_id, profile):
     """Spend one authored teaching material and save the learned manual.
 
@@ -296,32 +294,3 @@ def upgrade_manual(database, role_id, profile):
         raise IntegrityError("Could not save the validated manual level")
     slots = active_slots(database, role_id, profile)
     return changed, sync_payload(profile, slots, sync_type=MANUAL_UPDATE, level=level)
-
-
-def spend_material(database, role_id, item_id, cost):
-    """Spend the profile's material without committing the caller's transaction.
-
-    Args:
-        database: World database in the caller's write transaction.
-        role_id: Character whose backpack is charged.
-        item_id: Configured material identifier.
-        cost: Required positive quantity.
-
-    Returns:
-        Updated backpack slots, or None if the balance is insufficient.
-
-    Raises:
-        IntegrityError: A validated material spend was not saved.
-    """
-    stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items()
-              if stack.item_id == item_id]
-    if sum(stack.quantity for _, stack in stacks) < cost:
-        return None
-    changed = {}
-    for slot, stack in stacks:
-        quantity = min(cost, stack.quantity)
-        changed.update(consume_item_stack(database, role_id, slot, stack, quantity))
-        cost -= quantity
-        if not cost:
-            break
-    return changed

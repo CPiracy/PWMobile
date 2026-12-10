@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
-from global_inventory import consume_item_stack, load_bag, positive_item_integer
+from global_inventory import positive_item_integer, spend_material
 from global_star_shift import StarShift
 from global_wire import blob, integer, scalar_fields
 
@@ -68,7 +68,8 @@ class Constellation:
                 raise ValueError("Constellation slots need distinct IDs and quantities of configured Bag items")
             slots[row["slot_id"]] = Slot(row["item_id"], row["quantity"], previous_slot)
             previous_slot = row["slot_id"]
-        return cls(config["planet_id"], config["minimum_level"], slots, StarShift.parse(config.get("star_shift"), slots))
+        return cls(config["planet_id"], config["minimum_level"], slots,
+                   StarShift.parse(config.get("star_shift"), slots, bag))
 
     def upgraded_slots(self, database, role_id):
         """Read the selected role's completed first ranks for this planet.
@@ -133,19 +134,10 @@ class Constellation:
         upgraded = self.upgraded_slots(database, role_id)
         if slot_id in upgraded or not self.unlocked(role["level"], slot_id, upgraded):
             return None
-        materials = [(index, stack) for index, stack in load_bag(database, role_id).items()
-                     if stack.item_id == slot.item_id]
-        if sum(stack.quantity for _, stack in materials) < slot.quantity:
+        changes = spend_material(database, role_id, slot.item_id, slot.quantity)
+        if changes is None:
             return None
 
-        changes = {}
-        remaining = slot.quantity
-        for index, stack in materials:
-            amount = min(remaining, stack.quantity)
-            changes.update(consume_item_stack(database, role_id, index, stack, amount))
-            remaining -= amount
-            if not remaining:
-                break
         saved = database.execute("""
             INSERT INTO global_constellation_slots (character_id, planet_id, slot_id) VALUES (?, ?, ?)
         """, (role_id, self.planet_id, slot_id))

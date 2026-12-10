@@ -3,7 +3,7 @@
 from dataclasses import astuple, dataclass
 from sqlite3 import IntegrityError
 
-from global_inventory import positive_item_integer
+from global_inventory import positive_item_integer, spend_material
 from global_wire import integer, scalar_fields
 
 
@@ -43,20 +43,30 @@ class ShiftProperties:
 
 
 @dataclass(frozen=True)
+class ShiftMaterial:
+    """Define an optional material cost for confirming one shift."""
+
+    item_id: int
+    quantity: int
+
+
+@dataclass(frozen=True)
 class StarShift:
     """Define one slot with its starting properties and deterministic proposal."""
 
     slot_id: int
     initial: ShiftProperties
     replacement: ShiftProperties
+    material: ShiftMaterial | None = None
 
     @classmethod
-    def parse(cls, config, slots):
+    def parse(cls, config, slots, bag):
         """Parse the optional authored Star Shift profile.
 
         Args:
-            config: Target slot and the initial and replacement properties, or None.
+            config: Target slot, properties and optional confirmation material, or None.
             slots: Configured Constellation slots by ID.
+            bag: Backpack profile containing the optional confirmation material.
         Returns:
             One configured replacement or None when disabled.
         Raises:
@@ -64,7 +74,8 @@ class StarShift:
         """
         if config is None:
             return None
-        if (not isinstance(config, dict) or config.keys() != {"slot_id", "initial", "replacement"}
+        if (not isinstance(config, dict)
+                or config.keys() - {"material"} != {"slot_id", "initial", "replacement"}
                 or not positive_item_integer(config["slot_id"]) or config["slot_id"] not in slots):
             raise ValueError("Star Shift requires a configured slot and its initial and replacement properties")
         for properties in (config["initial"], config["replacement"]):
@@ -76,7 +87,14 @@ class StarShift:
         replacement = ShiftProperties(**config["replacement"])
         if (initial.element_id, initial.base_id) == (replacement.element_id, replacement.base_id):
             raise ValueError("Star Shift replacement must change a previewed property identifier")
-        return cls(config["slot_id"], initial, replacement)
+        material = config.get("material")
+        if material is not None:
+            if (not isinstance(material, dict) or material.keys() != {"item_id", "quantity"}
+                    or not all(map(positive_item_integer, material.values())) or bag is None
+                    or material["item_id"] not in bag.items):
+                raise ValueError("Star Shift material must be a positive configured backpack item and quantity")
+            material = ShiftMaterial(**material)
+        return cls(config["slot_id"], initial, replacement, material)
 
     def current(self, database, role_id, planet_id):
         """Read the slot's confirmed properties or its authored initial state.
@@ -110,9 +128,16 @@ class StarShift:
             role_id: Current role whose account ownership has been checked.
             planet_id: Configured planet containing the slot.
             properties: Properties of the checked session draft.
+        Returns:
+            Changed Bag slots, or None when the configured material is unavailable.
         Raises:
-            IntegrityError: The replacement write did not affect the target row.
+            IntegrityError: The material or replacement could not be saved.
         """
+        changes = {}
+        if self.material is not None:
+            changes = spend_material(database, role_id, self.material.item_id, self.material.quantity)
+            if changes is None:
+                return None
         saved = database.execute("""
             INSERT INTO global_constellation_shifts VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (character_id, planet_id, slot_id) DO UPDATE SET
@@ -121,6 +146,7 @@ class StarShift:
         """, (role_id, planet_id, self.slot_id, *astuple(properties)))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the checked Star Shift replacement")
+        return changes
 
 
 def shift_request(payload):

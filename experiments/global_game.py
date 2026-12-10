@@ -3880,7 +3880,9 @@ class GameHandler(BaseRequestHandler):
                         or shift.current(database, self.role_id, constellation.planet_id) == shift.replacement):
                     return
                 if confirm:
-                    shift.save(database, self.role_id, constellation.planet_id, self.star_shift_draft[2])
+                    changes = shift.save(database, self.role_id, constellation.planet_id, self.star_shift_draft[2])
+                    if changes is None:
+                        return
                     snapshot = constellation.snapshot(database, role, upgraded)
         except sqlite3.IntegrityError:
             record("game_star_shift_write_rejected", role_id=self.role_id, slot_id=slot)
@@ -3889,6 +3891,8 @@ class GameHandler(BaseRequestHandler):
         if confirm:
             self.star_shift_draft = None
             record("game_star_shift_confirmed", role_id=self.role_id, slot_id=slot)
+            if changes:
+                self.publish_bag_slots(changes)
             self.reply(global_constellation.PLANET_INFO, snapshot)
         else:
             self.star_shift_draft = draft

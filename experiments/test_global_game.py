@@ -2373,6 +2373,97 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12343, start)
                     self.flush_commands(client)
 
+    def test_authored_airbus_finishes_at_the_saved_endpoint_after_the_last_checkpoint(self):
+        """Use a timed final checkpoint to save one authorised same-scene arrival."""
+        scene = Scene(41, (1, 0, 0))
+        endpoint = (10.25, 0.0, 2.5)
+        reported = (10.5, 0.0, 2.5)
+        signed_stop = (1 << 64) - 1
+        route = {"line_id": 4, "scene_class": scene.class_id, "position": list(scene.spawn), "radius": 2,
+                 "create_mission": None, "remove_mission": None, "unlock_missions": [701],
+                 "arrival": {"position": list(endpoint), "radius": 1, "last_index": 3, "min_travel_ms": 1000}}
+        serve = partial(self.serve, scene, quest=LAB_QUEST, game_factory=partial(GlobalGameServer, airbus=[route]))
+        now = 100.0
+
+        def request(line, index, xyz):
+            """Encode a boarding, progress or terminal request as used by the fixture.
+
+            Args:
+                line: Unsigned varint value of the route identifier.
+                index: Unsigned varint value of the next path index.
+                xyz: Claimed current coordinates.
+
+            Returns:
+                Encoded AirBus request body.
+            """
+            return integer(1, line) + position(xyz, 2) + integer(5, index)
+
+        board = request(4, 0, (0, 0, 0))
+        finish = request(signed_stop, signed_stop, reported)
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            web.clock = lambda: now
+            self.take(client, 10003)
+            role = self.create(client, "RoutePassenger")
+            self.read_scene(client, role, class_id=scene.class_id)
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 701, 3)",
+                                 (role,))
+            client.send(10276, integer(1, 1))
+            self.take(client, 11306)
+            client.send(12343, finish)
+            self.flush_commands(client)
+            client.send(12343, board)
+            start = self.take(client, 11348)
+            self.assertEqual({tag: start[tag] for tag in (1, 2, 3, 4)}, {1: role, 2: 1, 3: 4, 4: 0})
+            client.send(13032, position(reported))
+            self.flush_commands(client)
+            self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), scene.spawn)
+
+            now = 101.0
+            for payload in (request(9, 3, reported), request(4, 2, reported), finish):
+                client.send(12343, payload)
+                self.flush_commands(client)
+
+            now = 100.999
+            client.send(12343, request(4, 3, reported))
+            client.send(12343, finish)
+            self.flush_commands(client)
+            now = 101.0
+            for payload in (request(4, signed_stop, reported), request(signed_stop, signed_stop, (20, 0, 20)),
+                            request(signed_stop, signed_stop, (float("nan"), 0, 0)), finish + integer(5, 0)):
+                client.send(12343, payload)
+                self.flush_commands(client)
+
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER deny_arrival BEFORE UPDATE OF x ON global_roles
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+            client.send(12343, finish)
+            self.flush_commands(client)
+            self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), scene.spawn)
+            with closing(web.connect()) as database:
+                database.execute("DROP TRIGGER deny_arrival")
+            client.send(12343, finish)
+            stop = self.take(client, 11348)
+            self.assertEqual({tag: stop[tag] for tag in (1, 2, 3, 4)},
+                             {1: role, 2: 0, 3: signed_stop, 4: signed_stop})
+            self.assertEqual(struct.unpack("<3f", b"".join(stop[tag] for tag in (5, 6, 7))), endpoint)
+            self.assertEqual(self.take(client, 10049), {1: role, 2: 1025, 3: 0, 4: 250})
+            client.send(12343, finish)
+            self.flush_commands(client)
+            self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), endpoint)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), endpoint)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11306)
+            client.send(12343, finish)
+            self.flush_commands(client)
+
     def test_conrad_pearl_is_granted_once_and_persists_after_reentry(self):
         """Reject distant, malformed and repeated pearl requests without changing the saved bag."""
         conrad = SceneNpc(2003417, 3417, (10, 0, 0), 1, 0)

@@ -49,7 +49,9 @@ from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE,
     ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness,
 )
-from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
+from global_airbus import (
+    AIRBUS_DATA, BEGIN_AIRBUS, AirBusRide, airbus_message, airbus_progress, boarding_line, parse_airbus,
+)
 from global_artifacts import (
     ARTIFACT_EQUIPPED, ARTIFACT_PACK, ARTIFACT_SCHEMA, ARTIFACT_SYNC_DATA,
     EQUIP_ARTIFACT, UPGRADE_ARTIFACT, UPGRADE_ARTIFACT_SYNC, ArtifactPack, pack_position_request, sync_request,
@@ -1154,7 +1156,7 @@ class GameHandler(BaseRequestHandler):
         self.pending_cast = None
         self.practice_score_snapshot = None
         self.practice_result_player = None
-        self.airbus_boarded = False
+        self.airbus_ride = None
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.item_combine_sequence = None
@@ -1937,7 +1939,11 @@ class GameHandler(BaseRequestHandler):
                 self.reset_practice_skills()
             return
         if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
-            self.board_airbus(transform(body, self.nonce))
+            payload = transform(body, self.nonce)
+            if self.airbus_ride is None:
+                self.board_airbus(payload)
+            elif self.airbus_ride.arrival is not None:
+                self.advance_airbus(self.airbus_ride, payload)
             return
         if message == REQUEST_TOURNAMENT_LOTTERY and self.server.tournament_lottery is not None:
             if (not body and self.scene_acknowledged and not self.role_selection_pending
@@ -5262,20 +5268,61 @@ class GameHandler(BaseRequestHandler):
         self.enter_scene(role, destination=destination, waiting_missions=waiting_missions, entry_position=entry_position)
 
     def board_airbus(self, payload):
-        line_id = boarding_line(payload)
-        if self.airbus_boarded or line_id is None:
+        """Start the configured ride at an eligible boarding point in this scene.
+
+        Args:
+            payload: Encoded boarding request from the current socket.
+        """
+        if (line_id := boarding_line(payload)) is None:
             return
         points = self.server.airbus.get((self.scene.class_id, line_id), ())
         nearby = [point for point in points if point.area.contains(self.position)]
         if not nearby:
             return
         with closing(self.server.world.connect()) as database:
-            if not any(point.available(database, self.role_id) for point in nearby):
-                return
-        self.airbus_boarded = True
-        self.reply(AIRBUS_DATA, boarding_message(self.role_id, line_id, self.position))
+            point = next((point for point in nearby if point.available(database, self.role_id)), None)
+        if point is None:
+            return
+        arrival = point.arrival
+        ready_at_ms = int(self.server.world.clock() * 1000) + arrival.min_travel_ms if arrival is not None else 0
+        self.airbus_ride = AirBusRide(line_id, arrival, ready_at_ms)
+        self.reply(AIRBUS_DATA, airbus_message(self.role_id, line_id, self.position))
         record("game_airbus_boarded", role_id=self.role_id, scene=self.scene.class_id, line_id=line_id,
                position=self.position)
+
+    def advance_airbus(self, ride, payload):
+        """Track an opted-in ride and land at the authored point after completion.
+
+        Terminal coordinates are evidence of proximity. Save the configured
+        ground position before clearing the ride so a failed write can be retried.
+
+        Args:
+            ride: Current scene's ride with an authored arrival rule.
+            payload: Encoded progress or terminal request from the rider.
+        """
+        progress = airbus_progress(payload)
+        if progress is None:
+            return
+        line_id, next_index, position = progress
+        arrival = ride.arrival
+        if line_id == ride.line_id and ride.next_index <= next_index <= arrival.last_index:
+            ride.next_index = next_index
+        elif (line_id == next_index == -1 and ride.next_index == arrival.last_index
+              and int(self.server.world.clock() * 1000) >= ride.ready_at_ms and arrival.area.contains(position)):
+            endpoint = arrival.area.position
+            try:
+                self.server.save_position(self.account.id, self.role_id, endpoint, scene=self.scene,
+                                          ground_profile=self.scene.ground_profile)
+            except sqlite3.Error as error:
+                record("game_airbus_arrival_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+                return
+            self.position = endpoint
+            self.airbus_ride = None
+            self.reply(AIRBUS_DATA, airbus_message(self.role_id, -1, endpoint))
+            self.send_position_correction()
+            self.publish_scene_movement()
+            record("game_airbus_arrived", role_id=self.role_id, scene=self.scene.class_id, line_id=ride.line_id,
+                   position=endpoint)
 
     def claim_tournament_pearl(self):
         """Grant the authored pearl once to a role within Conrad's scene and radius.
@@ -5414,7 +5461,7 @@ class GameHandler(BaseRequestHandler):
         self.practice_fast_flight = False
         self.selected_mount_skin = selected_mount_skin
         self.next_mount_skin_deadline = None
-        self.airbus_boarded = False
+        self.airbus_ride = None
         self.next_mission_deadline = None
         self.next_practice_counter_buff_deadline = None
         for quest in starting_missions:
@@ -5601,7 +5648,8 @@ class GameHandler(BaseRequestHandler):
         """Save valid movement before updating the player and notifying peers.
 
         A busy database leaves the position unchanged and allows the client to
-        send another move on the same connection.
+        send another move on the same connection. While an authored AirBus
+        arrival is pending, only the ride's completion can change the position.
 
         Args:
             payload: Unmasked movement request containing the proposed coordinates.
@@ -5609,6 +5657,8 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.Error: The move could not be saved for a reason other than contention.
         """
+        if self.airbus_ride is not None and self.airbus_ride.arrival is not None:
+            return
         if self.scene.practice_recovery:
             role = self.server.role(self.account.id, self.role_id)
             if role is not None and role["hp"] == 0:

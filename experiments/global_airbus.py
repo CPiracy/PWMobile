@@ -1,6 +1,7 @@
-"""Board configured AirBus routes in the local Global game server."""
+"""Board and finish configured AirBus routes in the local Global game server."""
 
 from dataclasses import dataclass
+import struct
 
 from global_missions import (
     COMPLETED, MAX_MISSION_ID, TURNED_IN, MissionArea, mission_is_turned_in, mission_stage, parse_area,
@@ -11,6 +12,26 @@ from global_wire import integer, real, scalar_fields
 BEGIN_AIRBUS = 12343
 AIRBUS_DATA = 11348
 MAX_LINE_ID = 2**31 - 1
+STOP_VALUE = 2**64 - 1
+
+
+@dataclass(frozen=True)
+class AirBusArrival:
+    """Define the checked endpoint and completion limits for one authored ride."""
+
+    area: MissionArea
+    last_index: int
+    min_travel_ms: int
+
+
+@dataclass
+class AirBusRide:
+    """Track the active socket's line and most recent accepted path index."""
+
+    line_id: int
+    arrival: AirBusArrival | None
+    ready_at_ms: int
+    next_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -19,6 +40,7 @@ class BoardingPoint:
     create_mission: int | None
     remove_mission: int | None
     unlock_missions: frozenset[int]
+    arrival: AirBusArrival | None = None
 
     def available(self, database, role_id):
         return (
@@ -30,6 +52,22 @@ class BoardingPoint:
 
 
 def parse_airbus(config, scenes, missions):
+    """Read boarding gates and optional arrival rules for configured scenes.
+
+    The authored endpoint must be suitable for saving in the boarding scene.
+    Legacy entries supply only the boarding rule.
+
+    Args:
+        config: Optional list of authored boarding entries.
+        scenes: Available scene profiles keyed by class.
+        missions: Configured mission definitions keyed by ID.
+
+    Returns:
+        Boarding points grouped by scene class and line ID.
+
+    Raises:
+        ValueError: A boarding gate, arrival rule or scene reference is invalid.
+    """
     if config is None:
         return {}
     if not isinstance(config, list) or not config:
@@ -37,7 +75,7 @@ def parse_airbus(config, scenes, missions):
     routes = {}
     fields = {"line_id", "scene_class", "position", "radius", "create_mission", "remove_mission", "unlock_missions"}
     for row in config:
-        if not isinstance(row, dict) or row.keys() != fields:
+        if not isinstance(row, dict) or row.keys() - {"arrival"} != fields:
             raise ValueError("Invalid AirBus boarding point fields")
         line, scene = row["line_id"], row["scene_class"]
         if type(line) is not int or not 0 <= line <= MAX_LINE_ID:
@@ -55,25 +93,91 @@ def parse_airbus(config, scenes, missions):
             raise ValueError("Invalid AirBus mission IDs")
         if (create is not None and create not in missions) or not any(mission_id in missions for mission_id in unlock):
             raise ValueError("AirBus boarding requires its creation mission and at least one configured unlock mission")
-        point = BoardingPoint(parse_area(row["position"], row["radius"]), create, remove, frozenset(unlock))
+        arrival = None
+        if "arrival" in row:
+            settings = row["arrival"]
+            if (not isinstance(settings, dict)
+                    or settings.keys() != {"position", "radius", "last_index", "min_travel_ms"}
+                    or not all(type(settings[key]) is int and 0 < settings[key] <= MAX_LINE_ID
+                               for key in ("last_index", "min_travel_ms"))):
+                raise ValueError("An AirBus arrival requires an endpoint, a last index and a minimum duration")
+            area = parse_area(settings["position"], settings["radius"])
+            profile = scenes[scene]
+            if not profile.accepts_saved_position(area.position, profile.ground_profile):
+                raise ValueError("An AirBus arrival requires a saved position in the boarding scene")
+            arrival = AirBusArrival(area, settings["last_index"], settings["min_travel_ms"])
+        point = BoardingPoint(parse_area(row["position"], row["radius"]), create, remove, frozenset(unlock), arrival)
         routes.setdefault((scene, line), []).append(point)
     return routes
 
 
-def boarding_line(payload):
+def airbus_fields(payload):
+    """Read all five request fields, rejecting extra, missing or duplicate tags.
+
+    Args:
+        payload: Encoded AirBus request.
+
+    Returns:
+        Unsigned line and index fields with the raw float fields, or None.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0, 2: 5, 3: 5, 4: 5, 5: 0}))
     except (IndexError, ValueError):
         return None
     values = dict(fields)
-    line = values.pop(1, None)
-    zero = b"\x00" * 4
-    if (len(fields) == 5 and line is not None and 0 <= line <= MAX_LINE_ID
-            and values == {2: zero, 3: zero, 4: zero, 5: 0}):
-        return line
+    return values if len(fields) == len(values) == 5 else None
+
+
+def boarding_line(payload):
+    """Read the line of a boarding request with zero position and index.
+
+    Args:
+        payload: Encoded request received before boarding.
+
+    Returns:
+        Configurable line ID, or None for any other request.
+    """
+    if (values := airbus_fields(payload)) is not None:
+        line = values.pop(1)
+        zero = b"\x00" * 4
+        if line <= MAX_LINE_ID and values == {2: zero, 3: zero, 4: zero, 5: 0}:
+            return line
     return None
 
 
-def boarding_message(role_id, line_id, position):
-    return (integer(1, role_id) + integer(2, 1) + integer(3, line_id) + integer(4, 0)
+def airbus_progress(payload):
+    """Read a position report or the native signed terminal pair.
+
+    Args:
+        payload: Encoded request received during a ride.
+
+    Returns:
+        Line, next path index and finite position, or None for invalid input.
+    """
+    if (values := airbus_fields(payload)) is None:
+        return None
+    line, index = values[1], values[5]
+    if line == index == STOP_VALUE:
+        line = index = -1
+    elif line > MAX_LINE_ID or index > MAX_LINE_ID:
+        return None
+    position = struct.unpack("<3f", values[2] + values[3] + values[4])
+    if all(-1e7 <= value <= 1e7 for value in position):
+        return line, index, position
+    return None
+
+
+def airbus_message(role_id, line_id, position):
+    """Encode the boarding or terminal AirBus state of a role.
+
+    Args:
+        role_id: Current role's network identifier.
+        line_id: Boarding line identifier, or minus one for completion.
+        position: Committed position of the role.
+
+    Returns:
+        The outgoing AirBus state body.
+    """
+    active = line_id >= 0
+    return (integer(1, role_id) + integer(2, int(active)) + integer(3, line_id) + integer(4, 0 if active else -1)
             + b"".join(real(tag, value) for tag, value in enumerate(position, 5)))

@@ -118,6 +118,8 @@ python experiments/inspect_cn_dungeons.py --apk /path/to/CN.apk --reference-sche
 
 Обе записи содержат четыре байта полезной нагрузки `08 2b 10 01`. Живой запрос подтверждает `SceneID` и `Mode`. `Grade`, `EnterType`, `Layer`, `Difficulty`, `CopySceneRandomIndex` и `XiuZhenCopyscene` объявлены в схеме 17990, их применение в этой ветке остаётся открытым. Игровой TCP прототипа пропускает `10426`. В таблицах `ActivityInfo[15]` и `TeamPlatform[1]` порог уровня роли равен 15 в JD и 19 в HJ. Положительный ответ, отказ и область применения порога на сервере предстоит подтвердить по составу с участником ниже порога. [Зафиксированные поля](screenshots/phoenix-vale-20261209/phoenix-rtx-events.ndjson#L53) · [Контроль TCP](server-tcp-checks.md)
 
+В JD и HJ `SceneClass[43]` ссылается на `CopyScene[15]`. У копии указаны `PlayersMaxA=6`, `RuleID=97` и `EnterMode=15`. В `TeamPlatform[1]` оба флага глобального подбора выключены. Требование состава из шести с распределением ролей находится в `CopySceneOpenCheck[170]`, а у Phoenix отдельной строки в этой таблице нет. Для следующего серверного теста нужен первый входящий пакет оригинала после `10426 {1:43,2:1}` от лидера тройки. Он определит, какой из описанных ниже путей допуска используется. [#81](https://github.com/CPiracy/PWMobile/issues/81)
+
 #### Два окна допуска к копии
 
 | Пакет Global AppGallery 17990 | Поля и поведение клиента |

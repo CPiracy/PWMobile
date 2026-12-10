@@ -23429,6 +23429,58 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(leader, 12560)[1], b"Still in the party")
             self.flush_commands(member)
 
+    def test_native_leader_transfer_publishes_new_authoritative_roster(self):
+        """Transfer party leadership only through the current leader's request."""
+        with self.serve(game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for index, key in enumerate((TEST_KEY, OTHER_KEY)):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                roles.append(self.create(client, ("TransferLeader", "TransferMember")[index]))
+                self.read_scene(client, roles[-1])
+                client.send(10276, integer(1, 1))
+                for peer, peer_id in zip(clients, roles[:-1], strict=True):
+                    self.assertEqual(self.take(client, 12507)[4], peer_id)
+                    self.assertEqual(self.take(peer, 12507)[4], roles[-1])
+                self.flush_commands(client)
+                clients.append(client)
+
+            leader, member = clients
+            leader_id, member_id = roles
+            no_team = 2**64 - 1
+            leader.send(11649, integer(1, no_team) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+            self.take(leader, 11665, repeated=True)
+            leader.send(11649, integer(1, member_id) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+            invitation = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            self.take(member, 11665, repeated=True)
+            self.take(leader, 11665, repeated=True)
+            self.take(member, 10936)
+            for client in clients:
+                self.flush_commands(client)
+
+            member.send(10109, integer(1, leader_id))
+            for client in clients:
+                self.flush_commands(client)
+
+            leader.send(10109, integer(1, member_id))
+            try:
+                leader_roster = self.take(leader, 11665, repeated=True)
+            except TimeoutError:
+                self.fail("native leader transfer did not publish the authoritative roster")
+            member_roster = self.take(member, 11665, repeated=True)
+            self.assertEqual([value for field, value in leader_roster if field == 5], [member_id, leader_id])
+            self.assertEqual(member_roster, leader_roster)
+
+            leader.send(10109, integer(1, member_id))
+            for client in clients:
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(local_party.party_for(database, leader_id)["leader_id"], member_id)
+                self.assertEqual(local_party.party_for(database, member_id)["leader_id"], member_id)
+
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
         """Verify role-bound invites, queue cleanup, and a rejoin whose reply was lost."""
         accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}

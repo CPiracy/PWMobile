@@ -1825,7 +1825,8 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
             return
-        if (message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE, global_party.KICK_MEMBER)
+        if (message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE, global_party.KICK_MEMBER,
+                        global_party.CHANGE_LEADER)
                 and self.server.scene_players):
             self.server.update_team(self, message, transform(body, self.nonce))
             return
@@ -7182,7 +7183,7 @@ class GlobalGameServer(ThreadingTCPServer):
             team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
             return self.team_updates(database, team_id, peers)
         if message == global_party.KICK_MEMBER:
-            target_id = global_party.kick_target(payload)
+            target_id = global_party.member_target(payload)
             if target_id is None:
                 return []
             membership = local_party.party_for(database, role_id)
@@ -7193,6 +7194,13 @@ class GlobalGameServer(ThreadingTCPServer):
             local_campaign.clear_party_follow(database, (member[0] for member in team_members), target_id)
             return [(target_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
                     *self.team_updates(database, team_id, peers)]
+        if message == global_party.CHANGE_LEADER:
+            target_id = global_party.member_target(payload)
+            membership = local_party.party_for(database, role_id)
+            if target_id is None or membership is None:
+                return []
+            local_party.transfer_leadership(database, role_id, target_id, membership["membership_id"])
+            return self.team_updates(database, membership["id"], peers)
         if not payload and (membership := local_party.party_for(database, role_id)) is not None:
             team_id = membership["id"]
             local_party.leave(database, role_id, team_id, membership["membership_id"])

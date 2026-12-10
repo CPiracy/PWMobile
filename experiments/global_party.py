@@ -13,6 +13,7 @@ ACCEPTED = 10936
 SYNC_TEAM = 11665
 LEAVE = 10775
 KICK_MEMBER = 12245
+CHANGE_LEADER = 10109
 INVITE_SECONDS = 30
 INVITE_QUEUE_SIZE = 16
 TEAM_SIZE = 6
@@ -41,8 +42,15 @@ def invite_target(payload):
     return target if 0 < target <= INT32_MAX else None
 
 
-def kick_target(payload):
-    """Parse the single member GUID in a native kick request."""
+def member_target(payload):
+    """Read the member GUID shared by kick and leadership-change requests.
+
+    Args:
+        payload: Protobuf body carrying the selected member GUID in field 1.
+
+    Returns:
+        The requested role ID, or None for a malformed request.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types={1: 0}))
     except (IndexError, ValueError):

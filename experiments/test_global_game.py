@@ -14166,7 +14166,9 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(owner, 12354), {1: 0, 2: role})
             self.assertEqual(self.take(owner, 12035), {587: 0, 801: 1})
             self.assertEqual(self.take(owner, 10954)[5], role)
-            self.assertEqual(self.take(owner, 12507)[54], outfit_visual)
+            appearance = self.take(owner, 12507)
+            self.assertEqual(appearance.get(47), none_selected)
+            self.assertEqual(appearance[54], outfit_visual)
             selected = empty_wardrobe.copy()
             selected[2], selected[11] = (2, outfit_fashion), (3, 1)
             acknowledge(owner, [(1, outfit_entry), (1, fashion_entry)] + selected, True)
@@ -14179,6 +14181,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in database.execute(
                     "SELECT character_id, fashion_base_id FROM global_flight_wardrobe",
                 )], [(role, fashion_base)])
+            owner.send(10285, takeoff)
+            flight = self.take(owner, 10721)
+            self.assertEqual((flight[1], flight[2], flight[6]), (role, 1, aircraft))
 
     def test_authored_flight_round_trips_takeoff_position_landing_and_closed_scene(self):
         from inspect_poles import PoleGrid

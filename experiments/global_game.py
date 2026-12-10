@@ -371,6 +371,7 @@ DEFAULT_FACE_VISUAL = 71
 PROFESSION_BODY_VISUAL = -1
 NO_WEAPON_VISUAL = -2
 NO_TRANSFORMATION = -1
+CREATE_PLAYER_AIRCRAFT_FIELD = 47
 NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
 PHYSICAL_ATTACK_FIELD = 39
@@ -6716,6 +6717,9 @@ class GameHandler(BaseRequestHandler):
         )
         if airbus_ride is not None:
             player += integer(AIRBUS_LINE_FIELD, airbus_ride.line_id) + integer(AIRBUS_INDEX_FIELD, airbus_ride.next_index)
+        elif (aircraft is None and (profile := scene.practice_flight) is not None
+              and role["profession"] == profile.profession):
+            player += integer(CREATE_PLAYER_AIRCRAFT_FIELD, -1)
         self.reply(CREATE_PLAYER, player)
         if self.server.has_practice_tames:
             self.sync_practice_pet_roster()

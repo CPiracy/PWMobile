@@ -4215,20 +4215,31 @@ class GameHandler(BaseRequestHandler):
     def sync_partnership(self, *, role_id=None):
         """Send the committed partner for a confirmed role.
 
-        The relationship service owns agreement and expiry. Updates published by
-        another role retain the original recipient through a queued write.
+        The contract window builds the partner's model from their profession
+        and appearance. Read both with the accepted relationship. An update
+        published by another role stays bound to the original recipient.
 
         Args:
             role_id: Exact recipient for an update from another role, if supplied.
         """
         selected = self.role_id if role_id is None else role_id
         with closing(self.server.world.connect()) as database:
-            partner = local_partners.snapshot(database, selected, self.server.world.clock())["partner"]
+            partner = database.execute("""
+                SELECT other.id, other.name, model.profession, model.appearance
+                FROM local_partnerships AS pair
+                JOIN characters AS other ON other.id = CASE
+                    WHEN pair.proposer_id = ?1 THEN pair.recipient_id ELSE pair.proposer_id
+                END
+                LEFT JOIN global_roles AS model ON model.character_id = other.id
+                WHERE pair.accepted = 1 AND ?1 IN (pair.proposer_id, pair.recipient_id)
+            """, (selected,)).fetchone()
         if partner is None:
             body = integer(1, NO_PARTNER)
         else:
-            role = partner["role"]
-            body = integer(1, role["id"]) + blob(2, role["name"].encode("utf-8"))
+            body = integer(1, partner["id"]) + blob(2, partner["name"].encode("utf-8"))
+            if partner["profession"] is not None:
+                appearance = b"".join(integer(1, value) for value in appearance_values(partner))
+                body += blob(8, appearance) + integer(9, partner["profession"])
         if role_id is None:
             self.reply(PARTNERSHIP_SYNC, body)
         else:

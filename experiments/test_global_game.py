@@ -38,6 +38,7 @@ GLOBAL_17990_PAYLOADS = json.loads(
 LAB_STARTING_STATS = {
     "1:0": {"max_hp": 49, "max_mp": 61, "strength": 7, "dexterity": 9, "vitality": 8, "magic": 6},
 }
+LAB_PARTNER_APPEARANCE = b"\x08\x2a\x08\x83\x01"
 EARLY_CONQUEST_PROGRESSION = json.loads(
     (Path(__file__).parent / "progression_profiles/global-17990-jd-conquest-early.json").read_text(encoding="utf-8")
 )
@@ -25799,7 +25800,9 @@ class GlobalGameTest(unittest.TestCase):
         """Keep a relationship private and restore accepted or cleared state at login."""
         third_key = "third-role-key-for-partnership-snapshot"
         accounts = ACCOUNTS | {"third": third_key}
-        roles = ((TEST_KEY, "FirstPartner"), (OTHER_KEY, "SecondPartner"), (third_key, "IndependentRole"))
+        starting_stats = LAB_STARTING_STATS | {"2:0": LAB_STARTING_STATS["1:0"]}
+        roles = ((TEST_KEY, "FirstPartner", 1), (OTHER_KEY, "SecondPartner", 2),
+                 (third_key, "IndependentRole", 1))
 
         def select_http(web, token, identifier):
             status, state = request(web.server_port, "POST", "/world/enter", token,
@@ -25826,14 +25829,14 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 2)
             return token, values
 
-        with self.serve(accounts=accounts, starting_stats=LAB_STARTING_STATS) as (web, game):
+        with self.serve(accounts=accounts, starting_stats=starting_stats) as (web, game):
             identifiers, tokens = [], []
-            for key, name in roles:
+            for key, name, profession in roles:
                 token, ticket = self.ticket(web, key)
                 tokens.append(token)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
-                    identifier = self.create(client, name)
+                    identifier = self.create(client, name, profession=profession)
                     identifiers.append(identifier)
                     self.read_scene(client, identifier)
             first, second, outsider = identifiers
@@ -25842,14 +25845,17 @@ class GlobalGameTest(unittest.TestCase):
             proposal = action(web, tokens[0], "propose", second)["outgoing"][0]["id"]
             action(web, tokens[2], "accept", proposal, status=404)
             action(web, tokens[1], "accept", proposal)
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_roles SET appearance = ? WHERE character_id = ?",
+                                 (struct.pack("<II", 7, 131), second))
 
         factory = partial(GlobalGameServer, partnership_snapshots=True)
-        with self.serve(accounts=accounts, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+        with self.serve(accounts=accounts, starting_stats=starting_stats, game_factory=factory) as (web, game):
             _, first_view = snapshot(web, game, TEST_KEY, first)
             recipient, second_view = snapshot(web, game, OTHER_KEY, second)
             _, other_view = snapshot(web, game, third_key, outsider)
-            self.assertEqual(first_view, {1: second, 2: b"SecondPartner"})
-            self.assertEqual(second_view, {1: first, 2: b"FirstPartner"})
+            self.assertEqual(first_view, {1: second, 2: b"SecondPartner", 8: b"\x08\x07\x08\x83\x01", 9: 2})
+            self.assertEqual(second_view, {1: first, 2: b"FirstPartner", 8: LAB_PARTNER_APPEARANCE, 9: 1})
             self.assertEqual(other_view, {1: 2**64 - 1})
             select_http(web, recipient, second)
             action(web, recipient, "end", proposal)
@@ -25954,8 +25960,12 @@ class GlobalGameTest(unittest.TestCase):
 
                 propose()
                 clients[1].send(11034, integer(1, 3) + integer(2, first))
-                self.assertEqual(self.take(clients[0], 12003), {1: second, 2: b"NativeRecipient"})
-                self.assertEqual(self.take(clients[1], 12003), {1: first, 2: b"NativeProposer"})
+                self.assertEqual(self.take(clients[0], 12003), {
+                    1: second, 2: b"NativeRecipient", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                })
+                self.assertEqual(self.take(clients[1], 12003), {
+                    1: first, 2: b"NativeProposer", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                })
 
     def test_native_divorce_request_is_ephemeral_and_requires_partner_acceptance(self):
         factory = partial(GlobalGameServer, partnership_snapshots=True)
@@ -26021,7 +26031,9 @@ class GlobalGameTest(unittest.TestCase):
                 replacement.send(10276, integer(1, 1))
                 self.take(replacement, 12432)
                 replacement.send(1)
-                self.assertEqual(self.take(replacement, 12003), {1: second, 2: b"DivorceSecond"})
+                self.assertEqual(self.take(replacement, 12003), {
+                    1: second, 2: b"DivorceSecond", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                })
                 self.take(replacement, 2)
                 clients[1].send(11034, integer(1, 7) + integer(2, first))
                 self.flush_commands(clients[1])
@@ -26048,7 +26060,9 @@ class GlobalGameTest(unittest.TestCase):
                 replacement.send(10276, integer(1, 1))
                 self.take(replacement, 12432)
                 replacement.send(1)
-                self.assertEqual(self.take(replacement, 12003), {1: first, 2: b"DivorceFirst"})
+                self.assertEqual(self.take(replacement, 12003), {
+                    1: first, 2: b"DivorceFirst", 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                })
                 self.take(replacement, 2)
                 replacement.send(11034, integer(1, 7) + integer(2, first))
                 self.flush_commands(replacement)
@@ -26134,7 +26148,9 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
                 client.send(1)
-                self.assertEqual(self.take(client, 12003), {1: partner, 2: partner_name})
+                self.assertEqual(self.take(client, 12003), {
+                    1: partner, 2: partner_name, 8: LAB_PARTNER_APPEARANCE, 9: 1,
+                })
                 self.take(client, 2)
             clients[1].send(11034, integer(1, 7) + integer(2, roles[0]))
             self.flush_commands(clients[1])

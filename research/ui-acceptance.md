@@ -654,6 +654,28 @@ TCP-зонд сменил лабораторный профиль так, что
 
 Подтверждение Reset обещает израсходовать Skill Resetting Orb, вернуть навыки к первому уровню, вернуть Skill points и сбросить Supreme Skill specializations. После штатного касания пришёл один пустой `12384`. В локальном профиле нет обработчика этого запроса. Ранг 2, 7 серебра, 4535 Spirit и ячейка 2 сохранились, снимки SQLite до запроса и после нового входа совпали. Одиночное снятие, результат сброса и судьба привязок остаются в [#50](https://github.com/CPiracy/PWMobile/issues/50). [Подтверждение](screenshots/skill-bar/tiger-maw-reset-20261209/50-reset-dialog.png) · [После запроса](screenshots/skill-bar/tiger-maw-reset-20261209/50-reset-result.png) · [События](screenshots/skill-bar/tiger-maw-reset-20261209/wire.ndjson) · [До запроса](screenshots/skill-bar/tiger-maw-reset-20261209/before-reset.json) · [После запроса](screenshots/skill-bar/tiger-maw-reset-20261209/after-reset.json) · [После нового входа](screenshots/skill-bar/tiger-maw-reset-20261209/after-cold-reentry.json)
 
+#### Открытие Skill Config на 15-м уровне
+
+10 декабря одна роль Global AppGallery 17990 / ASTC 3715 начала в Archosaur
+`6/1` на 14-м уровне с 93 EXP. Кнопка **Skill Config** в Skills была серой и
+не открывала редактор. Для контрольной победы в профиле задан порог 100 EXP.
+Роль победила контрольную цель одним Axe Strike `42001`. Сервер подтвердил
+HP 0, начислил 7 EXP и отправил `10716` и `11468`. SQLite записала уровень 15
+и 0 EXP до следующего уровня.
+
+В той же игровой сессии кнопка стала доступной и открыла редактор. Прежняя
+привязка Tiger Maw осталась в ячейке 2. Этот прогон подтверждает порог
+клиентского интерфейса в обычном мире. Гость `emulator-5680`, OpenGL ES 3.0
+SwiftShader 4.0.0.1.
+
+[Серая кнопка до боя](screenshots/skill-bar/pengwin-config-gate-20261210/before.png) ·
+[Уровень 15 в HUD](screenshots/skill-bar/pengwin-config-gate-20261210/level-15.png) ·
+[Открытый редактор](screenshots/skill-bar/pengwin-config-gate-20261210/config.png) ·
+[События](screenshots/skill-bar/pengwin-config-gate-20261210/events.ndjson) ·
+[SQLite до](screenshots/skill-bar/pengwin-config-gate-20261210/before.json) ·
+[SQLite после](screenshots/skill-bar/pengwin-config-gate-20261210/after.json) ·
+[#50](https://github.com/CPiracy/PWMobile/issues/50)
+
 #### Сброс Tiger Maw с расходом орба в Pengwin
 
 10 декабря роль Reset50Role уровня 15 вошла в Archosaur `6/1` на Global

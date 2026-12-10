@@ -2,12 +2,16 @@
 
 from sqlite3 import IntegrityError
 
-from global_inventory import EQUIPPED_CONTAINER_SLOT, Stack, load_bag, owned_bag_stack
-from global_wire import scalar_fields
+from global_inventory import EQUIPPED_CONTAINER_SLOT, Stack, load_bag, owned_bag_stack, positive_item_integer
+from global_wire import blob, integer, scalar_fields
 
 
 EQUIP_ITEM = 11816
 UNEQUIP_ITEM = 10657
+START_KIT_PACK = 11690
+TAKE_KIT_PACK = 11788
+SYNC_KIT_PACK = 11555
+KIT_PACK_SLOTS = 8
 EQUIPMENT_PACK = 1
 WEAPON_SLOT = 0
 SACK_CLIENT_SLOT = 14
@@ -47,8 +51,27 @@ def load_equipped_container(database, container_guid):
             """, (container_guid,))}
 
 
-def move_container_stack(database, profile, role_id, container_guid, guid, *, deposit):
-    """Move a whole stack to a free slot within the caller's write transaction."""
+def move_container_stack(database, profile, role_id, container_guid, guid, *, deposit, quantity=None):
+    """Move a whole stack to the first free slot in the other pack.
+
+    A request carrying a quantity can move only the exact current stack.
+    Keep the original GUID through the caller's transaction.
+
+    Args:
+        database: Connection in the caller's write transaction.
+        profile: Bag capacity and equipped container rules.
+        role_id: Owner of the backpack.
+        container_guid: Equipped container belonging to that owner.
+        guid: Source stack identifier.
+        deposit: Move from the backpack into the equipped container.
+        quantity: Expected current stack quantity, or None for a whole-stack action.
+
+    Returns:
+        Changed backpack slots or None when the transfer is rejected.
+
+    Raises:
+        IntegrityError: A validated item move was not saved.
+    """
     contents = load_equipped_container(database, container_guid)
     if deposit:
         source = owned_bag_stack(database, role_id, guid)
@@ -67,6 +90,8 @@ def move_container_stack(database, profile, role_id, container_guid, guid, *, de
         origin = ("global_equipped_container", "container_guid", container_guid)
         destination = ("global_bag", "character_id", role_id)
 
+    if quantity is not None and stack.quantity != quantity:
+        return None
     free_slot = next((index for index in range(capacity) if index not in occupied), None)
     if free_slot is None:
         return None
@@ -80,6 +105,44 @@ def move_container_stack(database, profile, role_id, container_guid, guid, *, de
     if removed.rowcount != 1 or saved.rowcount != 1:
         raise IntegrityError("Could not move the validated container stack")
     return {slot: None} if deposit else {free_slot: stack}
+
+
+def kit_pack_withdrawal(payload):
+    """Decode an authored KitPack withdrawal with an explicit positive quantity.
+
+    Args:
+        payload: Protobuf body carrying the stack GUID and whole-stack count.
+
+    Returns:
+        The GUID and quantity, or None if either field is absent or invalid.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == 2 and values.keys() == {1, 2} and 0 < values[1] < 2**63 and positive_item_integer(values[2]):
+        return values[1], values[2]
+    return None
+
+
+def kit_pack_message(capacity, contents):
+    """Encode a complete snapshot of the opted-in character's KitPack.
+
+    The client stores eight positions and indexes both repeated fields by slot.
+    Include empty placeholders and mark positions beyond the configured size locked.
+
+    Args:
+        capacity: Configured number of accessible positions.
+        contents: Item stacks keyed by their stored slot indices.
+
+    Returns:
+        The serialized snapshot with all item and lock positions.
+    """
+    empty = Stack(-1, 0, False, 0)
+    items = b"".join(blob(2, contents.get(slot, empty).packet()) for slot in range(KIT_PACK_SLOTS))
+    locks = b"".join(integer(3, slot >= capacity) for slot in range(KIT_PACK_SLOTS))
+    return integer(1, capacity) + items + locks
 
 
 def equipment_guid(payload, *, equip):

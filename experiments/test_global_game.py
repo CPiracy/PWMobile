@@ -7329,6 +7329,62 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game), self.gem_socket_client(web, game, role, level=109) as (_, _, slots):
             self.assertEqual(slots, {(0, 0): sack, (0, 1): spare})
 
+    def test_native_sack_withdrawal_updates_both_packs_and_preserves_the_guid(self):
+        """View an owned Sack and withdraw one full stack through the opted-in TCP profile."""
+        sack_id, material_id = 962563, 962564
+        bag = {"slots": 2, "container": {"item_id": sack_id, "slots": 2,
+                                         "native_sack_slot": True, "advertise_kitpack": True},
+               "items": {str(sack_id): {"max_stack": 1, "bound": True},
+                         str(material_id): {"max_stack": 5, "bound": True}}}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        connect = partial(self.gem_socket_client, level=109, config={587: 0, 921: 1})
+        with serve() as (web, game):
+            role = game.create_role("local", "WithdrawingSack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 109 WHERE character_id = ?", (role,))
+            self.assertTrue(game.grant_item("local", role, sack_id, 1))
+            self.assertTrue(game.grant_item("local", role, material_id, 3))
+            owner, _ = self.ticket(web, TEST_KEY)
+            endpoint = f"/characters/{role}/equipped-container"
+            _, initial = request(web.server_port, "GET", endpoint, owner)
+            sack, material = initial["bag"]["items"]
+            for operation, guid in (("equip", sack["guid"]), ("deposit", material["guid"])):
+                self.assertEqual(request(web.server_port, "POST", endpoint, owner,
+                                         {"action": operation, "guid": guid})[0], 200)
+            with connect(web, game, role) as (token, client, _):
+                client.send(11690, integer(1, material["guid"]))
+                self.flush_commands(client)
+                client.send(11690, integer(1, sack["guid"]))
+                slots = self.take(client, 11555, repeated=True)
+                packed = [dict(scalar_fields(entry)) for tag, entry in slots if tag == 2]
+                self.assertEqual(packed[0], {1: material_id, 2: material["guid"], 3: 1, 4: 3})
+                self.assertEqual([entry[4] for entry in packed[1:]], [0] * 7)
+                self.assertEqual([count for tag, count in slots if tag == 1], [2])
+                self.assertEqual([flag for tag, flag in slots if tag == 3], [0, 0, 1, 1, 1, 1, 1, 1])
+
+                withdrawal = integer(1, material["guid"])
+                client.send(11788, withdrawal + integer(2, 2))
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "GET", endpoint, token)[1]["container"]["items"],
+                                 [material | {"slot": 0}])
+
+                client.send(11788, withdrawal + integer(2, 3))
+                changed = self.take(client, 10408)
+                self.assertEqual((changed[1], changed[2], dict(scalar_fields(changed[3]))), (0, 0, packed[0]))
+                cleared = self.take(client, 11555, repeated=True)
+                self.assertEqual([dict(scalar_fields(entry))[4] for tag, entry in cleared if tag == 2], [0] * 8)
+                client.send(11788, withdrawal + integer(2, 3))
+                self.flush_commands(client)
+                _, final = request(web.server_port, "GET", endpoint, token)
+                self.assertEqual(final["bag"]["items"], [material | {"slot": 0}])
+                self.assertEqual(final["container"]["items"], [])
+
+        with serve() as (web, game), connect(web, game, role) as (_, client, slots):
+            self.assertEqual(slots[0, 0], packed[0])
+            client.send(11690, integer(1, sack["guid"]))
+            restored = self.take(client, 11555, repeated=True)
+            self.assertEqual([dict(scalar_fields(entry))[4] for tag, entry in restored if tag == 2], [0] * 8)
+
     def test_equipped_container_transfers_owned_whole_stacks_and_survives_restart(self):
         """Keep whole stacks tied to one equipped instance through refusals and restart."""
         from global_equipment import move_equipment
@@ -10590,7 +10646,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.gem_socket_profile(**overrides)
 
     @contextmanager
-    def gem_socket_client(self, web, game, role, *, expected_live=None, level=1):
+    def gem_socket_client(self, web, game, role, *, expected_live=None, level=1, config=None):
         """Enter the scene with a new session and read the complete inventory.
 
         Args:
@@ -10599,6 +10655,7 @@ class GlobalGameTest(unittest.TestCase):
             role: Authenticated character to select.
             expected_live: Optional field values in the initial attribute update.
             level: Expected level in the role's scene spawn.
+            config: Expected override for the initial client configuration.
 
         Yields:
             The bearer token, connected client, and bag-and-equipment snapshots.
@@ -10610,7 +10667,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10003)
             client.send(11271, integer(1, role))
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-            self.read_scene(client, role, level)
+            self.read_scene(client, role, level, config=config)
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
             slots = {}

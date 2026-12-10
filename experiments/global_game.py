@@ -82,8 +82,9 @@ from global_depot import (
     depot_item_guid, load_account_storage, load_depot, move_account_storage, move_depot,
 )
 from global_equipment import (
-    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, SACK_CLIENT_SLOT, UNEQUIP_ITEM, WEAPON_SLOT,
-    equipment_guid, load_equipped_container, load_equipment, move_container_stack, move_equipment, weapon_visual_id,
+    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, KIT_PACK_SLOTS, SACK_CLIENT_SLOT,
+    START_KIT_PACK, SYNC_KIT_PACK, TAKE_KIT_PACK, UNEQUIP_ITEM, WEAPON_SLOT, equipment_guid, kit_pack_message,
+    kit_pack_withdrawal, load_equipped_container, load_equipment, move_container_stack, move_equipment, weapon_visual_id,
 )
 from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
 from global_ground_items import (
@@ -1960,7 +1961,8 @@ class GameHandler(BaseRequestHandler):
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
-            EQUIP_ITEM, UNEQUIP_ITEM, lab_refinement.REFINE_EQUIPMENT, lab_refinement.INHERIT_REFINEMENT,
+            EQUIP_ITEM, UNEQUIP_ITEM, START_KIT_PACK, TAKE_KIT_PACK,
+            lab_refinement.REFINE_EQUIPMENT, lab_refinement.INHERIT_REFINEMENT,
             lab_gem_socket.OPERATE_GEM,
         ):
             return
@@ -2143,6 +2145,8 @@ class GameHandler(BaseRequestHandler):
             self.pickup_item(payload)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
             self.change_equipment(payload, equip=message == EQUIP_ITEM)
+        elif message in (START_KIT_PACK, TAKE_KIT_PACK) and self.scene_acknowledged and self.server.bag is not None:
+            self.handle_kit_pack(message, payload)
         elif message == lab_refinement.REFINE_EQUIPMENT and self.scene_acknowledged and self.server.bag is not None:
             self.refine_equipment(payload)
         elif message == lab_refinement.INHERIT_REFINEMENT and self.scene_acknowledged and self.server.bag is not None:
@@ -3445,6 +3449,51 @@ class GameHandler(BaseRequestHandler):
                 occupied.discard(slot)
             else:
                 occupied.add(slot)
+
+    def handle_kit_pack(self, message, payload):
+        """Publish the owned Sack or withdraw a whole stack from that pack.
+
+        Both messages use the active character's equipped item. Publish the bag
+        and Sack snapshots after the selected stack has moved in one transaction.
+
+        Args:
+            message: Opcode for opening the pack or taking an item out of it.
+            payload: Encoded container GUID or withdrawal GUID and quantity.
+        """
+        profile = self.server.bag
+        rule = profile.container
+        if (rule is None or not rule.advertise_kitpack or not rule.native_sack_slot
+                or rule.slots > KIT_PACK_SLOTS):
+            return
+        if message == START_KIT_PACK:
+            guid, quantity = equipment_guid(payload, equip=False), None
+            if guid is None:
+                return
+        else:
+            request = kit_pack_withdrawal(payload)
+            if request is None:
+                return
+            guid, quantity = request
+        changed = None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN" if quantity is None else "BEGIN IMMEDIATE")
+                sack = load_equipment(database, self.role_id).get(EQUIPPED_CONTAINER_SLOT)
+                if sack is None or sack.item_id != rule.item_id:
+                    return
+                if quantity is None and guid != sack.guid:
+                    return
+                if quantity is not None:
+                    changed = move_container_stack(database, profile, self.role_id, sack.guid, guid,
+                                                   deposit=False, quantity=quantity)
+                    if changed is None:
+                        return
+                contents = load_equipped_container(database, sack.guid)
+        except sqlite3.IntegrityError:
+            return
+        if changed is not None:
+            self.publish_bag_slots(changed)
+        self.reply(SYNC_KIT_PACK, kit_pack_message(rule.slots, contents))
 
     def publish_equipment_slot(self, slot, stack, *, refinement_level=0):
         """Send one changed slot from the selected role's equipment pack.

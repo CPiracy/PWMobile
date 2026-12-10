@@ -141,7 +141,7 @@ from global_market_wire import (
 from global_missions import (
     ACCEPTED, COMPLETED, COPY_SCENE_EVENT_REQUESTS, MAX_EXPERIENCE, MISSION_ABANDON, MISSION_ABANDON_RESULT,
     MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM,
-    MISSION_SPECIAL_OPERATE, MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE,
+    MISSION_SPECIAL_OPERATE, MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE, MissionProfile,
     current_copy_event, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot,
     mission_stage, mission_timers, parse_missions,
     requested_mission_id,
@@ -257,6 +257,7 @@ SCENE_NOTICE = 10111
 EXIT_COPY_ENVIRONMENT = 10167
 COPY_SCENE_LEFT_TIME = 11461
 COPY_SCENE_PROGRESS = 11038
+COPY_SCENE_RESULT = 11977
 SELECT_ROLE = 11271
 SELECT_ROLE_RESULT = 12354
 QUIT_GAME = 11386
@@ -1176,6 +1177,14 @@ class PreparedLoudspeakerChat:
     blocked_role_ids: frozenset
 
 
+@dataclass(frozen=True)
+class CopyVictory:
+    """Describe a committed result awaiting the return from a story copy."""
+
+    quest: MissionProfile
+    until_ms: int
+
+
 class GameHandler(BaseRequestHandler):
     def handle(self):
         """Serve the game session and refresh party presence when it closes.
@@ -1214,6 +1223,7 @@ class GameHandler(BaseRequestHandler):
         self.mission_list_sent = False
         self.achievement_level_seen = None
         self.next_mission_deadline = None
+        self.copy_victory = None
         self.next_practice_counter_buff_deadline = None
         self.bag_slots = set()
         self.bag_capacity = 0
@@ -1563,6 +1573,9 @@ class GameHandler(BaseRequestHandler):
             wall_time = int(time())
             if self.scene_acknowledged:
                 effect_time = self.server.world.clock()
+                if self.copy_victory_due(effect_time) and self.finish_copy_victory(effect_time):
+                    self.reply(HEARTBEAT, integer(1, wall_time))
+                    return
                 if self.mission_timer_due(effect_time):
                     self.sync_missions()
                 if self.practice_counter_buff_due(effect_time):
@@ -2230,16 +2243,27 @@ class GameHandler(BaseRequestHandler):
                 if first_ack:
                     if self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id:
                         self.sync_home_layout()
-                    if role is not None and self.scene.copy_deadline is not None:
-                        self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.scene.copy_deadline))
+                    phase = victory = None
                     copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
                     if copy_quest is not None:
                         with closing(self.server.world.connect()) as database:
                             phase = current_copy_event(database, self.role_id, copy_quest.mission_id)
+                            if copy_quest.copy_scene.victory_exit_seconds is not None:
+                                deadline = self.server.copy_result_until(database, self.role_id, copy_quest)
+                                if deadline is not None:
+                                    victory = CopyVictory(copy_quest, deadline)
+                    if victory is not None:
+                        self.copy_victory = victory
+                        now = self.server.world.clock()
+                        if self.copy_victory_due(now) and self.finish_copy_victory(now):
+                            return
+                        self.publish_copy_victory(victory)
+                    elif role is not None and self.scene.copy_deadline is not None:
+                        self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.scene.copy_deadline))
+                    if phase is not None and victory is None:
                         copy = copy_quest.copy_scene
-                        if phase is not None:
-                            early_announcement = phase == 0 and copy.announce_first_event_on_assignment
-                            self.publish_copy_event(copy, phase, include_start=not early_announcement)
+                        early_announcement = phase == 0 and copy.announce_first_event_on_assignment
+                        self.publish_copy_event(copy, phase, include_start=not early_announcement)
                     environment_id = self.scene.environment_id
                     if environment_id is not None:
                         self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
@@ -2959,7 +2983,9 @@ class GameHandler(BaseRequestHandler):
             self.server.publish_practice_score(self.scene)
         for drop in drops:
             self.reply(DROP_ITEM_INFO, drop.packet())
-        if return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
+        if isinstance(return_route, CopyVictory):
+            self.publish_copy_victory(return_route)
+        elif return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             return_scene, return_position = return_route
             self.enter_scene(role, destination=return_scene, entry_position=return_position)
 
@@ -5038,6 +5064,51 @@ class GameHandler(BaseRequestHandler):
         return (self.scene_acknowledged and self.next_mission_deadline is not None
                 and now >= self.next_mission_deadline)
 
+    def copy_victory_due(self, now):
+        """Check whether the current scene's committed result has finished."""
+        return (self.server.has_copy_victories and self.scene_acknowledged and self.copy_victory is not None
+                and int(now * 1000) >= self.copy_victory.until_ms)
+
+    def publish_copy_victory(self, victory):
+        """Report a committed victory with the remaining time until exit.
+
+        The client takes an absolute deadline in the clock message and a
+        relative duration in the result. Reconnection preserves the deadline.
+
+        Args:
+            victory: Saved quest result and deadline in Unix milliseconds.
+        """
+        self.copy_victory = victory
+        remaining = max(0, victory.until_ms - int(self.server.world.clock() * 1000))
+        self.reply(COPY_SCENE_LEFT_TIME, integer(1, victory.until_ms // 1000))
+        self.reply(COPY_SCENE_RESULT, integer(1, 1) + integer(2, self.scene.class_id) + integer(11, remaining))
+
+    def finish_copy_victory(self, now):
+        """Publish the mission objective and leave after their joint commit.
+
+        Args:
+            now: World clock value used to decide that the timer is due.
+
+        Returns:
+            Whether the active connection moved to the return scene.
+        """
+        quest = self.copy_victory.quest
+        try:
+            role = self.server.settle_copy_victory(self.account.id, self.role_id, quest, now=now)
+        except sqlite3.Error as error:
+            record("game_copy_victory_exit_delayed", role_id=self.role_id, reason=type(error).__name__)
+            return False
+        if role is None:
+            self.copy_victory = None
+            return False
+        copy = quest.copy_scene
+        self.reply(MISSION_PARAM, integer(1, quest.mission_id) + integer(2, 0) + integer(3, 0)
+                   + integer(4, len(copy.defeat_targets)))
+        self.publish_completed_mission(quest.mission_id)
+        self.enter_scene(role, destination=self.server.scenes[quest.copy_source_scene_class],
+                         entry_position=copy.return_position)
+        return True
+
     def practice_counter_buff_due(self, now):
         """Check whether an acknowledged connection has a buff removal due.
 
@@ -5983,7 +6054,7 @@ class GameHandler(BaseRequestHandler):
         Keep accepted copy missions waiting for reentry. Use the validated
         return position when the profile specifies one for the Leave action.
         """
-        if self.scene.exit_to is None:
+        if self.scene.exit_to is None or self.copy_victory is not None:
             return
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
@@ -6214,6 +6285,17 @@ class GameHandler(BaseRequestHandler):
             sqlite3.Error: A scene entry could not be saved outside a retryable ride.
         """
         saved_class = role["scene_class"]
+        if (destination is None and (quest := self.server.copy_event_quests.get(saved_class)) is not None
+                and quest.copy_scene.victory_exit_seconds is not None):
+            try:
+                settled = self.server.settle_copy_victory(self.account.id, role["id"], quest,
+                                                         now=self.server.world.clock())
+            except sqlite3.Error as error:
+                record("game_copy_victory_exit_delayed", role_id=role["id"], reason=type(error).__name__)
+            else:
+                if settled is not None:
+                    role = settled
+                    saved_class = role["scene_class"]
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
@@ -6307,6 +6389,7 @@ class GameHandler(BaseRequestHandler):
         self.next_mount_skin_deadline = None
         self.airbus_ride = airbus_ride
         self.next_mission_deadline = None
+        self.copy_victory = None
         self.next_practice_counter_buff_deadline = None
         for quest in starting_missions:
             record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
@@ -6836,6 +6919,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError("Cultivation requires a configured mission with a copy scene")
             self.cultivation = integer(1, cultivation["target_level"]), mission_id
         self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
+        self.has_copy_victories = any(mission.copy_scene is not None and mission.copy_scene.victory_exit_seconds
+                                      for mission in self.missions.values())
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
@@ -8435,7 +8520,8 @@ class GlobalGameServer(ThreadingTCPServer):
             self.advance_shared_respawns()
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
-        has_timers = self.has_mission_timers or self.has_practice_counter_buffs or bool(self.practice_scoring)
+        has_timers = (self.has_mission_timers or self.has_practice_counter_buffs or self.has_copy_victories
+                      or bool(self.practice_scoring))
         if not heartbeat_due and not has_timers:
             return
         if heartbeat_due:
@@ -8452,7 +8538,7 @@ class GlobalGameServer(ThreadingTCPServer):
         for handler in connections:
             if not heartbeat_due and not (
                 handler.mission_timer_due(wall_time) or handler.practice_counter_buff_due(wall_time)
-                or handler.practice_result_due(wall_time)
+                or handler.practice_result_due(wall_time) or handler.copy_victory_due(wall_time)
             ):
                 continue
             if self.scene_players:
@@ -8964,6 +9050,17 @@ class GlobalGameServer(ThreadingTCPServer):
                             and defeated_ids.intersection(copy.defeat_targets)
                             and all(health.get(actor) == 0 for actor in copy.defeat_targets)
                             and mission_stage(database, role_id, quest.mission_id) == ACCEPTED):
+                        if copy.victory_exit_seconds is not None:
+                            deadline = int(self.world.clock() * 1000) + copy.victory_exit_seconds * 1000
+                            changed = database.execute("""
+                                UPDATE global_missions SET copy_result_until = ?
+                                WHERE character_id = ? AND mission_id = ? AND copy_result_until IS NULL
+                            """, (deadline, role_id, quest.mission_id))
+                            if changed.rowcount != 1:
+                                database.rollback()
+                                return None
+                            return_route = CopyVictory(quest, deadline)
+                            continue
                         if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
                             database.rollback()
                             return None
@@ -9903,7 +10000,53 @@ class GlobalGameServer(ThreadingTCPServer):
         if updated != 1:
             raise sqlite3.IntegrityError("Could not save scene position")
         self.restore_mount(database, role, scene)
-        return dict(role, scene_class=scene.class_id, ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
+        return dict(role, scene_class=scene.class_id, scene_instance=scene.instance,
+                    ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
+
+    def copy_result_until(self, database, role_id, quest):
+        """Read the pending victory deadline for a particular role and quest."""
+        row = database.execute("""
+            SELECT copy_result_until FROM global_missions
+            WHERE character_id = ? AND mission_id = ? AND stage = ?
+        """, (role_id, quest.mission_id, ACCEPTED)).fetchone()
+        return row[0] if row is not None else None
+
+    def settle_copy_victory(self, account_id, role_id, quest, *, now):
+        """Complete a due victory and save its return in the same transaction.
+
+        A failed position write leaves the result available for the next tick
+        or login. A settled role already has its authoritative return position.
+
+        Args:
+            account_id: Account expected to own the character.
+            role_id: Current role returning from its story copy.
+            quest: Story copy whose victory was recorded.
+            now: World clock for the settlement attempt.
+
+        Returns:
+            The saved role in the return scene, or None if no return is due.
+
+        Raises:
+            sqlite3.Error: The mission result or return position could not be saved.
+        """
+        copy = quest.copy_scene
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            deadline = self.copy_result_until(database, role_id, quest)
+            copied_scene = self.scenes[copy.scene_class]
+            if (role is None or (role["scene_class"], role["scene_instance"]) != (copy.scene_class, copied_scene.instance)
+                    or deadline is None
+                    or deadline > int(now * 1000)):
+                return None
+            result = database.execute("""
+                UPDATE global_missions SET stage = ?, copy_result_until = NULL
+                WHERE character_id = ? AND mission_id = ? AND stage = ?
+            """, (COMPLETED, role_id, quest.mission_id, ACCEPTED))
+            if result.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not finish the story copy result")
+            return self.save_copy_position(database, account_id, role, self.scenes[quest.copy_source_scene_class],
+                                           position=copy.return_position)
 
     def advance_copy_event(self, account_id, role_id, quest, request):
         """Commit the next expected event and save the return on completion.

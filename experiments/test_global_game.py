@@ -21405,6 +21405,22 @@ class GlobalGameTest(unittest.TestCase):
                                          source.spawn)
 
     def test_copy_battle_after_cutscene_restores_progress_and_completes_on_victory(self):
+        self.exercise_copy_battle_after_cutscene()
+
+    def test_copy_battle_keeps_its_victory_countdown_on_reconnect(self):
+        """Advertise the same saved victory deadline and complete the return once."""
+        self.exercise_copy_battle_after_cutscene(victory_seconds=5)
+
+    def test_copy_battle_returns_after_the_deadline_elapsed_offline(self):
+        """Assign the return scene directly when the saved countdown already elapsed."""
+        self.exercise_copy_battle_after_cutscene(victory_seconds=5, return_offline=True)
+
+    def test_copy_battle_returns_if_victory_deadline_expires_during_loading(self):
+        """Complete the return on the first acknowledgment of an expired copy."""
+        self.exercise_copy_battle_after_cutscene(victory_seconds=5, return_on_ack=True)
+
+    def exercise_copy_battle_after_cutscene(self, *, victory_seconds=None, return_offline=False, return_on_ack=False):
+        """Play the same scripted battle with immediate or deferred completion."""
         from inspect_poles import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
@@ -21428,6 +21444,8 @@ class GlobalGameTest(unittest.TestCase):
                                           "announce_first_event_on_assignment": True,
                                           "events": [{"cutscene": cutscene_id}],
                                           "defeat_targets": [84012, 84013]}}}
+        if victory_seconds is not None:
+            quest["action"]["copy_scene"]["victory_exit_seconds"] = victory_seconds
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
                          "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
@@ -21438,10 +21456,12 @@ class GlobalGameTest(unittest.TestCase):
             ],
         }
         run = partial(self.serve, source, extra_scenes=(trial,), quest=[prerequisite, quest], combat=combat,
-                      starting_stats=LAB_STARTING_STATS)
+                      starting_stats=LAB_STARTING_STATS,
+                      game_factory=partial(GlobalGameServer, scene_players=victory_seconds is not None))
         mission = integer(1, mission_id)
         cutscene_ack = integer(1, cutscene_id)
         clock = [1_000_000_000]
+        wall_time = [10_000]
 
         def finish_scene_sync(client):
             self.take(client, 11754)
@@ -21528,10 +21548,13 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12908), {1: 9})
                 finish_scene_sync(client)
                 self.assert_mission_entry(self.take(client, 11306, repeated=True)[0][1], mission_id, 1)
+                web.clock = lambda: wall_time[0]
+                column, predicate = (("stage", "NEW.stage = 2") if victory_seconds is None else
+                                     ("copy_result_until", "NEW.copy_result_until IS NOT NULL"))
                 with closing(web.connect()) as database:
                     database.execute(f"""
-                        CREATE TRIGGER skip_copy_victory BEFORE UPDATE OF stage ON global_missions
-                        WHEN NEW.mission_id = {mission_id} AND NEW.stage = 2
+                        CREATE TRIGGER skip_copy_victory BEFORE UPDATE OF {column} ON global_missions
+                        WHEN NEW.mission_id = {mission_id} AND {predicate}
                         BEGIN SELECT RAISE(IGNORE); END
                     """)
                 send_attack(client, 84013)
@@ -21546,14 +21569,66 @@ class GlobalGameTest(unittest.TestCase):
                     database.execute("DROP TRIGGER skip_copy_victory")
                 self.assertEqual(game.role("local", role)["scene_class"], trial.class_id)
                 attack(client, 84013, 0)
-                self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
-                self.take(client, 10167)
-                self.assertEqual(self.read_scene(client, role, class_id=source.class_id, include_config=False),
-                                 return_position)
-                client.send(10276, integer(1, 1))
-                finish_scene_sync(client)
+                if victory_seconds is None:
+                    self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
+                    self.take(client, 10167)
+                    self.assertEqual(self.read_scene(client, role, class_id=source.class_id, include_config=False),
+                                     return_position)
+                    client.send(10276, integer(1, 1))
+                    finish_scene_sync(client)
+                else:
+                    self.assertEqual(self.take(client, 11461), {1: 10_005})
+                    self.assertEqual(self.take(client, 11977), {1: 1, 2: trial.class_id, 11: 5000})
+                    client.send(10449)
+                    send_attack(client, 84013)
+                    self.flush_commands(client)
+
+        if victory_seconds is not None and not return_offline:
+            wall_time[0] = 10_002
+            with run() as (web, game):
+                web.clock = lambda: wall_time[0]
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.assertEqual(self.read_scene(client, role, class_id=trial.class_id), trial_spawn)
+                    if return_on_ack:
+                        wall_time[0] = 10_005
+                    client.send(10276, integer(1, 1))
+                    if not return_on_ack:
+                        self.assertEqual(self.take(client, 11461), {1: 10_005})
+                        self.assertEqual(self.take(client, 11977), {1: 1, 2: trial.class_id, 11: 3000})
+                        self.assertEqual(self.take(client, 12908), {1: 9})
+                        finish_scene_sync(client)
+                        self.assert_mission_entry(self.take(client, 11306, repeated=True)[0][1], mission_id, 1)
+                        wall_time[0] = 10_004.99
+                        self.flush_commands(client)
+                        with closing(web.connect()) as database:
+                            database.execute("""
+                                CREATE TRIGGER skip_copy_return BEFORE UPDATE OF scene_class ON global_roles
+                                WHEN NEW.scene_class <> OLD.scene_class
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        wall_time[0] = 10_005
+                        game.service_actions()
+                        self.flush_commands(client)
+                        with closing(web.connect()) as database:
+                            pending = database.execute("""
+                                SELECT stage, copy_result_until FROM global_missions
+                                WHERE character_id = ? AND mission_id = ?
+                            """, (role, mission_id)).fetchone()
+                            self.assertEqual(tuple(pending), (1, 10_005_000))
+                            database.execute("DROP TRIGGER skip_copy_return")
+                    self.assertEqual(self.take(client, 11525), {1: mission_id, 2: 0, 3: 0, 4: 2})
+                    self.assertEqual(self.take(client, 11827), {1: mission_id, 2: 0, 3: 2})
+                    self.take(client, 10167)
+                    self.assertEqual(self.read_scene(client, role, class_id=source.class_id, include_config=False),
+                                     return_position)
 
         with run() as (web, game):
+            if return_offline:
+                web.clock = lambda: 10_006
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)

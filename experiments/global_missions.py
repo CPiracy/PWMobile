@@ -43,6 +43,7 @@ MISSION_SCHEMA = """
         loot_count INTEGER NOT NULL DEFAULT 0 CHECK (loot_count BETWEEN 0 AND 2147483647),
         copy_event INTEGER NOT NULL DEFAULT 0 CHECK (copy_event >= 0),
         timer_deadline REAL,
+        copy_result_until INTEGER,
         PRIMARY KEY (character_id, mission_id)
     )
 """
@@ -194,6 +195,7 @@ class MissionCopyScene:
     transient_mount: MissionCopyMount | None = None
     announce_first_event_on_assignment: bool = False
     block_while_counter_buff_active: bool = False
+    victory_exit_seconds: int | None = None
 
     def admits(self, database, role):
         return (role["level"] >= self.min_level and role["profession"] == self.profession
@@ -329,6 +331,8 @@ def initialize_missions(database):
         """)
     if "timer_deadline" not in columns:
         database.execute("ALTER TABLE global_missions ADD COLUMN timer_deadline REAL")
+    if "copy_result_until" not in columns:
+        database.execute("ALTER TABLE global_missions ADD COLUMN copy_result_until INTEGER")
 
 
 def mission_timers(database, role_id, now):
@@ -544,7 +548,8 @@ def parse_mission(profile, previous_mission_id):
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
         optional_copy_fields = {"defeat_targets", "events", "return_position", "transient_mount",
-                                "announce_first_event_on_assignment", "block_while_counter_buff_active"}
+                                "announce_first_event_on_assignment", "block_while_counter_buff_active",
+                                "victory_exit_seconds"}
         if (not isinstance(values, dict)
                 or values.keys() - optional_copy_fields != {"scene_class", "min_level", "profession",
                                                              "excluded_missions"}):
@@ -575,10 +580,15 @@ def parse_mission(profile, previous_mission_id):
         transient_mount = parse_copy_mount(values["transient_mount"]) if "transient_mount" in values else None
         if transient_mount is not None and not events:
             raise ValueError("A transient mount requires scripted mission copy events")
+        victory_exit = values.get("victory_exit_seconds")
+        if victory_exit is not None and (type(victory_exit) is not int or not 1 <= victory_exit <= 60
+                                         or not events or not defeat_targets):
+            raise ValueError("A victory exit delay requires scripted events and final battle targets")
         copy_scene = MissionCopyScene(destination, level, profession, tuple(excluded), tuple(defeat_targets),
                                       events, return_position, transient_mount,
                                       announce_first_event_on_assignment=announce_first,
-                                      block_while_counter_buff_active=block_while_counter_buff_active)
+                                      block_while_counter_buff_active=block_while_counter_buff_active,
+                                      victory_exit_seconds=victory_exit)
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
     elif action.keys() == {"countdown_seconds"}:

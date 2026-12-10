@@ -206,6 +206,32 @@ GUID, вышедшего участника, а также откат лота, 
 [Запросы таймера](screenshots/world-auction/rtx-20261210-guild-expiry/events.ndjson) ·
 [Итог SQLite](screenshots/world-auction/rtx-20261210-guild-expiry/after.json)
 
+#### Вкладка Review после расчёта Guild League
+
+Global AppGallery 17990 / ASTC 3715 на RTX завершил лот Guild League со
+ставкой 37. В `10771` пришёл `FINISH`, SQLite сохранила одну выдачу
+предмета `2245 ×1`. Первый тап **Review** отправил `10131` и пустой `10702`.
+Вкладка открылась пустой с подписью о 30 последних записях. Обмен
+`11627 → 12867` относится к **Sell → Records** и в этом прогоне отсутствовал.
+
+`StallReviewRecordWindow.OnEnable` (`0x34DD428`) запрашивает `10702` для
+`PlayerAuctionReview`. Полный ответ `12388` (`0x43E2A78`, обработчик
+`0x592E40C`) передаёт повторяемыми полями 1–8 GUID записи, состояние,
+ID предмета, ID спутника, количество, сумму, время и `IsGold`. Поле 9
+задаёт процент комиссии. `IsGold[0]=false` выбирает аукционный список,
+`true` — список лавки. `12644` добавляет отдельную запись в тот же список.
+
+По строкам EN ASTC `14245`–`14250` и `155728` Review описывает проверку
+продажи редкого предмета и апелляцию. При успешной проверке продавцу
+положена почтовая выплата за вычетом комиссии в Gold Ingot (B).
+Сохранённая квитанция Guild League отражает прямую выдачу предмета
+и тестовые кредиты. Штатный экран истории Guild League остаётся открытым.
+
+[Итог лота](screenshots/world-auction/rtx-20261210-review/finished.png) ·
+[Экран Review](screenshots/world-auction/rtx-20261210-review/review.png) ·
+[Запросы Review](screenshots/world-auction/rtx-20261210-review/review-events.ndjson) ·
+[#18](https://github.com/CPiracy/PWMobile/issues/18)
+
 ### История локальных сделок
 
 При включённом `buyout_starting_balance` запрос `GET /characters/{id}/auction/history` с Bearer-токеном показывает совершённые выкупы принадлежащей аккаунту роли. В `sales` сначала идут новые сделки. Каждая запись содержит идентификатор лота `lot_id`, предмет `item_id`, количество `quantity`, цену `price`, валюту `currency` и время расчёта `purchased_at` в секундах Unix. `side` обозначает участие роли как `buyer` или `seller`.

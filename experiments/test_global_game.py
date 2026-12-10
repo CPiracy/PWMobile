@@ -19899,6 +19899,61 @@ class GlobalGameTest(unittest.TestCase):
                     self.read_scene(client, other, class_id=scene.class_id)
                     self.assertEqual(unlocks(client, 10276, integer(1, 1)), [(10433, {2: 1})])
 
+    def test_function_unlock_waits_for_the_roles_level_after_turn_in(self):
+        """Publish the unlock only when the stored quest and current level both qualify."""
+        mission_id, function_id = 1988, 92
+        scene = Scene(41, (0.0, 0.0, 0.0))
+        quest = dict(LAB_QUEST, mission_id=mission_id, unlock_function=function_id,
+                     unlock_function_min_level=3, experience=0, action={"complete_on_accept": True})
+        transition = {"exp_required": 7, "stat_increases_by_profession": {"1": {}}}
+        progression = {"automatic": {"max_auto_level": 3, "server_level": 3,
+                                     "levels": {"1": transition, "2": transition}}}
+        options = dict(quest=quest, progression=progression, starting_stats=LAB_STARTING_STATS)
+
+        def unlocks(client):
+            client.send(1)
+            updates = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                opcode, payload = packet
+                if opcode == 1:
+                    client.send(2)
+                elif opcode == 10433:
+                    updates.append(dict(scalar_fields(payload)))
+            return updates
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "EarlyPetQuest")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(unlocks(client), [{2: 1}])
+                client.send(11257, integer(1, mission_id))
+                self.assert_mission_entry(self.take(client, 10482)[1], mission_id, 1)
+                self.take(client, 11827)
+                self.take(client, 11827)
+                client.send(12895, integer(1, mission_id))
+                self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
+                self.assertEqual(unlocks(client), [])
+                self.assertTrue(game.grant_experience("local", role, 7))
+                self.assertEqual(unlocks(client), [])
+
+        with self.serve(scene, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(unlocks(client), [{2: 1}])
+                self.assertTrue(game.grant_experience("local", role, 7))
+                self.assertEqual(unlocks(client), [{1: function_id, 2: 0}])
+                self.assertTrue(game.grant_experience("local", role, 7))
+                self.assertEqual(unlocks(client), [])
+
     def test_branchfrost_maze_uses_authored_gate_and_native_leave_trigger(self):
         """Enter at level 20, retain the assigned copy and leave through its trigger."""
         source = Scene(41, (0.0, 0.0, 0.0), practice_maze=True)

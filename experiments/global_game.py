@@ -1221,6 +1221,7 @@ class GameHandler(BaseRequestHandler):
         self.world_chat_author = None
         self.guild_chat_membership_announced = False
         self.mission_list_sent = False
+        self.mission_function_ids = set()
         self.achievement_level_seen = None
         self.next_mission_deadline = None
         self.copy_victory = None
@@ -2373,7 +2374,7 @@ class GameHandler(BaseRequestHandler):
                     and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
                 self.sync_missions(send_list=not self.mission_list_sent)
             if first_ack and role is not None and self.server.mission_function_unlocks:
-                self.sync_mission_function_unlocks()
+                self.sync_mission_function_unlocks(role, snapshot=True)
             if first_ack and role is not None:
                 if self.server.scene_players:
                     visual = self.server.weapon_visual(self.role_id)
@@ -2410,6 +2411,7 @@ class GameHandler(BaseRequestHandler):
             if role is not None:
                 self.publish_level(role)
                 self.sync_attributes(role)
+                self.sync_mission_function_unlocks(role)
                 if self.server.level_gate is not None:
                     self.send_role_view(role)
         elif (message == MOVE and self.role_id is not None
@@ -4981,7 +4983,7 @@ class GameHandler(BaseRequestHandler):
                 if self.server.title_luck_bonuses and not sends_full_attributes:
                     self.sync_attributes(role)
         if advanced:
-            self.publish_experience(role, quest.experience, advanced=True)
+            self.publish_experience(role, quest.experience, advanced=True, announce_unlocks=False)
         attributes = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         if quest.skill_soul and not sends_full_attributes:
             attributes[SKILL_SOUL_FIELD] = role["skill_soul"]
@@ -5005,20 +5007,30 @@ class GameHandler(BaseRequestHandler):
             if attributes:
                 self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
             self.reply(MISSION_COMMIT_RESULT, response)
-        if quest.unlock_function is not None:
-            self.reply(UNLOCK_FUNCTION, integer(1, quest.unlock_function) + integer(2, 0))
+        if advanced or quest.unlock_function is not None:
+            self.sync_mission_function_unlocks(role)
 
-    def sync_mission_function_unlocks(self):
-        """Restore function access from the selected role's completed missions.
+    def sync_mission_function_unlocks(self, role, *, snapshot=False):
+        """Publish the functions earned by the role's quests and current level.
 
-        Include the login flag even when the list is empty, so the client can
-        restore the current functions without repeating a first-unlock notice.
+        Send a full snapshot on scene entry. During play, send each newly
+        eligible function once, when either prerequisite is satisfied last.
+
+        Args:
+            role: Committed character with the latest progression level.
+            snapshot: Whether the client is restoring the whole function list.
         """
+        if not self.server.mission_function_unlocks or not self.scene_acknowledged:
+            return
         with closing(self.server.world.connect()) as database:
-            unlocked = b"".join(integer(1, function_id)
-                                for mission_id, function_id in self.server.mission_function_unlocks
-                                if mission_is_turned_in(database, self.role_id, mission_id))
-        self.reply(UNLOCK_FUNCTION, unlocked + integer(2, 1))
+            available = [quest.unlock_function for quest in self.server.mission_function_unlocks
+                         if role["level"] >= quest.unlock_function_min_level
+                         and mission_is_turned_in(database, role["id"], quest.mission_id)]
+        announced = [function_id for function_id in available if snapshot or function_id not in self.mission_function_ids]
+        self.mission_function_ids = set(available)
+        if snapshot or announced:
+            self.reply(UNLOCK_FUNCTION, b"".join(integer(1, function_id) for function_id in announced)
+                       + integer(2, snapshot))
 
     def abandon_mission(self, payload):
         """Reply to a native request to abandon a quest.
@@ -5420,11 +5432,13 @@ class GameHandler(BaseRequestHandler):
         for peer, receiver in listeners:
             peer.write_reply(BROADCAST_ATTRIBUTES, announcement, expected_player=receiver, visible_player=player)
 
-    def publish_experience(self, role, amount, *, advanced=False):
+    def publish_experience(self, role, amount, *, advanced=False, announce_unlocks=True):
         self.sync_attributes(role)
         if advanced:
             self.publish_level(role)
         self.reply(GET_EXPERIENCE, integer(1, amount))
+        if advanced and announce_unlocks:
+            self.sync_mission_function_unlocks(role)
 
     def prepare_public_chat(self, chat, channel, cooldown, *, minimum_level=0):
         """Prepare a public message from the current role in a confirmed scene.
@@ -6905,8 +6919,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
-        self.mission_function_unlocks = tuple((mission.mission_id, mission.unlock_function)
-                                              for mission in self.missions.values()
+        self.mission_function_unlocks = tuple(mission for mission in self.missions.values()
                                               if mission.unlock_function is not None)
         self.cultivation = None
         if cultivation is not None:

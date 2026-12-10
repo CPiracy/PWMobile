@@ -1,0 +1,16 @@
+{"time":"2026-12-10T20:10:10+00:00","event":"game_role_selected","role_id":1}
+{"time":"2026-12-10T20:10:10+00:00","event":"pavilion17_reply","role_id":1,"message":12035,"fields":{"1301":1}}
+{"time":"2026-12-10T20:10:17+00:00","event":"pavilion17_reply","role_id":1,"message":12432,"fields":{"112":4000}}
+{"time":"2026-12-10T20:11:11+00:00","event":"pavilion17_request","role_id":1,"message":12846,"fields":{"1":2}}
+{"time":"2026-12-10T20:11:11+00:00","event":"pavilion17_reply","role_id":1,"message":11547,"fields":{"1":2,"2":8109,"3":1,"4":20,"5":2000,"6":1,"7":1,"8":1,"9":-1,"10":0,"11":0}}
+{"time":"2026-12-10T20:11:29+00:00","event":"pavilion17_request","role_id":1,"message":11120,"fields":{"1":1,"2":1,"3":2000}}
+{"time":"2026-12-10T20:11:29+00:00","event":"pavilion17_reply","role_id":1,"message":10408,"fields":{"1":8109,"2":1,"3":1,"4":1}}
+{"time":"2026-12-10T20:11:29+00:00","event":"pavilion17_reply","role_id":1,"message":12432,"fields":{"112":2000}}
+{"time":"2026-12-10T20:11:29+00:00","event":"pavilion17_reply","role_id":1,"message":11547,"fields":{"1":2,"2":8109,"3":1,"4":20,"5":2000,"6":0,"7":1,"8":1,"9":-1,"10":0,"11":1}}
+{"time":"2026-12-10T20:12:05+00:00","event":"pavilion17_request","role_id":1,"message":11120,"fields":{"1":1,"2":0,"3":0}}
+{"time":"2026-12-10T20:13:09+00:00","event":"game_role_selected","role_id":1}
+{"time":"2026-12-10T20:13:09+00:00","event":"pavilion17_reply","role_id":1,"message":12035,"fields":{"1301":1}}
+{"time":"2026-12-10T20:13:15+00:00","event":"pavilion17_reply","role_id":1,"message":10408,"fields":{"1":8109,"2":1,"3":1,"4":1}}
+{"time":"2026-12-10T20:13:15+00:00","event":"pavilion17_reply","role_id":1,"message":12432,"fields":{"112":2000}}
+{"time":"2026-12-10T20:13:48+00:00","event":"pavilion17_request","role_id":1,"message":12846,"fields":{"1":2}}
+{"time":"2026-12-10T20:13:48+00:00","event":"pavilion17_reply","role_id":1,"message":11547,"fields":{"1":2,"2":8109,"3":1,"4":20,"5":2000,"6":0,"7":1,"8":1,"9":-1,"10":0,"11":0}}

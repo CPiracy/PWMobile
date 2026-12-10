@@ -166,7 +166,12 @@ class SceneMissionPortalTest(unittest.TestCase):
         ]
         bag = {"slots": 2, "items": {str(reward): {"max_stack": 12, "bound": True}}}
         phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
-        heights = (5.75, 5.25, 4.75, 4.25, 3.75)
+        points = (
+            upper, upper, (0.75, 5.75, 0.25), (1.0, 5.25, 0.25),
+            (1.25, 4.75, 0.25), (1.5, 4.25, 0.25), (2.25, 3.75, 0.25),
+            lower, lower,
+        )
+        elapsed = (0, 0, 0.25, 0.375, 0.5, 0.625, 0.75, 0.78125, 0.90625)
         now = monotonic()
 
         def saved_state(database, role):
@@ -218,16 +223,16 @@ class SceneMissionPortalTest(unittest.TestCase):
             self.assertIn((12550, integer(1, first) + integer(2, 1)), self.replies(client))
             self.assertEqual(saved_state(database, role), ((scene_class, 1, *upper), stages, []))
 
-            for index, (times, section) in enumerate(phases):
+            for index, ((times, section), xyz, seconds) in enumerate(zip(phases, points, elapsed, strict=True)):
                 now += 0.125
                 if index < 2:
-                    xyz, timestamp, motion = upper, 27, (0, 0, 0, index / 3)
+                    motion = (0, 0, 0, index / 3)
+                elif index == 7:
+                    motion = (0, 0, 0, 0.03125)
                 else:
-                    xyz = (upper[0] + index * 0.25, heights[index - 2], upper[2]) if index < 7 else lower
-                    timestamp = 27 + index * 0.125
                     motion = (0.25, 0, 0, 0.125)
                 client.send(12027, integer(1, times) + fixture.position(xyz, 2)
-                            + fixture.position((timestamp,), 5)
+                            + fixture.position((27 + seconds,), 5)
                             + integer(6, section) + fixture.position(motion, 7))
                 ack = self.take(client, 11101)
                 self.assertEqual((ack[1], ack[2], ack[7]), (role, times, section))

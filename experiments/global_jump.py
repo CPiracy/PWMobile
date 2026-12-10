@@ -101,16 +101,19 @@ class JumpAttempt:
     started_at: float
     received: float
 
-    def advance(self, report, now):
+    def advance(self, report, now, *, ground_contact=False):
         """Accept the next bounded jump report.
 
         A stationary takeoff transition can share the timestamp of the initial
         report when the client emits both phases from the same simulation tick.
         Other reports must advance client time before position can change.
+        At verified ground contact the client can place the actor directly
+        on the surface below the last landing report.
 
         Args:
             report: Decoded native report for the active attempt.
             now: Current monotonic server time in seconds.
+            ground_contact: The current terminal position was verified on the destination surface.
 
         Returns:
             Whether the report advanced the attempt.
@@ -122,12 +125,14 @@ class JumpAttempt:
         stationary_takeoff = (seconds == 0 and previous.phase == (1, 1) and report.phase == (1, 2)
                               and report.position == previous.position and report.motion[:3] == (0, 0, 0)
                               and report.motion[3] > 0)
+        surface_snap = (ground_contact and previous.phase == PHASES[-3] and report.phase == PHASES[-2]
+                        and dx == dz == 0 and dy < 0)
         if (report.phase not in PHASES[step:step + 2] or previous.phase == PHASES[-1]
                 or now - self.received > REPORT_TIMEOUT or now - self.started_at > 45
                 or not (0 < seconds <= 0.34 or stationary_takeoff)
                 or report.timestamp - self.started > now - self.started_at + 0.35
                 or math.hypot(dx, dy, dz) > 4 or math.hypot(dx, dz) > 12 * seconds
-                or not -30 * seconds <= dy <= 25 * seconds):
+                or dy > 25 * seconds or (dy < -30 * seconds and not surface_snap)):
             return False
         if (report.phase == PHASES[-1]
                 and struct.pack("<3f", *report.position) != struct.pack("<3f", *previous.position)):

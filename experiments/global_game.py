@@ -1737,18 +1737,19 @@ class GameHandler(BaseRequestHandler):
         if (self.copy_mount is not None or self.practice_aircraft is not None
                 or ground.cell_at(report.position[0], report.position[2]) is None):
             return None
-        if attempt is not None and attempt.serial == self.client_move_serial and attempt.advance(report, now):
-            if report.phase == global_jump.PHASES[-2]:
-                landing = global_jump.surface(ground, report.position)
-                if landing is None or not profile.landing.contains(landing):
-                    return None
-        elif (report.phase == global_jump.PHASES[0] and profile.departure.contains(self.position)
-              and global_jump.surface(ground, self.position) is not None
-              and math.dist(report.position, self.position) <= 2 and report.position[1] >= self.position[1] - 0.02
-              and self.jump_mission_finished(profile)):
+        ground_contact = report.phase == global_jump.PHASES[-2]
+        if ground_contact:
+            landing = global_jump.surface(ground, report.position)
+            if landing is None or not profile.landing.contains(landing):
+                return None
+        if (attempt is None or attempt.serial != self.client_move_serial
+                or not attempt.advance(report, now, ground_contact=ground_contact)):
+            if (report.phase != global_jump.PHASES[0] or not profile.departure.contains(self.position)
+                    or global_jump.surface(ground, self.position) is None
+                    or math.dist(report.position, self.position) > 2 or report.position[1] < self.position[1] - 0.02
+                    or not self.jump_mission_finished(profile)):
+                return None
             attempt = global_jump.JumpAttempt(self.client_move_serial, self.position, report, report.timestamp, now, now)
-        else:
-            return None
         self.jump_attempt = attempt
         return report.notification(role_id)
 

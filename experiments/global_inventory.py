@@ -586,7 +586,7 @@ def owned_bag_stack(database, role_id, guid):
     return None
 
 
-def item_for_use(database, role, profile, guid, count):
+def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()):
     """Return a selected backpack stack with an eligible use effect.
 
     Args:
@@ -595,6 +595,7 @@ def item_for_use(database, role, profile, guid, count):
         profile: Backpack catalogue with use and level requirements.
         guid: Requested stack GUID.
         count: Quantity to use from the stack.
+        additional_item_ids: Profile-owned item IDs with a separate authored use effect.
 
     Returns:
         Slot, stack, and effect rule, or None if the request is ineligible.
@@ -605,7 +606,7 @@ def item_for_use(database, role, profile, guid, count):
     item = profile.items.get(stack.item_id)
     if item is None or not item.min_level <= role["level"] <= item.max_level or not 0 < count <= stack.quantity:
         return None
-    if profile.chat_frame and stack.item_id == CHAT_FRAME_ITEM:
+    if (profile.chat_frame and stack.item_id == CHAT_FRAME_ITEM) or stack.item_id in additional_item_ids:
         return (slot, stack, item) if count == 1 else None
     if (item.restore_resource is None and item.wallet_credit is None and item.mount_skin is None
             and item.costume is None):

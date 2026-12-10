@@ -95,6 +95,7 @@ class ArtifactPack:
 
     capacity: int
     artifacts: dict[int, Artifact]
+    acquisitions: dict[int, tuple[int, int]]
 
     @classmethod
     def parse(cls, config, bag):
@@ -102,7 +103,7 @@ class ArtifactPack:
 
         Args:
             config: Pack capacity and artifact definitions keyed by decimal ID.
-            bag: Optional backpack profile supplying authored upgrade materials.
+            bag: Optional backpack profile supplying upgrade and acquisition materials.
         Returns:
             A configured artifact pack or None when disabled.
         Raises:
@@ -115,13 +116,14 @@ class ArtifactPack:
                 or not isinstance(config["artifacts"], dict) or not config["artifacts"]):
             raise ValueError("Artifact profile requires a positive capacity and a catalog")
         artifacts = {}
+        acquisitions = {}
         for key, row in config["artifacts"].items():
             if (not isinstance(key, str) or not 1 <= len(key) <= 10
                     or not key.isascii() or not key.isdecimal() or key.startswith("0")
                     or not positive_item_integer(int(key))):
                 raise ValueError("Invalid artifact data ID")
             if (not isinstance(row, dict)
-                    or row.keys() - {"upgrade_material", "initial_sync_level"}
+                    or row.keys() - {"upgrade_material", "initial_sync_level", "acquisition_material"}
                     != {"minimum_level", "quality", "color", "base_level"}
                     or not positive_item_integer(row["minimum_level"])
                     or any(type(row[field]) is not int or not 0 <= row[field] <= MAX_ITEM_INTEGER
@@ -136,10 +138,43 @@ class ArtifactPack:
             sync_level = row.get("initial_sync_level")
             if sync_level is not None and (type(sync_level) is not int or not 0 <= sync_level < MAX_ITEM_INTEGER):
                 raise ValueError("Artifact Sync requires an initial level with room for one increase")
-            artifacts[int(key)] = Artifact(**(row | {
+            properties = dict(row)
+            acquisition = properties.pop("acquisition_material", None)
+            if acquisition is not None:
+                if (bag is None or not isinstance(acquisition, dict)
+                        or acquisition.keys() != {"item_id", "position"}
+                        or not positive_item_integer(acquisition["item_id"])
+                        or acquisition["item_id"] not in bag.items
+                        or type(acquisition["position"]) is not int
+                        or not 0 <= acquisition["position"] < config["capacity"]):
+                    raise ValueError("Artifact acquisition requires a configured backpack item and pack position")
+                if acquisition["item_id"] in acquisitions:
+                    raise ValueError("Artifact acquisition items must be unique")
+                acquisitions[acquisition["item_id"]] = (int(key), acquisition["position"])
+            artifacts[int(key)] = Artifact(**(properties | {
                 "upgrade_material": material, "initial_sync_level": sync_level,
             }))
-        return cls(config["capacity"], artifacts)
+        return cls(config["capacity"], artifacts, acquisitions)
+
+    def acquire(self, database, role_id, data_id, position):
+        """Save one artifact in its configured pack position if the position is empty.
+
+        The caller owns the transaction so the deposit and material use commit together.
+
+        Args:
+            database: Connection in the caller's write transaction.
+            role_id: Current role whose account ownership has been checked.
+            data_id: Configured artifact ID to add.
+            position: Zero-based position from the acquisition rule.
+        Returns:
+            Whether the artifact was inserted into its reserved position.
+        """
+        saved = database.execute("""
+            INSERT INTO global_artifact_pack (character_id, pack_pos, data_id)
+            VALUES (?, ?, ?)
+            ON CONFLICT (character_id, pack_pos) DO NOTHING
+        """, (role_id, position, data_id))
+        return saved.rowcount == 1
 
     def snapshot(self, database, role_id):
         """Encode the current artifact pack and active position for scene entry.

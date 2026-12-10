@@ -4125,6 +4125,11 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         role, slots, item, balances = result
+        if "acquired_artifact" in role.keys():
+            record("game_artifact_acquired", role_id=self.role_id, data_id=role["acquired_artifact"])
+            self.publish_bag_slots(slots)
+            self.reply(ARTIFACT_PACK, role["artifact_pack_update"])
+            return
         if "chat_frame_expires" in role.keys():
             expires = role["chat_frame_expires"]
             record("game_chat_frame_unlocked", role_id=self.role_id, guid=guid, expires_at=expires)
@@ -8969,10 +8974,23 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or (role["hp"] is not None and role["hp"] <= 0):
                 return None
-            prepared = item_for_use(database, role, self.bag, guid, count)
+            acquisitions = self.artifacts.acquisitions if self.artifacts is not None else {}
+            prepared = item_for_use(database, role, self.bag, guid, count,
+                                    additional_item_ids=acquisitions)
             if prepared is None:
                 return None
             slot, stack, item = prepared
+            if (acquisition := acquisitions.get(stack.item_id)) is not None:
+                data_id, position = acquisition
+                try:
+                    if not self.artifacts.acquire(database, role_id, data_id, position):
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                    pack = self.artifacts.snapshot(database, role_id)
+                except sqlite3.IntegrityError:
+                    database.rollback()
+                    return None
+                return dict(role, acquired_artifact=data_id, artifact_pack_update=pack), slots, item, {}
             if self.chat_frame and stack.item_id == global_chat_frames.CHAT_FRAME_ITEM:
                 try:
                     expires = global_chat_frames.grant_chat_frame(database, role_id, int(self.world.clock()))

@@ -741,6 +741,8 @@ GUID, количество и привязку. Целевой исход для
 
 ##### Контроль обычного стака в исходном Global
 
+Запрос `12535` передаёт серверу только GUID стака. В Global 17990 `WareHouseWindow.OnClickStoragePackItem` (`0x32E8350`) записывает GUID, а сериализатор `0x4182194` отправляет поле 1. В обратном направлении `GC_UPDATEITEM_Handler.ReceivePacket` (`0x599C0C0`) вызывает `GetItemPack` (`0x3C3F4DC`) по типу контейнера из `10408`. Клиент применяет назначение из ответа. Для проверки политики исходного сервера нужен возврат самого Crimson Stone из Depot с разной заполненностью отсеков. [Поля обновления](../experiments/protocol/global_17990_item_update.proto)
+
 В AppGallery Global 17990 / ASTC 3718 гостевая роль 9-го уровня добралась до
 Bank Clerk через Archosaur Outskirts. Метка `To [Archosaur City]` на карте
 довела роль до южной точки Outskirts. Затем одноимённая строка в списке NPC

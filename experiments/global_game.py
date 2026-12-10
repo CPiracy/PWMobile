@@ -6672,6 +6672,9 @@ class GameHandler(BaseRequestHandler):
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             if (shop := self.server.token_shop) is not None:
                 config += integer(OPEN_TOKEN_SHOP, shop.enabled)
+            if (limited := self.server.common_limit_shop) is not None and any(
+                    offer.shop_type == limited_shop.PAVILION_SHOP_TYPE for offer in limited.offers.values()):
+                config += integer(limited_shop.OPEN_PAVILION_FIELD, 1)
             if self.server.test_guild_auction:
                 config += integer(global_auction.OPEN_GUILD_AUCTION, 1)
             if self.server.auction is not None:

@@ -241,6 +241,12 @@ class AuthoredHomeTest(unittest.TestCase):
                     home_guids.append(self.assigned_home(client, role))
                     self.expect_scene(client, role, START)
                     self.acknowledge(client)
+            with closing(game.world.connect()) as database, database:
+                campaign = local_campaign.load(database, roles[1], int(game.world.clock()))
+                campaign.data["plot"] = {"objects": [
+                    {"kind": "waypost", "cell": [0, 0], "level": 2},
+                ]}
+                local_campaign.save(database, roles[1], campaign)
 
         guest, host = roles
         guest_guid, host_guid = home_guids
@@ -258,7 +264,11 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 1})
                     self.assertEqual(self.assigned_home(client, guest), guest_guid)
                     self.expect_scene(client, guest, expected, instance=instance)
-                    self.acknowledge(client)
+                    if expected is HOME:
+                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True)
+                        self.assertEqual(list(layout.values()), [(11.0, 7.0, 81.0)])
+                    else:
+                        self.acknowledge(client)
                     if expected is START:
                         for target in (host_guid, 2**64 - 2):
                             client.send(11866, integer(1, target))
@@ -266,10 +276,9 @@ class AuthoredHomeTest(unittest.TestCase):
                     if stage == "grant":
                         self.set_guest_access(web, host_token, host, guest, allowed=True)
                         client.send(11866, integer(1, host_guid))
-                        client.send(1)
                         self.expect_scene(client, guest, HOME, instance=host)
-                        self.take(client, 2)
-                        self.acknowledge(client)
+                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True)
+                        self.assertEqual(list(layout.values()), [(11.0, 7.0, 81.0)])
 
     def set_guest_access(self, web, token, host, guest, *, allowed):
         """Change the guest permission through its authenticated HTTP entry point.

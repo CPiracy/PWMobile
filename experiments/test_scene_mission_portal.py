@@ -166,7 +166,7 @@ class SceneMissionPortalTest(unittest.TestCase):
         ]
         bag = {"slots": 2, "items": {str(reward): {"max_stack": 12, "bound": True}}}
         phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
-        heights = (6, 6.25, 5.75, 5.25, 4.75, 4.25, 3.75)
+        heights = (5.75, 5.25, 4.75, 4.25, 3.75)
         now = monotonic()
 
         def saved_state(database, role):
@@ -212,6 +212,7 @@ class SceneMissionPortalTest(unittest.TestCase):
             serial = self.take(client, 11804)[1]
             self.assertNotEqual(serial, initial_serial)
             self.replies(client)
+            self.assertEqual(saved_state(database, role), ((scene_class, 1, *upper), [(first, 1)], []))
 
             client.send(12040, integer(1, first) + integer(2, 0) + integer(3, 2))
             self.assertIn((12550, integer(1, first) + integer(2, 1)), self.replies(client))
@@ -219,10 +220,15 @@ class SceneMissionPortalTest(unittest.TestCase):
 
             for index, (times, section) in enumerate(phases):
                 now += 0.125
-                xyz = (upper[0] + index * 0.25, heights[index], upper[2]) if index < len(heights) else lower
+                if index < 2:
+                    xyz, timestamp, motion = upper, 27, (0, 0, 0, index / 3)
+                else:
+                    xyz = (upper[0] + index * 0.25, heights[index - 2], upper[2]) if index < 7 else lower
+                    timestamp = 27 + index * 0.125
+                    motion = (0.25, 0, 0, 0.125)
                 client.send(12027, integer(1, times) + fixture.position(xyz, 2)
-                            + fixture.position((27 + index * 0.125,), 5)
-                            + integer(6, section) + fixture.position((0.25, 0, 0, 0.125), 7))
+                            + fixture.position((timestamp,), 5)
+                            + integer(6, section) + fixture.position(motion, 7))
                 ack = self.take(client, 11101)
                 self.assertEqual((ack[1], ack[2], ack[7]), (role, times, section))
                 if index >= 7:

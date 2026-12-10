@@ -102,14 +102,30 @@ class JumpAttempt:
     received: float
 
     def advance(self, report, now):
-        """Accept repeats or the next phase within observed motion bounds with slack."""
+        """Accept the next bounded jump report.
+
+        A stationary takeoff transition can share the timestamp of the initial
+        report when the client emits both phases from the same simulation tick.
+        Other reports must advance client time before position can change.
+
+        Args:
+            report: Decoded native report for the active attempt.
+            now: Current monotonic server time in seconds.
+
+        Returns:
+            Whether the report advanced the attempt.
+        """
         previous = self.report
         step = PHASES.index(previous.phase)
         seconds = report.timestamp - previous.timestamp
         dx, dy, dz = (end - start for start, end in zip(previous.position, report.position))
+        stationary_takeoff = (seconds == 0 and previous.phase == (1, 1) and report.phase == (1, 2)
+                              and report.position == previous.position and report.motion[:3] == (0, 0, 0)
+                              and report.motion[3] > 0)
         if (report.phase not in PHASES[step:step + 2] or previous.phase == PHASES[-1]
                 or now - self.received > REPORT_TIMEOUT or now - self.started_at > 45
-                or not 0 < seconds <= 0.34 or report.timestamp - self.started > now - self.started_at + 0.35
+                or not (0 < seconds <= 0.34 or stationary_takeoff)
+                or report.timestamp - self.started > now - self.started_at + 0.35
                 or math.hypot(dx, dy, dz) > 4 or math.hypot(dx, dz) > 12 * seconds
                 or not -30 * seconds <= dy <= 25 * seconds):
             return False

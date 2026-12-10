@@ -24565,6 +24565,89 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM party_join_requests").fetchone()[0], 0)
                 self.assertEqual(local_party.party_for(database, applicant_b_id)["id"], team_id)
 
+    def test_native_auto_team_stop_withdraws_only_the_current_roles_wait(self):
+        """Withdraw a waiting role via TCP and leave a readiness proposal intact."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        route = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        stop = integer(1, 2**64 - 1)
+        idle = (200, {"status": "idle"})
+        with self.serve(game_factory=factory) as (web, game):
+            web.clock = lambda: 1000
+            owner_token, owner_ticket = self.ticket(web, TEST_KEY)
+            other_token, other_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, other_ticket) as other:
+                roles = []
+                for client, token, name in ((owner, owner_token, "North"), (other, other_token, "West")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    roles.append(role)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    if client is other:
+                        self.take(owner, 12507)
+                        self.take(other, 12507)
+                    self.flush_commands(client)
+                    status, world = request(web.server_port, "POST", "/world/enter", token,
+                                            {"character_id": role, "locale": "EN"})
+                    self.assertEqual(status, 200, world)
+
+                waiting = (200, {"status": "waiting", "expires_at": 1060})
+                self.assertEqual(request(web.server_port, "POST", route, owner_token, join), waiting)
+                for client, payload in ((other, stop), (owner, b""), (owner, integer(1, 7)),
+                                        (owner, stop + integer(2, 1)), (owner, stop + stop)):
+                    with self.subTest(payload=payload, owner=client is owner):
+                        client.send(10628, payload)
+                        self.flush_commands(client)
+                        self.assertEqual(request(web.server_port, "GET", route, owner_token), waiting)
+
+                account = web.account_for_session("local")
+                owner_id = roles[0]
+                old_handler = game.active_handler(account, owner_id)
+                self.assertIsNotNone(old_handler)
+                status, replacement_ticket = request(web.server_port, "POST", "/game/tickets", owner_token, {})
+                self.assertEqual(status, 201, replacement_ticket)
+                with self.connect(game, replacement_ticket["ticket"]) as replacement:
+                    self.take(replacement, 10003)
+                    replacement.send(11271, integer(1, owner_id))
+                    self.assertEqual(self.take(replacement, 12354), {1: 0, 2: owner_id})
+                    self.read_scene(replacement, owner_id)
+                    replacement.send(10628, stop)
+                    self.flush_commands(replacement)
+                    self.assertEqual(request(web.server_port, "GET", route, owner_token), waiting)
+                    replacement.send(10276, integer(1, 1))
+                    self.take(replacement, 12507)
+                    self.flush_commands(replacement)
+
+                    with account.lock:
+                        current_handler = game.active_handler(account, owner_id)
+                        self.assertIsNotNone(current_handler)
+                        self.assertIsNot(current_handler, old_handler)
+                        self.assertEqual(old_handler.role_id, owner_id)
+                        old_handler.dispatch(10628, transform(stop, old_handler.nonce))
+                    self.assertEqual(request(web.server_port, "GET", route, owner_token), waiting)
+                    for _ in range(2):
+                        replacement.send(10628, stop)
+                        self.flush_commands(replacement)
+                        self.assertEqual(request(web.server_port, "GET", route, owner_token), idle)
+
+                    self.assertEqual(request(web.server_port, "POST", route, owner_token, join), waiting)
+                    status, proposal = request(web.server_port, "POST", route, other_token, join)
+                    self.assertEqual((status, proposal["status"]), (200, "confirming"))
+                    before = [request(web.server_port, "GET", route, token) for token in (owner_token, other_token)]
+                    replacement.send(10628, stop)
+                    self.flush_commands(replacement)
+                    self.assertEqual([request(web.server_port, "GET", route, token)
+                                      for token in (owner_token, other_token)], before)
+
+        with self.serve(game_factory=factory) as (web, _):
+            for key, role in zip((TEST_KEY, OTHER_KEY), roles):
+                token, _ = self.ticket(web, key)
+                status, world = request(web.server_port, "POST", "/world/enter", token,
+                                        {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, world)
+                self.assertEqual(request(web.server_port, "GET", route, token), idle)
+
     def test_native_team_invites_are_role_bound_and_refresh_both_rosters(self):
         """Verify role-bound invites, queue cleanup, and a rejoin whose reply was lost."""
         accounts = ACCOUNTS | {"observer": "third-account-test-key-for-native-protocol"}

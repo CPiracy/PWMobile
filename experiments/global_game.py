@@ -1869,7 +1869,8 @@ class GameHandler(BaseRequestHandler):
             self.send_personal_chat(transform(body, self.nonce))
             return
         if (message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE, global_party.KICK_MEMBER,
-                        global_party.CHANGE_LEADER, global_party.REQUEST_JOIN, global_party.ACCEPT_JOIN_REQUEST)
+                        global_party.CHANGE_LEADER, global_party.REQUEST_JOIN, global_party.ACCEPT_JOIN_REQUEST,
+                        global_party.AUTO_TEAM_REQUEST)
                 and self.server.scene_players):
             self.server.update_team(self, message, transform(body, self.nonce))
             return
@@ -7839,6 +7840,8 @@ class GlobalGameServer(ThreadingTCPServer):
     def update_team(self, handler, message, payload):
         """Apply a native team request and publish the resulting updates.
 
+        The auto-team stop request withdraws only an unmatched waiting entry.
+
         Args:
             handler: Connection sending the request for its current role.
             message: Native team request message ID.
@@ -7848,6 +7851,12 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.team_lock:
             peers = self.team_peers()
             if role_id not in peers or peers[role_id][0] is not handler:
+                return
+            if message == global_party.AUTO_TEAM_REQUEST:
+                if not handler.role_selection_pending and payload == integer(1, global_party.NO_TARGET):
+                    queue = self.world.matchmaking_queue
+                    if (entry := queue.get(role_id)) is not None and entry.proposal_id is None:
+                        local_party.cancel_matchmaking(queue, role_id)
                 return
             try:
                 target = global_party.invite_target(payload) if message == global_party.INVITE else None

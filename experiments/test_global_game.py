@@ -8417,6 +8417,9 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_sack_round_trip_updates_both_packs_and_preserves_the_guid(self):
         """Equip the Sack and move one whole eligible stack in both directions."""
+        from global_equipment import kit_pack_message
+        from global_inventory import Stack
+
         sack_id, material_id = 962563, 962564
         bag = {"slots": 3, "container": {"item_id": sack_id, "slots": 2,
                                          "native_sack_slot": True, "advertise_kitpack": True},
@@ -8424,8 +8427,11 @@ class GlobalGameTest(unittest.TestCase):
                          str(material_id): {"max_stack": 5, "bound": True}}}
         serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
         connect = partial(self.gem_socket_client, level=109, config={587: 0, 921: 1})
+        no_sack = kit_pack_message(0, {})
+        empty_sack = kit_pack_message(2, {})
         with serve() as (web, game):
             role = game.create_role("local", "WithdrawingSack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            sibling = game.create_role("local", "WithoutSack", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             with closing(web.connect()) as database, database:
                 database.execute("UPDATE global_role_stats SET level = 109 WHERE character_id = ?", (role,))
             self.assertTrue(game.grant_item("local", role, sack_id, 2))
@@ -8435,13 +8441,14 @@ class GlobalGameTest(unittest.TestCase):
             _, initial = request(web.server_port, "GET", endpoint, owner)
             sack, spare, material = initial["bag"]["items"]
             move = integer(1, material["guid"]) + integer(2, 3)
-            with connect(web, game, role) as (token, client, _):
+            with connect(web, game, role, expected_kit_pack=no_sack) as (token, client, _):
                 client.send(11498, move)
                 self.flush_commands(client)
                 client.send(11816, integer(1, sack["guid"]))
                 self.take(client, 10408)
                 equipped = self.take(client, 10408)
                 self.assertEqual((equipped[1], equipped[2]), (1, 14))
+                self.assertEqual(self.take_body(client, 11555), empty_sack)
                 client.send(11690, integer(1, material["guid"]))
                 self.flush_commands(client)
                 client.send(11690, integer(1, sack["guid"]))
@@ -8476,6 +8483,29 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([flag for tag, flag in slots if tag == 3], [0, 0, 1, 1, 1, 1, 1, 1])
                 client.send(11498, move)
                 self.flush_commands(client)
+                loaded = request(web.server_port, "GET", endpoint, token)[1]
+                client.send(10657, integer(1, sack["guid"]))
+                self.flush_commands(client)
+                client.send(11816, integer(1, spare["guid"]))
+                self.flush_commands(client)
+                self.assertEqual(request(web.server_port, "GET", endpoint, token)[1], loaded)
+
+        full_sack = kit_pack_message(2, {0: Stack(material_id, material["guid"], True, 3)})
+        with serve() as (web, game):
+            with connect(web, game, role, expected_kit_pack=full_sack) as (token, client, _):
+                self.assertEqual(request(web.server_port, "GET", endpoint, token)[1], loaded)
+                for selected, level, snapshot in ((sibling, 1, no_sack), (role, 109, full_sack)):
+                    client.send(11386, integer(1, 2))
+                    self.assertEqual(self.take(client, 12737), {1: 2})
+                    client.send(11271, integer(1, selected))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: selected})
+                    self.read_scene(client, selected, level, config={587: 0, 921: 1})
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    for _ in range(2):
+                        self.take(client, 10408)
+                    self.assertEqual(self.take_body(client, 11555), snapshot)
+                    self.take(client, 12432)
 
                 withdrawal = integer(1, material["guid"])
                 client.send(11788, withdrawal + integer(2, 2))
@@ -8493,10 +8523,18 @@ class GlobalGameTest(unittest.TestCase):
                 _, final = request(web.server_port, "GET", endpoint, token)
                 self.assertEqual(final["bag"]["items"], [material | {"slot": 0}, spare])
                 self.assertEqual(final["container"]["items"], [])
+                client.send(10657, integer(1, sack["guid"]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take_body(client, 11555), no_sack)
+                client.send(11816, integer(1, spare["guid"]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.assertEqual(self.take_body(client, 11555), empty_sack)
 
-        with serve() as (web, game), connect(web, game, role) as (_, client, slots):
+        with serve() as (web, game), connect(web, game, role, expected_kit_pack=empty_sack) as (_, client, slots):
             self.assertEqual(slots[0, 0], packed[0])
-            client.send(11690, integer(1, sack["guid"]))
+            client.send(11690, integer(1, spare["guid"]))
             restored = self.take(client, 11555, repeated=True)
             self.assertEqual([dict(scalar_fields(entry))[4] for tag, entry in restored if tag == 2], [0] * 8)
 
@@ -11772,7 +11810,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.gem_socket_profile(**overrides)
 
     @contextmanager
-    def gem_socket_client(self, web, game, role, *, expected_live=None, level=1, config=None):
+    def gem_socket_client(self, web, game, role, *, expected_live=None, level=1, config=None, expected_kit_pack=None):
         """Enter the scene with a new session and read the complete inventory.
 
         Args:
@@ -11782,6 +11820,7 @@ class GlobalGameTest(unittest.TestCase):
             expected_live: Optional field values in the initial attribute update.
             level: Expected level in the role's scene spawn.
             config: Expected override for the initial client configuration.
+            expected_kit_pack: Exact initial KitPack body when the profile enables it.
 
         Yields:
             The bearer token, connected client, and bag-and-equipment snapshots.
@@ -11807,11 +11846,16 @@ class GlobalGameTest(unittest.TestCase):
                         fields = dict(scalar_fields(body))
                         self.assertEqual({tag: fields.get(tag) for tag in expected_live}, expected_live)
                     break
+                if message == 11555 and expected_kit_pack is not None:
+                    self.assertEqual(body, expected_kit_pack)
+                    expected_kit_pack = None
+                    continue
                 self.assertEqual(message, 10408)
                 fields = dict(scalar_fields(body))
                 slots[fields[1], fields[2]] = dict(scalar_fields(fields[3]))
             self.assertEqual([stack[2] for (pack, _), stack in slots.items() if pack == 0],
                              [stack["guid"] for stack in inventory["items"]])
+            self.assertIsNone(expected_kit_pack, "KitPack snapshot missing at role entry")
             yield token, client, slots
 
     def gem_socket_strength(self, web, role, token, client):

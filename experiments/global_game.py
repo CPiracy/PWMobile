@@ -4018,6 +4018,7 @@ class GameHandler(BaseRequestHandler):
         buyback = None
         depot = None
         kitbag = None
+        kit_pack = None
         with closing(self.server.world.connect()) as database:
             database.execute("BEGIN")
             slots = load_bag(database, self.role_id)
@@ -4031,6 +4032,8 @@ class GameHandler(BaseRequestHandler):
                 depot = load_depot(database, self.role_id)
             if self.server.kitbag_items is not None:
                 kitbag = load_bag(database, self.role_id, kitbag=True)
+            if (rule := self.native_kit_pack_rule()) is not None:
+                kit_pack = self.equipped_kit_pack_message(database, rule, equipment.get(EQUIPPED_CONTAINER_SLOT))
         capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
         if kitbag is not None:
             self.bag_capacity = capacity = max(capacity, self.bag_capacity)
@@ -4055,6 +4058,8 @@ class GameHandler(BaseRequestHandler):
             stack = equipment.get(slot)
             level = refinement_levels.get(stack.guid, 0) if stack is not None else 0
             self.publish_equipment_slot(slot, stack, refinement_level=level)
+        if kit_pack is not None:
+            self.reply(SYNC_KIT_PACK, kit_pack)
         for cooldown_id, milliseconds in cooldowns:
             self.reply(UPDATE_COOLDOWN, cooldown_message(cooldown_id, milliseconds))
         for drop in drops:
@@ -4097,6 +4102,29 @@ class GameHandler(BaseRequestHandler):
             else:
                 occupied.add(slot)
 
+    def native_kit_pack_rule(self):
+        """Return the container rule when native KitPack exchange is enabled."""
+        rule = self.server.bag.container
+        if rule is not None and rule.advertise_kitpack and rule.native_sack_slot and rule.slots <= KIT_PACK_SLOTS:
+            return rule
+        return None
+
+    @staticmethod
+    def equipped_kit_pack_message(database, rule, sack):
+        """Encode the equipped Sack's snapshot or clear all KitPack positions.
+
+        Args:
+            database: Connection reading the selected role's container contents.
+            rule: Enabled native KitPack profile.
+            sack: Stack in the role's Sack slot, or None if it is empty.
+
+        Returns:
+            A complete packet body for the equipped Sack or an empty slot.
+        """
+        if sack is None or sack.item_id != rule.item_id:
+            return kit_pack_message(0, {})
+        return kit_pack_message(rule.slots, load_equipped_container(database, sack.guid))
+
     def handle_kit_pack(self, message, payload):
         """Open the equipped Sack or move a whole stack between both packs.
 
@@ -4108,9 +4136,7 @@ class GameHandler(BaseRequestHandler):
             payload: Encoded container GUID or transfer GUID and quantity.
         """
         profile = self.server.bag
-        rule = profile.container
-        if (rule is None or not rule.advertise_kitpack or not rule.native_sack_slot
-                or rule.slots > KIT_PACK_SLOTS):
+        if (rule := self.native_kit_pack_rule()) is None:
             return
         if message == START_KIT_PACK:
             guid, quantity = equipment_guid(payload, equip=False), None
@@ -4256,6 +4282,10 @@ class GameHandler(BaseRequestHandler):
         if replaced is not None:
             self.publish_equipment_slot(destination, stack, refinement_level=level)
             self.publish_bag_slots({source: replaced}, refinement_levels=refinement_levels)
+        if equip_slot == EQUIPPED_CONTAINER_SLOT and (rule := self.native_kit_pack_rule()) is not None:
+            with closing(self.server.world.connect()) as database:
+                kit_pack = self.equipped_kit_pack_message(database, rule, stack if equip else None)
+            self.reply(SYNC_KIT_PACK, kit_pack)
         if equip_slot == WEAPON_SLOT and self.server.has_fixed_weapon_attack:
             self.sync_attributes(self.server.role(self.account.id, self.role_id))
         if equip_slot == global_starplate.STARPLATE_SLOT and self.server.starplate is not None:

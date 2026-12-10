@@ -240,6 +240,7 @@ PRACTICE_BATTLE_RESULT = 10943
 PRACTICE_BATTLE_SECONDS = 900
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
+NPC_RECOVERY_REQUEST = 10531
 AUTO_COMBAT_UPDATE = 11214
 LEAVE_COPY_SCENE = 10449
 CULTIVATION_TRIAL_ENTER = 12692
@@ -549,14 +550,18 @@ class SceneNpc:
     position: tuple[float, float, float]
     level: int
     force: int
+    recovery_silver: int | None = None
 
     def __post_init__(self):
+        """Validate NPC identity, location, and optional recovery price."""
         if not all(type(value) is int and 0 < value < 2**31 for value in (self.server_id, self.data_id)):
             raise ValueError("Invalid NPC ID")
         if not valid_position(self.position):
             raise ValueError("Invalid NPC position")
         if not all(type(value) is int and 0 <= value < 2**31 for value in (self.level, self.force)):
             raise ValueError("Invalid NPC level or force")
+        if self.recovery_silver is not None and not positive_item_integer(self.recovery_silver):
+            raise ValueError("Invalid NPC recovery price")
         object.__setattr__(self, "position", tuple(self.position))
 
 
@@ -1894,6 +1899,11 @@ class GameHandler(BaseRequestHandler):
             if recovered is not None:
                 self.enter_scene(recovered, destination=self.scene)
             return
+        if message == NPC_RECOVERY_REQUEST:
+            if (self.server.shop is not None and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.recover_at_vendor(transform(body, self.nonce))
+            return
         if (message in (TAKEOFF, LAND) and self.scene_acknowledged and not self.role_selection_pending
                 and self.server.has_practice_flight and self.scene.practice_flight is not None):
             self.change_practice_flight(message, transform(body, self.nonce))
@@ -2972,6 +2982,47 @@ class GameHandler(BaseRequestHandler):
         for peer, receiver in listeners:
             for message, payload in events:
                 peer.write_reply(message, payload, expected_player=receiver, visible_player=player)
+
+    def recover_at_vendor(self, payload):
+        """Restore a living role's resources through an opted-in nearby vendor.
+
+        The fee and resource change commit together before either becomes
+        visible to the client.
+
+        Args:
+            payload: Unmasked request naming the selected vendor's object ID.
+        """
+        scene, shop = self.scene, self.server.shop
+        vendor = next((npc for npc in scene.npcs if npc.recovery_silver is not None
+                       and payload == integer(1, npc.server_id)), None)
+        if (vendor is None or not shop.nearby(scene, self.position, server_id=vendor.server_id)
+                or scene.class_id in self.server.copy_event_quests
+                or (scene.class_id, vendor.server_id) in self.server.combat_targets):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if (role is None or (role["hp"] or 0) <= 0
+                        or (role["scene_class"], role["scene_instance"]) != (scene.class_id, scene.instance)
+                        or (role["hp"] >= role["max_hp"] and role["mp"] >= role["max_mp"])):
+                    return
+                balance = wallet_balance(database, self.role_id, SILVER_COIN,
+                                         self.server.wallet_defaults.get(SILVER_COIN))
+                if balance is None or balance < vendor.recovery_silver:
+                    return
+                remaining = balance - vendor.recovery_silver
+                save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
+                recovered = dict(role, hp=max(role["hp"], role["max_hp"]), mp=max(role["mp"], role["max_mp"]))
+                saved = database.execute("""
+                    UPDATE global_role_stats SET hp = :hp, mp = :mp WHERE character_id = :id
+                """, recovered)
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save NPC recovery resources")
+        except sqlite3.IntegrityError:
+            return
+        self.publish_wallet({SILVER_COIN: remaining})
+        self.sync_attributes(recovered)
 
     def trade_at_shop(self, message, payload):
         """Resolve a nearby NPC trade before publishing its committed changes.

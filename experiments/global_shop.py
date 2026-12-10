@@ -145,9 +145,20 @@ class Shop:
     resale: dict[int, tuple[int, int]]
     buyback: bool
 
-    def nearby(self, scene, position):
+    def nearby(self, scene, position, *, server_id=None):
+        """Check the vendor's interaction radius for the current scene position.
+
+        Args:
+            scene: Character's active scene.
+            position: Character's current position in that scene.
+            server_id: Exact vendor object requested by the client, when supplied.
+
+        Returns:
+            True when an eligible vendor is within interaction range.
+        """
         return scene.class_id == self.scene_class and any(
-            npc.data_id == self.npc_data_id and dist(npc.position, position) <= self.radius for npc in scene.npcs
+            npc.data_id == self.npc_data_id and (server_id is None or npc.server_id == server_id)
+            and dist(npc.position, position) <= self.radius for npc in scene.npcs
         )
 
     def buy(self, database, role, bag, shop_id, offer_index, count, *, account_id, clock):

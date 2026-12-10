@@ -19184,6 +19184,108 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.read_scene(client, role, class_id=destination.class_id, include_config=False),
                                      destination.spawn)
 
+    def test_authored_vendor_recovers_hp_and_mp_after_combat_with_one_silver_charge(self):
+        """Recover at the selected vendor, with failed writes and reconnect visible over TCP."""
+        target, basic_skill, skill = 8001, 77001, 77002
+        vendor, distant, decoy = 600, (6, 0, 0), 601
+        scene = Scene(41, (0, 0, 0), npcs=(
+            SceneNpc(target, 2001, (1, 0, 0), 1, 2),
+            SceneNpc(vendor, 612, distant, 1, 0, recovery_silver=7),
+            SceneNpc(decoy, 612, (0, 0, 0), 1, 0),
+        ))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": basic_skill, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": target, "hp": 10,
+                         "practice_counter_damage": 8}],
+            "skill_bar": [{"profession": 1, "known_skills": [skill], "editable_slots": [1],
+                           "attack_skills": {str(skill): {"damage": 3, "radius": 2.5,
+                                                         "cooldown_ms": 1000, "mana_cost": 4}}}],
+        }
+        shop = {"shop_id": 91, "scene_class": scene.class_id, "npc_data_id": 612, "radius": 2,
+                "starting_balances": {"0": 20}, "offers": {
+                    "62": {"item_id": 6000, "buy_currency": 0, "buy_price": 7, "sell_currency": 0, "sell_price": 1},
+                }}
+        serve = partial(self.serve, scene, combat=combat, shop=shop, bag=HEALING_BAG,
+                        starting_stats=LAB_STARTING_STATS)
+        recover = integer(1, vendor)
+
+        def verify_entry(client, health, balance):
+            """Verify the resource and SilverCoin snapshots after acknowledging entry.
+
+            Args:
+                client: Connected TCP client.
+                health: Expected HP and MP.
+                balance: Expected spendable SilverCoin.
+            """
+            client.send(10276, integer(1, 1))
+            for message in (10870, 10870, 10870, 11754, 12914, 11606):
+                self.take(client, message)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+            stats = self.take(client, 12432)
+            self.assertEqual((stats[2], stats[3]), health)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "RecoveryVendor")
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10531, recover)
+                self.flush_commands(client)
+                verify_entry(client, (49, 61), 20)
+
+                client.send(12890, integer(1, skill) + integer(2, target))
+                for message in (10639, 10672, 10708, 10937):
+                    self.take(client, message)
+                stats = self.take(client, 12432)
+                self.assertEqual((stats[2], stats[3]), (41, 57))
+                for request_body in (recover, integer(1, decoy)):
+                    client.send(10531, request_body)
+                    self.flush_commands(client)
+                client.send(13032, position(distant))
+                self.flush_commands(client)
+                client.send(10531, recover + recover)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO global_wallet VALUES (?, 0, 5)", (role,))
+                client.send(10531, recover)
+                self.flush_commands(client)
+                saved = game.role("local", role)
+                self.assertEqual((saved["hp"], saved["mp"], saved["experience"]), (41, 57, 0))
+
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 5)
+                    database.execute("UPDATE global_wallet SET balance = 20 WHERE character_id = ?", (role,))
+                    database.execute("""
+                        CREATE TRIGGER skip_vendor_recovery BEFORE UPDATE OF hp ON global_role_stats
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10531, recover)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(tuple(database.execute("SELECT hp, mp FROM global_role_stats").fetchone()), (41, 57))
+                    self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 20)
+                    database.execute("DROP TRIGGER skip_vendor_recovery")
+
+                client.send(10531, recover)
+                client.send(1)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 13})
+                stats = self.take(client, 12432)
+                self.assertEqual((stats[2], stats[3], stats[9]), (49, 61, 0))
+                self.assertEqual(self.take(client, 2), {})
+                client.send(10531, recover)
+                self.flush_commands(client)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), distant)
+                verify_entry(client, (49, 61), 13)
+
     def test_practice_target_counters_surviving_hits_and_allows_healing(self):
         """Check nonlethal practice and restore target HP and cooldown on reconnect."""
         target, skill = 8001, 77001

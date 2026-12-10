@@ -8848,7 +8848,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(storage(first), (200, {"bag": empty, "storage": empty}))
             self.assertEqual(storage(second), received)
 
-    def test_depot_deposits_clear_only_the_selected_backpack_or_knapsack_slot(self):
+    def test_depot_round_trip_preserves_backpack_and_knapsack_stacks(self):
         from global_depot import depot_from_tables, load_depot
         from global_inventory import add_items, load_bag, parse_bag
 
@@ -8900,12 +8900,12 @@ class GlobalGameTest(unittest.TestCase):
                     read_stack(client, 0, 60 + slot, stack)
                 self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 3})
 
-                mana, crimson = ordinary.pop(1), materials.pop(1)
+                healing, crimson = ordinary.pop(0), materials.pop(1)
                 client.send(13032, position((181.0, 300.01, 182.04)))
                 client.send(10404, integer(1, crimson.guid))
                 self.flush_commands(client)
                 client.send(13032, position(scene.spawn))
-                for tail_slot, depot_slot, item in ((1, 0, mana), (61, 1, crimson)):
+                for tail_slot, depot_slot, item in ((0, 0, healing), (61, 1, crimson)):
                     client.send(10404, integer(1, item.guid))
                     client.send(1)
                     read_stack(client, 0, tail_slot, None)
@@ -8918,7 +8918,7 @@ class GlobalGameTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 self.assertEqual(load_bag(database, role), ordinary)
                 self.assertEqual(load_bag(database, role, kitbag=True), materials)
-                self.assertEqual(load_depot(database, role), {0: mana, 1: crimson})
+                self.assertEqual(load_depot(database, role), {0: healing, 1: crimson})
 
         with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -8933,9 +8933,20 @@ class GlobalGameTest(unittest.TestCase):
                 for slot, stack in materials.items():
                     read_stack(client, 0, 60 + slot, stack)
                 self.assertEqual(self.take(client, 11606), {1: 0, 2: 2, 3: 3})
-                read_stack(client, 3, 0, mana)
+                read_stack(client, 3, 0, healing)
                 read_stack(client, 3, 1, crimson)
                 self.flush_commands(client)
+
+                client.send(12535, integer(1, crimson.guid))
+                read_stack(client, 3, 1, None)
+                read_stack(client, 0, 0, crimson)
+                client.send(12535, integer(1, healing.guid))
+                read_stack(client, 3, 0, None)
+                read_stack(client, 0, 3, healing)
+                with closing(web.connect()) as database:
+                    self.assertEqual(load_bag(database, role), ordinary | {0: crimson, 3: healing})
+                    self.assertEqual(load_bag(database, role, kitbag=True), materials)
+                    self.assertEqual(load_depot(database, role), {})
 
     def test_conflicting_knapsack_and_depot_guid_leaves_both_packs_and_connection_unchanged(self):
         from global_depot import DepotProfile, load_depot

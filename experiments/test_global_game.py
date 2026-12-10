@@ -19849,13 +19849,14 @@ class GlobalGameTest(unittest.TestCase):
                 enter_trial(client, "RiverVisitor")
 
     def test_authored_passage_opens_after_trigger_and_reconnect(self):
-        """Keep a closed passage authoritative until its saved event advances."""
+        """Switch two passages across saved phases and restore their limits at entry."""
         from inspect_poles import PoleGrid
 
         start = (0.25, 2.5, 0.25)
         end = (1.25, 2.5, 0.25)
+        next_room = (1.75, 2.5, 0.25)
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
-        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 10.0, 4, 1) + cell * 4)
         source = Scene(6088, start, ground=ground, require_ground_contact=True)
         copy = Scene(6089, start, ground=ground, require_ground_contact=True,
                      exit_to=source.class_id, environment_id=-1)
@@ -19868,7 +19869,8 @@ class GlobalGameTest(unittest.TestCase):
                 "return_position": list(start),
                 "events": [
                     {"trigger": [1, 40924], "closed_passage": {"position": [0.75, 2.5, 0.25], "radius": 0.125}},
-                    {"trigger": [1, 40925]},
+                    {"trigger": [1, 40925], "closed_passage": {"position": [1.50, 2.5, 0.25], "radius": 0.125}},
+                    {"trigger": [1, 40926]},
                 ],
             }},
         }
@@ -19898,7 +19900,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
 
                 nearby = (0.25, 2.5, 0.4375)
-                for point in (nearby, (1.25, 2.5, 0.4375), nearby, start):
+                east_path = (1.25, 2.5, 0.4375)
+                for point in (nearby, east_path, end, next_room, end, east_path, nearby, start):
                     client.send(13032, position(point))
                     self.flush_commands(client)
                     self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), point)
@@ -19918,6 +19921,14 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(13032, position(end))
                 self.flush_commands(client)
                 self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), end)
+                client.send(13032, position(next_room))
+                self.assertEqual(self.take(client, 10049), {1: role, 2: 125, 3: 250, 4: 25})
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), end)
+                client.send(11637, integer(1, 1) + integer(2, 40925))
+                self.flush_commands(client)
+                client.send(13032, position(next_room))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), next_room)
 
     def test_copy_scene_trigger_checks_its_type_and_id_before_unlocking_the_reward(self):
         from inspect_poles import PoleGrid

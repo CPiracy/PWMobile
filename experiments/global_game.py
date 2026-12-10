@@ -262,6 +262,11 @@ QUIT_GAME_RESULT = 12737
 QUIT_TO_ROLE_LIST = 2
 GAME_CONFIG = 12035
 UNLOCK_FUNCTION = 10433
+ENTER_MAZE = 11899
+SCENE_TRIGGER = 11637
+MAZE_SCENE_CLASS = 463
+MAZE_MIN_LEVEL = 20
+MAZE_LEAVE_TRIGGER = 283
 OPEN_ACHIEVEMENT = 448
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
@@ -705,6 +710,7 @@ class Scene:
     practice_flight: PracticeFlight | dict[str, int] | None = None
     practice_pet: PracticePet | dict[str, int | str] | None = None
     practice_admission: PracticeAdmission | dict[str, object] | None = None
+    practice_maze: bool = False
     party_ground_loot: bool = False
     copy_deadline: int | None = None
     copy_progress: bool = False
@@ -721,6 +727,8 @@ class Scene:
             raise ValueError("Duplicate NPC ID in scene profile")
         if type(self.party_ground_loot) is not bool:
             raise ValueError("Party ground loot must be explicitly enabled")
+        if type(self.practice_maze) is not bool:
+            raise ValueError("Practice maze entry must be explicitly enabled")
         if self.practice_pet is not None and not isinstance(self.practice_pet, PracticePet):
             object.__setattr__(self, "practice_pet", PracticePet(**self.practice_pet))
         if self.practice_admission is not None and not isinstance(self.practice_admission, PracticeAdmission):
@@ -2036,7 +2044,14 @@ class GameHandler(BaseRequestHandler):
                 self.claim_tournament_pearl()
             return
         if message in COPY_SCENE_EVENT_REQUESTS and self.scene_acknowledged:
-            self.advance_copy_event(message, transform(body, self.nonce))
+            payload = transform(body, self.nonce)
+            if (message == SCENE_TRIGGER and self.scene.class_id == MAZE_SCENE_CLASS
+                    and payload == integer(1, 1) + integer(2, MAZE_LEAVE_TRIGGER)
+                    and (source := self.server.scenes.get(self.scene.exit_to)) is not None
+                    and source.practice_maze):
+                self.use_practice_maze(enter=False)
+            else:
+                self.advance_copy_event(message, payload)
             return
         if message == MOUNT_MARK:
             if self.scene_acknowledged and self.copy_mount is None:
@@ -2076,7 +2091,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
-            MARRIAGE_PROCESS,
+            MARRIAGE_PROCESS, ENTER_MAZE,
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
@@ -2246,6 +2261,8 @@ class GameHandler(BaseRequestHandler):
                 self.refresh_entry_friend_list()
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
             self.leave_scene()
+        elif message == ENTER_MAZE and not payload and self.scene.practice_maze:
+            self.use_practice_maze(enter=True)
         elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
             role = self.server.role(self.account.id, self.role_id)
             if role is not None:
@@ -5762,6 +5779,30 @@ class GameHandler(BaseRequestHandler):
                               else copy_quest.copy_scene.return_position)
         self.enter_scene(role, destination=destination, waiting_missions=waiting_missions, entry_position=entry_position)
 
+    def use_practice_maze(self, *, enter):
+        """Apply a native entry or leave request on the configured practice route.
+
+        Preserve the current scene until the position transaction completes.
+        The authored route covers access and return without starting a phase.
+
+        Args:
+            enter: Whether to enter the maze from the configured world scene.
+        """
+        if (not self.scene_acknowledged or self.role_selection_pending
+                or self.server.active_handler(self.account, self.role_id) is not self):
+            return
+        try:
+            if enter:
+                if self.practice_aircraft is not None or self.airbus_ride is not None:
+                    return
+                role = self.server.role(self.account.id, self.role_id)
+                if role is not None and role["level"] >= MAZE_MIN_LEVEL and role["hp"] != 0:
+                    self.enter_scene(role, destination=self.server.scenes[MAZE_SCENE_CLASS])
+            else:
+                self.leave_scene()
+        except sqlite3.Error as error:
+            record("game_maze_scene_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+
     def board_airbus(self, payload):
         """Start the configured ride at an eligible boarding point in this scene.
 
@@ -6778,6 +6819,10 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Duplicate scene class")
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
             raise ValueError("Scene exit destination is missing from the game profiles")
+        maze = self.scenes.get(MAZE_SCENE_CLASS)
+        if any(profile.practice_maze and (profile.exit_to is not None or profile is maze or maze is None
+                                          or maze.exit_to != profile.class_id) for profile in profiles):
+            raise ValueError("Practice maze requires one world entry and a maze scene with the matching exit")
         admissions = {profile.class_id: profile.practice_admission for profile in profiles
                       if profile.practice_admission is not None}
         if any(admission.scene_class == origin or admission.scene_class not in self.scenes

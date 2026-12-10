@@ -19684,6 +19684,97 @@ class GlobalGameTest(unittest.TestCase):
                     self.read_scene(client, other, class_id=scene.class_id)
                     self.assertEqual(unlocks(client, 10276, integer(1, 1)), [(10433, {2: 1})])
 
+    def test_branchfrost_maze_uses_authored_gate_and_native_leave_trigger(self):
+        """Enter at level 20, retain the assigned copy and leave through its trigger."""
+        source = Scene(41, (0.0, 0.0, 0.0), practice_maze=True)
+        maze = Scene(463, (6.0, 0.0, 4.0), exit_to=source.class_id)
+        wrong_world = Scene(43, (0.0, 0.0, 0.0))
+        transition = {"exp_required": 1, "stat_increases_by_profession": {"1": {}}}
+        progression = {"automatic": {"max_auto_level": 20, "server_level": 20,
+                                     "levels": {str(level): transition for level in range(1, 20)}}}
+        options = dict(extra_scenes=(maze, wrong_world), progression=progression, starting_stats=LAB_STARTING_STATS)
+        start = integer(1, 1) + integer(2, 312)
+        leave = integer(1, 1) + integer(2, 283)
+
+        def finish_commands(client):
+            """Drain attribute updates and fail if a refused scene is assigned."""
+            client.send(1)
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    self.assertIn(packet[0], (10615, 10716, 11468, 12261, 12432))
+
+        with self.serve(source, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "MazeThreshold")
+                self.read_scene(client, role, class_id=source.class_id)
+                client.send(11899)
+                finish_commands(client)
+                self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
+                client.send(10276, integer(1, 1))
+                finish_commands(client)
+                self.assertTrue(game.grant_experience("local", role, 18))
+                finish_commands(client)
+                client.send(11899)
+                finish_commands(client)
+                self.assertEqual(game.role("local", role)["level"], 19)
+                self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
+
+                self.assertTrue(game.grant_experience("local", role, 1))
+                finish_commands(client)
+                self.assertTrue(game.transfer_role("local", role, wrong_world.class_id))
+                self.read_scene(client, role, class_id=wrong_world.class_id, level=20, include_config=False)
+                client.send(10276, integer(1, 1))
+                finish_commands(client)
+                client.send(11899)
+                finish_commands(client)
+                self.assertEqual(game.role("local", role)["scene_class"], wrong_world.class_id)
+                self.assertTrue(game.transfer_role("local", role, source.class_id))
+                self.read_scene(client, role, class_id=source.class_id, level=20, include_config=False)
+                client.send(10276, integer(1, 1))
+                finish_commands(client)
+                client.send(11899, integer(1, 407))
+                finish_commands(client)
+                self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
+
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_maze_entry BEFORE UPDATE OF scene_class ON global_roles
+                        WHEN NEW.scene_class = 463 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(11899)
+                finish_commands(client)
+                self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_maze_entry")
+                client.send(11899)
+                self.assertEqual(self.read_scene(client, role, class_id=maze.class_id, level=20,
+                                                 include_config=False), maze.spawn)
+                client.send(10276, integer(1, 1))
+                finish_commands(client)
+                for opcode, payload in ((11899, b""), (11637, start), (11637, leave + integer(2, 283))):
+                    client.send(opcode, payload)
+                    finish_commands(client)
+                    self.assertEqual(game.role("local", role)["scene_class"], maze.class_id)
+
+        with self.serve(source, **options) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role, class_id=maze.class_id, level=20), maze.spawn)
+                client.send(10276, integer(1, 1))
+                finish_commands(client)
+                client.send(11637, leave)
+                self.assertEqual(self.read_scene(client, role, class_id=source.class_id, level=20,
+                                                 include_config=False), source.spawn)
+                self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
+
     def test_native_mission_requires_configured_turn_in_npc_in_its_scene(self):
         giver = Scene(41, (0.0, 0.0, 0.0))
         receiver = Scene(42, (3.0, 0.0, 0.0))

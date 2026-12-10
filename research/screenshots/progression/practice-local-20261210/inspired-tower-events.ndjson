@@ -1,0 +1,13 @@
+{"time":"2026-12-10T20:00:54+00:00","event":"inspired86_native","direction":"written","role_id":1,"message":10954,"fields":{"1":11,"2":1,"5":1,"6":334.2300109863281,"7":299.6400146484375,"8":134.66000366210938}}
+{"time":"2026-12-10T20:01:01+00:00","event":"game_scene_acknowledged","role_id":1,"scene":11}
+{"time":"2026-12-10T20:03:21+00:00","event":"inspired86_native","direction":"written","role_id":2,"message":10954,"fields":{"1":11,"2":1,"5":2,"6":334.2300109863281,"7":299.6400146484375,"8":134.66000366210938}}
+{"time":"2026-12-10T20:03:27+00:00","event":"game_scene_acknowledged","role_id":2,"scene":11}
+{"time":"2026-12-10T20:03:39+00:00","event":"game_scene_transition","role_id":2,"source":11,"destination":237,"position":[206.419998,323.2,201]}
+{"time":"2026-12-10T20:03:39+00:00","event":"inspired86_native","direction":"written","role_id":2,"message":10954,"fields":{"1":237,"2":1,"5":2,"6":206.4199981689453,"7":323.20001220703125,"8":201.0}}
+{"time":"2026-12-10T20:03:39+00:00","event":"game_scene_acknowledged","role_id":2,"scene":237}
+{"time":"2026-12-10T20:04:55+00:00","event":"game_scene_transition","role_id":2,"source":237,"destination":11,"position":[334.230011,299.64,134.660004]}
+{"time":"2026-12-10T20:04:55+00:00","event":"inspired86_native","direction":"written","role_id":2,"message":10954,"fields":{"1":11,"2":1,"5":2,"6":334.2300109863281,"7":299.6400146484375,"8":134.66000366210938}}
+{"time":"2026-12-10T20:04:55+00:00","event":"game_scene_acknowledged","role_id":2,"scene":11}
+{"time":"2026-12-10T20:05:17+00:00","event":"game_scene_transition","role_id":2,"source":11,"destination":237,"position":[206.419998,323.2,201]}
+{"time":"2026-12-10T20:05:17+00:00","event":"inspired86_native","direction":"written","role_id":2,"message":10954,"fields":{"1":237,"2":1,"5":2,"6":206.4199981689453,"7":323.20001220703125,"8":201.0}}
+{"time":"2026-12-10T20:05:17+00:00","event":"game_scene_acknowledged","role_id":2,"scene":237}

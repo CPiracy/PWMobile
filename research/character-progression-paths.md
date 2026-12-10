@@ -73,6 +73,12 @@ Sacred Book использует `TianshuBase` и имеет отдельную 
 
 После **Settings → Characters → Confirm** и нового входа той же ролью сообщение `11515` вернуло ранги трёх узлов. В Legendary Book восстановились **3/3** и 13 358 серебра. На HUD максимум HP сохранился на 357, до покупки он составлял 342. [Повторный вход](screenshots/progression/practice-local-20261210/reentry-three-ranks.png)
 
+#### Вход в Tower of Origin после Guidance Inspired
+
+10 декабря в Windows AVD на Global AppGallery 17990 / ASTC 3715 сравнили две авторские роли Blademaster 9 уровня у Void Seeker. В профилях активно задание 2274. Первая роль с завершённой, ещё не сданной Guidance: Inspired (стадия 2 задания 2273) увидела два пункта диалога. Выбор **Inspired** вернул HUD и оставил роль в Etherblade с целью поговорить с Void Seeker. [Диалог до сдачи](screenshots/progression/practice-local-20261210/inspired-guidance-ready.png)
+
+После переключения персонажа роль со сданной Guidance (2273 на стадии 3) открыла диалог действием **Speak**. Штатное **Continue** перевело её в Tower of Origin 237/1. `10954` назначил точку `206,42 / 323,20 / 201,00`, клиент подтвердил сцену и показал **Raise Your Cultivation Stage 0/1**. Штатный **Leave** вернул роль к Void Seeker, откуда повторное **Speak** снова открыло башню. Наблюдатель записал назначения сцен. Для исходного сервера остаются сопоставление условий 2273 и точного запроса входа, а для локального испытания — завершение и награда. [В башне](screenshots/progression/practice-local-20261210/inspired-tower-entry.png) · [Переходы](screenshots/progression/practice-local-20261210/inspired-tower-events.ndjson)
+
 Для уже принадлежащего артефакта `initial_sync_level` в `--game-artifacts` включает один авторский шаг Sync. `11520` принимает ID базового артефакта и следующий уровень, `12789` публикует изменение и восстанавливает уровень при входе. Проверены неверный уровень запроса, отсутствие артефакта, отказ записи, повтор и перезапуск. Авторский профиль использует бесплатный шаг. Штатные затраты, Pact и фактические свойства остаются в приёмке. [TCP-тест](../experiments/test_global_artifact_sync.py)
 
 ### Активная карточная формация

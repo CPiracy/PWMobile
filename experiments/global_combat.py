@@ -168,6 +168,22 @@ class CombatTarget:
     practice_counter_buff: PracticeCounterBuff | None = None
     shared_corpse_ms: int = 0
     victory_drop: VictoryDrop | None = None
+    shared_respawn_ids: range | None = None
+
+    def wire_id(self, actor_id, generation):
+        """Return the outward ID of one life without reusing IDs in this slot.
+
+        Args:
+            actor_id: Stable slot ID, also used to publish the first life.
+            generation: Saved life number starting at one.
+
+        Returns:
+            Published object ID, or None when the configured range is exhausted.
+        """
+        if self.shared_respawn_ids is None or generation == 1:
+            return actor_id
+        index = generation - 2
+        return self.shared_respawn_ids[index] if index < len(self.shared_respawn_ids) else None
 
     def available(self, health):
         return all(health.get(server_id) == 0 for server_id in self.requires_defeated)
@@ -264,6 +280,7 @@ def parse_combat(profile, scenes, missions):
     or circular prerequisite cannot make a configured encounter unreachable.
     Counter buffs are allowed on targets that deal authored counter damage.
     Personal victory drops require a shared target and a valid ground position.
+    Opted-in respawn IDs reserve a disjoint interval below dynamic scene objects.
 
     Args:
         profile: Optional JSON combat settings.
@@ -303,8 +320,10 @@ def parse_combat(profile, scenes, missions):
         attacks[profession] = BasicAttack(entry["skill_id"], tuple(followups), entry["min_level"], effect)
 
     targets = {}
+    respawn_ranges = {}
     optional = {"requires_mission", "requires_defeated", "experience", "practice_counter_damage",
-                "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms", "victory_drop"}
+                "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms", "victory_drop",
+                "shared_respawn_ids"}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
                 or entry.keys() - optional != {"scene_class", "server_id", "hp"}
@@ -346,6 +365,20 @@ def parse_combat(profile, scenes, missions):
         corpse_ms = entry.get("shared_corpse_ms", 0)
         if "shared_corpse_ms" in entry and (respawn_ms is None or not positive_item_integer(corpse_ms)):
             raise ValueError("A shared corpse requires a positive lifetime and a shared respawn")
+        respawn_ids = None
+        if "shared_respawn_ids" in entry:
+            bounds = entry["shared_respawn_ids"]
+            if (respawn_ms is None or not isinstance(bounds, list) or len(bounds) != 2
+                    or not all(type(bound) is int for bound in bounds)
+                    or not (1 << 29) <= bounds[0] <= bounds[1] < (1 << 30)):
+                raise ValueError("Shared respawn IDs require a shared respawn and a range from 2**29 to 2**30 - 1")
+            start, end = bounds
+            respawn_ids = range(start, end + 1)
+            ranges = respawn_ranges.setdefault(scene_class, [])
+            if (any(actor.server_id in respawn_ids for actor in scene.npcs)
+                    or any(start < reserved.stop and reserved.start <= end for reserved in ranges)):
+                raise ValueError("Shared respawn IDs overlap another scene actor or range")
+            ranges.append(respawn_ids)
         victory_drop = None
         if "victory_drop" in entry:
             fields = entry["victory_drop"]
@@ -355,7 +388,7 @@ def parse_combat(profile, scenes, missions):
                 raise ValueError("A victory drop requires a shared target, a ground position, and a valid item")
             victory_drop = VictoryDrop(**fields)
         targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter,
-                                    respawn_ms, buff, corpse_ms, victory_drop)
+                                    respawn_ms, buff, corpse_ms, victory_drop, respawn_ids)
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]

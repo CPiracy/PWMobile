@@ -89,6 +89,33 @@ class SharedSpawnTest(unittest.TestCase):
             self.assertEqual(combat.restore_due_shared_spawns(database, *edge[:2], 2**32),
                              {1: combat.SharedSpawn(7, 2, None, 7)})
 
+    def test_respawn_id_ranges_reserve_distinct_scene_ids_and_do_not_wrap(self):
+        """Reject conflicting ranges and keep exhausted slots from reusing an ID."""
+        from global_game import Scene, SceneNpc
+
+        first = 1 << 29
+        scene = Scene(41, (0, 0, 0), npcs=tuple(
+            SceneNpc(actor_id, 100, (0, 0, 0), 1, 0) for actor_id in (101, 102, first + 5)
+        ))
+        target = {"scene_class": scene.class_id, "server_id": 101, "hp": 7,
+                  "shared_respawn_ms": 1000, "shared_respawn_ids": [first, first + 3]}
+        attacks = [{"profession": 1, "skill_id": 200, "min_level": 1,
+                    "damage": 7, "radius": 2.5, "cooldown_ms": 1000}]
+        _, targets, _ = combat.parse_combat({"attacks": attacks, "targets": [target]}, {scene.class_id: scene}, {})
+        slot = targets[scene.class_id, 101]
+        self.assertEqual([slot.wire_id(101, life) for life in (1, 2, 5, 6)], [101, first, first + 3, None])
+
+        for extra in (
+            target | {"server_id": 102, "shared_respawn_ids": [first + 3, first + 4]},
+            target | {"server_id": 102, "shared_respawn_ids": [first + 4, first + 5]},
+            target | {"server_id": 102, "shared_respawn_ids": [first + 9, first + 8]},
+            target | {"server_id": 102, "shared_respawn_ids": [first - 1, first]},
+            target | {"server_id": 102, "shared_respawn_ids": [first + 6, 1 << 30]},
+            {key: value for key, value in (target | {"server_id": 102}).items() if key != "shared_respawn_ms"},
+        ):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "Shared respawn IDs"):
+                combat.parse_combat({"attacks": attacks, "targets": [target, extra]}, {scene.class_id: scene}, {})
+
     def test_existing_respawn_survives_upgrade_and_next_corpse_survives_reopen(self):
         """Preserve the old deadline and use a persisted corpse deadline for the next life."""
         with self.writer() as database:

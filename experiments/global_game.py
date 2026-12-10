@@ -788,6 +788,7 @@ class Scene:
     copy_progress: bool = False
     copy_reward: dict[str, object] | None = None
     practice_jump: bool = False
+    jump_landing: global_jump.LandingProfile | dict[str, object] | None = None
     wedding_scene_class: int | None = None
     mission_portal: MissionPortal | dict[str, object] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
@@ -881,6 +882,11 @@ class Scene:
             object.__setattr__(self, "ground_profile", digest.hexdigest())
         elif self.ground is not None and not self.ground.allows_walk(self.spawn):
             raise ValueError("Scene spawn is outside the ground or below it")
+        if (landing := self.jump_landing) is not None:
+            if not self.practice_jump:
+                raise ValueError("Jump landing requires practice jump")
+            if not isinstance(landing, global_jump.LandingProfile):
+                object.__setattr__(self, "jump_landing", global_jump.LandingProfile.parse(landing, self.ground))
         if (portal := self.mission_portal) is not None:
             if not isinstance(portal, MissionPortal):
                 portal = MissionPortal.parse(portal)
@@ -1284,6 +1290,7 @@ class GameHandler(BaseRequestHandler):
         self.next_mount_skin_deadline = None
         self.scene_move_serial = 0
         self.client_move_serial = 1
+        self.jump_attempt = None
         self.visible_scene_players = {}
         self.visible_shared_targets = {}
         self.visible_party_drops = set()
@@ -1424,6 +1431,7 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock, self.server.connections_lock:
             previous = self.scene_player
             if previous is not player:
+                self.jump_attempt = None
                 if previous is not None:
                     if self.practice_pet_active and self in self.server.connections:
                         pet = previous.scene.practice_pet
@@ -1702,11 +1710,18 @@ class GameHandler(BaseRequestHandler):
                 or not player.scene.practice_jump or self.airbus_ride is not None):
             return
         role_id = player.role["id"]
-        notice = global_jump.start_notification(payload, role_id, player.scene.ground, self.position)
-        if notice is None:
+        report = global_jump.decode_report(payload)
+        if report is None:
+            self.jump_attempt = None
             return
         role = self.server.role(self.account.id, role_id)
         if role is None or (role["hp"] is not None and role["hp"] <= 0):
+            self.jump_attempt = None
+            return
+        notice = self.landing_jump_report(report, role_id) if self.scene.jump_landing is not None else None
+        if notice is None:
+            notice = global_jump.start_notification(report, role_id, player.scene.ground, self.position)
+        if notice is None:
             return
         with self.server.connections_lock:
             listeners = [(peer, receiver) for peer in self.server.connections if peer is not self
@@ -1714,6 +1729,46 @@ class GameHandler(BaseRequestHandler):
         self.write_reply(global_jump.NOTIFY, notice, expected_player=player)
         for peer, receiver in listeners:
             peer.write_reply(global_jump.NOTIFY, notice, expected_player=receiver, visible_player=player)
+
+    def landing_jump_report(self, report, role_id):
+        """Acknowledge reports on the scoped route without moving the saved role."""
+        attempt, self.jump_attempt = self.jump_attempt, None
+        profile, ground, now = self.scene.jump_landing, self.scene.ground, monotonic()
+        if (self.copy_mount is not None or self.practice_aircraft is not None
+                or ground.cell_at(report.position[0], report.position[2]) is None):
+            return None
+        if attempt is not None and attempt.serial == self.client_move_serial and attempt.advance(report, now):
+            if report.phase == global_jump.PHASES[-2]:
+                landing = global_jump.surface(ground, report.position)
+                if landing is None or not profile.landing.contains(landing):
+                    return None
+        elif (report.phase == global_jump.PHASES[0] and profile.departure.contains(self.position)
+              and global_jump.surface(ground, self.position) is not None
+              and math.dist(report.position, self.position) <= 2 and report.position[1] >= self.position[1] - 0.02
+              and self.jump_mission_finished(profile)):
+            attempt = global_jump.JumpAttempt(self.client_move_serial, self.position, report, report.timestamp, now, now)
+        else:
+            return None
+        self.jump_attempt = attempt
+        return report.notification(role_id)
+
+    def jump_mission_finished(self, profile):
+        """Check the existing turned-in prerequisite for the active role."""
+        with closing(self.server.world.connect()) as database:
+            return mission_is_turned_in(database, self.role_id, profile.mission_id)
+
+    def jump_landing_position(self, attempt, payload, position):
+        """Return the verified ground position for the consumed jump attempt."""
+        if (self.position != attempt.origin
+                or not attempt.matches_move(payload, position, self.client_move_serial, monotonic())
+                or not self.owns_scene_player(self.scene_player) or self.role_selection_pending
+                or self.airbus_ride is not None or self.practice_aircraft is not None or self.copy_mount is not None):
+            return None
+        role = self.server.role(self.account.id, self.role_id)
+        if (role is not None and (role["hp"] is None or role["hp"] > 0)
+                and self.jump_mission_finished(self.scene.jump_landing)):
+            return global_jump.surface(self.scene.ground, position)
+        return None
 
     def handle_mount_mark(self, payload):
         if (mount_id := riding_mount_id(payload)) is None:
@@ -2333,6 +2388,8 @@ class GameHandler(BaseRequestHandler):
                     self.role_selection_pending = False
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    if self.scene.jump_landing is not None:
+                        self.reply(SYNC_CLIENT_MOVE_SERIAL, integer(1, self.client_move_serial))
                     if self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id:
                         self.sync_home_layout()
                     phase = victory = None
@@ -6405,6 +6462,7 @@ class GameHandler(BaseRequestHandler):
             return
         self.position = portal.destination
         self.client_move_serial = self.client_move_serial % MAX_STAT + 1
+        self.jump_attempt = None
         coordinates = b"".join(real(field, value) for field, value in enumerate(self.position, 2))
         with self.send_lock:
             self.write_reply(FORCE_POSITION, integer(1, role_id) + coordinates + integer(5, 0) + integer(6, -1),
@@ -6847,8 +6905,10 @@ class GameHandler(BaseRequestHandler):
         )
         if airbus_ride is not None:
             player += integer(AIRBUS_LINE_FIELD, airbus_ride.line_id) + integer(AIRBUS_INDEX_FIELD, airbus_ride.next_index)
-        elif (aircraft is None and (profile := scene.practice_flight) is not None
-              and role["profession"] == profile.profession):
+        elif aircraft is None and (
+            scene.jump_landing is not None
+            or ((profile := scene.practice_flight) is not None and role["profession"] == profile.profession)
+        ):
             player += integer(CREATE_PLAYER_AIRCRAFT_FIELD, -1)
         self.reply(CREATE_PLAYER, player)
         if self.server.has_practice_tames:
@@ -6992,6 +7052,7 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.Error: The move could not be saved for a reason other than contention.
         """
+        attempt, self.jump_attempt = self.jump_attempt, None
         if self.airbus_ride is not None and self.airbus_ride.arrival is not None:
             return
         if self.scene.practice_recovery:
@@ -7007,7 +7068,10 @@ class GameHandler(BaseRequestHandler):
         if not all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
             return
         scene = self.scene
-        if self.practice_aircraft is not None:
+        landing = self.jump_landing_position(attempt, payload, position) if attempt is not None else None
+        if landing is not None:
+            position, allowed = landing, True
+        elif self.practice_aircraft is not None:
             step_limit = scene.practice_flight.fast_step_limit if self.practice_fast_flight else AIR_STEP_LIMIT
             allowed = practice_air_move(scene.ground, self.position, position, step_limit=step_limit)
         else:
@@ -7018,8 +7082,9 @@ class GameHandler(BaseRequestHandler):
             if allowed:
                 completed = self.server.save_position(
                     self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
-                    mission_progress=self.scene_acknowledged and moved, move_from=self.position,
-                    maze_walk=self.scene_acknowledged and moved and fields.get(5, 0) == 0,
+                    mission_progress=landing is None and self.scene_acknowledged and moved,
+                    move_from=self.position if landing is None else None,
+                    maze_walk=landing is None and self.scene_acknowledged and moved and fields.get(5, 0) == 0,
                 )
         except sqlite3.OperationalError as error:
             if (getattr(error, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_BUSY:
@@ -7529,6 +7594,9 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("A practice battle requires a dedicated destination scene")
         if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
             raise ValueError("Mission scene is missing from the game profiles")
+        if any((landing := profile.jump_landing) is not None
+               and (not self.scene_players or landing.mission_id not in self.missions) for profile in profiles):
+            raise ValueError("Jump landing requires scene players and a configured mission")
         self.copy_event_quests = {}
         self.copy_leave_positions = {}
         for quest in self.missions.values():

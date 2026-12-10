@@ -292,7 +292,7 @@ class GlobalGameTest(unittest.TestCase):
         return fields[5]
 
     def read_scene(self, client, role, level=1, *, class_id=11, include_config=True, config=None,
-                   weapon_visual=None, title_id=None):
+                   weapon_visual=None, title_id=None, expect_grounded_aircraft=False):
         if include_config:
             self.assertEqual(self.take(client, 12035), {587: 0} if config is None else config)
         scene = self.take(client, 10954)
@@ -306,6 +306,8 @@ class GlobalGameTest(unittest.TestCase):
         if title_id is not None:
             self.assertEqual(player.get(8), title_id)
         self.assertEqual([player.get(field) for field in (21, 45, 46)], [2**64 - 1] * 3)
+        if expect_grounded_aircraft:
+            self.assertEqual(player.get(47), 2**64 - 1)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
 
     def test_authored_match_admits_only_configured_roles_and_restores_the_scene(self):
@@ -1534,6 +1536,131 @@ class GlobalGameTest(unittest.TestCase):
                 runner.send(11271, integer(1, runner_id))
                 self.assertEqual(self.take(runner, 12354), {1: 0, 2: runner_id})
                 self.assertEqual(self.read_scene(runner, runner_id), saved)
+
+    def test_authored_jump_landing_saves_only_a_fresh_matching_terminal_move(self):
+        """Land across two POLE levels through an owned, completed jump chain."""
+        start = (0.25, 6.0, 0.25)
+        landing = (2.25, 2.5, 0.25)
+        upper = struct.pack("<IBBHH", 0, 1, 0, 600, 550)
+        lower = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        hole = struct.pack("<IBB", 0, 0, 0)
+        poles = self.directory / "landing.poles"
+        poles.write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 0.0, 6, 1)
+                         + upper + hole * 3 + lower * 2)
+        profile = self.directory / "landing.json"
+        profile.write_text(json.dumps({
+            "class_id": 11, "spawn": start, "ground_poles": poles.name,
+            "require_ground_contact": True, "practice_jump": True,
+            "jump_landing": {"mission_id": 701, "departure": list(start), "departure_radius": 0.1,
+                             "landing": list(landing), "landing_radius": 0.1},
+        }), encoding="utf-8")
+        try:
+            scene = load_scene(profile)
+        except ValueError as error:
+            self.fail(f"The opted-in landing profile was rejected: {error}")
+        self.assertFalse(scene.accepts_move(start, landing))
+        phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
+        heights = (6, 6.25, 5.75, 5.25, 4.75, 4.25, 3.75)
+        now = monotonic()
+        serve = partial(self.serve, scene, quest={**LAB_QUEST, "scene_class": 11},
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+
+        def report(client, index, endpoint=landing):
+            """Send one bounded synthetic report at its declared phase and time."""
+            times, section = phases[index]
+            xyz = (start[0] + index * 0.25, heights[index], start[2]) if index < len(heights) else endpoint
+            client.send(12027, integer(1, times) + position(xyz, 2) + position((27 + index * 0.125,), 5)
+                        + integer(6, section) + position((0.25, 0, 0, 0.125), 7))
+
+        with (patch("global_game.monotonic", lambda: now), serve() as (web, game),
+              self.connect(game, self.ticket(web, TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "JumpLanding")
+            self.assertEqual(self.read_scene(client, role, expect_grounded_aircraft=True), start)
+            client.send(10276, integer(1, 1))
+            serial = self.take(client, 11804)[1]
+            self.take(client, 11306)
+            self.flush_commands(client)
+
+            def verify_position(expected):
+                """Read the exact position persisted for the connected role."""
+                saved = game.role("local", role)
+                self.assertEqual(tuple(saved[axis] for axis in "xyz"), expected)
+
+            def move(xyz=landing, *, number=serial, correction=None):
+                """Send the final movement operation and check an expected correction."""
+                client.send(13032, position(xyz) + integer(4, 1) + integer(6, number))
+                if correction is not None:
+                    self.assertEqual(self.take(client, 10049), {
+                        1: role, **{tag: round(axis * 100) for tag, axis in enumerate(correction, start=2)},
+                    })
+                self.flush_commands(client)
+
+            def chain(*, fina=landing, none=landing, accepted_through=8):
+                """Assert exactly the notifications belonging to the accepted reports."""
+                nonlocal now
+                for index in range(len(phases)):
+                    now += 0.125
+                    endpoint = fina if index == 7 else none
+                    report(client, index, endpoint)
+                    if index <= accepted_through:
+                        ack = self.take(client, 11101)
+                        self.assertEqual((ack[1], ack[2], ack[7]), (role, *phases[index]))
+                        if index >= 7:
+                            self.assertEqual(tuple(ack[tag] for tag in (3, 4, 5)),
+                                             tuple(struct.pack("<f", axis) for axis in endpoint))
+                    else:
+                        self.flush_commands(client)
+
+            move(correction=start)
+            report(client, 0)
+            self.take(client, 11101)  # Ordinary jump start still works without the mission.
+            report(client, 1)
+            self.flush_commands(client)
+            move(correction=start)
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 701, 3)",
+                                 (role,))
+            move((0.375, 6, 0.25))
+            report(client, 0)
+            self.take(client, 11101)
+            report(client, 1)
+            self.flush_commands(client)
+            move(correction=(0.375, 6, 0.25))
+            move(start)
+
+            report(client, 0)
+            self.take(client, 11101)
+            report(client, 7)
+            report(client, 8)
+            self.flush_commands(client)
+            move(correction=start)
+
+            chain(fina=(2.375, 2.5, 0.25), accepted_through=6)
+            move(correction=start)
+            chain(fina=(2.25, 2.5625, 0.25), accepted_through=6)
+            move(correction=start)
+            chain(none=(2.25 + 2**-22, 2.5, 0.25), accepted_through=7)
+            move(correction=start)
+            chain()
+            move(number=serial + 1, correction=start)
+            move(correction=start)
+            chain()
+            move((2.3125, 2.5, 0.25), correction=start)
+            chain()
+            now += 0.70
+            move(correction=start)
+            verify_position(start)
+            chain()
+            verify_position(start)
+            move()
+            verify_position(landing)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.assertEqual(self.read_scene(client, role, expect_grounded_aircraft=True), landing)
 
     def test_authored_jump_requires_a_standalone_ground_checked_scene(self):
         """Reject accidental activation outside the supported scene profile."""

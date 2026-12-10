@@ -1,0 +1,38 @@
+{
+  "profile": "Global AppGallery 17990 / ASTC 3715",
+  "mission_list_11306": {
+    "count": 1,
+    "done1977": true,
+    "present311": false,
+    "present312": false
+  },
+  "native_packets": {
+    "before_accept_click": {
+      "11257": 0,
+      "12040": 0,
+      "12895": 0
+    },
+    "after_accept_click": {
+      "11257": 0,
+      "12040": 0,
+      "12895": 0
+    },
+    "responses": {
+      "10482": 0,
+      "11827": 0,
+      "12550": 0
+    }
+  },
+  "sqlite_after_ui_attempt": {
+    "1977": 3,
+    "311": null,
+    "312": null
+  },
+  "ui": {
+    "avail_opened": true,
+    "first_jump_selected": true,
+    "accept_clicked": true,
+    "returned_to_hud": true,
+    "hud_after_click_frame": "tracked-first-jump.png"
+  }
+}

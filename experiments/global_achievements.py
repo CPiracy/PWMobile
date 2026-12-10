@@ -48,15 +48,17 @@ class PointReward:
 
 
 def configured_id(value):
-    """Read a canonical positive integer key within the game's item ID range.
+    """Read a canonical nonnegative integer key within the game's item ID range.
 
     Args:
         value: JSON object key to validate.
     Returns:
         The decoded ID.
     Raises:
-        ValueError: The key is not a canonical, positive integer in range.
+        ValueError: The key is not a canonical, nonnegative integer in range.
     """
+    if value == "0":
+        return 0
     if (not isinstance(value, str) or not value.isascii() or not value.isdecimal()
             or value.startswith("0") or len(value) > 10 or not positive_item_integer(int(value))):
         raise ValueError("Invalid achievement ID")
@@ -111,7 +113,7 @@ def parse_point_rewards(config, records):
     maximum = sum(record.points for record in records)
     rewards = {}
     for key, definition in config.items():
-        reward_id = 0 if key == "0" else configured_id(key)
+        reward_id = configured_id(key)
         if not isinstance(definition, dict) or "min_points" not in definition:
             raise ValueError("Invalid achievement point reward fields")
         minimum = definition["min_points"]

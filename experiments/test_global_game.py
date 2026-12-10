@@ -15487,7 +15487,7 @@ class GlobalGameTest(unittest.TestCase):
     def test_authored_achievement_records_follow_combat_level_and_restore_per_role(self):
         """Check the achievement threshold, its one update and the saved snapshot over TCP."""
         scene_class, target, skill, next_target = 2401701, 2401702, 2401703, 2401705
-        achieved, later = 2401801, 2401802
+        achieved, later = 0, 2401802
         scene = Scene(scene_class, (14, 0, 27), npcs=(
             SceneNpc(target, 2401704, (15, 0, 27), 1, 1),
             SceneNpc(next_target, 2401706, (16, 0, 27), 1, 1),
@@ -15506,7 +15506,7 @@ class GlobalGameTest(unittest.TestCase):
                 "1": {"exp_required": 100, "stat_increases_by_profession": {"1": {}}},
                 "2": {"exp_required": 80, "stat_increases_by_profession": {"1": {}}},
             },
-            "achievement_level_records": {str(achieved): 2, str(later): 4},
+            "achievement_level_records": {str(achieved): {"min_level": 2, "points": 10}, str(later): 4},
         }}
         options = dict(combat=combat, progression=progression, starting_stats=LAB_STARTING_STATS)
         config = {587: 0, 448: 1}
@@ -15530,6 +15530,10 @@ class GlobalGameTest(unittest.TestCase):
                     packets.append(packet)
             return packets
 
+        def verify_points(packets, points):
+            fields = [dict(scalar_fields(body)) for message, body in packets if message == 12432]
+            self.assertEqual([field[58] for field in fields if 58 in field], [points])
+
         def verify_entry(client, level):
             """Check record and numerical snapshots after confirming the scene.
 
@@ -15538,8 +15542,9 @@ class GlobalGameTest(unittest.TestCase):
                 level: Saved level whose thresholds should be reflected.
             """
             client.send(10276, integer(1, 1))
-            packets = [(message, body) for message, body in commands(client) if message in (12428, 10511, 11798)]
-            self.assertEqual(packets, [
+            packets = commands(client)
+            verify_points(packets, 10 if level >= 2 else 0)
+            self.assertEqual([(message, body) for message, body in packets if message in (12428, 10511, 11798)], [
                 (12428, integer(1, 0) + integer(2, level)),
                 (10511, integer(1, achieved) + integer(1, later) + integer(2, level >= 2)
                  + integer(2, 0) + integer(3, 0) * 2),
@@ -15565,6 +15570,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([(message, body) for message, body in packets if message in (12428, 10511, 11798)],
                                  [(12428, integer(1, 0) + integer(2, 2)),
                                   (11798, integer(1, achieved) + integer(2, 1) + integer(3, 0))])
+                verify_points(packets, 10)
                 self.assertEqual(game.role("local", role)["level"], 2)
                 clock.return_value += 100_000_000
                 client.send(12890, attack)

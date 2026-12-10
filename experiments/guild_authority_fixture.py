@@ -19,6 +19,7 @@ UPDATE_AUTHORITY = 12526
 CHIEF_JOB = 0
 MEMBER_JOB = 4
 JOIN = 1
+JOB_NAMES = (b"Chief", b"Vice Chief", b"Tangzhu", b"Elite", b"Member", b"Reserve")
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,9 @@ def encode_authority(member_mask, tag):
 def encode_roster(roles, tag):
     """Encode actual role identity and the two authored job assignments.
 
+    Global reads the nested visibility record for every member. This profile
+    leaves online status visible and supplies no date for hiding it.
+
     Args:
         roles: Chief and accepted Member, in that order.
         tag: Repeated member field for the selected response.
@@ -86,10 +90,11 @@ def encode_roster(roles, tag):
     Returns:
         The protobuf sequence of member entries.
     """
+    visibility = blob(23, integer(1, 0) + integer(2, 0))
     return b"".join(blob(tag,
                          integer(1, role["id"]) + blob(2, role["name"].encode("utf-8"))
                          + integer(3, role["profession"]) + integer(4, role["level"])
-                         + integer(9, job) + integer(11, role["sex"]))
+                         + integer(9, job) + integer(11, role["sex"]) + visibility)
                     for role, job in zip(roles, (CHIEF_JOB, MEMBER_JOB)))
 
 
@@ -148,8 +153,10 @@ class GuildAuthorityHandler(GameHandler):
             message, body = MEMBER_LIST, header + encode_roster(roles, 2)
         else:
             message = GUILD_INFO
+            names = b"".join(blob(14, name) for name in JOB_NAMES)
             body = (header + blob(2, guild["name"].encode("utf-8")) + integer(3, guild["leader_id"])
-                    + integer(4, 1) + encode_authority(roles[1]["can_invite"], 10) + encode_roster(roles, 47))
+                    + integer(4, 1) + encode_authority(roles[1]["can_invite"], 10)
+                    + names + encode_roster(roles, 47))
             self.guild_chat_membership_announced = True
         self.write_reply(GuildAuthorityFrame(message, self.scene_player, guild["id"]), body)
         return True

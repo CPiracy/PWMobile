@@ -1,0 +1,1 @@
+[{"id": 1, "name": "LabAuthorityA", "guild_id": 1, "accepted": 1, "can_invite": 1}, {"id": 2, "name": "LabAuthorityB", "guild_id": 1, "accepted": 1, "can_invite": 0}, {"id": 3, "name": "LabAuthorityC", "guild_id": null, "accepted": null, "can_invite": null}]

@@ -27118,6 +27118,8 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(snapshot[0], (1, guild_id))
             members = [dict(scalar_fields(entry)) for tag, entry in snapshot[1:] if tag == 2]
             self.assertEqual({(entry[1], entry[9]) for entry in members}, {(roles[0], 0), (roles[1], 4)})
+            for entry in members:
+                self.assertEqual(dict(scalar_fields(entry[23])), {1: 0, 2: 0})
 
         def invite_result(token, status):
             """Ask the existing author operation to enforce the saved right."""
@@ -27189,7 +27191,13 @@ class GlobalGameTest(unittest.TestCase):
             info = self.take(b, 11279, repeated=True)
             self.assertEqual(dict(info)[3], roles[0])
             self.assertEqual([mask for tag, mask in info if tag == 10], [1, 0, 0, 0, 1, 0])
-            self.assertEqual({dict(scalar_fields(member))[1] for tag, member in info if tag == 47}, set(roles[:2]))
+            titles = [name.decode("utf-8") for tag, name in info if tag == 14]
+            self.assertEqual(len(titles), 6)
+            self.assertEqual((titles[0], titles[4]), ("Chief", "Member"))
+            members = [dict(scalar_fields(member)) for tag, member in info if tag == 47]
+            self.assertEqual({member[1] for member in members}, set(roles[:2]))
+            for member in members:
+                self.assertEqual(dict(scalar_fields(member[23])), {1: 0, 2: 0})
             a.send(12551, payload(0))
             for member in (a, b):
                 verify_authority(member, 0)

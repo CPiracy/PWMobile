@@ -51,6 +51,38 @@
 Приёмка в APK должна отдельно проверить вид кнопки при `N/A`, отрисовку
 обоих персонажей и открытие меню Share. [Сценарий отношений](https://github.com/CPiracy/PWMobile/issues/9) · [TCP-тест](../experiments/test_global_game.py)
 
+#### Видимость кнопок Spouse и Share
+
+10 декабря Global AppGallery 17990 / ASTC 3715 открыл **Stats → Other** на
+изолированном стенде RTX. Использовался текущий авторский профиль
+`--game-partnership-snapshots`.
+
+| Состояние | Результат в APK |
+| --- | --- |
+| `Spouse = N/A` | Малая кнопка в строке Spouse видна. Нажатие показывает `No marriage certificate to be shared. Get married first.` |
+| Принятое партнёрство | В строке Spouse показано имя второй роли. Малая кнопка открывает Marriage License с именами и моделями обоих персонажей. |
+| Внутренняя Share в Marriage License | Кнопка видна. После нажатия показано `This feature is not available yet.` |
+| Повторный вход LabSpouseA | Имя LabSpouseB, обе модели и реакция внутренней Share сохранились. |
+
+Принятие партнёрства прошло через авторский HTTP двумя тестовыми аккаунтами.
+После ответа внутренней Share клиент оставлял договор открытым. Договор
+показывал дату `1/1/1970` и ранг 0. Эти поля требуют отдельной синхронизации.
+
+Обработчик `OpenShareChoose` проверяет `IsOpenShareFunc` для типа 22,
+`OpenShareMarriageContractBigPhoto`. Значение приходит как bool в поле 667
+`GC_SYNC_GAMECONFIG`. Сериализатор Global 17990 пишет ключ `D8 29`, а
+обработчик `0x595544C` передаёт поле в настройку клиента. Авторский профиль
+этого поля не передавал.
+
+Гость `emulator-5694`, OpenGL ES 3.0 SwiftShader 4.0.0.1.
+
+[Строка N/A](screenshots/partnership/rtx-20261210-share/unmarried.png) ·
+[Отказ без договора](screenshots/partnership/rtx-20261210-share/no-certificate.png) ·
+[Договор двух ролей](screenshots/partnership/rtx-20261210-share/contract.png) ·
+[Ответ внутренней Share](screenshots/partnership/rtx-20261210-share/share-unavailable.png) ·
+[Договор после повторного входа](screenshots/partnership/rtx-20261210-share/reentry.png) ·
+[#9](https://github.com/CPiracy/PWMobile/issues/9)
+
 ## Дефекты повторной приёмки
 
 | Наблюдение | Проверка и состояние |

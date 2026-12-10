@@ -495,7 +495,7 @@ class GlobalGameTest(unittest.TestCase):
         self.check_authored_match_result(tie=True)
 
     def test_authored_match_grants_one_reward_to_its_deadline_winner(self):
-        """Grant the authored winner's small reward once, including after restart."""
+        """Keep the winner's single reward after leaving and reconnecting."""
         self.check_authored_match_result(tie=False, reward=True)
 
     def check_authored_match_result(self, *, tie, reward=False):
@@ -509,7 +509,7 @@ class GlobalGameTest(unittest.TestCase):
         now = initial - 1
         army_a, army_b, target, skill = 229411, 229412, 229501, 229601
         reward_item = 229701
-        match = Scene(229402, (18, 0, 27), instance=46,
+        match = Scene(229402, (18, 0, 27), instance=46, exit_to=229401,
                       npcs=(SceneNpc(target, 229502, (19, 0, 27), 1, 2),))
         lobby = Scene(229401, (14, 0, 23), practice_admission={
             "scene_class": match.class_id, "role_ids": [1, 2],
@@ -757,6 +757,14 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(first, 12354), {1: 0, 2: roles[0]})
                 self.read_scene(first, roles[0], class_id=match.class_id)
                 verify_finished_entry(first, invited=True)
+                if reward:
+                    first.send(10449)
+                    leaving = commands(first)
+                    scene, = (dict(scalar_fields(body)) for message, body in leaving if message == 10954)
+                    self.assertEqual((scene[1], scene[5]), (lobby.class_id, roles[0]))
+                    first.send(10276, integer(1, 1))
+                    commands(first)
+                    assert_reward(web)
                 with closing(web.connect()) as database:
                     rows = database.execute("""
                         SELECT character_id, hp FROM global_combat_targets WHERE server_id = ?
@@ -773,6 +781,13 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    if reward and role == roles[0]:
+                        self.read_scene(client, role, class_id=lobby.class_id)
+                        client.send(10276, integer(1, 1))
+                        client.send(11449)
+                        self.assertFalse(any(message == 10954 for message, _ in commands(client)))
+                        self.assertEqual(game.role("local", role)["scene_class"], lobby.class_id)
+                        continue
                     self.read_scene(client, role, class_id=match.class_id)
                     verify_finished_entry(client, invited=role in roles[:2])
                 if reward:

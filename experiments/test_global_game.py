@@ -26833,6 +26833,57 @@ class GlobalGameTest(unittest.TestCase):
                 with closing(web.connect()) as database:
                     self.assertEqual(database.execute("SELECT count(*) FROM local_partnerships").fetchone()[0], 0)
 
+    def test_native_partnership_updates_spouse_guids_in_the_current_team(self):
+        """The consent divorce button reads the two spouse GUIDs from the shared roster."""
+        factory = partial(GlobalGameServer, partnership_snapshots=True, scene_players=True)
+        with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game), ExitStack() as stack:
+            clients, roles = [], []
+            for key, name in ((TEST_KEY, "SpouseLeader"), (OTHER_KEY, "SpouseMember")):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                clients.append(client)
+                self.take(client, 10003)
+                role = self.create(client, name)
+                roles.append(role)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.assertEqual(self.take(client, 12003), {1: 2**64 - 1})
+                if len(clients) == 2:
+                    self.assertEqual(self.take(client, 12507)[4], roles[0])
+                    self.assertEqual(self.take(clients[0], 12507)[4], role)
+                self.flush_commands(client)
+
+            leader, member = clients
+            first, second = roles
+            leader.send(11649, integer(1, second))
+            invitation = self.take(member, 11422)
+            member.send(12720, integer(1, 1) + integer(3, first) + integer(5, invitation[3]))
+            initial_roster = self.take(leader, 11665, repeated=True)
+            self.assertEqual(self.take(member, 11665, repeated=True), initial_roster)
+            self.assertEqual(self.take(member, 10936)[1], second)
+
+            leader.send(11034, integer(1, 1) + integer(2, second))
+            self.assertEqual(self.take(member, 12333), {1: 2, 2: first, 3: b"SpouseLeader"})
+            member.send(11034, integer(1, 3) + integer(2, first))
+            member.send(1)
+            for client, partner in ((member, first), (leader, second)):
+                self.assertEqual(self.take(client, 12003)[1], partner)
+                roster = self.take(client, 11665, repeated=True)
+                self.assertEqual([value for field, value in roster if field == 5], roles)
+                self.assertEqual([value for field, value in roster if field == 40], [second, first])
+            self.take(member, 2)
+
+            leader.send(11034, integer(1, 5) + integer(2, second))
+            self.assertEqual(self.take(member, 12333), {1: 6, 2: first, 3: b"SpouseLeader"})
+            member.send(11034, integer(1, 7) + integer(2, first))
+            no_partner = 2**64 - 1
+            for client in clients:
+                self.assertEqual(self.take(client, 12003), {1: no_partner})
+                roster = self.take(client, 11665, repeated=True)
+                self.assertEqual([value for field, value in roster if field == 5], roles)
+                self.assertEqual([value for field, value in roster if field == 40], [no_partner, no_partner])
+            self.assertEqual([value for field, value in initial_roster if field == 40], [no_partner, no_partner])
+
     def test_native_divorce_request_can_be_restarted_after_game_server_restart(self):
         factory = partial(GlobalGameServer, partnership_snapshots=True)
         roles = []

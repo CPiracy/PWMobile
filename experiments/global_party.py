@@ -183,8 +183,22 @@ def team_members(database, team_id):
     """, (team_id,)).fetchall()
 
 
-def roster_message(team_id, members, rooms, scenes, default_scene):
-    """Encode one complete team."""
+def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_guids=()):
+    """Encode one complete team with the partner IDs aligned to its members.
+
+    The client reads field 40 by the same index as field 5. Profiles without
+    partnership snapshots omit the optional partner list.
+
+    Args:
+        team_id: Identifier of the persisted team.
+        members: Team members in roster order, with the leader first.
+        rooms: Active room keyed by each selected role ID.
+        scenes: Configured game scenes keyed by their class IDs.
+        default_scene: Scene to use when a member has no registered active scene.
+        partner_guids: Partner GUIDs in member order, or an empty tuple to omit them.
+    Returns:
+        Encoded team snapshot for the native client.
+    """
     body = integer(1, team_id) + integer(2, NO_TARGET) + integer(3, 1) + integer(4, INT32_MAX)
     for member in members:
         active_room = rooms.get(member["id"])
@@ -197,7 +211,8 @@ def roster_message(team_id, members, rooms, scenes, default_scene):
                  + real(13, member["x"]) + real(14, member["y"]) + real(15, member["z"])
                  + integer(16, 0 if active_room else 2) + integer(17, member["sex"])
                  + integer(20, 0))
-    return body + TEAM_ORIENTATIONS + integer(26, NO_ARMY)
+    partners = b"".join(integer(40, guid) for guid in partner_guids)
+    return body + TEAM_ORIENTATIONS + integer(26, NO_ARMY) + partners
 
 
 def inviting_team(database, inviter_id, invitee_id):

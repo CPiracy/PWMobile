@@ -4533,6 +4533,7 @@ class GameHandler(BaseRequestHandler):
                 if (partner := self.server.active_friend_handler(result[1], target)) is not None:
                     with suppress(OSError):
                         partner.sync_partnership(role_id=target)
+                self.server.refresh_team(self.role_id)
             return
         proposal_notice = None
         divorce_notice = None
@@ -4624,6 +4625,7 @@ class GameHandler(BaseRequestHandler):
                 partner := self.server.active_friend_handler(accepted_partner_account, target)) is not None:
             with suppress(OSError):
                 partner.sync_partnership(role_id=target)
+        self.server.refresh_team(self.role_id)
 
     def sync_attributes(self, role):
         """Send the effective live attributes for a saved role.
@@ -8145,7 +8147,16 @@ class GlobalGameServer(ThreadingTCPServer):
         if not members or len(members) > global_party.TEAM_SIZE:
             return []
         rooms = {role_id: player.room for role_id, (_, player) in peers.items()}
-        body = global_party.roster_message(team_id, members, rooms, self.scenes, self.scene)
+        partner_guids = ()
+        if self.partnership_snapshots:
+            partner_guids = (NO_PARTNER,) * len(members)
+            if len(members) == 2:
+                first, second = (member["id"] for member in members)
+                partner = local_partners.snapshot(database, first, self.world.clock())["partner"]
+                if partner is not None and partner["role"]["id"] == second:
+                    partner_guids = (second, first)
+        body = global_party.roster_message(team_id, members, rooms, self.scenes, self.scene,
+                                          partner_guids=partner_guids)
         return [(member["id"], global_party.SYNC_TEAM, body) for member in members]
 
     @staticmethod

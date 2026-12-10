@@ -25738,6 +25738,63 @@ class GlobalGameTest(unittest.TestCase):
                     self.read_scene(client, role)
                     confirm_entry(client, preset)
 
+    def test_wedding_entrance_lists_only_the_active_reservation_for_its_roles(self):
+        """Use the calendar's committed slot and check the native list for each viewer."""
+        guest_key, outsider_key = "local-test-key-wedding-guest-profile", "local-test-key-wedding-outsider-profile"
+        accounts = ACCOUNTS | {"guest": guest_key, "outsider": outsider_key}
+        names = ("WeddingFirst", "WeddingSecond", "WeddingGuest", "WeddingOutsider")
+        keys = (TEST_KEY, OTHER_KEY, guest_key, outsider_key)
+        factory = partial(GlobalGameServer, partnership_snapshots=True)
+        with self.serve(accounts=accounts, game_factory=factory, starting_stats=LAB_STARTING_STATS) as (web, game):
+            now = [1000]
+            web.clock = lambda: now[0]
+            web.partnership_appointment = {"starts_at": 1010, "ends_at": 1020}
+
+            def post(token, route, body):
+                status, result = request(web.server_port, "POST", route, token, body)
+                self.assertEqual(status, 200, result)
+                return result
+
+            with ExitStack() as sockets:
+                clients, tokens, roles = [], [], []
+                for key, name in zip(keys, names, strict=True):
+                    token, ticket = self.ticket(web, key)
+                    client = sockets.enter_context(self.connect(game, ticket))
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                    post(token, "/world/enter", {"character_id": role, "locale": "EN"})
+                    client.send(11557)
+                    self.flush_commands(client)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 12432)
+                    self.take(client, 12003)
+                    clients.append(client)
+                    tokens.append(token)
+                    roles.append(role)
+
+                first, second, guest, _ = roles
+                proposal = post(tokens[0], "/world/partner", {"action": "propose", "target": second})
+                pair_id = proposal["outgoing"][0]["id"]
+                post(tokens[1], "/world/partner", {"action": "accept", "target": pair_id})
+                slot = post(tokens[0], "/world/partner/appointment", {
+                    "action": "reserve", "guest_id": guest, "request_id": "wedding-list",
+                })["slot"]
+                row = {1: 300, 2: names[0].encode(), 3: names[1].encode(), 4: first, 5: second,
+                       6: slot["reservation_id"]}
+                for moment, shown in ((1009.99, False), (1010, True), (1019.99, True), (1020, False)):
+                    now[0] = moment
+                    for index, client in enumerate(clients):
+                        client.send(11557)
+                        self.assertEqual(self.take(client, 11962), row if shown and index < 3 else {})
+
+                now[0] = 1015
+                post(tokens[0], "/world/partner", {"action": "end", "target": pair_id})
+                clients[2].send(11557, integer(1, slot["reservation_id"]))
+                self.flush_commands(clients[2])
+                clients[2].send(11557)
+                self.assertEqual(self.take(clients[2], 11962), {})
+
     def test_partnership_snapshot_restores_only_the_current_roles_accepted_partner(self):
         """Keep a relationship private and restore accepted or cleared state at login."""
         third_key = "third-role-key-for-partnership-snapshot"

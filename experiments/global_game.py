@@ -315,6 +315,9 @@ MARRIAGE_DIVORCE_MESSAGEBOX = 6
 MARRIAGE_DIVORCE_OK = 7
 MARRIAGE_DIVORCE_REFUSE = 8
 DEFAULT_PARTNERSHIP_DIVORCE_SECONDS = 300
+ASK_WEDDING_LIST = 11557
+WEDDING_LIST = 11962
+CHINESE_WEDDING_TYPE = 300
 GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
 PROPOSE_GUILD_ALLIANCE = 0
@@ -2184,7 +2187,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
-            MARRIAGE_PROCESS, ENTER_MAZE,
+            MARRIAGE_PROCESS, ASK_WEDDING_LIST, ENTER_MAZE,
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
@@ -2363,6 +2366,10 @@ class GameHandler(BaseRequestHandler):
         elif (message == MARRIAGE_PROCESS and self.role_id is not None and self.scene_acknowledged
               and not self.role_selection_pending and self.server.partnership_snapshots):
             self.change_partnership(payload)
+        elif (message == ASK_WEDDING_LIST and not payload and self.role_id is not None and self.scene_acknowledged
+              and not self.role_selection_pending and self.server.partnership_snapshots
+              and self.server.world.partnership_appointment is not None):
+            self.send_wedding_list()
         elif (message == MANUAL_LEVEL_UP and payload == integer(1, 0)
               and self.role_id is not None and self.scene_acknowledged):
             role = self.server.advance_level(self.account.id, self.role_id)
@@ -4250,6 +4257,21 @@ class GameHandler(BaseRequestHandler):
                 return False
             self.write_reply(message, body, expected_friend_role=role_id)
             return True
+
+    def send_wedding_list(self):
+        """Send the authorized part of the authored appointment list.
+
+        The entrance window reads parallel arrays. The one configured
+        reservation uses its persisted ID as the client's list index.
+        """
+        with closing(self.server.world.connect()) as database:
+            row = local_partners.active_ceremony(database, self.role_id, self.server.world.clock())
+        body = b""
+        if row is not None and 0 < row["id"] < 2**31:
+            body = (integer(1, CHINESE_WEDDING_TYPE) + blob(2, row["proposer_name"].encode())
+                    + blob(3, row["recipient_name"].encode()) + integer(4, row["proposer_id"])
+                    + integer(5, row["recipient_id"]) + integer(6, row["id"]))
+        self.reply_to_friend_role(self.role_id, WEDDING_LIST, body)
 
     def change_partnership(self, payload):
         """Apply a native partnership proposal or recipient response.

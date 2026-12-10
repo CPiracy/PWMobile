@@ -101,6 +101,32 @@ def appointment_view(current, now):
     }
 
 
+def active_ceremony(database, character_id, now):
+    """Read the current ceremony visible to a partner or the selected guest.
+
+    Read the appointment and both roles together so ending the partnership
+    removes the calendar entry and its visibility in the same commit.
+
+    Args:
+        database: Connection to the local world.
+        character_id: Confirmed role asking for the ceremony list.
+        now: Current time in Unix seconds.
+
+    Returns:
+        The visible appointment and partner names and IDs, or None.
+    """
+    return database.execute("""
+        SELECT a.id, proposer.id AS proposer_id, proposer.name AS proposer_name,
+               recipient.id AS recipient_id, recipient.name AS recipient_name
+        FROM local_partnership_appointments AS a
+        JOIN local_partnerships AS p ON a.partnership_id = p.id AND p.accepted = 1
+        JOIN characters AS proposer ON p.proposer_id = proposer.id
+        JOIN characters AS recipient ON p.recipient_id = recipient.id
+        WHERE a.starts_at <= ?1 AND ?1 < a.ends_at
+          AND ?2 IN (a.guest_id, p.proposer_id, p.recipient_id)
+    """, (now, character_id)).fetchone()
+
+
 def reserve_appointment(database, character_id, now, slot, pair, current, body):
     """Save one reservation receipt for the selected role in the current transaction."""
     guest_id, request_id = body.get("guest_id"), body.get("request_id")

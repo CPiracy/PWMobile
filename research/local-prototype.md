@@ -520,6 +520,8 @@ HTTP подтвердил отказ изучения до разговора, �
 
 **Hold Wedding** без группы показала `You need to team up to do this`. После штатного приглашения партнёра сервер отправил лидеру `10716` и открылось окно **Custom Wedding**. Подтверждение бесплатного набора отправило `11911` с типом 300, GUID партнёра и восемью парами категории и варианта. Календарь сохранил прежнюю запись, в SQLite осталась одна авторская бронь. Сохранение по `11911`, отмена и фактический переход гостя остаются в приёмке. [Подтверждение](screenshots/partnership/windows-20261210-wedding/wedding-confirm.png) · [События](screenshots/partnership/windows-20261210-wedding/events.ndjson)
 
+В ARM64 `RequestHoldWedding` (`0x31B8B10`) заполняет `type`, `targetguid`, `WeddingCustomId` и `WeddingCustomOptional`. `targetguid` указывает на партнёра. Локальное HTTP-бронирование получает `guest_id` и `request_id`, сохраняя квитанцию для настроенного будущего окна. Пустой `CG_WEDDING_CLOSE` `10795` отправляется `RequestCloseWedding` (`0x31B8FA0`), а отмена через HTTP требует `reservation_id`. Для обоих игровых запросов нужен исходный ответ и снимок календаря до и после действия. Вход гостя в предварительно созданную бронь уже проверен локальным TCP. [Гостевой вход](#вход-гостя-на-авторскую-церемонию) · [#60](https://github.com/CPiracy/PWMobile/issues/60)
+
 ### Вход гостя на авторскую церемонию
 
 `WeddingEntranceItem.OnClickItem` (`0x31BEA98`) передаёт выбранный индекс

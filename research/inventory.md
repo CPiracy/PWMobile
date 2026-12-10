@@ -327,6 +327,8 @@ TCP-регрессии проверяют отказ неверных запро
 
 Локальные прогоны подтверждают выдачу, ограничения, сохранение при переполнении, Discard, подбор и двусторонний перенос через Depot. Для Sack A проверены выдача и ограничение переноса в Knapsack. Передача Sack и сохранение связанных ячеек ведутся в отдельной задаче. Для ручных Move и Split внутри обычной Bag пока есть только проверяемые операции на HTTP-стенде. [Обращение со стеками](inventory-stack-actions.md) · [Сумка #2](https://github.com/CPiracy/PWMobile/issues/2) · [Sack и KitPack #96](https://github.com/CPiracy/PWMobile/issues/96)
 
+В штатной карточке Global 17990 `ItemTipsController.OperateType` и `ItemTipsOperateItem` содержат Merge, Decompose, складские Put/Take и отдельные KitPut/KitTake. Ввод количества в проверенной ветке относится к разбору. Наблюдавшийся при перетаскивании `11068` запрашивает достижения. Чтобы связать ручные Move или Split с обычной Bag, требуется фактическая привязка `UIManager.UIFix` либо штатное действие, которое отправляет запрос и меняет две позиции в `pack 0`. [Проверенные обработчики и жесты](inventory-stack-actions.md#обработчики-карточки-обычной-сумки) · [#2](https://github.com/CPiracy/PWMobile/issues/2)
+
 ## Сортировка обычной сумки
 
 В захвате локального Global 17990 в Etherblade от 4 декабря 2026 года кнопка `Bag → All → Sort` отправила `CG_NEATEN_ITEMPACK` 10562. В кадре от 11:01:32 UTC поле 1 `PackType` равно 0, поле 2 `OpType` равно 1, поле 4 `AutoSellType` равно −1. Поле 3 `AutoUseItemType` отсутствует. Контрольная сумма кадра совпала, поля сверены по `KnapsackWindow.OnClickNeatenOK` (RVA `0x32BF8EC`) и сериализатору `CG_NEATEN_ITEMPACK` (`0x41C8020`). [Первое наблюдение кнопки](ui-acceptance.md#источники-обновлений-интерфейса)

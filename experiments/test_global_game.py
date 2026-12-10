@@ -7995,7 +7995,7 @@ class GlobalGameTest(unittest.TestCase):
         return backpack_from_tables(self.directory, {"slots": slots, "items": items})
 
     def test_authored_party_ground_lot_is_claimed_by_one_member(self):
-        """Keep a shared lot through refusals and settle two eligible requests once."""
+        """Keep whole shared lots through capacity refusals and settle simultaneous requests once."""
         from global_inventory import BagItem, BagProfile
 
         scene = Scene(851401, (23, 0, 17), instance=42, party_ground_loot=True)
@@ -8011,6 +8011,19 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10483, integer(1, obj_id))
             self.assertEqual(self.take(client, 12749), {1: obj_id, 2: 1})
             self.flush_commands(client)
+
+        def claim_reply(client):
+            """Read pickup updates through the removal and result in either order."""
+            seen = {}
+            while not {10528, 12749}.issubset(seen):
+                message, body = client.receive()
+                if message == 1:
+                    client.send(2)
+                    continue
+                self.assertIn(message, (10408, 10528, 12749))
+                self.assertNotIn(message, seen)
+                seen[message] = dict(scalar_fields(body))
+            return seen
 
         with serve() as (web, game), ExitStack() as stack:
             clients = [stack.enter_context(self.connect(game, self.ticket(web, key)[1])) for key in keys]
@@ -8055,19 +8068,10 @@ class GlobalGameTest(unittest.TestCase):
             start = Barrier(2)
 
             def compete(client):
-                """Send the same pickup request and read removal and result in either order."""
+                """Submit the same pickup request concurrently from both players."""
                 start.wait(timeout=3)
                 client.send(10483, integer(1, obj_id))
-                seen = {}
-                while not {10528, 12749}.issubset(seen):
-                    message, body = client.receive()
-                    if message == 1:
-                        client.send(2)
-                        continue
-                    self.assertIn(message, (10408, 10528, 12749))
-                    self.assertNotIn(message, seen)
-                    seen[message] = dict(scalar_fields(body))
-                return seen
+                return claim_reply(client)
 
             with ThreadPoolExecutor(max_workers=2) as pool:
                 outcomes = list(pool.map(compete, clients[:2]))
@@ -8083,6 +8087,24 @@ class GlobalGameTest(unittest.TestCase):
                 claim_refused(client, obj_id)
             self.flush_commands(visitor)
 
+            partial_id = game.spawn_bag_drop("local", roles[0], item, 4, party=True)
+            for client in (leader, member):
+                self.assertEqual(self.take(client, 11292)[1], partial_id)
+            winner_index = roles.index(winner)
+            winner_client, other_client = clients[winner_index], clients[1 - winner_index]
+            other_role = roles[1 - winner_index]
+            claim_refused(winner_client, partial_id)
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id = ?",
+                                                  (partial_id,)).fetchone()[0], 4)
+            other_client.send(10483, integer(1, partial_id))
+            claimed = claim_reply(other_client)
+            self.assertEqual(claimed[12749], {1: partial_id, 2: 0})
+            self.assertEqual(claimed[10528], {1: partial_id})
+            delivered = dict(scalar_fields(claimed[10408][3]))
+            self.assertEqual((delivered[1], delivered[4]), (item, 4))
+            self.assertEqual(self.take(winner_client, 10528), {1: partial_id})
+
             retained_id = game.spawn_bag_drop("local", roles[0], item, 1, party=True)
             for client in (leader, member):
                 self.assertEqual(self.take(client, 11292)[1], retained_id)
@@ -8096,7 +8118,7 @@ class GlobalGameTest(unittest.TestCase):
             drops = database.execute("SELECT obj_id, quantity FROM global_ground_drops").fetchall()
             self.assertEqual([tuple(drop) for drop in drops], [(retained_id, 1)])
             rows = database.execute("SELECT character_id, item_id, bound, quantity FROM global_bag").fetchall()
-            self.assertEqual([tuple(row) for row in rows], [(winner, item, 1, 2)])
+            self.assertCountEqual([tuple(row) for row in rows], [(winner, item, 1, 2), (other_role, item, 1, 4)])
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as leader:
                 self.take(leader, 10003)
                 leader.send(11271, integer(1, roles[0]))
@@ -8104,8 +8126,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(leader, roles[0], class_id=scene.class_id)
                 leader.send(10276, integer(1, 1))
                 self.take(leader, 11606)
-                if winner == roles[0]:
-                    self.take(leader, 10408)
+                restored = dict(scalar_fields(self.take(leader, 10408)[3]))
+                self.assertEqual((restored[1], restored[4]), (item, 2 if winner == roles[0] else 4))
                 retained = self.take(leader, 11292)
                 self.assertEqual((retained[1], retained[2], retained[8]), (retained_id, roles[0], 1))
 

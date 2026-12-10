@@ -184,6 +184,8 @@ CREATE_NPC = 10870
 CONRAD_NPC = 3417
 REQUEST_TOURNAMENT_LOTTERY = 12993
 TOURNAMENT_LOTTERY_RESULT = 11229
+TOURNAMENT_DIALOG_OPTION_TOGGLE = 12794
+TOURNAMENT_DIALOG_ID = 319
 TOURNAMENT_LOTTERY_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_tournament_lottery (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
@@ -2172,6 +2174,7 @@ class GameHandler(BaseRequestHandler):
                     self.server.refresh_team_invite(self)
             if first_ack:
                 if role is not None:
+                    self.sync_tournament_lottery_option()
                     self.set_friend_presence(self.role_id)
                 self.refresh_entry_friend_list()
         elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
@@ -5598,6 +5601,23 @@ class GameHandler(BaseRequestHandler):
                 raise sqlite3.IntegrityError("Tournament pearl receipt was not saved")
         self.publish_bag_slots(slots)
         self.reply(TOURNAMENT_LOTTERY_RESULT, integer(1, stone_id))
+        self.sync_tournament_lottery_option()
+
+    def sync_tournament_lottery_option(self):
+        """Show Conrad's first option until this role has claimed its pearl.
+
+        Read the receipt for the selected character so switching roles restores
+        that character's dialogue even on the same connection.
+        """
+        profile = self.server.tournament_lottery
+        if profile is None or self.scene.class_id != profile["scene_class"]:
+            return
+        with closing(self.server.world.connect()) as database:
+            claimed = database.execute(
+                "SELECT 1 FROM global_tournament_lottery WHERE character_id = ?", (self.role_id,)
+            ).fetchone()
+        self.reply(TOURNAMENT_DIALOG_OPTION_TOGGLE,
+                   integer(1, TOURNAMENT_DIALOG_ID) + integer(2, 1) + integer(3, int(claimed is None)))
 
     def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
                     entry_position=None, starting_missions=()):

@@ -2477,11 +2477,23 @@ class GlobalGameTest(unittest.TestCase):
         serve = partial(self.serve, scene, bag=bag,
                         game_factory=partial(GlobalGameServer, tournament_lottery=profile))
 
-        def acknowledge(client):
-            """Read the dialogue NPC and backpack size for the entered scene."""
+        def acknowledge(client, option_active, *, bag_sync=False):
+            """Verify Conrad and the first dialogue option after entering a scene.
+
+            Args:
+                client: Game client acknowledging the scene.
+                option_active: Whether this role can still claim its pearl.
+                bag_sync: Whether the entry also sends the saved item snapshot.
+
+            Returns:
+                The saved item snapshot if requested.
+            """
             client.send(10276, integer(1, 1))
             self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[1], conrad.server_id)
             self.assertEqual(self.take(client, 11606), {1: 0, 2: 1, 3: 0})
+            bag_update = self.take_body(client, 10408) if bag_sync else None
+            self.assertEqual(self.take(client, 12794), {1: 319, 2: 1, 3: int(option_active)})
+            return bag_update
 
         def saved_bag(web, role):
             """Read the role's persisted item identity and quantity."""
@@ -2497,7 +2509,7 @@ class GlobalGameTest(unittest.TestCase):
                 role = self.create(client, "PearlSeeker")
                 self.read_scene(client, role, class_id=scene.class_id)
                 client.send(12993)
-                acknowledge(client)
+                acknowledge(client, True)
                 self.assertEqual(saved_bag(web, role), [])
                 client.send(13032, position(far))
                 client.send(12993)
@@ -2510,8 +2522,23 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12993)
                 granted = self.take_body(client, 10408)
                 self.assertEqual(self.take(client, 11229), {1: pearl})
+                self.assertEqual(self.take(client, 12794), {1: 319, 2: 1, 3: False})
                 saved = saved_bag(web, role)
                 self.assertEqual([row[1:] for row in saved], [(0, pearl, 1, 1)])
+                client.send(12993)
+                self.flush_commands(client)
+                self.assertEqual(saved_bag(web, role), saved)
+
+                alternate = self.create(client, "PearlAlternate")
+                self.read_scene(client, alternate, class_id=scene.class_id)
+                acknowledge(client, True, bag_sync=True)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, class_id=scene.class_id)
+                acknowledge(client, False, bag_sync=True)
+                client.send(10922, integer(1, 319) + integer(2, 1))
+                self.flush_commands(client)
+                self.assertEqual(saved_bag(web, role), saved)
                 client.send(12993)
                 self.flush_commands(client)
                 self.assertEqual(saved_bag(web, role), saved)
@@ -2523,8 +2550,8 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                 self.read_scene(client, role, class_id=scene.class_id)
-                acknowledge(client)
-                self.assertEqual(self.take_body(client, 10408), granted)
+                restored = acknowledge(client, False, bag_sync=True)
+                self.assertEqual(restored, granted)
                 client.send(12993)
                 self.flush_commands(client)
                 self.assertEqual(saved_bag(web, role), saved)

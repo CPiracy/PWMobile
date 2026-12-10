@@ -319,6 +319,8 @@ MARRIAGE_DIVORCE_REFUSE = 8
 DEFAULT_PARTNERSHIP_DIVORCE_SECONDS = 300
 ASK_WEDDING_LIST = 11557
 WEDDING_LIST = 11962
+JOIN_WEDDING = 12013
+EXIT_WEDDING = 11428
 CHINESE_WEDDING_TYPE = 300
 GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
@@ -728,6 +730,7 @@ class Scene:
     copy_progress: bool = False
     copy_reward: dict[str, object] | None = None
     practice_jump: bool = False
+    wedding_scene_class: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -736,6 +739,10 @@ class Scene:
             raise ValueError("Invalid scene class or instance")
         if not valid_position(self.spawn):
             raise ValueError("Invalid scene spawn")
+        if self.wedding_scene_class is not None and (
+            not positive_item_integer(self.wedding_scene_class) or self.wedding_scene_class == self.class_id
+        ):
+            raise ValueError("Wedding admission requires a different destination scene")
         if len({npc.server_id for npc in self.npcs}) != len(self.npcs):
             raise ValueError("Duplicate NPC ID in scene profile")
         if type(self.party_ground_loot) is not bool:
@@ -2211,7 +2218,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
-            MARRIAGE_PROCESS, ASK_WEDDING_LIST, ENTER_MAZE,
+            MARRIAGE_PROCESS, ASK_WEDDING_LIST, JOIN_WEDDING, EXIT_WEDDING, ENTER_MAZE,
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
@@ -2405,6 +2412,9 @@ class GameHandler(BaseRequestHandler):
               and not self.role_selection_pending and self.server.partnership_snapshots
               and self.server.world.partnership_appointment is not None):
             self.send_wedding_list()
+        elif (message in (JOIN_WEDDING, EXIT_WEDDING) and self.server.wedding_route is not None
+              and not self.role_selection_pending and self.server.active_handler(self.account, self.role_id) is self):
+            self.change_wedding_scene(payload, entering=message == JOIN_WEDDING)
         elif (message == MANUAL_LEVEL_UP and payload == integer(1, 0)
               and self.role_id is not None and self.scene_acknowledged):
             role = self.server.advance_level(self.account.id, self.role_id)
@@ -4363,6 +4373,46 @@ class GameHandler(BaseRequestHandler):
                     + integer(5, row["recipient_id"]) + integer(6, row["id"]))
         self.reply_to_friend_role(self.role_id, WEDDING_LIST, body)
 
+    def change_wedding_scene(self, payload, *, entering):
+        """Join the exact reserved wedding instance or leave it for its source.
+
+        Check the reservation and save the scene in one transaction. The
+        reservation ID is the saved instance on which reentry depends.
+
+        Args:
+            payload: Unmasked native wedding request.
+            entering: Whether the request selects a wedding to join.
+        """
+        source, venue = self.server.wedding_route
+        if entering:
+            if (self.scene is not source or self.server.world.partnership_appointment is None
+                    or self.practice_aircraft is not None or self.airbus_ride is not None):
+                return
+        elif payload or self.scene.class_id != venue.class_id:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if (role is None or role["scene_class"] != self.scene.class_id
+                        or (self.scene.practice_recovery and role["hp"] == 0)):
+                    return
+                instance = role["scene_instance"]
+                if entering and instance is None:
+                    instance = source.instance
+                if instance != self.scene.instance:
+                    return
+                destination = source
+                if entering:
+                    row = local_partners.active_ceremony(database, self.role_id, self.server.world.clock())
+                    if row is None or not 0 < row["id"] < 2**31 or payload != integer(1, row["id"]):
+                        return
+                    destination = replace(venue, instance=row["id"])
+                role = self.server.save_copy_position(database, self.account.id, role, destination)
+        except sqlite3.IntegrityError:
+            return
+        self.enter_scene(role, destination=destination)
+
     def change_partnership(self, payload):
         """Apply a native partnership proposal or recipient response.
 
@@ -6313,6 +6363,9 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        if destination is None and self.server.wedding_route is not None and scene is self.server.wedding_route[1]:
+            role, scene = self.server.restore_wedding_scene(self.account.id, role)
+            saved_class = role["scene_class"]
         if destination is None and (home_scene := self.server.home_scene) is not None:
             with closing(self.server.world.connect()) as database:
                 home_guid = prepare_personal_home(
@@ -7151,6 +7204,17 @@ class GlobalGameServer(ThreadingTCPServer):
                                    for scene in profiles)
         if len(self.scenes) != len(profiles):
             raise ValueError("Duplicate scene class")
+        wedding_sources = [profile for profile in profiles if profile.wedding_scene_class is not None]
+        self.wedding_route = None
+        if wedding_sources:
+            source = wedding_sources[0]
+            venue = self.scenes.get(source.wedding_scene_class)
+            if (len(wedding_sources) != 1 or venue is None or venue.exit_to != source.class_id
+                    or not self.partnership_snapshots):
+                raise ValueError("Wedding admission requires one partnership-enabled route with a matching exit")
+            if venue.practice_flight is not None or venue.practice_jump:
+                raise ValueError("Wedding venues require a scene that supports reservation instances")
+            self.wedding_route = source, venue
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
             raise ValueError("Scene exit destination is missing from the game profiles")
         maze = self.scenes.get(MAZE_SCENE_CLASS)
@@ -10015,6 +10079,25 @@ class GlobalGameServer(ThreadingTCPServer):
         self.restore_mount(database, role, scene)
         return dict(role, scene_class=scene.class_id, scene_instance=scene.instance,
                     ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
+
+    def restore_wedding_scene(self, account_id, role):
+        """Revalidate a saved wedding instance before advertising the room.
+
+        Args:
+            account_id: Account expected to own the reconnecting role.
+            role: Saved role currently assigned to the authored venue.
+
+        Returns:
+            The saved role and its authorized venue or committed source scene.
+        """
+        source, venue = self.wedding_route
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if self.world.partnership_appointment is not None:
+                row = local_partners.active_ceremony(database, role["id"], self.world.clock())
+                if row is not None and 0 < row["id"] < 2**31 and row["id"] == role["scene_instance"]:
+                    return role, replace(venue, instance=row["id"])
+            return self.save_copy_position(database, account_id, role, source), source
 
     def copy_result_until(self, database, role_id, quest):
         """Read the pending victory deadline for a particular role and quest."""

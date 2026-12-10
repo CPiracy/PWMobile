@@ -26022,11 +26022,161 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(client, 11962), row if shown and index < 3 else {})
 
                 now[0] = 1015
+                clients[2].send(12013, integer(1, slot["reservation_id"]))
+                self.flush_commands(clients[2])
                 post(tokens[0], "/world/partner", {"action": "end", "target": pair_id})
                 clients[2].send(11557, integer(1, slot["reservation_id"]))
                 self.flush_commands(clients[2])
                 clients[2].send(11557)
                 self.assertEqual(self.take(clients[2], 11962), {})
+
+    def test_authored_wedding_entry_is_bound_to_the_guest_and_saved_reservation(self):
+        """Check exact admission, intentional exit and safe reentry after authorization ends."""
+        accounts = ACCOUNTS | {"guest": "local-test-key-wedding-entry-guest",
+                               "outsider": "local-test-key-wedding-entry-outsider"}
+        source = Scene(11, SPAWN, wedding_scene_class=12)
+        venue = Scene(12, (50, 0, 60), instance=37, exit_to=11)
+        walk = (51, 0, 60)
+        factory = partial(GlobalGameServer, partnership_snapshots=True)
+        with self.serve(source, extra_scenes=(venue,), accounts=accounts, game_factory=factory,
+                        starting_stats=LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+            now = [1000]
+            web.clock = lambda: now[0]
+            web.partnership_appointment = {"starts_at": 1010, "ends_at": 1020}
+            clients, tokens, roles = [], [], []
+
+            def post(token, route, body):
+                """Submit a fixture action through its ordinary local HTTP route.
+
+                Args:
+                    token: Session selecting the fixture's actor.
+                    route: Local world endpoint.
+                    body: Request submitted by that role.
+
+                Returns:
+                    Successful response body.
+                """
+                status, result = request(web.server_port, "POST", route, token, body)
+                self.assertEqual(status, 200, result)
+                return result
+
+            def check_room(client, scene, instance, point, *, reconnect=False):
+                """Read the scene and role assignments and acknowledge the new room.
+
+                Args:
+                    client: Current TCP connection.
+                    scene: Expected scene profile.
+                    instance: Expected assigned instance.
+                    point: Expected assigned world coordinates.
+                    reconnect: Whether this assignment includes initial configuration.
+                """
+                if reconnect:
+                    self.take(client, 12035)
+                assignment = self.take(client, 10954)
+                self.assertEqual((assignment[1], assignment[2]), (scene.class_id, instance))
+                self.assertEqual(b"".join(assignment[tag] for tag in (6, 7, 8)), struct.pack("<fff", *point))
+                player = self.take(client, 12507)
+                self.assertEqual((player[2], player[4]), (instance, roles[2]))
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 12003)
+                self.flush_commands(client)
+
+            def reconnect_guest():
+                """Select the guest role on a replacement TCP connection."""
+                _, ticket = self.ticket(web, accounts["guest"])
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                client.send(11271, integer(1, guest_id))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: guest_id})
+                return client
+
+            for key, name in zip(accounts.values(), ("HostOne", "HostTwo", "Guest", "Outsider"), strict=True):
+                token, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role)
+                post(token, "/world/enter", {"character_id": role, "locale": "EN"})
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 12003)
+                clients.append(client)
+                tokens.append(token)
+                roles.append(role)
+
+            _, partner, guest_id, _ = roles
+            guest, outsider = clients[2:]
+            proposal = post(tokens[0], "/world/partner", {"action": "propose", "target": partner})
+            post(tokens[1], "/world/partner", {"action": "accept", "target": proposal["outgoing"][0]["id"]})
+            first = post(tokens[0], "/world/partner/appointment", {
+                "action": "reserve", "guest_id": guest_id, "request_id": "wedding-venue-first",
+            })["slot"]["reservation_id"]
+
+            now[0] = 1009.99
+            guest.send(12013, integer(1, first))
+            self.flush_commands(guest)
+            now[0] = 1010
+            guest.send(11557)
+            self.assertEqual(self.take(guest, 11962)[6], first)
+            for client, payload in ((outsider, integer(1, first)), (guest, integer(1, first + 1)),
+                                    (guest, integer(1, first) * 2)):
+                client.send(12013, payload)
+                self.flush_commands(client)
+            before = game.role("guest", guest_id)
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER skip_wedding_entry BEFORE UPDATE OF scene_class ON global_roles
+                    WHEN NEW.scene_class = 12 BEGIN SELECT RAISE(IGNORE); END
+                """)
+            guest.send(12013, integer(1, first))
+            self.flush_commands(guest)
+            saved = game.role("guest", guest_id)
+            self.assertEqual((saved["scene_class"], saved["scene_instance"]),
+                             (before["scene_class"], before["scene_instance"]))
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_wedding_entry")
+                database.execute("""
+                    CREATE TRIGGER reject_second_wedding_write BEFORE UPDATE OF scene_class ON global_roles
+                    WHEN OLD.scene_class = 12 AND NEW.scene_class = 12 BEGIN SELECT RAISE(IGNORE); END
+                """)
+
+            guest.send(12013, integer(1, first))
+            check_room(guest, venue, first, venue.spawn)
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER reject_second_wedding_write")
+            guest.send(13032, position(walk))
+            self.flush_commands(guest)
+            guest = reconnect_guest()
+            check_room(guest, venue, first, walk, reconnect=True)
+
+            guest.send(11428, integer(1, first))
+            self.flush_commands(guest)
+            guest.send(11428)
+            check_room(guest, source, source.instance, source.spawn)
+            guest.send(12013, integer(1, first))
+            check_room(guest, venue, first, venue.spawn)
+            post(tokens[0], "/world/partner/appointment", {"action": "cancel", "reservation_id": first})
+
+            web.partnership_appointment = {"starts_at": 1030, "ends_at": 1040}
+            second = post(tokens[0], "/world/partner/appointment", {
+                "action": "reserve", "guest_id": guest_id, "request_id": "wedding-venue-second",
+            })["slot"]["reservation_id"]
+            self.assertNotEqual(second, first)
+            now[0] = 1030
+            guest = reconnect_guest()
+            check_room(guest, source, source.instance, source.spawn, reconnect=True)
+            guest.send(12013, integer(1, first))
+            self.flush_commands(guest)
+            guest.send(12013, integer(1, second))
+            check_room(guest, venue, second, venue.spawn)
+            now[0] = 1040
+            guest = reconnect_guest()
+            check_room(guest, source, source.instance, source.spawn, reconnect=True)
+            guest.send(12013, integer(1, second))
+            self.flush_commands(guest)
+            saved = game.role("guest", guest_id)
+            self.assertEqual((saved["scene_class"], saved["scene_instance"]), (11, source.instance))
 
     def test_partnership_snapshot_restores_only_the_current_roles_accepted_partner(self):
         """Keep a relationship private and restore accepted or cleared state at login."""

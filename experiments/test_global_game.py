@@ -5651,6 +5651,72 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(12846, integer(1, 1))
                 self.assertEqual(self.take(client, 11547), {11: 0})
 
+    def test_common_limit_shop_weekly_quota_is_an_opt_in_profile(self):
+        """Accept only the named weekly quota mode and keep cumulative mode default."""
+        from global_common_limit_shop import monday_utc_start, parse_common_limit_shop
+        from global_inventory import parse_bag
+
+        bag = parse_bag({"slots": 1, "items": {"73190": {"max_stack": 10, "bound": True}}})
+        offer = {"shop_type": 1, "tab_type": 1, "item_id": 73190, "price": 1, "limit": 1,
+                 "expires_at": 2_000_000_000, "min_level": 1}
+        config = {"starting_silver": 10, "offers": {"1": offer}, "weekly_quota": True}
+        try:
+            weekly = parse_common_limit_shop(config, bag)
+        except ValueError as error:
+            self.fail(f"weekly quota profile should be accepted: {error}")
+        cumulative = parse_common_limit_shop({"starting_silver": 10, "offers": {"1": offer}}, bag)
+        self.assertTrue(weekly.weekly_quota)
+        self.assertFalse(cumulative.weekly_quota)
+        self.assertEqual(monday_utc_start(1_796_615_999), 1_796_601_600)
+        self.assertEqual(monday_utc_start(1_796_601_600), 1_796_601_600)
+        self.assertEqual(monday_utc_start(1_796_601_601), 1_796_601_600)
+
+    def test_common_limit_shop_weekly_quota_resets_at_monday_utc_after_restart(self):
+        """Keep the weekly purchase through restart, then reset at the author's UTC boundary."""
+        from datetime import datetime, timezone
+
+        now = int(datetime(2026, 12, 6, 23, 59, tzinfo=timezone.utc).timestamp())
+        bag = {"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}}
+        offer = {"shop_type": 1, "tab_type": 1, "item_id": 73190, "price": 1, "limit": 1,
+                 "expires_at": now + 10 * 24 * 60 * 60, "min_level": 1}
+        profile = {"starting_silver": 10, "offers": {"1": offer}, "weekly_quota": True}
+
+        def game_factory(world, *args, **kwargs):
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, common_limit_shop=profile, **kwargs)
+
+        serve = partial(self.serve, bag=bag, game_factory=game_factory)
+        role = None
+        purchases = 0
+        for attempt, (expected_remain, buy) in enumerate(((1, True), (0, False), (1, True), (0, False))):
+            with serve() as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    if role is None:
+                        role = self.create(client, "WeeklyShelf")
+                    else:
+                        client.send(11271, integer(1, role))
+                        self.take(client, 12354)
+                    self.read_scene(client, role)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    if purchases:
+                        self.take(client, 10408)
+                    self.take(client, 12432)
+                    client.send(12846, integer(1, 1))
+                    self.assertEqual(self.take(client, 11547, repeated=True), [
+                        (1, 1), (2, 73190), (3, 1), (4, 0), (5, 1), (6, expected_remain),
+                        (7, 1), (8, 1), (9, int(offer["expires_at"] - now)), (10, 0), (11, 0),
+                    ])
+                    if buy:
+                        client.send(11120, integer(1, 1) + integer(2, 1) + integer(3, 1))
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[1], 73190)
+                        purchases += 1
+                        self.assertEqual(self.take(client, 12432), {1: role, 10: 10 - purchases})
+            if attempt == 1:
+                now = int(datetime(2026, 12, 7, 0, 1, tzinfo=timezone.utc).timestamp())
+
     def test_mall_settles_original_goods_at_the_current_price_and_persists(self):
         mall = {
             "starting_yuanbao": 700,

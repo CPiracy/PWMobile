@@ -7070,6 +7070,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_wallet(database, self.wallet_defaults)
             if self.common_limit_shop is not None:
                 database.execute(limited_shop.PURCHASE_SCHEMA)
+                if self.common_limit_shop.weekly_quota:
+                    database.execute(limited_shop.WEEKLY_PURCHASE_SCHEMA)
             if self.limit_shop is not None:
                 database.execute(global_limit_shop.PURCHASE_SCHEMA)
             if self.practice is not None:

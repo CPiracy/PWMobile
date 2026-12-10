@@ -20,6 +20,22 @@ PURCHASE_SCHEMA = """
         PRIMARY KEY (character_id, goods_index)
     )
 """
+WEEKLY_PURCHASE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_common_limit_weekly_purchases (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        goods_index INTEGER NOT NULL,
+        week_start INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        PRIMARY KEY (character_id, goods_index, week_start)
+    )
+"""
+WEEK_SECONDS = 7 * 24 * 60 * 60
+MONDAY_EPOCH_OFFSET = 4 * 24 * 60 * 60
+
+
+def monday_utc_start(now):
+    """Return the Monday 00:00 UTC epoch for an author's weekly quota window."""
+    return ((now - MONDAY_EPOCH_OFFSET) // WEEK_SECONDS) * WEEK_SECONDS + MONDAY_EPOCH_OFFSET
 
 
 @dataclass(frozen=True)
@@ -41,6 +57,7 @@ class LimitOffer:
 class CommonLimitShop:
     starting_silver: int
     offers: dict[int, LimitOffer]
+    weekly_quota: bool = False
 
     def snapshot(self, database, role, shop_type, now, *, bought=False):
         """Report eligible offers and their current personal purchase limits.
@@ -54,9 +71,16 @@ class CommonLimitShop:
         Returns:
             A snapshot with parallel fields in the same offer order.
         """
-        counts = dict(database.execute(
-            "SELECT goods_index, quantity FROM global_common_limit_purchases WHERE character_id = ?", (role["id"],),
-        ))
+        if self.weekly_quota:
+            counts = dict(database.execute(
+                "SELECT goods_index, quantity FROM global_common_limit_weekly_purchases "
+                "WHERE character_id = ? AND week_start = ?", (role["id"], monday_utc_start(now)),
+            ))
+        else:
+            counts = dict(database.execute(
+                "SELECT goods_index, quantity FROM global_common_limit_purchases WHERE character_id = ?",
+                (role["id"],),
+            ))
         fields = []
         for index, offer in sorted(self.offers.items()):
             if offer.shop_type == shop_type and offer.available(role["level"], now):
@@ -87,9 +111,16 @@ class CommonLimitShop:
                 or not positive_item_integer(quote)):
             return None
         role_id = role["id"]
-        row = database.execute("""
-            SELECT quantity FROM global_common_limit_purchases WHERE character_id = ? AND goods_index = ?
-        """, (role_id, index)).fetchone()
+        week_start = monday_utc_start(now) if self.weekly_quota else None
+        if self.weekly_quota:
+            row = database.execute("""
+                SELECT quantity FROM global_common_limit_weekly_purchases
+                WHERE character_id = ? AND goods_index = ? AND week_start = ?
+            """, (role_id, index, week_start)).fetchone()
+        else:
+            row = database.execute("""
+                SELECT quantity FROM global_common_limit_purchases WHERE character_id = ? AND goods_index = ?
+            """, (role_id, index)).fetchone()
         purchased = (row[0] if row else 0) + count
         balance = wallet_balance(database, role_id, SILVER_COIN, self.starting_silver) - quote
         if purchased > offer.limit or balance < 0:
@@ -98,10 +129,18 @@ class CommonLimitShop:
         if slots is None:
             return None
         save_wallet_balance(database, role_id, SILVER_COIN, balance)
-        saved = database.execute("""
-            INSERT INTO global_common_limit_purchases (character_id, goods_index, quantity) VALUES (?, ?, ?)
-            ON CONFLICT (character_id, goods_index) DO UPDATE SET quantity = excluded.quantity
-        """, (role_id, index, purchased))
+        if self.weekly_quota:
+            saved = database.execute("""
+                INSERT INTO global_common_limit_weekly_purchases
+                    (character_id, goods_index, week_start, quantity) VALUES (?, ?, ?, ?)
+                ON CONFLICT (character_id, goods_index, week_start)
+                DO UPDATE SET quantity = excluded.quantity
+            """, (role_id, index, week_start, purchased))
+        else:
+            saved = database.execute("""
+                INSERT INTO global_common_limit_purchases (character_id, goods_index, quantity) VALUES (?, ?, ?)
+                ON CONFLICT (character_id, goods_index) DO UPDATE SET quantity = excluded.quantity
+            """, (role_id, index, purchased))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the limited shop quota")
         return Trade(slots, SILVER_COIN, balance), self.snapshot(database, role, offer.shop_type, now, bought=True)
@@ -111,7 +150,10 @@ def parse_common_limit_shop(config, bag):
     """Load a configured dynamic catalog and validate its reference items."""
     if config is None:
         return None
-    if bag is None or not isinstance(config, dict) or config.keys() != {"starting_silver", "offers"}:
+    if (bag is None or not isinstance(config, dict)
+            or config.keys() - {"starting_silver", "offers", "weekly_quota"}
+            or not {"starting_silver", "offers"} <= config.keys()
+            or type(config.get("weekly_quota", False)) is not bool):
         raise ValueError("Common Limit Shop requires a backpack, starting silver and offers")
     silver, entries = config["starting_silver"], config["offers"]
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE or not isinstance(entries, dict) or not entries:
@@ -126,7 +168,7 @@ def parse_common_limit_shop(config, bag):
                 or entry["item_id"] not in bag.items):
             raise ValueError("Invalid Common Limit Shop offer")
         offers[configured_id(key)] = LimitOffer(**entry)
-    return CommonLimitShop(silver, offers)
+    return CommonLimitShop(silver, offers, config.get("weekly_quota", False))
 
 
 def common_limit_arguments(payload, count):

@@ -473,6 +473,7 @@ class AutomaticProgression:
     rules: dict
     show_achievement_level: bool = False
     achievement_level_records: tuple[global_achievements.LevelRecord, ...] = ()
+    achievement_point_rewards: dict[bytes, global_achievements.PointReward] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, config):
@@ -491,13 +492,14 @@ class AutomaticProgression:
             ValueError: A level limit, transition, or display setting is invalid.
         """
         if (not isinstance(config, dict)
-                or config.keys() - {"show_achievement_level", "achievement_level_records"}
+                or config.keys() - {"show_achievement_level", "achievement_level_records", "achievement_point_rewards"}
                 != {"max_auto_level", "server_level", "levels"}):
             raise ValueError("Automatic progression requires two level limits and level rules")
         show_achievement_level = config.get("show_achievement_level", False)
         if type(show_achievement_level) is not bool:
             raise ValueError("show_achievement_level must be a boolean")
         records = global_achievements.parse_level_records(config.get("achievement_level_records", {}))
+        point_rewards = global_achievements.parse_point_rewards(config.get("achievement_point_rewards", {}), records)
         auto, server, levels = config["max_auto_level"], config["server_level"], config["levels"]
         if (type(auto) is not int or type(server) is not int or not 1 < auto <= server <= MAX_STAT
                 or not isinstance(levels, dict) or not levels):
@@ -519,7 +521,7 @@ class AutomaticProgression:
         rules = {profession: parse_progression(rows) for profession, rows in by_profession.items()}
         if any(max(rows) >= auto for rows in rules.values()):
             raise ValueError("An automatic transition must start below max_auto_level")
-        return cls(auto, server, rules, show_achievement_level or bool(records), records)
+        return cls(auto, server, rules, show_achievement_level or bool(records), records, point_rewards)
 
 
 def valid_position(position):
@@ -1958,6 +1960,11 @@ class GameHandler(BaseRequestHandler):
         if message == global_achievements.CLAIM_ACHIEVEMENT_RECORD_REWARD:
             if self.server.achievement_reward_requests and self.scene_acknowledged and not self.role_selection_pending:
                 self.claim_achievement_reward(transform(body, self.nonce))
+            return
+        if message == global_achievements.CLAIM_ACHIEVEMENT_POINT_REWARD:
+            if (self.server.achievement_point_rewards and self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.claim_achievement_point_reward(transform(body, self.nonce))
             return
         if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
             if not transform(body, self.nonce):
@@ -5021,12 +5028,21 @@ class GameHandler(BaseRequestHandler):
             return
         with closing(self.server.world.connect()) as database:
             claimed = global_achievements.claimed_records(database, role["id"])
+            point_rewards = (global_achievements.point_reward_snapshot(database, role["id"])
+                             if snapshot and self.server.achievement_point_rewards else None)
         if snapshot:
             self.reply(global_achievements.SYNC_ACHIEVEMENT_INFO,
                        global_achievements.level_snapshot(records, level, claimed))
         elif (previous := self.achievement_level_seen) is not None and previous[0] == role["id"]:
             for body in global_achievements.level_updates(records, previous[1], level, claimed):
                 self.reply(global_achievements.UPDATE_ACHIEVEMENT_INFO, body)
+        if any(record.points for record in records):
+            points = global_achievements.earned_points(records, level, claimed)
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({
+                1: role["id"], global_achievements.ACHIEVEMENT_POINTS_FIELD: points,
+            }))
+        if point_rewards is not None:
+            self.reply(global_achievements.SYNC_ACHIEVEMENT_POINT_REWARDS, point_rewards)
         self.achievement_level_seen = role["id"], level
 
     def claim_achievement_reward(self, payload):
@@ -5052,6 +5068,38 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
             self.reply(global_achievements.UPDATE_ACHIEVEMENT_INFO,
                        global_achievements.record_update(entry.record_id, claimed=True))
+
+    def claim_achievement_point_reward(self, payload):
+        """Publish the backpack and milestone snapshot after the grant commits.
+
+        Read the earned points and save the selected reward in one write
+        transaction, independently of any individual record's item grant.
+
+        Args:
+            payload: Request with the authored point reward ID in field 1.
+        """
+        entry = self.server.achievement_point_rewards.get(payload)
+        if entry is None:
+            return
+        records = self.server.automatic_progression.achievement_level_records
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                claimed = global_achievements.claimed_records(database, self.role_id)
+                if global_achievements.earned_points(records, role["level"], claimed) < entry.min_points:
+                    return
+                slots = global_achievements.claim_point_reward(database, self.role_id, self.server.bag, entry)
+                if slots is None:
+                    return
+                snapshot = global_achievements.point_reward_snapshot(database, self.role_id)
+        except sqlite3.Error as error:
+            record("game_achievement_point_reward_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        self.publish_bag_slots(slots)
+        self.reply(global_achievements.SYNC_ACHIEVEMENT_POINT_REWARDS, snapshot)
 
     def publish_level(self, role):
         """Publish the committed public level to the owner and visible scene peers.
@@ -6501,8 +6549,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.achievement_reward_requests = {
             integer(1, entry.record_id): entry for entry in achievement_level_records if entry.reward is not None
         }
+        self.achievement_point_rewards = (self.automatic_progression.achievement_point_rewards
+                                          if self.automatic_progression is not None else {})
         if any(self.bag is None or entry.reward[0] not in self.bag.items
-               for entry in self.achievement_reward_requests.values()):
+               for entry in (*self.achievement_reward_requests.values(), *self.achievement_point_rewards.values())):
             raise ValueError("Achievement rewards require items configured for the backpack")
         self.meridians = global_meridians.parse_profile(meridians, self.bag)
         self.costumes_enabled = self.bag is not None and any(
@@ -7038,6 +7088,8 @@ class GlobalGameServer(ThreadingTCPServer):
                                  else global_daily_sign_in.CALENDAR_SCHEMA)
             if achievement_level_records:
                 database.execute(global_achievements.CLAIMS_SCHEMA)
+            if self.achievement_point_rewards:
+                database.execute(global_achievements.POINT_CLAIMS_SCHEMA)
             if self.activeness is not None:
                 database.execute(ACTIVENESS_SCHEMA)
                 if self.activeness.additional_rewards:

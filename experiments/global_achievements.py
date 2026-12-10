@@ -3,17 +3,27 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
-from global_inventory import add_items, positive_item_integer
+from global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
 from global_wire import integer
 
 CLAIM_ACHIEVEMENT_RECORD_REWARD = 10346
+CLAIM_ACHIEVEMENT_POINT_REWARD = 12191
 SYNC_ACHIEVEMENT_INFO = 10511
 UPDATE_ACHIEVEMENT_INFO = 11798
+SYNC_ACHIEVEMENT_POINT_REWARDS = 12627
+ACHIEVEMENT_POINTS_FIELD = 58
 CLAIMS_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_achievement_claims (
         character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
         record_id INTEGER NOT NULL,
         PRIMARY KEY (character_id, record_id)
+    )
+"""
+POINT_CLAIMS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_achievement_point_claims (
+        character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+        reward_id INTEGER NOT NULL,
+        PRIMARY KEY (character_id, reward_id)
     )
 """
 
@@ -25,6 +35,32 @@ class LevelRecord:
     record_id: int
     min_level: int
     reward: tuple[int, int] | None = None
+    points: int = 0
+
+
+@dataclass(frozen=True)
+class PointReward:
+    """Define one authored backpack reward for a cumulative point threshold."""
+
+    reward_id: int
+    min_points: int
+    reward: tuple[int, int]
+
+
+def configured_id(value):
+    """Read a canonical positive integer key within the game's item ID range.
+
+    Args:
+        value: JSON object key to validate.
+    Returns:
+        The decoded ID.
+    Raises:
+        ValueError: The key is not a canonical, positive integer in range.
+    """
+    if (not isinstance(value, str) or not value.isascii() or not value.isdecimal()
+            or value.startswith("0") or len(value) > 10 or not positive_item_integer(int(value))):
+        raise ValueError("Invalid achievement ID")
+    return int(value)
 
 
 def parse_level_records(config):
@@ -40,19 +76,105 @@ def parse_level_records(config):
     if not isinstance(config, dict):
         raise ValueError("Achievement level records must map IDs to minimum levels")
     records = []
-    for record_id, definition in config.items():
-        if (not isinstance(record_id, str) or not record_id.isascii() or not record_id.isdecimal()
-                or record_id.startswith("0") or len(record_id) > 10
-                or not positive_item_integer(int(record_id))):
-            raise ValueError("Invalid achievement record ID")
-        level, reward = definition, None
-        if isinstance(definition, dict) and definition.keys() == {"min_level", "item_id", "quantity"}:
-            level = definition["min_level"]
-            reward = definition["item_id"], definition["quantity"]
-        if not positive_item_integer(level) or (reward is not None and not all(map(positive_item_integer, reward))):
+    for key, definition in config.items():
+        record_id = configured_id(key)
+        level, reward, points = definition, None, 0
+        if isinstance(definition, dict):
+            fields = definition.keys() - {"points"}
+            if fields not in ({"min_level"}, {"min_level", "item_id", "quantity"}):
+                raise ValueError("Invalid achievement record fields")
+            level, points = definition["min_level"], definition.get("points", 0)
+            if "item_id" in fields:
+                reward = definition["item_id"], definition["quantity"]
+        if (not positive_item_integer(level) or type(points) is not int or not 0 <= points <= MAX_ITEM_INTEGER
+                or (reward is not None and not all(map(positive_item_integer, reward)))):
             raise ValueError("Invalid achievement level or reward")
-        records.append(LevelRecord(int(record_id), level, reward))
+        records.append(LevelRecord(record_id, level, reward, points))
+    if sum(record.points for record in records) > MAX_ITEM_INTEGER:
+        raise ValueError("Total achievement points exceed the client range")
     return tuple(sorted(records, key=lambda record: record.record_id))
+
+
+def parse_point_rewards(config, records):
+    """Validate opt-in rewards against the maximum points of the authored records.
+
+    Args:
+        config: JSON mapping from reward IDs to point thresholds and one item.
+        records: Configured level achievement records.
+    Returns:
+        The reward definitions keyed by their encoded request bodies.
+    Raises:
+        ValueError: A reward has invalid fields or its threshold is unreachable.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("Achievement point rewards must map IDs to reward definitions")
+    maximum = sum(record.points for record in records)
+    rewards = {}
+    for key, definition in config.items():
+        reward_id = configured_id(key)
+        if not isinstance(definition, dict) or definition.keys() != {"min_points", "item_id", "quantity"}:
+            raise ValueError("Invalid achievement point reward fields")
+        minimum = definition["min_points"]
+        item = definition["item_id"], definition["quantity"]
+        if not positive_item_integer(minimum) or minimum > maximum or not all(map(positive_item_integer, item)):
+            raise ValueError("Invalid achievement point threshold or item")
+        rewards[integer(1, reward_id)] = PointReward(reward_id, minimum, item)
+    return rewards
+
+
+def earned_points(records, level, claimed):
+    """Sum completed level records, keeping points for previously claimed records.
+
+    Args:
+        records: Authored level achievement records.
+        level: Committed character level.
+        claimed: IDs of completed records whose individual item was received.
+    Returns:
+        The achievement point balance displayed by the client.
+    """
+    return sum(record.points for record in records if level >= record.min_level or record.record_id in claimed)
+
+
+def point_reward_snapshot(database, role_id):
+    """Encode claimed point reward IDs in deterministic order.
+
+    Args:
+        database: Open connection for the character's committed claims.
+        role_id: Selected character ID.
+    Returns:
+        The repeated reward ID field of the ordinary reward snapshot.
+    """
+    return b"".join(integer(1, reward_id) for reward_id, in database.execute("""
+        SELECT reward_id FROM global_achievement_point_claims WHERE character_id = ? ORDER BY reward_id
+    """, (role_id,)))
+
+
+def claim_point_reward(database, role_id, bag, reward):
+    """Grant a point reward and record the claim in the caller's write transaction.
+
+    Args:
+        database: Connection holding the write transaction.
+        role_id: Qualified character claiming the reward.
+        bag: Backpack profile for the configured item.
+        reward: Achievement point milestone selected by the character.
+    Returns:
+        Changed backpack slots or None when already claimed or the grant cannot fit.
+    Raises:
+        IntegrityError: A backpack write or the claim marker was refused.
+    """
+    key = role_id, reward.reward_id
+    if database.execute("""
+        SELECT 1 FROM global_achievement_point_claims WHERE character_id = ? AND reward_id = ?
+    """, key).fetchone() is not None:
+        return None
+    slots = add_items(database, role_id, bag, *reward.reward)
+    if slots is None:
+        return None
+    if database.execute("""
+        INSERT INTO global_achievement_point_claims (character_id, reward_id) VALUES (?, ?)
+    """, key).rowcount != 1:
+        raise IntegrityError("Could not save the achievement point reward claim")
+    return slots
 
 
 def claimed_records(database, role_id):

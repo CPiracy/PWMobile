@@ -69,6 +69,15 @@ Global 1.799.0 (17990) показывает `Merge` в подсказке пре
 
 Во встроенном `assets/ResData/common/table.data` таблица UIFix для JD содержит четыре строки с ID 1, 3, 5 и 6. Они затрагивают `OtherRoleView`, `Element6v6_ActivityRoot` и два элемента `DongTian_DiMai`. Операции имеют типы 0, 7, 3 и 3. Таблица HJ пуста. В 2 292 записях сохранённого манифеста ASTC 3715 нет отдельной таблицы UIFix или обновления `common/table.data`. В проверенных входах ветка `EventDelegate` для Bag не настроена. Для Move и Split остаётся наблюсти штатный запрос с изменением слотов `pack 0` либо найти конкретную переопределённую привязку префаба. [Декодер встроенных таблиц](../experiments/inspect_dungeon_catalog.py) · [#2](https://github.com/CPiracy/PWMobile/issues/2)
 
+#### Привязка жестов в префабах Bag
+
+Три встроенных ресурса `knapsack/knapsack.data`, `knapsack/knapsackitem.data` и `item/itemtips.data` совпадают по SHA-256 между AppGallery APK и Google Play `patch.252.com.pwrd.pwm.obb`. Ни один из них не заменяется в шести сохранённых индексах пакетов ASTC 3715 и PVRETC 3715 (Update, Sub и Puf).
+
+Во встроенном окне Bag найдены 70 привязок события отпускания `UIEventTrigger` к `KnapsackItem.OnItemRelease`. В отдельном префабе ячейки ещё одна. Проверены длина строки обработчика и ссылка на компонент назначения в каждом совпадении. Отдельная ячейка назначает только `OnItemClick`, `OnItemPress` и `OnItemRelease`. В статических привязках к `KnapsackWindow` есть сортировка, склад, разбор и фильтры. В проверенных префабах окна, ячейки и карточки прямых привязок Move и Split нет.
+
+Значит, отпускание проводит штатное событие до ячейки. Для ручного переноса внутри Bag осталось найти способ, которым обычное окно назначает ячейке делегат переноса. Для отдельного Split остаётся найти действие, отличное от выбора количества при разборе. Результат ограничен этими ресурсами и сохранённым набором обновлений.
+[#2](https://github.com/CPiracy/PWMobile/issues/2)
+
 ## Merge, Sort и Use с одним GUID
 
 9 декабря, Global AppGallery 17990 / ASTC 3715, Windows WHPX и SwiftShader. У учебной роли PhaseWest Merge `12172` объединил привязанный ×3 и непривязанный ×1. Привязанная стопка с GUID 1 осталась в ячейке 2, ячейка 7 освободилась. Sort `10562` переместил тот же стак в ячейку 0. Use `10894` оставил три таблетки, восстановил 342/342 HP с 12/342 и включил перезарядку. Новый вход сохранил ячейку, GUID, привязку, остаток, здоровье и срок перезарядки. [Подтверждение Merge](screenshots/inventory/bag-sequence-20261209/06-merge-confirmation.png) · [Sort](screenshots/inventory/bag-sequence-20261209/08-sorted.png) · [Use](screenshots/inventory/bag-sequence-20261209/10-used.png) · [Bag после входа](screenshots/inventory/bag-sequence-20261209/12-reentry-bag.png) · [HP после входа](screenshots/inventory/bag-sequence-20261209/12-reentry-hp.png) · [События и SQLite](screenshots/inventory/bag-sequence-20261209/acceptance.jsonl)

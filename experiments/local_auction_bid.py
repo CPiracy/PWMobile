@@ -15,11 +15,13 @@ BID_CREDIT_CURRENCY = -1
 MAX_BID_CREDITS = MAX_ITEM_INTEGER
 WORLD_BID_GUID_BASE = 2**52
 GUILD_LEAGUE_MEMBERSHIP_SECONDS = 86_400
+GUILD_LEAGUE_OPENING_SECONDS = 60
 SCHEMA = f"""
     CREATE TABLE IF NOT EXISTS lab_auction_bid_lots (
         id INTEGER PRIMARY KEY,
         owner_id INTEGER NOT NULL REFERENCES global_roles (character_id),
         expires_at INTEGER NOT NULL,
+        opens_at INTEGER NOT NULL DEFAULT 0,
         bidder_id INTEGER REFERENCES global_roles (character_id),
         amount INTEGER NOT NULL DEFAULT 0,
         closed_at INTEGER,
@@ -51,12 +53,18 @@ def initialize(database):
     """
     database.execute(SCHEMA)
     database.execute(DELIVERY_SCHEMA)
-    if not any(row[1] == "guild_id" for row in database.execute("PRAGMA table_info(lab_auction_bid_lots)")):
+    columns = {row[1] for row in database.execute("PRAGMA table_info(lab_auction_bid_lots)")}
+    if "guild_id" not in columns:
         database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN guild_id INTEGER CHECK (guild_id > 0)")
+    if "opens_at" not in columns:
+        database.execute("ALTER TABLE lab_auction_bid_lots ADD COLUMN opens_at INTEGER NOT NULL DEFAULT 0")
 
 
 def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid=None, guild_only=False):
     """Create a synthetic lot and optionally hold one of the owner's items.
+
+    A new guild lot becomes bid-eligible one minute after posting. The same
+    transaction samples posting time and reserves the offered item.
 
     Args:
         database: Synthetic profile connection outside a transaction.
@@ -74,13 +82,16 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
     """
     database.execute("BEGIN IMMEDIATE")
     with database:
-        require(type(expires_at) is int and int(clock()) < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
+        now = int(clock())
+        require(type(expires_at) is int and now < expires_at <= MAX_BALANCE, "invalid_auction_expiry", 400)
         _require_role(database, owner_id)
         guild_id = None
+        opens_at = 0
         if guild_only:
             member = membership(database, owner_id)
             require(member is not None, "guild_membership_required", 403)
             guild_id = member["id"]
+            opens_at = min(expires_at, now + GUILD_LEAGUE_OPENING_SECONDS)
         if item_guid is not None:
             require(type(item_guid) is int and 0 < item_guid <= MAX_BAG_GUID, "invalid_auction_item_guid", 400)
             require(bag is not None, "auction_bid_delivery_unavailable")
@@ -89,8 +100,8 @@ def create_bid_lot(database, owner_id, expires_at, clock, *, bag=None, item_guid
             slot, stack = selected
             require(not stack.bound and stack.item_id in bag.items, "auction_bid_item_ineligible")
         saved = database.execute("""
-            INSERT INTO lab_auction_bid_lots (owner_id, expires_at, guild_id) VALUES (?, ?, ?)
-        """, (owner_id, expires_at, guild_id))
+            INSERT INTO lab_auction_bid_lots (owner_id, expires_at, guild_id, opens_at) VALUES (?, ?, ?, ?)
+        """, (owner_id, expires_at, guild_id, opens_at))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save auction bid lot")
         if item_guid is not None:
@@ -279,7 +290,8 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
 
     An immediate transaction serializes competing bids and closures. Its time
     sample governs the same saved balance and lot that the request updates.
-    Guild lots reject self-raises; other lots charge only the increase.
+    Guild lots wait for their saved opening time and reject self-raises.
+    Other lots charge only the increase.
     When enabled, the membership age uses that same time sample.
 
     Args:
@@ -308,8 +320,8 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
         lot = database.execute("""
             SELECT l.owner_id, l.bidder_id, l.amount, d.item_id, l.guild_id
             FROM lab_auction_bid_lots AS l LEFT JOIN lab_auction_bid_deliveries AS d ON d.lot_id = l.id
-            WHERE l.id = ? AND l.closed_at IS NULL AND l.expires_at > ?
-        """, (lot_id, now)).fetchone()
+            WHERE l.id = ? AND l.closed_at IS NULL AND l.opens_at <= ? AND l.expires_at > ?
+        """, (lot_id, now, now)).fetchone()
         require(lot is not None, "auction_lot_unavailable", 404)
         owner_id, previous_bidder, previous_amount, item_id, guild_id = lot
         if guild_id is not None:

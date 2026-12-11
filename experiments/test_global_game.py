@@ -4481,6 +4481,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertTrue(game.grant_item("local", roles[0], 184561, 1))
             item = dict(scalar_fields(self.take(clients[0], 10408)[3]))
             lot_id = bid_action(0, "create", expires_at=now + 90, item_guid=item[2], guild_only=True)[1]["lot_id"]
+            now += 60
 
             before = saved_bid()
             native_bid(2, 45, 184561)
@@ -4643,10 +4644,11 @@ class GlobalGameTest(unittest.TestCase):
             self.assertTrue(game.grant_item("local", roles[0], 184561, 3))
             delivered = self.take(clients[0], 10408)
             item_guid = dict(scalar_fields(delivered[3]))[2]
-            lot_id = bid_action(0, "create", expires_at=now + 90, item_guid=item_guid, guild_only=True)["lot_id"]
+            lot_id = bid_action(0, "create", expires_at=now + 150, item_guid=item_guid, guild_only=True)["lot_id"]
             world_lot = bid_action(0, "create", expires_at=now + 90, item_guid=item_guid)["lot_id"]
             bid_action(0, "create", expires_at=now + 90, guild_only=True)
-            unsold_lot = bid_action(0, "create", expires_at=now + 7, item_guid=item_guid, guild_only=True)["lot_id"]
+            unsold_lot = bid_action(0, "create", expires_at=now + 67, item_guid=item_guid, guild_only=True)["lot_id"]
+            now += 60
             bid_action(1, "bid", lot_id=lot_id, amount=37)
             now += 7
             before = saved_state()
@@ -4792,9 +4794,10 @@ class GlobalGameTest(unittest.TestCase):
             guild_id = guild(seller, "create", name="Elm Studio")["guild"]["id"]
             guild(seller, "invite", target=member[1])
             guild(member, "accept", guild_id=guild_id)
-            status, new_lot = lot(seller, "create", expires_at=10_050, guild_only=True)
+            status, new_lot = lot(seller, "create", expires_at=10_080, guild_only=True)
             self.assertEqual(status, 200, new_lot)
             lot_id = new_lot["lot_id"]
+            web.clock = lambda: 10_060
             guild(seller, "invite", target=outsider[1])
             self.assertEqual(lot(member, "bid", lot_id=lot_id, amount=20),
                              (200, {"lot_id": lot_id, "amount": 20, "balance_after": 80}))
@@ -4934,6 +4937,92 @@ class GlobalGameTest(unittest.TestCase):
                 """, (bidder,)).fetchone()
                 self.assertEqual(tuple(legacy), (1, None))
 
+    def test_authored_guild_bid_waits_one_minute_after_posting(self):
+        """Require one minute from guild-lot posting before the first bid."""
+        from global_inventory import MAX_BAG_GUID, load_bag
+
+        item_id = 820708
+        bag = {"slots": 4, "items": {str(item_id): {"max_stack": 10, "bound": False}}}
+        factory = partial(GlobalGameServer, test_bid_credits=100, test_guild_auction=True,
+                          test_guild_auction_membership_24h=True)
+        posted = 1_800_000_000
+        now = posted - 86_401
+
+        def post(token, path, body):
+            """Post one action using the supplied account session."""
+            return request(web.server_port, "POST", path, token, body)
+
+        def auction(token, role, action, **fields):
+            """Use one role's local Guild League setup or inspection route."""
+            return post(token, f"/characters/{role}/auction/test-bids", {"action": action, **fields})
+
+        def guild(token, action, **fields):
+            """Apply one local guild membership action."""
+            status, state = post(token, "/world/guild", {"action": action, **fields})
+            self.assertEqual(status, 200, state)
+            return state
+
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            web.clock = lambda: now
+            seller_token, _ = self.ticket(web, TEST_KEY)
+            seller = game.create_role("local", "DelaySeller", {2: 0, 3: 1}, ())["id"]
+            self.assertEqual(post(seller_token, "/world/enter",
+                                  {"character_id": seller, "locale": "EN"})[0], 200)
+
+            bidder_token, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                bidder = self.create(client, "DelayBidder")
+                self.read_scene(client, bidder, config={587: 0, 484: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.flush_commands(client)
+                self.assertEqual(post(bidder_token, "/world/enter",
+                                      {"character_id": bidder, "locale": "EN"})[0], 200)
+
+                guild_id = guild(seller_token, "create", name="Delay Guild")["guild"]["id"]
+                guild(seller_token, "invite", target=bidder)
+                guild(bidder_token, "accept", guild_id=guild_id)
+                self.assertTrue(game.grant_item("local", seller, item_id, 2))
+                with closing(web.connect()) as database:
+                    item, = load_bag(database, seller).values()
+
+                now = posted
+                lots = []
+                for _ in range(2):
+                    status, result = auction(seller_token, seller, "create", expires_at=posted + 600,
+                                             item_guid=item.guid, guild_only=True)
+                    self.assertEqual(status, 200, result)
+                    lots.append(result["lot_id"])
+                http_lot, tcp_lot = lots
+
+                now = posted + 59
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=http_lot, amount=20),
+                                 (404, {"error": "auction_lot_unavailable"}))
+                self.assertEqual(auction(bidder_token, bidder, "balance"), (200, {"available": 100}))
+                status, state = auction(seller_token, seller, "read", lot_id=http_lot)
+                self.assertEqual((status, state["bidder_id"], state["amount"]), (200, None, 0))
+
+                client.send(12500, integer(1, 0) + integer(2, MAX_BAG_GUID + tcp_lot)
+                            + integer(3, 20) + integer(4, 0) + integer(5, item_id))
+                self.flush_commands(client)
+                self.assertEqual(auction(bidder_token, bidder, "balance"), (200, {"available": 100}))
+                status, state = auction(seller_token, seller, "read", lot_id=tcp_lot)
+                self.assertEqual((status, state["bidder_id"], state["amount"]), (200, None, 0))
+
+                now = posted + 60
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=http_lot, amount=20),
+                                 (200, {"lot_id": http_lot, "amount": 20, "balance_after": 80}))
+                client.send(12500, integer(1, 0) + integer(2, MAX_BAG_GUID + tcp_lot)
+                            + integer(3, 20) + integer(4, 0) + integer(5, item_id))
+                update = self.take(client, 10771)
+                row = dict(scalar_fields(update[2]))
+                self.assertEqual((update[1], row[9], row[11]), (0, 20, bidder))
+                self.assertEqual(auction(bidder_token, bidder, "balance"), (200, {"available": 60}))
+                for lot_id in lots:
+                    status, state = auction(seller_token, seller, "read", lot_id=lot_id)
+                    self.assertEqual((status, state["bidder_id"], state["amount"]), (200, bidder, 20))
+
     def test_authored_guild_bid_requires_current_roles_and_settles_after_both_leave(self):
         """Keep guild access separate from settlement of credits and held items."""
         item = 820702
@@ -4981,18 +5070,19 @@ class GlobalGameTest(unittest.TestCase):
             _, inventory = request(web.server_port, "GET", f"/characters/{seller_id}/inventory", seller[0])
             stack, = inventory["items"]
             lots = []
-            for value in (40, 10):
-                code, created = action(web, seller, "create", expires_at=10_050, item_guid=stack["guid"], guild_only=True)
+            for _ in (40, 10):
+                code, created = action(web, seller, "create", expires_at=10_200, item_guid=stack["guid"], guild_only=True)
                 self.assertEqual(code, 200, created)
-                lot_id = created["lot_id"]
-                lots.append(lot_id)
-                if value == 40:
-                    self.assertEqual(action(web, sibling, "bid", lot_id=lot_id, amount=30)[0], 200)
-                    self.assertEqual(guild(web, sibling, "leave")[0], 200)
-                    select(web, bidder[0], bidder_id)
-                self.assertEqual(action(web, bidder, "read", lot_id=lot_id)[1]["guild_id"], guild_id)
-                self.assertEqual(action(web, bidder, "bid", lot_id=lot_id, amount=value)[0], 200)
+                lots.append(created["lot_id"])
             sold, cancelled = lots
+            web.clock = lambda: 10_060
+            self.assertEqual(action(web, sibling, "bid", lot_id=sold, amount=30)[0], 200)
+            self.assertEqual(guild(web, sibling, "leave")[0], 200)
+            select(web, bidder[0], bidder_id)
+            self.assertEqual(action(web, bidder, "read", lot_id=sold)[1]["guild_id"], guild_id)
+            self.assertEqual(action(web, bidder, "bid", lot_id=sold, amount=40)[0], 200)
+            self.assertEqual(action(web, bidder, "read", lot_id=cancelled)[1]["guild_id"], guild_id)
+            self.assertEqual(action(web, bidder, "bid", lot_id=cancelled, amount=10)[0], 200)
             sibling = select(web, bidder[0], sibling_id)
             self.assertEqual(action(web, outsider, "read", lot_id=cancelled), unavailable)
             self.assertEqual(action(web, outsider, "bid", lot_id=cancelled, amount=20), unavailable)
@@ -5011,23 +5101,23 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(action(web, bidder, "balance"), (200, {"available": 60}))
 
         with serve() as (web, _):
-            web.clock = lambda: 10_050
+            web.clock = lambda: 10_200
             seller = select(web, self.ticket(web, TEST_KEY)[0], seller_id)
             bidder = select(web, self.ticket(web, OTHER_KEY)[0], bidder_id)
             outsider = select(web, self.ticket(web, accounts["third"])[0], outsider_id)
             self.assertEqual(action(web, seller, "history"), (200, {"sales": []}))
             status, returned = action(web, seller, "read", lot_id=cancelled)
-            self.assertEqual((status, returned.get("closure"), returned["closed_at"]), (200, "cancelled", 10_000))
+            self.assertEqual((status, returned.get("closure"), returned["closed_at"]), (200, "cancelled", 10_060))
             self.assertEqual(returned["delivery"], {"item_id": item, "recipient_id": seller_id, "price": 0})
             self.assertEqual(action(web, outsider, "read", lot_id=cancelled), unavailable)
             self.assertEqual(action(web, outsider, "close", lot_id=sold), (200, {"lot_id": sold, "closed": False}))
             self.assertEqual(action(web, outsider, "read", lot_id=sold), unavailable)
             self.assertEqual(action(web, seller, "balance"), (200, {"available": 100}))
             status, settled = action(web, seller, "read", lot_id=sold)
-            self.assertEqual((status, settled["closed_at"], settled["guild_id"]), (200, 10_050, guild_id))
+            self.assertEqual((status, settled["closed_at"], settled["guild_id"]), (200, 10_200, guild_id))
             self.assertEqual(settled["delivery"], {"item_id": item, "recipient_id": bidder_id, "price": 40})
             self.assertEqual(action(web, seller, "read", lot_id=sold), (200, settled))
-            sale = {"lot_id": sold, "item_id": item, "price": 40, "closed_at": 10_050, "guild_id": guild_id}
+            sale = {"lot_id": sold, "item_id": item, "price": 40, "closed_at": 10_200, "guild_id": guild_id}
             for participant, side in ((seller, "seller"), (bidder, "buyer")):
                 self.assertEqual(action(web, participant, "history"), (200, {"sales": [sale | {"side": side}]}))
             self.assertEqual(action(web, bidder, "read", lot_id=sold), unavailable)
@@ -5043,19 +5133,19 @@ class GlobalGameTest(unittest.TestCase):
             status, returned_items = request(web.server_port, "GET", f"/characters/{seller_id}/inventory", seller[0])
             self.assertEqual(status, 200)
             returned_stack, = returned_items["items"]
-            status, public = action(web, seller, "create", expires_at=10_100, item_guid=returned_stack["guid"])
+            status, public = action(web, seller, "create", expires_at=10_300, item_guid=returned_stack["guid"])
             self.assertEqual(status, 200)
             public_id = public["lot_id"]
             self.assertEqual(action(web, outsider, "bid", lot_id=public_id, amount=20)[0], 200)
-            web.clock = lambda: 10_100
+            web.clock = lambda: 10_300
             self.assertEqual(action(web, seller, "close", lot_id=public_id), (200, {"lot_id": public_id, "closed": True}))
 
         with serve() as (web, _):
-            web.clock = lambda: 10_101
+            web.clock = lambda: 10_301
             seller = select(web, self.ticket(web, TEST_KEY)[0], seller_id)
             bidder = select(web, self.ticket(web, OTHER_KEY)[0], bidder_id)
             outsider = select(web, self.ticket(web, accounts["third"])[0], outsider_id)
-            public_sale = {"lot_id": public_id, "item_id": item, "price": 20, "closed_at": 10_100}
+            public_sale = {"lot_id": public_id, "item_id": item, "price": 20, "closed_at": 10_300}
             self.assertEqual(action(web, seller, "history"),
                              (200, {"sales": [public_sale | {"side": "seller"}, sale | {"side": "seller"}]}))
             self.assertEqual(action(web, bidder, "history"), (200, {"sales": [sale | {"side": "buyer"}]}))

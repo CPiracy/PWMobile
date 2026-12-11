@@ -1,0 +1,5 @@
+{"time":"2026-12-11T01:37:38+00:00","event":"native_case_reply","role_id":2,"message":12432,"fields":[[10,100]]}
+{"time":"2026-12-11T01:37:38+00:00","event":"native_case_reply","role_id":2,"message":10511,"fields":[[1,0],[1,2401901],[2,1],[2,1],[3,0],[3,0]]}
+{"time":"2026-12-11T01:41:55+00:00","event":"native_case_request","role_id":2,"message":10346,"fields":{"1":0}}
+{"time":"2026-12-11T01:41:55+00:00","event":"native_case_reply","role_id":2,"message":12432,"fields":[[10,1100]]}
+{"time":"2026-12-11T01:41:55+00:00","event":"native_case_reply","role_id":2,"message":11798,"fields":[[1,0],[2,1],[3,1]]}

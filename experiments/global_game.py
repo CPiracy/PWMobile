@@ -341,10 +341,12 @@ MARRIAGE_DIVORCE_OK = 7
 MARRIAGE_DIVORCE_REFUSE = 8
 DEFAULT_PARTNERSHIP_DIVORCE_SECONDS = 300
 ASK_WEDDING_LIST = 11557
+CREATE_WEDDING = 11911
 WEDDING_LIST = 11962
 JOIN_WEDDING = 12013
 EXIT_WEDDING = 11428
 CHINESE_WEDDING_TYPE = 300
+FREE_WEDDING_CUSTOM_IDS = (0, 1, 2, 3, 4, 5, 7, 8)
 GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
 GUILD_ALLIANCE_APPLY_LIST = 10817
@@ -799,6 +801,7 @@ class Scene:
     practice_jump: bool = False
     jump_landing: global_jump.LandingProfile | dict[str, object] | None = None
     wedding_scene_class: int | None = None
+    wedding_booking_guest_id: int | None = None
     mission_portal: MissionPortal | dict[str, object] | None = None
     home_function_upgrade: HomeFunctionUpgrade | dict[str, int] | None = None
     ball_round_id: int | None = None
@@ -822,6 +825,10 @@ class Scene:
             not positive_item_integer(self.wedding_scene_class) or self.wedding_scene_class == self.class_id
         ):
             raise ValueError("Wedding admission requires a different destination scene")
+        if self.wedding_booking_guest_id is not None and (
+            self.wedding_scene_class is None or not positive_item_integer(self.wedding_booking_guest_id)
+        ):
+            raise ValueError("Free wedding booking requires a wedding route and a configured guest role")
         if len({npc.server_id for npc in self.npcs}) != len(self.npcs):
             raise ValueError("Duplicate NPC ID in scene profile")
         if type(self.party_ground_loot) is not bool:
@@ -2415,7 +2422,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message not in (
             CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
-            MARRIAGE_PROCESS, ASK_WEDDING_LIST, JOIN_WEDDING, EXIT_WEDDING, ENTER_MAZE,
+            MARRIAGE_PROCESS, ASK_WEDDING_LIST, CREATE_WEDDING, JOIN_WEDDING, EXIT_WEDDING, ENTER_MAZE,
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
             SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
@@ -2615,6 +2622,9 @@ class GameHandler(BaseRequestHandler):
               and not self.role_selection_pending and self.server.partnership_snapshots
               and self.server.world.partnership_appointment is not None):
             self.send_wedding_list()
+        elif (message == CREATE_WEDDING and self.server.wedding_route is not None
+              and self.scene_acknowledged and not self.role_selection_pending):
+            self.book_free_wedding(payload)
         elif (message in (JOIN_WEDDING, EXIT_WEDDING) and self.server.wedding_route is not None
               and not self.role_selection_pending and self.server.active_handler(self.account, self.role_id) is self):
             self.change_wedding_scene(payload, entering=message == JOIN_WEDDING)
@@ -4722,6 +4732,59 @@ class GameHandler(BaseRequestHandler):
                     + blob(3, row["recipient_name"].encode()) + integer(4, row["proposer_id"])
                     + integer(5, row["recipient_id"]) + integer(6, row["id"]))
         self.reply_to_friend_role(self.role_id, WEDDING_LIST, body)
+
+    def book_free_wedding(self, payload):
+        """Reserve the authored free Chinese wedding for a confirmed couple.
+
+        Use the party lock order and the existing appointment receipt. The
+        calendar remains available through the ordinary list request.
+
+        Args:
+            payload: Wedding type, spouse ID, and the known free custom selections.
+        """
+        source, _ = self.server.wedding_route
+        guest_id = source.wedding_booking_guest_id
+        slot = self.server.world.partnership_appointment
+        if self.scene is not source or guest_id is None or slot is None:
+            return
+
+        fields = {index: [] for index in (1, 2, 3, 4)}
+        try:
+            for index, value in scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}):
+                fields[index].append(value)
+        except (IndexError, ValueError):
+            return
+        if (fields[1] != [CHINESE_WEDDING_TYPE] or len(fields[2]) != 1
+                or tuple(fields[3]) != FREE_WEDDING_CUSTOM_IDS
+                or fields[4] != [0] * len(FREE_WEDDING_CUSTOM_IDS)):
+            return
+        spouse_id, = fields[2]
+
+        try:
+            with self.server.team_lock:
+                peers = self.server.team_peers()
+                requester = peers.get(self.role_id)
+                spouse = peers.get(spouse_id)
+                if requester is None or requester[0] is not self or spouse is None or spouse[0].role_selection_pending:
+                    return
+                with closing(self.server.world.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    now = self.server.world.clock()
+                    pair = local_partners.snapshot(database, self.role_id, now)["partner"]
+                    party = local_party.party_for(database, self.role_id)
+                    if (pair is None or pair["role"]["id"] != spouse_id
+                            or party is None or party["leader_id"] != self.role_id
+                            or {member["id"] for member in local_party.members(database, party["id"])}
+                            != {self.role_id, spouse_id}):
+                        return
+                    key = f"wedding-{pair['id']}-{slot['starts_at']}-{slot['ends_at']}"
+                    local_partners.appointment(database, self.role_id, now, slot, {
+                        "action": "reserve", "guest_id": guest_id, "request_id": key,
+                    })
+        except RuleError:
+            return
+        except sqlite3.Error as error:
+            record("game_wedding_booking_unavailable", role_id=self.role_id, reason=type(error).__name__)
 
     def change_wedding_scene(self, payload, *, entering):
         """Join the exact reserved wedding instance or leave it for its source.
@@ -7850,6 +7913,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError("Wedding admission requires one partnership-enabled route with a matching exit")
             if venue.practice_flight is not None or venue.practice_jump:
                 raise ValueError("Wedding venues require a scene that supports reservation instances")
+            if source.wedding_booking_guest_id is not None and not scene_players:
+                raise ValueError("Free wedding booking requires visible scene players")
             self.wedding_route = source, venue
         if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
             raise ValueError("Scene exit destination is missing from the game profiles")

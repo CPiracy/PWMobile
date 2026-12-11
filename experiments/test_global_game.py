@@ -27597,6 +27597,110 @@ class GlobalGameTest(unittest.TestCase):
             saved = game.role("guest", guest_id)
             self.assertEqual((saved["scene_class"], saved["scene_instance"]), (11, source.instance))
 
+    def test_authored_free_wedding_booking_uses_the_future_slot_once(self):
+        """Reserve the free native preset for the confirmed leader and spouse."""
+        guest_key = "synthetic-free-wedding-guest-key"
+        outsider_key = "synthetic-free-wedding-outsider-key"
+        accounts = ACCOUNTS | {"guest": guest_key, "outsider": outsider_key}
+        names = ("BookingLeader", "BookingSpouse", "BookingGuest", "BookingOutsider")
+        keys = TEST_KEY, OTHER_KEY, guest_key, outsider_key
+        source = Scene(11, SPAWN, wedding_scene_class=300, wedding_booking_guest_id=3)
+        venue = Scene(300, (50, 0, 60), exit_to=11)
+        factory = partial(GlobalGameServer, partnership_snapshots=True, scene_players=True)
+        stats = LAB_STARTING_STATS | {"1:1": LAB_STARTING_STATS["1:0"]}
+        with self.serve(source, extra_scenes=(venue,), accounts=accounts, game_factory=factory,
+                        starting_stats=stats) as (web, game), ExitStack() as stack:
+            now = [1000]
+            web.clock = lambda: now[0]
+            web.partnership_appointment = {"starts_at": 1010, "ends_at": 1020}
+            roles = [game.create_role(account_id, name, {2: index % 2, 3: 1}, ())["id"]
+                     for index, (account_id, name) in enumerate(zip(accounts, names, strict=True))]
+            sessions = [self.ticket(web, key) for key in keys]
+            tokens = [token for token, _ in sessions]
+            leader_id, spouse_id, guest_id, _ = roles
+            route = "/world/partner/appointment"
+
+            def post(token, endpoint, body):
+                """Submit one fixture operation through the ordinary local world API."""
+                status, result = request(web.server_port, "POST", endpoint, token, body)
+                self.assertEqual(status, 200, result)
+                return result
+
+            for token, role in zip(tokens, roles, strict=True):
+                post(token, "/world/enter", {"character_id": role, "locale": "EN"})
+            proposal = post(tokens[0], "/world/partner", {"action": "propose", "target": spouse_id})
+            post(tokens[1], "/world/partner", {"action": "accept", "target": proposal["outgoing"][0]["id"]})
+
+            clients = []
+            for (_, ticket), role in zip(sessions, roles, strict=True):
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.assertEqual(self.take(client, 12035), {587: 0})
+                self.assertEqual(self.take(client, 10954)[1], source.class_id)
+                self.take(client, 12507)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.take(client, 12003)
+                for peer, peer_id in zip(clients, roles[:len(clients)], strict=True):
+                    self.assertEqual(self.take(client, 12507)[4], peer_id)
+                    self.assertEqual(self.take(peer, 12507)[4], role)
+                self.flush_commands(client)
+                clients.append(client)
+
+            leader, spouse, _, _ = clients
+            categories = b"".join(integer(3, value) for value in (0, 1, 2, 3, 4, 5, 7, 8))
+            options = integer(4, 0) * 8
+            wedding_type = integer(1, 300)
+            booking = wedding_type + integer(2, spouse_id) + categories + options
+            leader.send(11911, booking)
+            self.flush_commands(leader)
+
+            no_team = 2**64 - 1
+            leader.send(11649, integer(1, no_team) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+            self.take(leader, 11665, repeated=True)
+            leader.send(11649, integer(1, spouse_id) + integer(2, no_team) + integer(3, 1) + integer(4, 60))
+            invitation = self.take(spouse, 11422)
+            spouse.send(12720, integer(1, 1) + integer(3, leader_id) + integer(5, invitation[3]))
+            self.take(spouse, 11665, repeated=True)
+            self.take(leader, 11665, repeated=True)
+            self.take(spouse, 10936)
+            for client in (leader, spouse):
+                self.flush_commands(client)
+
+            negatives = (
+                ("wrong-spouse", leader, wedding_type + integer(2, guest_id) + categories + options),
+                ("not-leader", spouse, wedding_type + integer(2, leader_id) + categories + options),
+                ("paid-option", leader, booking[:-2] + integer(4, 1)),
+                ("duplicate-field", leader, booking + integer(2, spouse_id)),
+            )
+            for case, client, payload in negatives:
+                with self.subTest(case=case):
+                    client.send(11911, payload)
+                    self.flush_commands(client)
+                    self.assertIsNone(request(web.server_port, "GET", route, tokens[0])[1]["slot"]["reservation_id"])
+
+            for _ in range(2):
+                leader.send(11911, booking)
+                self.flush_commands(leader)
+            status, state = request(web.server_port, "GET", route, tokens[0])
+            self.assertEqual(status, 200, state)
+            self.assertEqual(state["slot"], {"reservation_id": 1, "guest_id": guest_id, "starts_at": 1010,
+                                             "ends_at": 1020, "can_enter": False})
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM local_partnership_appointments").fetchone()[0], 1)
+                self.assertEqual(database.execute("""
+                    SELECT COUNT(*) FROM local_partnership_appointment_receipts
+                """).fetchone()[0], 1)
+
+            row = {1: 300, 2: names[0].encode(), 3: names[1].encode(), 4: leader_id, 5: spouse_id, 6: 1}
+            for moment in (1009, 1010):
+                now[0] = moment
+                for index, client in enumerate(clients):
+                    client.send(11557)
+                    self.assertEqual(self.take(client, 11962), row if moment == 1010 and index < 3 else {})
+
     def test_partnership_snapshot_restores_only_the_current_roles_accepted_partner(self):
         """Keep a relationship private and restore accepted or cleared state at login."""
         third_key = "third-role-key-for-partnership-snapshot"

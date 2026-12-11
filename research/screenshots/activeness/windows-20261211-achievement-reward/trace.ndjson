@@ -1,0 +1,12 @@
+{"time":"2026-12-11T00:56:02+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,2245],[2,2],[3,0],[4,2]]}
+{"time":"2026-12-11T00:56:02+00:00","direction":"response","role_id":2,"message":12627,"fields":[]}
+{"time":"2026-12-11T00:58:53+00:00","direction":"request","role_id":2,"message":12191,"fields":[[1,0]]}
+{"time":"2026-12-11T00:58:53+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,817],[2,3],[3,1],[4,1]]}
+{"time":"2026-12-11T00:58:53+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,829],[2,4],[3,1],[4,1]]}
+{"time":"2026-12-11T00:58:53+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,3531],[2,5],[3,1],[4,1]]}
+{"time":"2026-12-11T00:58:53+00:00","direction":"response","role_id":2,"message":12627,"fields":[[1,0]]}
+{"time":"2026-12-11T01:10:22+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,2245],[2,2],[3,0],[4,2]]}
+{"time":"2026-12-11T01:10:22+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,817],[2,3],[3,1],[4,1]]}
+{"time":"2026-12-11T01:10:22+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,829],[2,4],[3,1],[4,1]]}
+{"time":"2026-12-11T01:10:22+00:00","direction":"response","role_id":2,"message":10408,"fields":[[1,3531],[2,5],[3,1],[4,1]]}
+{"time":"2026-12-11T01:10:22+00:00","direction":"response","role_id":2,"message":12627,"fields":[[1,0]]}

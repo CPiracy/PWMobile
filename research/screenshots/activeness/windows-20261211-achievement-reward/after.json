@@ -1,0 +1,36 @@
+{
+  "role_id": 2,
+  "claimed_reward_ids": [
+    0
+  ],
+  "bag": [
+    {
+      "guid": 2,
+      "slot": 0,
+      "item_id": 2245,
+      "bound": 0,
+      "quantity": 2
+    },
+    {
+      "guid": 3,
+      "slot": 1,
+      "item_id": 817,
+      "bound": 1,
+      "quantity": 1
+    },
+    {
+      "guid": 4,
+      "slot": 2,
+      "item_id": 829,
+      "bound": 1,
+      "quantity": 1
+    },
+    {
+      "guid": 5,
+      "slot": 3,
+      "item_id": 3531,
+      "bound": 1,
+      "quantity": 1
+    }
+  ]
+}

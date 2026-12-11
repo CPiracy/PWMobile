@@ -15813,20 +15813,21 @@ class GlobalGameTest(unittest.TestCase):
                 verify_entry(client, 1)
 
     def test_achievement_points_reward_survives_reentry_and_rejected_grant(self):
-        """Commit all items of the first achievement milestone together."""
+        """Commit all items from Global 17990 AchievementReward[0] together."""
         record, reward = 2401901, 0
-        first, second, filler = 2401902, 2401903, 2401904
-        bag = {"slots": 2, "items": {
-            str(first): {"max_stack": 10, "bound": True},
-            str(second): {"max_stack": 10, "bound": True},
+        milestone_points = 100
+        reward_items = (817, 829, 3531)
+        filler = 2401904
+        bag = {"slots": 3, "items": {
+            **{str(item): {"max_stack": 999, "bound": True} for item in reward_items},
             str(filler): {"max_stack": 1, "bound": True, "discardable": True},
         }}
         progression = {"automatic": {
             "max_auto_level": 9, "server_level": 9,
             "levels": {"1": {"exp_required": 7, "stat_increases_by_profession": {"1": {}}}},
-            "achievement_level_records": {str(record): {"min_level": 2, "points": 5}},
-            "achievement_point_rewards": {str(reward): {"min_points": 5, "items": [
-                {"item_id": first, "quantity": 2}, {"item_id": second, "quantity": 1},
+            "achievement_level_records": {str(record): {"min_level": 2, "points": milestone_points}},
+            "achievement_point_rewards": {str(reward): {"min_points": milestone_points, "items": [
+                {"item_id": item, "quantity": 1} for item in reward_items
             ]}},
         }}
         profile = dict(bag=bag, progression=progression, starting_stats=LAB_STARTING_STATS)
@@ -15865,7 +15866,7 @@ class GlobalGameTest(unittest.TestCase):
                 enter(client, role, 0)
                 self.assertEqual(replies(client, 12191, claim), [])
                 self.assertTrue(game.grant_experience("local", role, 7))
-                self.assertIn((12432, integer(1, role) + integer(58, 5)), replies(client))
+                self.assertIn((12432, integer(1, role) + integer(58, milestone_points)), replies(client))
                 for bad_claim in (b"", claim + claim, integer(1, reward + 1)):
                     self.assertEqual(replies(client, 12191, bad_claim), [])
                 self.assertTrue(game.grant_item("local", role, filler, 1))
@@ -15886,12 +15887,12 @@ class GlobalGameTest(unittest.TestCase):
                 with closing(web.connect()) as database:
                     database.execute("DROP TRIGGER skip_achievement_milestone")
                 outcome = replies(client, 12191, claim)
-                self.assertEqual([packet_id for packet_id, _ in outcome], [10408, 10408, 12627])
+                self.assertEqual([packet_id for packet_id, _ in outcome], [10408, 10408, 10408, 12627])
                 self.assertEqual(outcome[-1][1], claim)
                 self.assertEqual(replies(client, 12191, claim), [])
                 _, state = request(web.server_port, "GET", f"/characters/{role}/inventory", token)
                 self.assertEqual([(entry["item_id"], entry["quantity"]) for entry in state["items"]],
-                                 [(first, 2), (second, 1)])
+                                 [(item, 1) for item in reward_items])
 
         with self.serve(**profile) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -15900,7 +15901,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
                 self.read_scene(client, role, level=2, config=config)
-                enter(client, role, 5, claimed=True)
+                enter(client, role, milestone_points, claimed=True)
                 self.assertEqual(replies(client, 12191, claim), [])
             _, ticket = self.ticket(web, OTHER_KEY)
             with self.connect(game, ticket) as client:

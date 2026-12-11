@@ -1,0 +1,14 @@
+{"time":"2026-12-11T10:07:53+00:00","event":"game_login_accepted","roles":0}
+{"time":"2026-12-11T10:07:53+00:00","event":"name11_wire","message":12293,"direction":"CG","payload_size":0}
+{"time":"2026-12-11T10:07:53+00:00","event":"name11_wire","message":11972,"direction":"GC","fields":[[1,"AlderDune"],[2,"SageGrove"],[1,"BayVale"],[2,"CloverFall"],[1,"AlderLake"],[2,"BirchField"],[1,"AlderGlen"],[2,"AlderMeadow"],[1,"BirchBrook"],[2,"BirchCove"],[1,"CloverDune"],[2,"BriarMeadow"],[1,"BayMist"],[2,"RowanGrove"],[1,"RowanLake"],[2,"WillowBrook"],[3,1]]}
+{"time":"2026-12-11T10:09:59+00:00","event":"name11_wire","message":10004,"direction":"CG","payload_size":224,"name":"AlderLake","appearance_count":45}
+{"time":"2026-12-11T10:09:59+00:00","event":"game_role_created","role_id":1,"profession":4}
+{"time":"2026-12-11T10:09:59+00:00","event":"name11_wire","message":10005,"direction":"GC","fields":[[1,0],[3,0]]}
+{"time":"2026-12-11T10:10:04+00:00","event":"name11_wire","message":10276,"direction":"CG","payload_size":2}
+{"time":"2026-12-11T10:10:04+00:00","event":"game_scene_acknowledged","role_id":1,"scene":592}
+{"time":"2026-12-11T10:11:23+00:00","event":"game_login_accepted","roles":1}
+{"time":"2026-12-11T10:11:52+00:00","event":"name11_wire","message":11271,"direction":"CG","payload_size":2}
+{"time":"2026-12-11T10:11:52+00:00","event":"game_role_selected","role_id":1}
+{"time":"2026-12-11T10:11:52+00:00","event":"name11_wire","message":12354,"direction":"GC","fields":[[1,0],[2,1]]}
+{"time":"2026-12-11T10:11:56+00:00","event":"name11_wire","message":10276,"direction":"CG","payload_size":2}
+{"time":"2026-12-11T10:11:56+00:00","event":"game_scene_acknowledged","role_id":1,"scene":592}

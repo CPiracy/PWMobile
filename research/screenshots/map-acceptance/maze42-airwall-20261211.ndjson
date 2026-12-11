@@ -1,0 +1,4 @@
+{"time":"2026-12-11T13:08:59+00:00","event":"game_scene_assigned","role_id":1,"scene":463,"instance":1,"position":[43.69,300.01,65.436]}
+{"time":"2026-12-11T13:09:04+00:00","event":"game_scene_acknowledged","role_id":1,"scene":463}
+{"time":"2026-12-11T13:09:04+00:00","event":"maze42_airwall_control","role_id":1,"scene":463,"instance":1,"regions":[311,312],"operation":0,"body_hex":"08b70208b80210001000"}
+{"time":"2026-12-11T13:09:04+00:00","event":"maze42_airwall_control","role_id":1,"scene":463,"instance":1,"regions":[311,312],"operation":1,"body_hex":"08b70208b80210011001"}

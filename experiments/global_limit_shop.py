@@ -1,6 +1,7 @@
 """Ordinary Global limited offers in the authored bound-ingot wallet."""
 
 from dataclasses import dataclass
+from math import ceil
 from sqlite3 import IntegrityError
 
 from global_common_limit_shop import common_limit_arguments
@@ -16,6 +17,7 @@ SYNC = 10158
 BUY = 10941
 ONLY_BOUND = 0
 DAILY = 1
+TIMED_SHOP_TYPES = (1, 3)
 DAY_SECONDS = 86400
 MAX_ROLE_LEVEL = 200
 PURCHASE_SCHEMA = """
@@ -72,9 +74,10 @@ class LimitShop:
         for index, offer in sorted(self.offers.items()):
             if now >= offer.expires_at:
                 continue
+            timer = ceil(offer.expires_at - now) if offer.shop_type in TIMED_SHOP_TYPES else int(now)
             row = (offer.item_id, offer.stack, BOUND_INGOTS, offer.price, offer.discount,
                    max(0, offer.limit - counts.get(index, 0)), -1, index, offer.show_sort,
-                   int(now), DAILY)
+                   timer, DAILY)
             fields.extend(integer(tag, value) for tag, value in enumerate(row, start=2))
             fields.extend(integer(tag, value)
                           for tag, value in enumerate((0, offer.shop_type, offer.max_level, -1), start=14))

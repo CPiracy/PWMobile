@@ -6597,6 +6597,59 @@ class GlobalGameTest(unittest.TestCase):
                 with closing(web.connect()) as database:
                     self.assertEqual(saved(database, role), (104, [(4950, 2)], [(37, 1), (38, 1)]))
 
+    def test_timed_limit_shop_counts_down_to_the_same_purchase_deadline(self):
+        """Show remaining seconds at each fetch and stop purchases at expiry."""
+        bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+        base = {"item_id": 4950, "stack": 1, "price": 170, "discount": 98, "limit": 1,
+                "expires_at": 200000, "show_sort": 41, "shop_type": 0}
+        profile = {"version": 6, "starting_bound_ingots": 300, "offers": {
+            "37": base, "38": base | {"shop_type": 1, "expires_at": 1010},
+            "39": base | {"shop_type": 2}, "40": base | {"shop_type": 3, "expires_at": 1010},
+        }}
+        now = 1000.25
+
+        def game_factory(world, *args, **kwargs):
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, limit_shop=profile, **kwargs)
+
+        def rows(client):
+            fields = self.take(client, 10158, repeated=True)
+            indices = [value for tag, value in fields if tag == 9]
+            durations = [value for tag, value in fields if tag == 11]
+            return dict(zip(indices, durations, strict=True))
+
+        def order(index):
+            return integer(1, 6) + integer(2, index) + integer(3, 1) + integer(4, 0)
+
+        with self.serve(bag=bag, game_factory=game_factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TimedOffers")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
+                self.assertEqual(rows(client), {37: 1000, 38: 10, 39: 1000, 40: 10})
+
+                now = 1009.75
+                client.send(12396)
+                self.assertEqual(rows(client), {37: 1009, 38: 1, 39: 1009, 40: 1})
+                client.send(10941, order(40))
+                self.take_body(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 202})
+                self.assertEqual(rows(client)[40], 1)
+
+                now = 1010
+                client.send(10941, order(38))
+                self.flush_commands(client)
+                client.send(12396)
+                self.assertEqual(rows(client), {37: 1010, 39: 1010})
+                with closing(web.connect()) as database:
+                    purchases = database.execute(
+                        "SELECT goods_index, quantity FROM global_limit_shop_purchases WHERE character_id = ?", (role,),
+                    )
+                    self.assertEqual([tuple(row) for row in purchases], [(40, 1)])
+
     def test_common_limit_shop_publishes_offers_and_spends_one_role_quota(self):
         """Check dynamic stock, quoted price, rollback, replay, and expiration."""
         bag = {"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}}

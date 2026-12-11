@@ -765,6 +765,17 @@ Bank Clerk через Archosaur Outskirts. Метка `To [Archosaur City]` на
 [После перезапуска](screenshots/inventory/original-depot-20261210/restored.png) ·
 [Возврат в Bag](screenshots/inventory/original-depot-20261210/withdrawn.png)
 
+В таблицах Global 17990 `CommonItem[5000].SourceId=30`. Строка
+`ItemSource[30]` указывает на `ItemSourceLogic` 10, 14, 37 и 32: Market,
+Redeem (Hero’s Order), Paperclip for Villa и Guild Quest. В штатном
+гостевом Global / ASTC 3718 вкладка **Market → Soulstone** показала
+Lv.1 Crimson Stone за 42 Silver Ingots. На этой роли баланс Silver Ingots
+был нулевым. В повторной попытке 11 декабря на выделенном RTX штатный
+гостевой вход остановился с `Your region is not supported (20024309)`.
+Предмет на исходном сервере ещё не получен, поэтому назначение `12535`
+для него остаётся открытым.
+[Список Soulstone](screenshots/inventory/original-depot-20261210/crimson-market.png)
+
 На локальном сервере четыре независимые SQLite проверены через настоящий
 TCP-запрос 12535 и повторный запуск с теми же данными. При свободной Bag
 Crimson Stone 5000 возвращается в Bag при любой заполненности Knapsack.

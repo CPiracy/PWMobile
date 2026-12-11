@@ -2187,6 +2187,10 @@ class GameHandler(BaseRequestHandler):
             if self.server.test_bid_credits is not None and self.scene_acknowledged and not self.role_selection_pending:
                 self.refresh_auction_lot(transform(body, self.nonce))
             return
+        if message == global_auction.ASK_HISTORY:
+            if self.scene_acknowledged and not self.role_selection_pending and not transform(body, self.nonce):
+                self.view_auction_history()
+            return
         if (message == global_auction.BUY and self.server.test_guild_auction
                 and self.server.test_bid_credits is not None and self.scene_acknowledged
                 and not self.role_selection_pending):
@@ -3932,6 +3936,25 @@ class GameHandler(BaseRequestHandler):
             return
         self.reply(global_auction.BUY_RESULT, integer(1, guid))
 
+    def view_auction_history(self):
+        """Return the selected role's settlements from the enabled auction ledgers.
+
+        The client uses one Records screen for sales and purchases. The bid
+        ledger remains separate from the fixed-price ledger while serving it.
+        """
+        profile = self.server.auction
+        buyouts = profile is not None and profile.buyout_starting_balance is not None
+        bids = self.server.test_bid_credits is not None
+        if not (buyouts or bids):
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            history = global_auction.sale_history_message(database, self.role_id, buyouts=buyouts, bids=bids)
+        self.reply(global_auction.HISTORY_RESULT, history)
+
     def use_world_auction(self, message, payload):
         """Update auctions and publish committed changes to the current role.
 
@@ -3961,16 +3984,6 @@ class GameHandler(BaseRequestHandler):
                 record("game_auction_buyout_failed", role_id=self.role_id, error=type(error).__name__)
                 return
             self.reply(global_auction.BUY_RESULT, integer(1, receipt["lot_id"]))
-            return
-        if message == global_auction.ASK_HISTORY:
-            if local_fixed_price:
-                with closing(self.server.world.connect()) as database, database:
-                    database.execute("BEGIN")
-                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-                    if role is None:
-                        return
-                    history = global_auction.sale_history_message(database, self.role_id)
-                self.reply(global_auction.HISTORY_RESULT, history)
             return
         auction_clock = (self.server.world.clock
                          if local_fixed_price or self.server.test_bid_credits is not None else time)

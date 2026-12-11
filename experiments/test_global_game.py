@@ -3983,6 +3983,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(status, 200, state)
             seller_id, first_bidder_id, second_bidder_id = roles
             self.assertTrue(game.grant_item("local", seller_id, 184561, 1))
+            self.take(clients[0], 10408)
             with closing(web.connect()) as database:
                 stack_guid, = database.execute(
                     "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = 184561", (seller_id,)).fetchone()
@@ -4102,6 +4103,13 @@ class GlobalGameTest(unittest.TestCase):
             clients[2].send(11944, integer(1, 0) + integer(2, 3) + integer(4, 100))
             expired_listing = dict(scalar_fields(self.take_body(clients[2], 10892)))
             self.assertEqual(expired_listing[19], 0)
+            for client, expected in (
+                (clients[0], {1: 3, 2: second_bidder_id, 3: b"WorldBidSecond", 4: 45, 5: 184561, 7: now}),
+                (clients[1], {}),
+                (clients[2], {1: 1, 2: seller_id, 3: b"WorldBidSeller", 4: 45, 5: 184561, 7: now}),
+            ):
+                client.send(11627)
+                self.assertEqual(self.take(client, 12867), expected)
 
     def test_authored_guild_bid_uses_native_request_and_returns_updated_row(self):
         """Apply a native Guild War bid only to an active member's synthetic lot."""
@@ -4431,6 +4439,13 @@ class GlobalGameTest(unittest.TestCase):
                     SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = 184561
                 """, (roles[1],)).fetchone()
             self.assertEqual(won[0], 1)
+            for client, expected in (
+                (clients[0], {1: 3, 2: roles[1], 3: b"GuildLotBidder", 4: 37, 5: 184561, 7: now}),
+                (clients[1], {1: 1, 2: roles[0], 3: b"GuildLotOwner", 4: 37, 5: 184561, 7: now}),
+                (clients[2], {}),
+            ):
+                client.send(11627)
+                self.assertEqual(self.take(client, 12867), expected)
 
     def test_authored_guild_bid_requires_an_accepted_invitation(self):
         """Grant access to a guild lot only after the invited role joins."""
@@ -4916,6 +4931,7 @@ class GlobalGameTest(unittest.TestCase):
         keys = (TEST_KEY, OTHER_KEY, third_key)
         scene_config = {485: 1, 587: 0, 2147: 1}
         now = 1796700000
+        factory = partial(GlobalGameServer, test_bid_credits=91)
 
         def acknowledge(client):
             client.send(10276, integer(1, 1))
@@ -4932,7 +4948,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12867, repeated=True), fields)
             self.assertEqual(self.take(client, 2), {})
 
-        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game), ExitStack() as stack:
+        with self.serve(bag=bag, auction=auction, accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
             clients, roles = [], []
             for key, name in zip(keys, ("RecordA", "RecordB", "RecordOther")):
                 _, ticket = self.ticket(web, key)
@@ -4952,7 +4968,7 @@ class GlobalGameTest(unittest.TestCase):
 
             with closing(web.connect()) as database, database:
                 for guid, seller, buyer, price, when in (
-                    (21, role_a, role_b, 30, now + 2),
+                    (21, role_a, role_b, 30, now + 4),
                     (22, role_b, role_a, 25, now + 1),
                     (23, role_b, role_c, 60, now + 3),
                     (24, role_a, None, 45, now + 4),
@@ -4967,16 +4983,25 @@ class GlobalGameTest(unittest.TestCase):
                             INSERT INTO lab_auction_sales (lot_id, buyer_id, price, balance_after, purchased_at)
                             VALUES (?, ?, ?, ?, ?)
                         """, (lot, buyer, price, 75 - price, when))
+                bid = database.execute("""
+                    INSERT INTO lab_auction_bid_lots (owner_id, expires_at, closed_at)
+                    VALUES (?, ?, ?)
+                """, (role_c, now + 2, now + 2)).lastrowid
+                database.execute("""
+                    INSERT INTO lab_auction_bid_deliveries (lot_id, item_id, recipient_id, price)
+                    VALUES (?, 2245, ?, 42)
+                """, (bid, role_a))
 
             a.send(11627, integer(1, role_c))
             self.flush_commands(a)
-            own = [(1, role_b, b"RecordB", 25, now + 1), (3, role_b, b"RecordB", 30, now + 2)]
+            own = [(1, role_b, b"RecordB", 25, now + 1), (1, role_c, b"RecordOther", 42, now + 2),
+                   (3, role_b, b"RecordB", 30, now + 4)]
             history(a, own)
-            history(b, [(3, role_a, b"RecordA", 25, now + 1), (1, role_a, b"RecordA", 30, now + 2),
-                        (3, role_c, b"RecordOther", 60, now + 3)])
-            history(outsider, [(1, role_b, b"RecordB", 60, now + 3)])
+            history(b, [(3, role_a, b"RecordA", 25, now + 1), (3, role_c, b"RecordOther", 60, now + 3),
+                        (1, role_a, b"RecordA", 30, now + 4)])
+            history(outsider, [(3, role_a, b"RecordA", 42, now + 2), (1, role_b, b"RecordB", 60, now + 3)])
 
-        with self.serve(bag=bag, auction=auction, accounts=accounts) as (web, game):
+        with self.serve(bag=bag, auction=auction, accounts=accounts, game_factory=factory) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)

@@ -239,15 +239,37 @@ def sale_history(database, role_id):
     Returns:
         Saved sales and the role's side, newest first.
     """
-    rows = database.execute("""
-        SELECT l.id AS lot_id, d.item_id, d.price, l.closed_at, l.guild_id,
-               CASE WHEN l.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side
-        FROM lab_auction_bid_deliveries AS d JOIN lab_auction_bid_lots AS l ON l.id = d.lot_id
+    fields = {"lot_id": "lot_id", "item_id": "item_id", "price": "price", "closed_at": "purchased_at",
+              "guild_id": "guild_id", "side": "side"}
+    return [{key: row[field] for key, field in fields.items() if row[field] is not None}
+            for row in sale_rows(database, role_id)]
+
+
+def sale_rows(database, role_id):
+    """Stream the role's completed bid sales with their counterpart information.
+
+    A receipt identifies the buyer after the active hold was cleared. Sale
+    history remains available to both participants after they leave the guild.
+
+    Args:
+        database: Connection to the authored bid ledger.
+        role_id: Role entitled to its own settlements.
+
+    Returns:
+        Bid sales from newest to oldest, excluding cancelled and unsold lots.
+    """
+    return database.execute("""
+        SELECT l.id AS lot_id, d.item_id, d.price, l.closed_at AS purchased_at, l.guild_id,
+               CASE WHEN l.owner_id = :role_id THEN 'seller' ELSE 'buyer' END AS side,
+               counterpart.id AS counterpart_id, counterpart.name AS counterpart_name
+        FROM lab_auction_bid_deliveries AS d
+        JOIN lab_auction_bid_lots AS l ON l.id = d.lot_id
+        JOIN characters AS counterpart
+            ON counterpart.id = CASE WHEN l.owner_id = :role_id THEN d.recipient_id ELSE l.owner_id END
         WHERE l.closed_at IS NOT NULL AND d.price > 0
           AND (l.owner_id = :role_id OR d.recipient_id = :role_id)
         ORDER BY l.closed_at DESC, l.id DESC
     """, {"role_id": role_id})
-    return [{field: row[field] for field in row.keys() if row[field] is not None} for row in rows]
 
 
 def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, role_selected=True):

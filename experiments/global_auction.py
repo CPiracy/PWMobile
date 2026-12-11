@@ -1,6 +1,7 @@
 """Auction listings, seller cancellations, and local fixed-price purchases."""
 
 from dataclasses import dataclass
+from heapq import merge
 from sqlite3 import IntegrityError
 
 from global_inventory import MAX_BAG_GUID, MAX_ITEM_INTEGER, Stack, consume_item_stack, positive_item_integer
@@ -560,7 +561,7 @@ def _sale_rows(database, role_id):
     """, {"lot_guid_base": LOT_GUID_BASE, "role_id": role_id})
 
 
-def sale_history_message(database, role_id):
+def sale_history_message(database, role_id, *, buyouts, bids):
     """Serialize the completed sales from oldest to newest for the client.
 
     The client reads the lists backwards. Keep the newest complete entries
@@ -569,13 +570,17 @@ def sale_history_message(database, role_id):
     Args:
         database: The open SQLite connection for the world.
         role_id: The character whose history is requested.
+        buyouts: Include the optional fixed-price ledger.
+        bids: Include the optional World and Guild bid ledger.
 
     Returns:
         The encoded auction history, empty if the role has no sales.
     """
     entries = []
     remaining = MAX_FRAME - HEADER.size
-    for row in _sale_rows(database, role_id):
+    streams = (_sale_rows(database, role_id) if buyouts else (),
+               local_auction_bid.sale_rows(database, role_id) if bids else ())
+    for row in merge(*streams, key=lambda row: (row["purchased_at"], row["lot_id"]), reverse=True):
         kind = SOLD_RECORD if row["side"] == "seller" else BOUGHT_RECORD
         entry = (integer(1, kind) + integer(2, row["counterpart_id"])
                  + blob(3, row["counterpart_name"].encode("utf-8"))

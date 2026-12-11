@@ -1,0 +1,16 @@
+{"time": "2026-12-11T08:55:25+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 6, "instance": 1, "position": [283.0, 300.01, 300.0]}
+{"time": "2026-12-11T08:55:25+00:00", "event": "maze42_config", "fields": [[1085, 1], [1086, 1716033652], [1087, 1716034612], [1088, 1], [1089, 0]], "game_time": 1716033712}
+{"time": "2026-12-11T08:55:25+00:00", "event": "maze42_native", "direction": "GC", "message": 10954, "role_id": 1, "scene": 6, "fields": [[1, 6], [2, 1], [3, 1], [5, 1]]}
+{"time": "2026-12-11T08:55:29+00:00", "event": "maze42_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 6, "fields": [[1, 1]], "body_length": 2}
+{"time": "2026-12-11T08:55:29+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 6}
+{"time": "2026-12-11T08:57:13+00:00", "event": "maze42_native", "direction": "CG", "message": 11899, "role_id": 1, "scene": 6, "fields": [], "body_length": 0}
+{"time": "2026-12-11T08:57:13+00:00", "event": "game_scene_transition", "role_id": 1, "source": 6, "destination": 463, "position": [60, 300.01, 56]}
+{"time": "2026-12-11T08:57:13+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 463, "instance": 1, "position": [60, 300.01, 56]}
+{"time": "2026-12-11T08:57:13+00:00", "event": "maze42_native", "direction": "GC", "message": 10954, "role_id": 1, "scene": 463, "fields": [[1, 463], [2, 1], [3, 1], [5, 1]]}
+{"time": "2026-12-11T08:57:21+00:00", "event": "maze42_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 463, "fields": [[1, 1]], "body_length": 2}
+{"time": "2026-12-11T08:57:21+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 463}
+{"time": "2026-12-11T08:59:15+00:00", "event": "game_position_saved", "role_id": 1, "scene": 463, "position": [60.26066589355469, 300.010009765625, 55.7516975402832]}
+{"time": "2026-12-11T08:59:15+00:00", "event": "game_position_saved", "role_id": 1, "scene": 463, "position": [60.521331787109375, 300.010009765625, 55.503395080566406]}
+{"time": "2026-12-11T08:59:15+00:00", "event": "game_position_saved", "role_id": 1, "scene": 463, "position": [60.7819938659668, 300.010009765625, 55.25509262084961]}
+{"time": "2026-12-11T08:59:15+00:00", "event": "game_position_saved", "role_id": 1, "scene": 463, "position": [61.04266357421875, 300.010009765625, 55.00679397583008]}
+{"time": "2026-12-11T08:59:15+00:00", "event": "game_position_saved", "role_id": 1, "scene": 463, "position": [61.2490234375, 300.010009765625, 54.81022644042969]}

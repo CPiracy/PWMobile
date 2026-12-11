@@ -1,0 +1,120 @@
+{
+  "entry": {
+    "mode": "single client; diagnostic date/profiles, native Deisy Enter",
+    "avd": 5704,
+    "renderer": "Google SwiftShader 4.0.0.1, OpenGL ES 3.0",
+    "apk": "Global AppGallery 1.799.0 (17990), ASTC 3715",
+    "world_code": "server-training90",
+    "entrance": [
+      282,
+      300.01,
+      300
+    ],
+    "source_scene": 6,
+    "server_spawned_deisy": false,
+    "entry_cg_count": 1,
+    "begin_cg_count": 0,
+    "maze_notice_count": 0,
+    "walk_saved_count": 5,
+    "walk_rejected_count": 0,
+    "database": [
+      [
+        1,
+        463,
+        1,
+        61.2490234375,
+        300.010009765625,
+        54.81022644042969
+      ]
+    ],
+    "frames": [
+      {
+        "frame": "deisy-enter.png",
+        "sha256": "479f0984c1c90b759f4bc7c433df5d2c2f78056aa15959cc56b53e926f9d8f39"
+      }
+    ]
+  },
+  "phase_control": {
+    "mode": "single client with diagnostic NPC placements",
+    "avd": 5704,
+    "renderer": "Google SwiftShader 4.0.0.1, OpenGL ES 3.0",
+    "apk": "Global AppGallery 1.799.0 (17990), ASTC 3715",
+    "control_profile": [
+      {
+        "server_id": 2209380,
+        "data_id": 20938,
+        "position": [
+          62.25,
+          300.01,
+          54.81
+        ],
+        "level": 10,
+        "force": 1
+      },
+      {
+        "server_id": 2209390,
+        "data_id": 20939,
+        "position": [
+          59,
+          300.01,
+          56
+        ],
+        "level": 10,
+        "force": 1
+      }
+    ],
+    "checkpoint": [
+      57.5,
+      300.01,
+      57.5
+    ],
+    "checkpoint_radius": 1,
+    "database_before_leave": {
+      "phase": [
+        [
+          1,
+          2
+        ]
+      ],
+      "position": [
+        [
+          1,
+          463,
+          1,
+          57.92412567138672,
+          300.010009765625,
+          57.17805862426758
+        ]
+      ]
+    },
+    "database_after_leave": {
+      "phase": [],
+      "position": [
+        [
+          1,
+          6,
+          1,
+          283.0,
+          300.01,
+          300.0
+        ]
+      ]
+    },
+    "saved_walk_count": 23,
+    "walk_rejected_count": 0,
+    "frames": [
+      {
+        "frame": "phase-one.png",
+        "sha256": "1da8c0c65eb2044c3c25fe766042b208c19c23ab8983066f6be38937f6338882"
+      },
+      {
+        "frame": "phase-two.png",
+        "sha256": "a67279413f16593249af81450397ffa0717e7e325558874981e5ddde72481b5f"
+      },
+      {
+        "frame": "control-exit-archosaur-ready.png",
+        "sha256": "e7e1caf818de6472fd1295c31af6d2106713abbfccfab024471790afe210af28"
+      }
+    ]
+  }
+}

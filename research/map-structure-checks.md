@@ -80,7 +80,34 @@ Peridot, `NpcAttr[5782]`, в Dreamweaver Port 92. Его диалог 417 не
 
 В сериализаторе `GC_SYNC_GAMECONFIG` Global 17990 `OpenMaze` идёт полем 1085, `MazeStartTime` и `MazeEndTime` полями 1086 и 1087, `MazeRewardMaxCount` и `MazeRewardCount` полями 1088 и 1089. Прогон на RTX 11 декабря проверил `OpenMaze=1`, открытое тестовое окно и ещё доступную награду. Peridot показала базовую реплику, Continue вернул в Dreamweaver Port. Запроса `11899` из APK при этом не было. Роль была одна. Диалог и пакет конфигурации не устанавливают исходные правила появления входа у двух игроков. [Реплика Peridot](screenshots/map-acceptance/rtx-20261211-branchfrost/peridot.png) · [После Continue](screenshots/map-acceptance/rtx-20261211-branchfrost/continue.png)
 
-Отдельный прогон авторского входа по `11899` через TCP перевёл роль из `92/1` в `463/1` на `60 / 300,01 / 56`. После входа той же роли в Global загрузились бамбук, стена и кнопка Leave. Кнопки Begin на показанном участке не было. В JD `SceneNpc` нет записей класса 463. Начало этапа через штатный интерфейс, обход стен и активная коллизия остаются в приёмке. [Карта после входа](screenshots/map-acceptance/rtx-20261211-branchfrost/scene-entry.png)
+Отдельный прогон авторского входа по `11899` через TCP перевёл роль из `92/1` в `463/1` на `60 / 300,01 / 56`. После входа той же роли в Global загрузились бамбук, стена и кнопка Leave. Кнопки Begin на показанном участке не было. В JD `SceneNpc` нет записей класса 463. [Карта после входа](screenshots/map-acceptance/rtx-20261211-branchfrost/scene-entry.png)
+
+#### Enter, обе фазы и выход на RTX
+
+На `emulator-5704` Global 17990 / ASTC 3715 показал клиентскую Deisy
+в Archosaur City 6 при игровом времени внутри окна появления.
+**Enter** передал один пустой `11899`. Авторский профиль назначил
+лабиринт 463/1, APK подтвердил вход. Сервер сохранил пять обычных
+шагов по поверхности и не отправил коррекций. После одиночного входа
+штатные акторы Begin и выхода внутри сцены не появились.
+[Enter](screenshots/map-acceptance/rtx-20261211-branchfrost-phases/deisy-enter.png)
+
+В отдельном контроле стенд разместил Deisy 20938 и 20939.
+**Start challenge** отправил `11637 {1:1,2:312}`. Сервер отправил
+`10111` с фазой 1. Движение до точки в радиусе метра запустило
+фазу 2. Сервер принял 23 шага, сохранил фазу 2 и после **Beat the
+challenge** (`11637 {1:1,2:283}`) вернул роль в Archosaur City 6/1.
+SQLite сохранила точку возврата и очистила фазу.
+[Фаза 1](screenshots/map-acceptance/rtx-20261211-branchfrost-phases/phase-one.png) ·
+[Фаза 2](screenshots/map-acceptance/rtx-20261211-branchfrost-phases/phase-two.png) ·
+[Выход](screenshots/map-acceptance/rtx-20261211-branchfrost-phases/control-exit-archosaur-ready.png) ·
+[Снимки и параметры](screenshots/map-acceptance/rtx-20261211-branchfrost-phases/acceptance.json) ·
+[Журнал фаз](screenshots/map-acceptance/rtx-20261211-branchfrost-phases/control-native-events.ndjson)
+
+Подтверждён игровой цикл одиночной роли на двух контрольных
+конфигурациях. Штатный допуск пары, правила размещения внутренних
+акторов, проход через переключённую стену и повторный вход в активной
+фазе требуют отдельных проверок.
 
 Короткий пеший подход на 698 проверен до `121.22 / 300.01 / 173.71`. Для съёмки крытого перехода из ресурсов выбрана контрольная точка `172.19 / 300.74 / 217.77` рядом с `fb_sanshenghu_zoulang_wa01[3406]`. Высота взята из POLE. Роль размещена на копии базы, после входа APK подтвердил сцену на этой точке. С поворотом камеры видна архитектура. Путь до перехода, активная фаза и соответствие дальних поверхностей оригиналу остаются в приёмке. [Крытый переход](screenshots/map-acceptance/structures/698-structure-control.png)
 

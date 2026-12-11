@@ -1,0 +1,24 @@
+{"time": "2026-12-11T08:47:01+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 11, "instance": 1, "position": [121.64, 299.48, 72.14]}
+{"time": "2026-12-11T08:47:05+00:00", "event": "water43_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 11, "fields": [[1, 1]]}
+{"time": "2026-12-11T08:47:05+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11}
+{"time": "2026-12-11T08:47:22+00:00", "event": "game_scene_transition", "role_id": 1, "source": 11, "destination": 3553, "position": [52.98, 291.46, 349.58]}
+{"time": "2026-12-11T08:47:22+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 3553, "instance": 1, "position": [52.98, 291.46, 349.58]}
+{"time": "2026-12-11T08:47:22+00:00", "event": "map_test_result", "destination": 3553, "role_id": 1, "transferred": true}
+{"time": "2026-12-11T08:47:31+00:00", "event": "water43_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 3553, "fields": [[1, 1]]}
+{"time": "2026-12-11T08:47:31+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 3553}
+{"time": "2026-12-11T08:47:31+00:00", "event": "water43_native", "direction": "GC", "message": 12908, "role_id": 1, "scene": 3553, "fields": [[1, 232]]}
+{"time": "2026-12-11T08:48:02+00:00", "event": "game_position_saved", "role_id": 1, "scene": 3553, "position": [52.9833984375, 291.4599914550781, 349.46002197265625]}
+{"time": "2026-12-11T08:48:02+00:00", "event": "game_position_saved", "role_id": 1, "scene": 3553, "position": [52.99189376831055, 291.4599914550781, 349.1601257324219]}
+{"time": "2026-12-11T08:48:02+00:00", "event": "game_position_saved", "role_id": 1, "scene": 3553, "position": [53.0037841796875, 291.4599914550781, 348.74029541015625]}
+{"time": "2026-12-11T08:48:03+00:00", "event": "game_position_saved", "role_id": 1, "scene": 3553, "position": [53.00675582885742, 291.4599914550781, 348.6353454589844]}
+{"time": "2026-12-11T08:49:01+00:00", "event": "game_role_returned_to_list", "role_id": 1}
+{"time": "2026-12-11T08:49:24+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 3553, "instance": 1, "position": [53.00675582885742, 291.4599914550781, 348.6353454589844]}
+{"time": "2026-12-11T08:49:29+00:00", "event": "water43_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 3553, "fields": [[1, 1]]}
+{"time": "2026-12-11T08:49:29+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 3553}
+{"time": "2026-12-11T08:49:29+00:00", "event": "water43_native", "direction": "GC", "message": 12908, "role_id": 1, "scene": 3553, "fields": [[1, 232]]}
+{"time": "2026-12-11T08:50:04+00:00", "event": "water43_native", "direction": "CG", "message": 10449, "role_id": 1, "scene": 3553, "fields": []}
+{"time": "2026-12-11T08:50:04+00:00", "event": "game_scene_transition", "role_id": 1, "source": 3553, "destination": 11, "position": [121.64, 299.48, 72.14]}
+{"time": "2026-12-11T08:50:04+00:00", "event": "water43_native", "direction": "GC", "message": 10167, "role_id": 1, "scene": 3553, "fields": []}
+{"time": "2026-12-11T08:50:04+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 11, "instance": 1, "position": [121.64, 299.48, 72.14]}
+{"time": "2026-12-11T08:50:11+00:00", "event": "water43_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 11, "fields": [[1, 1]]}
+{"time": "2026-12-11T08:50:11+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11}

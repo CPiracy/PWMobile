@@ -1,0 +1,55 @@
+{
+  "mode": "ordinary walk/reentry/leave after diagnostic POLE-validated map assignment",
+  "avd": 5704,
+  "renderer": "Google SwiftShader 4.0.0.1, OpenGL ES 3.0",
+  "apk": "Global AppGallery 1.799.0 (17990), ASTC 3715",
+  "world_code": "server-training90",
+  "dive_visible": false,
+  "environment": 232,
+  "initial_water": [
+    52.98,
+    291.46,
+    349.58
+  ],
+  "walk_saved_count": 4,
+  "walk_rejected_count": 0,
+  "before_characters_db": [
+    [
+      1,
+      3553,
+      1,
+      53.00675582885742,
+      291.4599914550781,
+      348.6353454589844
+    ]
+  ],
+  "reentry_water": [
+    53.00675582885742,
+    291.4599914550781,
+    348.6353454589844
+  ],
+  "after_leave_db": [
+    [
+      1,
+      11,
+      1,
+      121.64,
+      299.48,
+      72.14
+    ]
+  ],
+  "frames": [
+    {
+      "frame": "water-walked.png",
+      "sha256": "2fa13778227f3bbf57c04f64d7b281f5e9531369ba40a48b6eddf81ee5c3b6b7"
+    },
+    {
+      "frame": "water-reentry-ready.png",
+      "sha256": "c4f7bfe7a825f2462d942ec2039e720de2e5ea23e870f152eba171bd02340f86"
+    },
+    {
+      "frame": "etherblade-after-leave.png",
+      "sha256": "65e591bb96f93726a6f41b5dbceb627b6bb2a4541f13bc18c6bf8941051f8608"
+    }
+  ]
+}

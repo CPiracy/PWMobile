@@ -1,0 +1,30 @@
+{
+  "mode": "fixed server; native Recall and Characters return",
+  "avd": 5704,
+  "renderer": "Google SwiftShader 4.0.0.1, OpenGL ES 3.0",
+  "apk": "Global AppGallery 1.799.0 (17990), ASTC 3715",
+  "global_game_sha256": "21429b7ba0f1f305a603ce0a36f61b73221aba9b4496a286822446a2127196b2",
+  "database": [
+    [
+      1,
+      20579,
+      "Huggles",
+      10000,
+      0
+    ]
+  ],
+  "frames": [
+    {
+      "frame": "fixed-before-recall.png",
+      "sha256": "5f6a208f54fa7366da8c71c763a3c4aff1c942f897184af5c1b534a84ce74d68"
+    },
+    {
+      "frame": "fixed-after-recall.png",
+      "sha256": "693cbef775e71ae31c5ae661ebf8dc47ab725755a9e48abaf4cb9e14b2a6d258"
+    },
+    {
+      "frame": "fixed-reentry-collection.png",
+      "sha256": "3cb1466f4a434be3d63adf7bd85949f44a16c2d95a86d3a6a33489703cb2c01e"
+    }
+  ]
+}

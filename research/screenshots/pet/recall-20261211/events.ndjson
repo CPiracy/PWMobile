@@ -1,0 +1,9 @@
+{"time": "2026-12-11T09:33:57+00:00", "event": "pet23_roster", "message": 12852, "role_id": 1, "roster": [{"data_id": 20579, "hunger": 10000, "guid": 1, "name": "Huggles"}], "battle_guid": 1, "pack_size": 1}
+{"time": "2026-12-11T09:34:01+00:00", "event": "pet23_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 592, "fields": [[1, 1]]}
+{"time": "2026-12-11T09:34:01+00:00", "event": "pet23_native", "direction": "GC", "message": 10433, "role_id": 1, "scene": 592, "fields": [[1, 92], [2, 1]]}
+{"time": "2026-12-11T09:35:03+00:00", "event": "pet23_native", "direction": "CG", "message": 13022, "role_id": 1, "scene": 592, "fields": [[1, 18446744073709551615]]}
+{"time": "2026-12-11T09:35:03+00:00", "event": "pet23_native", "direction": "GC", "message": 12044, "role_id": 1, "scene": 592, "fields": [[1, 18446744073709551615]]}
+{"time": "2026-12-11T09:35:55+00:00", "event": "game_role_returned_to_list", "role_id": 1}
+{"time": "2026-12-11T09:36:29+00:00", "event": "pet23_roster", "message": 12852, "role_id": 1, "roster": [{"data_id": 20579, "hunger": 10000, "guid": 1, "name": "Huggles"}], "battle_guid": 0, "pack_size": 1}
+{"time": "2026-12-11T09:36:33+00:00", "event": "pet23_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 592, "fields": [[1, 1]]}
+{"time": "2026-12-11T09:36:33+00:00", "event": "pet23_native", "direction": "GC", "message": 10433, "role_id": 1, "scene": 592, "fields": [[1, 92], [2, 1]]}

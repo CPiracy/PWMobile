@@ -1221,13 +1221,14 @@ class GlobalGameTest(unittest.TestCase):
                 database.execute("ALTER TABLE global_practice_tames DROP COLUMN battle_selected")
 
         selection = integer(1, owner_id)
+        clear = integer(1, (1 << 64) - 1)
         with serve() as (web, game):
             _, ticket = self.ticket(web, OTHER_KEY)
             with self.connect(game, ticket) as visitor:
                 self.assertEqual(enter(visitor, visitor_id), {2: 0, 3: 1})
                 visitor.send(10276, integer(1, 1))
                 self.take(visitor, 10870)
-                for request in (selection, integer(1, visitor_id)):
+                for request in (selection, integer(1, visitor_id), clear):
                     visitor.send(13022, request)
                     self.flush_commands(visitor)
 
@@ -1240,7 +1241,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(owner)
                 owner.send(10276, integer(1, 1))
                 self.take(owner, 10870)
-                for request in (integer(1, visitor_id), selection * 2, b"\x08"):
+                for request in (integer(1, visitor_id), selection * 2, clear * 2, b"\x08"):
                     with self.subTest(payload=request.hex()):
                         owner.send(13022, request)
                         self.flush_commands(owner)
@@ -1255,6 +1256,24 @@ class GlobalGameTest(unittest.TestCase):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as owner:
                 self.assertEqual(enter(owner, owner_id), roster | {2: owner_id})
+                owner.send(10276, integer(1, 1))
+                self.take(owner, 10870)
+                owner.send(10990, integer(1, 1))
+                pet = dict(scalar_fields(self.take(owner, 11851)[1]))[1]
+                self.assertEqual(self.take(owner, 11872), {1: 1, 2: pet})
+
+                owner.send(13022, clear)
+                self.assertEqual(self.take_body(owner, 12044), clear)
+                self.assertEqual(self.take(owner, 10528), {1: pet})
+                self.assertEqual(self.take(owner, 11872), {1: 0, 2: pet})
+                owner.send(13022, clear)
+                self.assertEqual(self.take_body(owner, 12044), clear)
+                self.flush_commands(owner)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.assertEqual(enter(owner, owner_id), roster)
 
     def test_practice_pet_appears_and_is_recalled_on_reusable_scene_sockets(self):
         """Publish the owner's pet only to ready peers sharing the same instance."""

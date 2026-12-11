@@ -231,6 +231,7 @@ PET_TAME_NOTICE = 10662
 PET_BASE_INFO = 12852
 PET_SELECT_REQUEST = 13022
 PET_SELECT_RESULT = 12044
+NO_PET_SELECTED = (1 << 64) - 1
 PET_TAME_SKILL_BASE = 513
 PET_SUMMON_SKILL_BASE = 511
 PET_TAME_SKILL_BASE_FIELD = 682
@@ -1894,17 +1895,24 @@ class GameHandler(BaseRequestHandler):
                              expected_player=player)
 
     def select_practice_pet(self, payload):
-        """Save and acknowledge the authenticated role's owned battle pet.
+        """Save and acknowledge the authenticated role's battle selection.
 
         Args:
-            payload: Encoded request containing the owned slot's GUID.
+            payload: Encoded request containing an owned slot GUID or the clear value.
         """
         player = self.scene_player
         if not self.owns_scene_player(player) or self.role_selection_pending:
             return
         selection = integer(1, self.role_id)
-        if payload == selection and self.server.select_owned_practice_pet(self.account.id, self.role_id):
-            self.write_reply(PET_SELECT_RESULT, selection, expected_player=player)
+        clear = integer(1, NO_PET_SELECTED)
+        if payload not in (selection, clear):
+            return
+        selected = payload == selection
+        if not self.server.select_owned_practice_pet(self.account.id, self.role_id, selected=selected):
+            return
+        self.write_reply(PET_SELECT_RESULT, payload, expected_player=player)
+        if not selected:
+            self.handle_pet_request(integer(1, 0))
 
     def sync_practice_pet_roster(self, *, expected_player=None):
         """Send the authenticated role's authored pet and its saved battle selection.
@@ -9508,23 +9516,24 @@ class GlobalGameServer(ThreadingTCPServer):
                 WHERE c.id = ? AND c.account_id = ?
             """, (role_id, account_id)).fetchone()
 
-    def select_owned_practice_pet(self, account_id, role_id):
-        """Save the role's only owned pet slot as its battle selection.
+    def select_owned_practice_pet(self, account_id, role_id, *, selected=True):
+        """Save or clear the battle selection for the role's only owned pet.
 
         Args:
             account_id: Account expected to own the role.
-            role_id: Character whose pet is selected.
+            role_id: Character whose pet selection is changing.
+            selected: Whether the owned slot should become the battle selection.
 
         Returns:
             Whether the authenticated role owns a pet and the selection is saved.
         """
         with closing(self.world.connect()) as database:
             return database.execute("""
-                UPDATE global_practice_tames SET battle_selected = 1
+                UPDATE global_practice_tames SET battle_selected = ?
                 WHERE character_id = ? AND EXISTS (
                     SELECT 1 FROM characters WHERE id = global_practice_tames.character_id AND account_id = ?
                 )
-            """, (role_id, account_id)).rowcount == 1
+            """, (selected, role_id, account_id)).rowcount == 1
 
     def feed_practice_pet(self, account_id, role_id, pet, payload):
         """Update an owned authored pet and its owner's backpack atomically.

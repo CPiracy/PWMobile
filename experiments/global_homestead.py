@@ -1,7 +1,7 @@
 """Homestead Tribe maps and private homes for the authored TCP profile."""
 
 from dataclasses import dataclass
-from math import floor
+from math import floor, isfinite
 from struct import unpack
 
 from global_inventory import positive_item_integer
@@ -20,6 +20,10 @@ SETTLE_HOME = 10677
 FREE_SETTLEMENT = 12640
 SYNC_HOME_DATA = 12510
 ENTER_HOME = 11866
+OPEN_DECORATION = 12289
+DECORATION_OPENED = 12738
+DECORATION_CONFIG = integer(1698, 1) + integer(1765, 8)
+FURNITURE_POSITION_TOLERANCE = 0.01
 OPERATE_SCENE_BUILDING = 12712
 SCENE_BUILDING_UPDATE = 10971
 UPGRADE_HOME_FUNCTION = 10984
@@ -284,7 +288,7 @@ def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=N
     payload = integer(1, SCENE_HOME_TYPE) + integer(2, home_guid) + integer(3, owner_id)
     catalog = CONTENT["plot"]["objects"]
     for item in campaign.plot_objects():
-        wire_id = catalog.get(item["kind"], {}).get("wire_id")
+        wire_id = item.get("furniture_id") or catalog.get(item["kind"], {}).get("wire_id")
         if wire_id is not None:
             x, z = item["cell"]
             element = (integer(1, item["guid"]) + integer(2, wire_id) + integer(3, 0)
@@ -300,6 +304,102 @@ def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=N
     if home_stats is not None:
         payload += home_stats.message()
     return payload
+
+
+def home_furniture_ownership(furniture_id):
+    """Encode the owner's total quantity for the single supplied decoration.
+
+    The client subtracts placed objects from this total for the furniture card.
+
+    Args:
+        furniture_id: Optional author-configured furniture ID.
+
+    Returns:
+        Native ownership fields to append to the owner's home snapshot.
+    """
+    if furniture_id is None:
+        return b""
+    return blob(65, integer(1, furniture_id) + integer(2, 1)) + integer(67, 1)
+
+
+def requested_decoration_home(payload, owner_id):
+    """Read the activation or exit requested by the current home owner.
+
+    Args:
+        payload: Native editor mode request body.
+        owner_id: Selected role proven to own the current scene.
+
+    Returns:
+        Home GUID and begin flag, or None for an unsupported action or master.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == len(values) == 3 and values[2] in (0, 1) and values[3] == owner_id:
+        return values[1], bool(values[2])
+    return None
+
+
+def requested_home_building(payload, home_guid, owner_id):
+    """Decode one placed, unrotated object in its authorized home.
+
+    Args:
+        payload: Native editor save request body.
+        home_guid: Home of the selected master and current scene instance.
+        owner_id: Selected role proven to own the current scene.
+
+    Returns:
+        Fields, floating-point coordinates and encoded element, or None.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 2}))
+        request = dict(fields)
+        if (len(fields) != 4 or request.get(1) != home_guid or request.get(2) != owner_id
+                or request.get(3) != MOVE_BUILDING or 4 not in request):
+            return None
+        fields = list(scalar_fields(request[4], wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 5, 6: 5, 7: 5}))
+        item = dict(fields)
+        if len(fields) != 7 or len(item) != 7 or item[3] != PLACED_BUILDING or item[4] != 0:
+            return None
+        position = tuple(unpack("<f", item[field])[0] for field in (5, 6, 7))
+    except (IndexError, ValueError):
+        return None
+    return item, position, request[4]
+
+
+def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, furniture_id):
+    """Place the first supplied decoration on the authored home grid.
+
+    Args:
+        payload: Native editor save body with the preview's zero GUID.
+        home_guid: Home of the selected master and current scene instance.
+        owner_id: Selected role proven to own the current scene.
+        campaign: Owner's plot state in a write transaction.
+        spawn: Scene spawn used as the origin of the authored grid.
+        furniture_id: Positive furniture ID supplied by this home profile.
+
+    Returns:
+        Whether the decoration was placed.
+
+    Raises:
+        RuleError: The destination is outside the authorized plot or occupied.
+    """
+    decoded = requested_home_building(payload, home_guid, owner_id)
+    if decoded is None:
+        return False
+    item, position, _ = decoded
+    if item[1] != 0 or item[2] != furniture_id or not all(isfinite(value) for value in position):
+        return False
+    snapped = tuple(map(round, position))
+    if any(abs(value - cell) > FURNITURE_POSITION_TOLERANCE for value, cell in zip(position, snapped, strict=True)):
+        return False
+    base_x, base_y, base_z = map(floor, spawn)
+    x, y, z = snapped
+    if y != base_y:
+        return False
+    return campaign.place_plot_furniture(furniture_id, [x - base_x, z - base_z])
 
 
 def move_home_building(payload, home_guid, owner_id, campaign, spawn):
@@ -318,20 +418,10 @@ def move_home_building(payload, home_guid, owner_id, campaign, spawn):
     Raises:
         RuleError: The destination is outside the authorized plot or occupied.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 2}))
-        request = dict(fields)
-        if (len(fields) != 4 or request.get(1) != home_guid or request.get(2) != owner_id
-                or request.get(3) != MOVE_BUILDING or 4 not in request):
-            return None
-        fields = list(scalar_fields(request[4], wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 5, 6: 5, 7: 5}))
-        item = dict(fields)
-        if len(fields) != 7 or len(item) != 7 or item[3] != PLACED_BUILDING or item[4] != 0:
-            return None
-        x, y, z = (unpack("<f", item[field])[0] for field in (5, 6, 7))
-    except (IndexError, ValueError):
+    decoded = requested_home_building(payload, home_guid, owner_id)
+    if decoded is None:
         return None
-
+    item, (x, y, z), element = decoded
     base_x, base_y, base_z = map(floor, spawn)
     if y != base_y or not x.is_integer() or not z.is_integer():
         return None
@@ -342,7 +432,7 @@ def move_home_building(payload, home_guid, owner_id, campaign, spawn):
     if destination == current["cell"]:
         return None
     campaign.plot_move((current["cell"], destination))
-    return integer(2, home_guid) + integer(3, MOVE_BUILDING) + blob(4, request[4])
+    return integer(2, home_guid) + integer(3, MOVE_BUILDING) + blob(4, element)
 
 
 def free_home_settlement(database, home_guid):

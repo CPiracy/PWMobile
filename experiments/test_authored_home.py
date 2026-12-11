@@ -443,6 +443,123 @@ class AuthoredHomeTest(unittest.TestCase):
                 if packet == (1, b""):
                     client.send(2)
 
+    def test_owner_opens_decoration_and_places_one_configured_furniture(self):
+        """Save the first authored furniture and restore its assigned identity."""
+        decoration = Scene(HOME.class_id, (240.0, 300.0, 224.0), exit_to=START.class_id,
+                           home_furniture_id=247)
+        factory = partial(GlobalGameServer, home_scene=decoration)
+        serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+        config = {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8}
+        fields65 = integer(1, 247)
+
+        def edit_mode(home, master, *, begin=True):
+            """Encode the client's request to open or leave Decoration."""
+            return integer(1, home) + integer(2, int(begin)) + integer(3, master)
+
+        def placement(home, master, *, item_id=247, guid=0, xyz=(239.9998779296875, 299.99371337890625, 224.0)):
+            """Encode one Scene-state furniture entry at the measured preview position."""
+            entry = (integer(1, guid) + integer(2, item_id) + integer(3, 2) + integer(4, 0)
+                     + b"".join(real(tag, value) for tag, value in enumerate(xyz, start=5)))
+            return integer(1, home) + integer(2, master) + integer(3, 2) + blob(4, entry)
+
+        def scene_snapshot(client, home, master, *, owned):
+            """Verify the shared layout identity and return the encoded objects."""
+            fields = self.take(client, 12510, repeated=True)
+            identity = [(1, 2), (2, home), (3, master), (48, 1)]
+            if owned is not None:
+                identity += [(65, fields65 + integer(2, owned)), (67, 1)]
+            self.assertEqual([(tag, value) for tag, value in fields if tag != 20], identity)
+            return [value for tag, value in fields if tag == 20]
+
+        with serve() as (web, game):
+            owner = game.create_role("local", "LampOwner", {2: 0, 3: 1}, ())["id"]
+            guest = game.create_role("second", "LampGuest", {2: 0, 3: 1}, ())["id"]
+            owner_token, ticket = self.ticket(web, game_tests.TEST_KEY)
+            self.set_guest_access(web, owner_token, owner, guest, allowed=True)
+            _, guest_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client, self.connect(game, guest_ticket) as visitor:
+                self.select(client, owner, config=config)
+                home = self.assigned_home(client, owner)
+                self.expect_scene(client, owner, START)
+                self.acknowledge(client)
+                client.send(12289, edit_mode(home, owner))
+                self.flush_commands(client)
+
+                self.select(visitor, guest, config=config)
+                self.assigned_home(visitor, guest)
+                self.expect_scene(visitor, guest, START)
+                self.acknowledge(visitor)
+                for peer, role in ((client, owner), (visitor, guest)):
+                    peer.send(11866, integer(1, home))
+                    self.expect_scene(peer, role, decoration, instance=owner)
+                    peer.send(10276, integer(1, 1))
+                    self.assertEqual(scene_snapshot(peer, home, owner, owned=1 if role == owner else None), [])
+                    self.assertEqual(self.take(peer, 12432)[1], role)
+                    self.flush_commands(peer)
+
+                request = placement(home, owner)
+                for peer, message, rejected in (
+                    (visitor, 12289, edit_mode(home, owner)), (visitor, 12712, request),
+                    (client, 12712, request), (client, 12289, edit_mode(home + 1, owner)),
+                ):
+                    peer.send(message, rejected)
+                    self.flush_commands(peer)
+
+                client.send(12289, edit_mode(home, owner))
+                self.assertEqual(self.take(client, 12738), {1: home, 2: 1, 3: 1})
+                client.send(12289, edit_mode(home, owner, begin=False))
+                self.flush_commands(client)
+                client.send(12712, request)
+                self.flush_commands(client)
+                client.send(12289, edit_mode(home, owner))
+                self.assertEqual(self.take(client, 12738), {1: home, 2: 1, 3: 1})
+                for rejected in (placement(home, owner, item_id=248), placement(home, owner, guid=999),
+                                 placement(home, owner, xyz=(239, 300, 224)),
+                                 placement(home, owner, xyz=(240, 299.98, 224)),
+                                 placement(home, owner, xyz=(float("nan"), 300, 224))):
+                    client.send(12712, rejected)
+                    self.flush_commands(client)
+
+                with closing(web.connect()) as database:
+                    before = dict(local_campaign.load(database, owner, 0).data)
+                    database.execute("""
+                        CREATE TRIGGER reject_furniture_write BEFORE UPDATE ON campaign_state
+                        BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+                    """)
+                    client.send(12712, request)
+                    self.flush_commands(client)
+                    self.flush_commands(visitor)
+                    self.assertEqual(local_campaign.load(database, owner, 0).data, before)
+                    database.execute("DROP TRIGGER reject_furniture_write")
+
+                client.send(12712, request)
+                building, = scene_snapshot(client, home, owner, owned=1)
+                self.assertEqual(scene_snapshot(visitor, home, owner, owned=None), [building])
+                values = dict(scalar_fields(building))
+                self.assertGreater(values[1], 0)
+                self.assertEqual((values[2], values[3]), (247, 0))
+                self.assertEqual(tuple(unpack("<f", values[tag])[0] for tag in (4, 5, 6)), decoration.spawn)
+
+                for repeated in (request, placement(home, owner, xyz=(241, 300, 225))):
+                    client.send(12712, repeated)
+                    self.flush_commands(client)
+                    self.flush_commands(visitor)
+                with closing(web.connect()) as database:
+                    saved = local_campaign.load(database, owner, 0)
+                    self.assertEqual(saved.data["coins"], before["coins"])
+                    self.assertEqual([item["guid"] for item in saved.plot_objects()], [values[1]])
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.select(client, owner, config=config)
+                self.assertEqual(self.assigned_home(client, owner), home)
+                self.expect_scene(client, owner, decoration, instance=owner)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(scene_snapshot(client, home, owner, owned=1), [building])
+                self.assertEqual(self.take(client, 12432)[1], owner)
+                self.flush_commands(client)
+
     def test_owner_relocates_one_saved_object_through_the_native_editor(self):
         """Move a legacy object in the owned scene and restore it from SQLite."""
         factory = partial(GlobalGameServer, home_scene=HOME, home_min_level=MIN_LEVEL)

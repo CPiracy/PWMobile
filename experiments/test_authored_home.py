@@ -17,6 +17,8 @@ import test_global_game as game_tests
 
 START = Scene(732401, (21.0, 5.0, 36.0))
 HOME = Scene(732402, (11.0, 7.0, 81.0), exit_to=START.class_id)
+HOME_WORLD_POSITION = (60.0, 299.99, 56.0)
+HOME_GRID_ORIGIN = (240.0, 300.0, 224.0)
 MIN_LEVEL = 6
 CONFIG = {587: 0, 824: 1, 825: MIN_LEVEL}
 
@@ -45,6 +47,14 @@ class AuthoredHomeTest(unittest.TestCase):
         ):
             with self.subTest(stats=stats), self.assertRaises(ValueError):
                 Scene(HOME.class_id, HOME.spawn, home_stats=stats)
+
+    def test_home_grid_origin_requires_a_finite_three_coordinate_position(self):
+        """Reject malformed editor-grid anchors at profile construction."""
+        for origin in ((1.0, 2.0), (1.0, 2.0, float("nan")),
+                       (1.0, 2.0, float("inf")), (True, 2.0, 3.0),
+                       (0.0, 0.0, 1e7 + 1)):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                Scene(HOME.class_id, HOME.spawn, home_grid_origin=origin)
 
     def select(self, client, role, *, config=CONFIG):
         """Select an existing role after the loopback login succeeds.
@@ -78,7 +88,7 @@ class AuthoredHomeTest(unittest.TestCase):
         self.assertTrue(0 < guid < 2**64 - 1)
         return guid
 
-    def expect_scene(self, client, role, scene, *, instance=1):
+    def expect_scene(self, client, role, scene, *, instance=1, position=None):
         """Check the target scene, its isolated instance, and the player's role.
 
         Args:
@@ -86,9 +96,14 @@ class AuthoredHomeTest(unittest.TestCase):
             role: Expected role GUID.
             scene: Expected authored scene.
             instance: Expected identifier of the assigned scene instance.
+            position: Optional expected world-space player position.
         """
         packet = self.take(client, 10954)
         self.assertEqual((packet[1], packet[2], packet[5]), (scene.class_id, instance, role))
+        if position is not None:
+            actual = tuple(unpack("<f", packet[field])[0] for field in (6, 7, 8))
+            for value, expected in zip(actual, position, strict=True):
+                self.assertAlmostEqual(value, expected, places=4)
         player = self.take(client, 12507)
         self.assertEqual((player[3], player[4]), (scene.class_id, role))
 
@@ -243,7 +258,9 @@ class AuthoredHomeTest(unittest.TestCase):
 
     def test_guest_enters_an_allowed_home_and_cannot_restore_a_revoked_visit(self):
         """Use the authored plot permission for entry and recheck it on login."""
-        factory = partial(GlobalGameServer, home_scene=HOME, home_min_level=1)
+        home_scene = Scene(HOME.class_id, HOME_WORLD_POSITION, exit_to=START.class_id,
+                           home_grid_origin=HOME_GRID_ORIGIN)
+        factory = partial(GlobalGameServer, home_scene=home_scene, home_min_level=1)
         serve = partial(self.serve, START, game_factory=factory)
         guest_key, host_key = game_tests.OTHER_KEY, game_tests.TEST_KEY
         roles = []
@@ -281,10 +298,11 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: guest})
                     self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 1})
                     self.assertEqual(self.assigned_home(client, guest), guest_guid)
-                    self.expect_scene(client, guest, expected, instance=instance)
+                    self.expect_scene(client, guest, expected, instance=instance,
+                                      position=HOME_WORLD_POSITION if expected is HOME else None)
                     if expected is HOME:
                         layout = self.expect_home_layout(client, host_guid, host, acknowledge=True)
-                        self.assertEqual(list(layout.values()), [(11.0, 7.0, 81.0)])
+                        self.assertEqual(list(layout.values()), [HOME_GRID_ORIGIN])
                     else:
                         self.acknowledge(client)
                     if expected is START:
@@ -294,9 +312,9 @@ class AuthoredHomeTest(unittest.TestCase):
                     if stage == "grant":
                         self.set_guest_access(web, host_token, host, guest, allowed=True)
                         client.send(11866, integer(1, host_guid))
-                        self.expect_scene(client, guest, HOME, instance=host)
+                        self.expect_scene(client, guest, home_scene, instance=host, position=HOME_WORLD_POSITION)
                         layout = self.expect_home_layout(client, host_guid, host, acknowledge=True)
-                        self.assertEqual(list(layout.values()), [(11.0, 7.0, 81.0)])
+                        self.assertEqual(list(layout.values()), [HOME_GRID_ORIGIN])
 
     def set_guest_access(self, web, token, host, guest, *, allowed):
         """Change the guest permission through its authenticated HTTP entry point.
@@ -320,7 +338,8 @@ class AuthoredHomeTest(unittest.TestCase):
         """Debit the owner only once and publish the replacement function before the receipt."""
         profile = self.directory / "home.json"
         profile.write_text(json.dumps({
-            "class_id": HOME.class_id, "spawn": HOME.spawn, "exit_to": START.class_id,
+            "class_id": HOME.class_id, "spawn": HOME_WORLD_POSITION, "exit_to": START.class_id,
+            "home_grid_origin": HOME_GRID_ORIGIN,
             "home_function_upgrade": {
                 "old_guid": 73101, "old_config_id": 733401, "new_guid": 73102, "new_config_id": 733402,
                 "material_id": 734001, "quantity": 2,
@@ -348,6 +367,12 @@ class AuthoredHomeTest(unittest.TestCase):
                     roles.append(role)
                 owner_id, guest_id = roles
                 home, guest_home = homes
+                with closing(game.world.connect()) as database:
+                    layout = local_campaign.load(database, owner_id, int(game.world.clock()))
+                    layout.data["plot"] = {"objects": [
+                        {"kind": "waypost", "cell": [1, 2], "level": 2},
+                    ]}
+                    local_campaign.save(database, owner_id, layout)
                 request = integer(1, home) + integer(2, 73101)
                 self.set_guest_access(web, owner_token, owner_id, guest_id, allowed=True)
                 owner.send(10984, request)
@@ -357,7 +382,8 @@ class AuthoredHomeTest(unittest.TestCase):
                     client.send(11866, integer(1, home))
                     self.expect_scene(client, role, HOME, instance=owner_id)
                     self.expect_home_function(client, home, owner_id, 73101, 733401, entering=True,
-                                              stats={8: 1, 9: 180, 10: 180, 11: 180})
+                                              stats={8: 1, 9: 180, 10: 180, 11: 180},
+                                              expected_layout=[(241.0, 300.0, 226.0)])
 
                 self.assertTrue(game.grant_item("second", guest_id, 734001, 4))
                 self.take(guest, 10408)
@@ -389,12 +415,14 @@ class AuthoredHomeTest(unittest.TestCase):
 
                 owner.send(10984, request)
                 self.expect_home_function(owner, home, owner_id, 73102, 733402,
-                                          stats={8: 1, 9: 180, 10: 180, 11: 180})
+                                          stats={8: 1, 9: 180, 10: 180, 11: 180},
+                                          expected_layout=[(241.0, 300.0, 226.0)])
                 self.assertEqual(self.take(owner, 12966), {1: 0, 2: home, 3: 73101, 4: 73102})
                 item = dict(scalar_fields(self.take(owner, 10408)[3]))
                 self.assertEqual((item[1], item[4]), (734001, 2))
                 self.expect_home_function(guest, home, owner_id, 73102, 733402,
-                                          stats={8: 1, 9: 180, 10: 180, 11: 180})
+                                          stats={8: 1, 9: 180, 10: 180, 11: 180},
+                                          expected_layout=[(241.0, 300.0, 226.0)])
                 owner.send(10984, request)
                 self.flush_commands(owner)
 
@@ -407,7 +435,8 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.assertEqual(self.assigned_home(client, role), own_home)
                     self.expect_scene(client, role, HOME, instance=owner_id)
                     self.expect_home_function(client, home, owner_id, 73102, 733402, entering=True,
-                                              stats={8: 1, 9: 180, 10: 180, 11: 180})
+                                              stats={8: 1, 9: 180, 10: 180, 11: 180},
+                                              expected_layout=[(241.0, 300.0, 226.0)])
                     client.send(10984, request)
                     self.flush_commands(client)
             with closing(game.world.connect()) as database:
@@ -415,7 +444,8 @@ class AuthoredHomeTest(unittest.TestCase):
                     SELECT character_id, quantity FROM global_bag ORDER BY character_id
                 """))), [(owner_id, 2), (guest_id, 4)])
 
-    def expect_home_function(self, client, home, owner_id, guid, config_id, *, entering=False, stats=None):
+    def expect_home_function(self, client, home, owner_id, guid, config_id, *, entering=False, stats=None,
+                             expected_layout=None):
         """Read the authored function list and optionally complete scene entry.
 
         Args:
@@ -426,6 +456,7 @@ class AuthoredHomeTest(unittest.TestCase):
             config_id: Expected function configuration identifier.
             entering: Whether the test must acknowledge initial scene entry.
             stats: Optional authored home snapshot fields for the UI fixture.
+            expected_layout: Optional ordered list of native furniture coordinates.
         """
         if entering:
             client.send(10276, integer(1, 1))
@@ -437,6 +468,13 @@ class AuthoredHomeTest(unittest.TestCase):
         self.assertEqual([dict(snapshot)[field] for field in (1, 2, 3)], [2, home, owner_id])
         if stats is not None:
             self.assertEqual({field: dict(snapshot)[field] for field in stats}, stats)
+        if expected_layout is not None:
+            layout = []
+            for field, payload in snapshot:
+                if field == 20:
+                    element = dict(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 5, 5: 5, 6: 5}))
+                    layout.append(tuple(unpack("<f", element[tag])[0] for tag in (4, 5, 6)))
+            self.assertEqual(layout, expected_layout)
         if entering:
             while (packet := client.receive()) != (2, b""):
                 self.assertIsNotNone(packet)
@@ -445,8 +483,8 @@ class AuthoredHomeTest(unittest.TestCase):
 
     def test_owner_opens_decoration_and_places_one_configured_furniture(self):
         """Save the first authored furniture and restore its assigned identity."""
-        decoration = Scene(HOME.class_id, (240.0, 300.0, 224.0), exit_to=START.class_id,
-                           home_furniture_id=247)
+        decoration = Scene(HOME.class_id, HOME_WORLD_POSITION, exit_to=START.class_id,
+                           home_grid_origin=HOME_GRID_ORIGIN, home_furniture_id=247)
         factory = partial(GlobalGameServer, home_scene=decoration)
         serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
         config = {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8}
@@ -491,7 +529,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.acknowledge(visitor)
                 for peer, role in ((client, owner), (visitor, guest)):
                     peer.send(11866, integer(1, home))
-                    self.expect_scene(peer, role, decoration, instance=owner)
+                    self.expect_scene(peer, role, decoration, instance=owner, position=HOME_WORLD_POSITION)
                     peer.send(10276, integer(1, 1))
                     self.assertEqual(scene_snapshot(peer, home, owner, owned=1 if role == owner else None), [])
                     self.assertEqual(self.take(peer, 12432)[1], role)
@@ -538,7 +576,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 values = dict(scalar_fields(building))
                 self.assertGreater(values[1], 0)
                 self.assertEqual((values[2], values[3]), (247, 0))
-                self.assertEqual(tuple(unpack("<f", values[tag])[0] for tag in (4, 5, 6)), decoration.spawn)
+                self.assertEqual(tuple(unpack("<f", values[tag])[0] for tag in (4, 5, 6)), HOME_GRID_ORIGIN)
 
                 for repeated in (request, placement(home, owner, xyz=(241, 300, 225))):
                     client.send(12712, repeated)

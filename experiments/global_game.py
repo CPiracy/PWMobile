@@ -819,6 +819,7 @@ class Scene:
     home_stats: HomeStats | dict[str, int] | None = None
     home_furniture_id: int | None = None
     home_workshop: bool = False
+    home_grid_origin: tuple[float, float, float] | None = None
     ball_round_id: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
@@ -955,6 +956,15 @@ class Scene:
             object.__setattr__(self, "home_stats", HomeStats.parse(self.home_stats))
         if type(self.home_workshop) is not bool or (self.home_workshop and self.home_stats is None):
             raise ValueError("Home Workshop requires an explicit opt-in and home resource values")
+        if self.home_grid_origin is not None:
+            if not valid_position(self.home_grid_origin):
+                raise ValueError("Invalid home grid origin")
+            object.__setattr__(self, "home_grid_origin", tuple(self.home_grid_origin))
+
+    @property
+    def home_layout_origin(self):
+        """Return the configured furniture origin or the scene spawn for legacy profiles."""
+        return self.spawn if self.home_grid_origin is None else self.home_grid_origin
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
@@ -6723,17 +6733,18 @@ class GameHandler(BaseRequestHandler):
                 if craft is not None and not apply_home_workshop(craft, guid, layout, profile.home_stats):
                     return
                 owned = home_furniture_counts(layout, profile.home_furniture_id, profile.home_workshop)
+                grid_origin = profile.home_layout_origin
                 placed = (edit is not None and owned and self.home_decoration_guid == guid
-                          and place_home_furniture(edit, guid, owner, layout, self.scene.spawn, owned))
+                          and place_home_furniture(edit, guid, owner, layout, grid_origin, owned))
                 if edit is None or placed:
                     stats = (workshop_home_stats(layout, profile.home_stats) if profile.home_workshop
                              else profile.home_stats)
                     message = SYNC_HOME_DATA
-                    payload = home_layout_message(guid, owner, layout, self.scene.spawn,
+                    payload = home_layout_message(guid, owner, layout, grid_origin,
                                                   profile.home_function_upgrade, stats)
                 else:
                     message = SCENE_BUILDING_UPDATE
-                    payload = move_home_building(edit, guid, owner, layout, self.scene.spawn)
+                    payload = move_home_building(edit, guid, owner, layout, grid_origin)
                     if payload is None:
                         return
                 if changed:
@@ -6781,7 +6792,7 @@ class GameHandler(BaseRequestHandler):
                 local_campaign.save(database, owner, layout)
                 profile = self.server.home_scene
                 stats = workshop_home_stats(layout, profile.home_stats) if profile.home_workshop else profile.home_stats
-                snapshot = home_layout_message(home_guid, owner, layout, self.scene.spawn, upgrade, stats)
+                snapshot = home_layout_message(home_guid, owner, layout, profile.home_layout_origin, upgrade, stats)
                 owned = home_furniture_counts(layout, profile.home_furniture_id, profile.home_workshop)
                 ownership = home_furniture_ownership(owned)
         except RuleError:

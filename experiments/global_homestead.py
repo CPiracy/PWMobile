@@ -275,14 +275,14 @@ def requested_home(payload):
     return guid if 0 < guid < NO_HOME_GUID else None
 
 
-def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=None, home_stats=None):
+def home_layout_message(home_guid, owner_id, campaign, grid_origin, function_upgrade=None, home_stats=None):
     """Encode the current placement and configured function for the home scene.
 
     Args:
         home_guid: Stable identifier of the home whose scene was assigned.
         owner_id: Character who owns that home.
         campaign: Authorized owner's loaded plot state.
-        spawn: Scene spawn used as the origin of the authored grid.
+        grid_origin: Home grid origin used to encode furniture positions.
         function_upgrade: Optional authored function and its available upgrade.
         home_stats: Optional client snapshot values for the native upgrade UI.
 
@@ -290,7 +290,7 @@ def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=N
         Native SceneHome payload carrying the replacement element list and,
         when configured, the current function list.
     """
-    base_x, base_y, base_z = map(floor, spawn)
+    base_x, base_y, base_z = map(floor, grid_origin)
     payload = integer(1, SCENE_HOME_TYPE) + integer(2, home_guid) + integer(3, owner_id)
     catalog = CONTENT["plot"]["objects"]
     for item in campaign.plot_objects():
@@ -447,7 +447,7 @@ def requested_home_building(payload, home_guid, owner_id):
     return item, position, request[4]
 
 
-def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, owned):
+def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, owned):
     """Place one available decoration on the authored home grid.
 
     Args:
@@ -455,7 +455,7 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, owned):
         home_guid: Home of the selected master and current scene instance.
         owner_id: Selected role proven to own the current scene.
         campaign: Owner's plot state in a write transaction.
-        spawn: Scene spawn used as the origin of the authored grid.
+        grid_origin: Home grid origin used to resolve the requested grid cell.
         owned: Total quantities available to this home profile before placement.
 
     Returns:
@@ -474,14 +474,14 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, owned):
     snapped = tuple(map(round, position))
     if any(abs(value - cell) > FURNITURE_POSITION_TOLERANCE for value, cell in zip(position, snapped, strict=True)):
         return False
-    base_x, base_y, base_z = map(floor, spawn)
+    base_x, base_y, base_z = map(floor, grid_origin)
     x, y, z = snapped
     if y != base_y:
         return False
     return campaign.place_plot_furniture(furniture_id, [x - base_x, z - base_z], owned[furniture_id])
 
 
-def move_home_building(payload, home_guid, owner_id, campaign, spawn):
+def move_home_building(payload, home_guid, owner_id, campaign, grid_origin):
     """Apply a single placed object's position change to the authored grid.
 
     Args:
@@ -489,7 +489,7 @@ def move_home_building(payload, home_guid, owner_id, campaign, spawn):
         home_guid: Home of the selected master and current scene instance.
         owner_id: Selected role proven to own the current scene.
         campaign: Owner's plot state in a write transaction.
-        spawn: Scene spawn used as the origin of the authored grid.
+        grid_origin: Home grid origin used to resolve the requested grid cell.
 
     Returns:
         Native update payload if the object moved, or None for an unsupported or repeated edit.
@@ -501,7 +501,7 @@ def move_home_building(payload, home_guid, owner_id, campaign, spawn):
     if decoded is None:
         return None
     item, (x, y, z), element = decoded
-    base_x, base_y, base_z = map(floor, spawn)
+    base_x, base_y, base_z = map(floor, grid_origin)
     if y != base_y or not x.is_integer() or not z.is_integer():
         return None
     current = next((entry for entry in campaign.plot_objects() if entry["guid"] == item[1]), None)

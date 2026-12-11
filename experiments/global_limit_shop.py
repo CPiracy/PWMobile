@@ -15,6 +15,7 @@ from global_wire import integer
 REQUEST = 12396
 SYNC = 10158
 BUY = 10941
+HOURGLASS_SYNC = 10787
 ONLY_BOUND = 0
 DAILY = 1
 TIMED_SHOP_TYPES = (1, 3)

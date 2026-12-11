@@ -6474,6 +6474,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 11606)
             self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
             catalogue(client)
+            self.flush_commands(client)
             client.send(12396, integer(1, 6))
             client.send(10941, old_order)
             self.flush_commands(client)
@@ -6604,7 +6605,7 @@ class GlobalGameTest(unittest.TestCase):
                 "expires_at": 200000, "show_sort": 41, "shop_type": 0}
         profile = {"version": 6, "starting_bound_ingots": 300, "offers": {
             "37": base, "38": base | {"shop_type": 1, "expires_at": 1010},
-            "39": base | {"shop_type": 2}, "40": base | {"shop_type": 3, "expires_at": 1010},
+            "39": base | {"shop_type": 2}, "40": base | {"shop_type": 3, "expires_at": 1012},
         }}
         now = 1000.25
 
@@ -6618,6 +6619,10 @@ class GlobalGameTest(unittest.TestCase):
             durations = [value for tag, value in fields if tag == 11]
             return dict(zip(indices, durations, strict=True))
 
+        def hourglass(client, is_open):
+            """Check the ordered Hourglass visibility state after a snapshot."""
+            self.assertEqual(self.take(client, 10787, repeated=True), [(1, 0), (6, int(is_open))])
+
         def order(index):
             return integer(1, 6) + integer(2, index) + integer(3, 1) + integer(4, 0)
 
@@ -6629,21 +6634,28 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
-                self.assertEqual(rows(client), {37: 1000, 38: 10, 39: 1000, 40: 10})
+                self.assertEqual(rows(client), {37: 1000, 38: 10, 39: 1000, 40: 12})
+                hourglass(client, True)
 
                 now = 1009.75
                 client.send(12396)
-                self.assertEqual(rows(client), {37: 1009, 38: 1, 39: 1009, 40: 1})
+                self.assertEqual(rows(client), {37: 1009, 38: 1, 39: 1009, 40: 3})
+                hourglass(client, True)
                 client.send(10941, order(40))
                 self.take_body(client, 10408)
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 202})
-                self.assertEqual(rows(client)[40], 1)
+                self.assertEqual(rows(client)[40], 3)
 
                 now = 1010
                 client.send(10941, order(38))
                 self.flush_commands(client)
                 client.send(12396)
-                self.assertEqual(rows(client), {37: 1010, 39: 1010})
+                self.assertEqual(rows(client), {37: 1010, 39: 1010, 40: 2})
+                hourglass(client, True)
+                now = 1012
+                client.send(12396)
+                self.assertEqual(rows(client), {37: 1012, 39: 1012})
+                hourglass(client, False)
                 with closing(web.connect()) as database:
                     purchases = database.execute(
                         "SELECT goods_index, quantity FROM global_limit_shop_purchases WHERE character_id = ?", (role,),

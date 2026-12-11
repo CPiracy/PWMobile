@@ -3581,12 +3581,25 @@ class GameHandler(BaseRequestHandler):
         self.reply(limited_shop.SYNC_COMMON_LIMIT_SHOP, snapshot)
 
     def sync_limit_shop(self):
-        """Send the catalogue for this character when the profile is enabled."""
+        """Send the catalogue and, when needed, its Hourglass gate.
+
+        The gate is emitted only for profiles with timed shop offers.
+        """
         if self.server.limit_shop is None:
             return
+        now = self.server.world.clock()
         with closing(self.server.world.connect()) as database:
-            body = self.server.limit_shop.snapshot(database, self.role_id, self.server.world.clock())
-        self.reply(global_limit_shop.SYNC, body)
+            body = self.server.limit_shop.snapshot(database, self.role_id, now)
+        timed_offers = [offer for offer in self.server.limit_shop.offers.values()
+                        if offer.shop_type in global_limit_shop.TIMED_SHOP_TYPES]
+        if not timed_offers:
+            self.reply(global_limit_shop.SYNC, body)
+            return
+        hourglass_open = any(now < offer.expires_at for offer in timed_offers)
+        hourglass = integer(1, 0) + integer(6, int(hourglass_open))
+        with self.send_lock:
+            self.write_reply(global_limit_shop.SYNC, body)
+            self.write_reply(global_limit_shop.HOURGLASS_SYNC, hourglass)
 
     def buy_at_limit_shop(self, payload):
         """Publish the delivery, balance and quota after the purchase commits.

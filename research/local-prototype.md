@@ -600,7 +600,7 @@ Archosaur City `6/1` на RTX с сохранённым браком. Иници
 
 10 декабря Global AppGallery 17990 / ASTC 3715 открыл **Enter Wedding** у Golden Boy (`NpcAttr[3485]`) на авторской точке Archosaur City. APK отправил пустой `11557` и отобразил **Chinese Wedding #1**, имена обоих партнёров и подсказку входа. Третья приглашённая роль получила ту же строку `11962` по TCP. Пара и бронь были подготовлены на стенде. [Диалог Golden Boy](screenshots/partnership/windows-20261210-wedding/golden-boy.png) · [Календарь](screenshots/partnership/windows-20261210-wedding/wedding-list.png)
 
-**Hold Wedding** без группы показала `You need to team up to do this`. После штатного приглашения партнёра сервер отправил лидеру `10716` и открылось окно **Custom Wedding**. Подтверждение бесплатного набора отправило `11911` с типом 300, GUID партнёра и восемью парами категории и варианта. Календарь сохранил прежнюю запись, в SQLite осталась одна авторская бронь. Сохранение по `11911`, отмена и фактический переход гостя остаются в приёмке. [Подтверждение](screenshots/partnership/windows-20261210-wedding/wedding-confirm.png) · [События](screenshots/partnership/windows-20261210-wedding/events.ndjson)
+**Hold Wedding** без группы показала `You need to team up to do this`. После штатного приглашения партнёра сервер отправил лидеру `10716` и открылось окно **Custom Wedding**. Подтверждение бесплатного набора отправило `11911` с типом 300, GUID партнёра и восемью парами категории и варианта. Календарь сохранил прежнюю запись, в SQLite осталась одна авторская бронь. Штатное сохранение брони по `11911` и отмена по `10795` остаются в приёмке. [Подтверждение](screenshots/partnership/windows-20261210-wedding/wedding-confirm.png) · [События](screenshots/partnership/windows-20261210-wedding/events.ndjson)
 
 В ARM64 `RequestHoldWedding` (`0x31B8B10`) заполняет `type`, `targetguid`, `WeddingCustomId` и `WeddingCustomOptional`. `targetguid` указывает на партнёра. Локальное HTTP-бронирование получает `guest_id` и `request_id`, сохраняя квитанцию для настроенного будущего окна. Пустой `CG_WEDDING_CLOSE` `10795` отправляется `RequestCloseWedding` (`0x31B8FA0`), а отмена через HTTP требует `reservation_id`. Для обоих игровых запросов нужен исходный ответ и снимок календаря до и после действия. Вход гостя в предварительно созданную бронь уже проверен локальным TCP. [Гостевой вход](#вход-гостя-на-авторскую-церемонию) · [#60](https://github.com/CPiracy/PWMobile/issues/60)
 
@@ -623,6 +623,38 @@ TCP-проверка покрывает начало и конец слота, �
 индекс, откат записи, выход и повторный вход. Проведение церемонии
 и фактическое назначение сцены исходным сервером остаются в приёмке.
 [TCP-тест](../experiments/test_global_game.py) · [#60](https://github.com/CPiracy/PWMobile/issues/60)
+
+11 декабря гость **WeddingGuest** прошёл вход и выход в локальном
+Global AppGallery 1.799.0 (17990), ASTC 3715, на AVD `emulator-5704`
+с OpenGL ES 3.0 SwiftShader 4.0.0.1. Пару **CedarHarbor** и
+**MapleLantern**, бронь №1 и доступ гостя подготовили через авторские
+HTTP-операции. Golden Boy (`NpcAttr[3485]`) стоял на авторской точке
+`(282.25, 300.01, 299.75)` в **Archosaur City** (сцена 6). Профиль вёл в
+**Phoenix Tree**, свадебную сцену `SceneClass_JD[300]` с ресурсом 37. Её
+табличная точка входа `(89.76, 57.90, 42.35)` совпала с верхней
+поверхностью сохранённого `fb_jiehun_zhong.poles`.
+
+В диалоге Golden Boy пункт **Enter Wedding** отправил пустой `11557`.
+Ответ `11962` показал гостю **Chinese Wedding #1** с именами пары и
+индексом `1`. Касание строки с именами отправило `12013 {1:1}`.
+Сервер назначил сцену 300, экземпляр 1 и получил подтверждение
+`10276`. В **Phoenix Tree** действие **Leave → Confirm** отправило пустой
+`11428`. Сервер вернул гостя в сцену 6, экземпляр 1, к исходной точке
+`(283, 300.01, 300)`. И вход, и возвращение видны в назначениях
+`10954` и в сохранённой позиции SQLite. Свадебный HUD также показал
+строки `Error: 缺字典`, указывающие на отсутствующие словарные записи.
+[Календарь](screenshots/partnership/rtx-20261211-wedding-guest/wedding-list.png) ·
+[Phoenix Tree](screenshots/partnership/rtx-20261211-wedding-guest/phoenix-tree.png) ·
+[Подтверждение выхода](screenshots/partnership/rtx-20261211-wedding-guest/leave.png)
+
+После HTTP-отмены брони №1 её уже открытая строка ещё отправляла
+`12013 {1:1}`. Гость остался в сцене 6, нового назначения не было.
+Повторное открытие **Enter Wedding** отправило пустой `11557`, получило
+пустой `11962` и показало **No ongoing weddings**. В SQLite бронь
+отсутствовала. Штатное сохранение брони по `11911`, отмена по
+`10795` и проведение самой церемонии остаются в приёмке.
+[Календарь после отмены](screenshots/partnership/rtx-20261211-wedding-guest/empty-calendar.png) ·
+[События](screenshots/partnership/rtx-20261211-wedding-guest/events.ndjson)
 
 ## Следующий игровой прогон
 

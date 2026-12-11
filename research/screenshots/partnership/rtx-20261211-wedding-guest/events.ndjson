@@ -1,0 +1,19 @@
+{"time": "2026-12-11T11:08:56+00:00", "event": "wedding60_wire", "message": 10954, "direction": "GC", "role_id": 3, "fields": [[1, 6], [2, 1], [5, 3], [6, 283.0], [7, 300.010009765625], [8, 300.0]]}
+{"time": "2026-12-11T11:09:01+00:00", "event": "wedding60_wire", "message": 10276, "direction": "CG", "role_id": 3, "scene": 6, "instance": 1, "fields": [[1, 1]]}
+{"time": "2026-12-11T11:09:01+00:00", "event": "game_scene_acknowledged", "role_id": 3, "scene": 6}
+{"time": "2026-12-11T11:10:21+00:00", "event": "wedding60_wire", "message": 11557, "direction": "CG", "role_id": 3, "scene": 6, "instance": 1, "fields": []}
+{"time": "2026-12-11T11:10:21+00:00", "event": "wedding60_wire", "message": 11962, "direction": "GC", "role_id": 3, "fields": [[1, 300], [2, "CedarHarbor"], [3, "MapleLantern"], [4, 1], [5, 2], [6, 1]]}
+{"time": "2026-12-11T11:10:58+00:00", "event": "wedding60_wire", "message": 12013, "direction": "CG", "role_id": 3, "scene": 6, "instance": 1, "fields": [[1, 1]]}
+{"time": "2026-12-11T11:10:58+00:00", "event": "wedding60_wire", "message": 10954, "direction": "GC", "role_id": 3, "fields": [[1, 300], [2, 1], [5, 3], [6, 89.76000213623047], [7, 57.900001525878906], [8, 42.349998474121094]]}
+{"time": "2026-12-11T11:11:07+00:00", "event": "wedding60_wire", "message": 10276, "direction": "CG", "role_id": 3, "scene": 300, "instance": 1, "fields": [[1, 1]]}
+{"time": "2026-12-11T11:11:07+00:00", "event": "game_scene_acknowledged", "role_id": 3, "scene": 300}
+{"time": "2026-12-11T11:11:53+00:00", "event": "wedding60_wire", "message": 11428, "direction": "CG", "role_id": 3, "scene": 300, "instance": 1, "fields": []}
+{"time": "2026-12-11T11:11:53+00:00", "event": "wedding60_wire", "message": 10954, "direction": "GC", "role_id": 3, "fields": [[1, 6], [2, 1], [5, 3], [6, 283.0], [7, 300.010009765625], [8, 300.0]]}
+{"time": "2026-12-11T11:11:59+00:00", "event": "wedding60_wire", "message": 10276, "direction": "CG", "role_id": 3, "scene": 6, "instance": 1, "fields": [[1, 1]]}
+{"time": "2026-12-11T11:11:59+00:00", "event": "game_scene_acknowledged", "role_id": 3, "scene": 6}
+{"time": "2026-12-11T11:12:52+00:00", "event": "wedding60_wire", "message": 11557, "direction": "CG", "role_id": 3, "scene": 6, "instance": 1, "fields": []}
+{"time": "2026-12-11T11:12:52+00:00", "event": "wedding60_wire", "message": 11962, "direction": "GC", "role_id": 3, "fields": [[1, 300], [2, "CedarHarbor"], [3, "MapleLantern"], [4, 1], [5, 2], [6, 1]]}
+{"time": "2026-12-11T11:13:08+00:00", "event": "wedding60_booking_cancelled", "reservation_id": 1, "role_id": 1}
+{"time": "2026-12-11T11:13:08+00:00", "event": "wedding60_wire", "message": 12013, "direction": "CG", "role_id": 3, "scene": 6, "instance": 1, "fields": [[1, 1]]}
+{"time": "2026-12-11T11:13:40+00:00", "event": "wedding60_wire", "message": 11557, "direction": "CG", "role_id": 3, "scene": 6, "instance": 1, "fields": []}
+{"time": "2026-12-11T11:13:40+00:00", "event": "wedding60_wire", "message": 11962, "direction": "GC", "role_id": 3, "fields": []}

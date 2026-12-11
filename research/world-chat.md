@@ -68,13 +68,22 @@ Global AppGallery 17990 использует `World = 1`. Канал `BigWorld =
 мира. Порог роли относится к отправке. Роль ниже порога может читать
 реплики в подготовленном мире.
 
+`ChatInfoController.UpdateTabShow` (`0x2BAC738`) управляет видимостью
+`m_BigWorldTab`. В обычной ветке уровень мира должен достигнуть
+`BigWorldChatMinServerLevel`, а список `PlayerData.ServerNameList4World`
+должен содержать больше одного мира. `GC_SYNC_BIGWORLD_INFO` (`12508`)
+передаёт имена миров в повторяемом поле 1, имена родного и текущего мира
+в полях 2 и 3 и ID в повторяемом поле 4. Сериализатор `0x4949358` пишет ID
+отдельными varint. Обработчик `0x5936414` заменяет список и связывает ID с
+именами по позиции. Настройка `worlds` публикует этот снимок после `12035`
+при выборе роли. Порог самой роли проверяется при попытке отправки.
+
 `--game-bigworld-chat` принимает JSON-профиль со своим уровнем мира,
 порогами и интервалом отправки. На стенде тестируются бесплатные текстовые
 сообщения между подтверждёнными ролями в одном экземпляре сервера. TCP-тест
 передаёт реплику между двумя сценами, проверяет автора, рамку, отказ по
 уровню роли и мира, ограничение повторной отправки и доступность World
-сразу после BigWorld. Обмен между серверами, исходный расход и экранный
-результат остаются в приёмке. [Профиль](../experiments/README.md#текстовый-bigworld) · [TCP-тесты](../experiments/test_global_game.py)
+сразу после BigWorld. Обмен между серверами и исходный расход остаются в приёмке. [Профиль](../experiments/README.md#текстовый-bigworld) · [TCP-тесты](../experiments/test_global_game.py)
 
 ### Показ Cross-Server в штатном APK
 
@@ -103,9 +112,14 @@ BigReader уровня 1 — в Celestial Vale `93/1`. Уровень мира �
 [HUD с выключенной настройкой](screenshots/world/chat-bigworld-pengwin-20261210/hud-off.png) ·
 [Обе реплики после включения](screenshots/world/chat-bigworld-pengwin-20261210/hud-restored.png)
 
-Для отправки канала 22 через штатный интерфейс ещё нужно определить его
-точку входа. Лимит, межмировую доставку и расход исходного Global этот опыт
-не измерял. [#8](https://github.com/CPiracy/PWMobile/issues/8)
+11 декабря Global AppGallery 17990 / ASTC 3715 на Windows получил в
+`12508` два мира: Local Lab `9999` и Azure Hills `10007`. После входа во
+вкладках появился Cross-Server. LabAuctionB ввёл `LabCrossSender` там и
+нажал Send. APK отправил `10879` с каналом 22 и показал ответ `12560` как
+`[Cross-Server]`. Второй тестовый персонаж получил ту же реплику по TCP.
+Обе роли подключались к Local Lab `592/1`. TCP-регрессия отдельно сверяет
+доставку между сценами, уровни и независимый cooldown World. Межмировая
+доставка и расход исходного Global остаются в приёмке. [Вкладка](screenshots/world/chat-bigworld-windows-20261211/tab.png) · [Реплика](screenshots/world/chat-bigworld-windows-20261211/sent.png) · [Игровые сообщения](screenshots/world/chat-bigworld-windows-20261211/trace.ndjson) · [#8](https://github.com/CPiracy/PWMobile/issues/8)
 
 ## Обычная группа Party
 

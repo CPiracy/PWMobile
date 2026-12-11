@@ -6898,8 +6898,8 @@ class GameHandler(BaseRequestHandler):
             if self.server.world_chat_cooldown is not None:
                 config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
                 config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
-            if self.server.bigworld_chat is not None:
-                config += self.server.bigworld_chat.config_packet()
+            if (bigworld := self.server.bigworld_chat) is not None:
+                config += bigworld.config_packet()
             if self.server.nearby_chat_radius is not None:
                 config += integer(OPEN_NEARBY_CHAT, 1)
             if self.server.chat_frame:
@@ -6933,6 +6933,8 @@ class GameHandler(BaseRequestHandler):
                 config += (integer(PET_TAME_SKILL_BASE_FIELD, PET_TAME_SKILL_BASE)
                            + integer(PET_SUMMON_SKILL_BASE_FIELD, PET_SUMMON_SKILL_BASE))
             self.reply(GAME_CONFIG, config)
+            if bigworld is not None and bigworld.world_info:
+                self.reply(global_bigworld_chat.SYNC_WORLD_INFO, bigworld.world_info)
             if self.server.native_role_socket:
                 with closing(self.server.world.connect()) as database:
                     self.reply(lab_gem_socket.SYNC_GEM_SLOTS, lab_gem_socket.role_gem_slots(database, role["id"]))
@@ -7397,7 +7399,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
-        self.bigworld_chat = global_bigworld_chat.BigWorldChat.parse(bigworld_chat)
+        self.bigworld_chat = global_bigworld_chat.BigWorldChat.parse(bigworld_chat, world_id=world_id)
         if (self.bigworld_chat is not None and self.level_limits is not None
                 and self.bigworld_chat.server_level != self.level_limits.server_level):
             raise ValueError("BigWorld chat and progression must use the same server level")

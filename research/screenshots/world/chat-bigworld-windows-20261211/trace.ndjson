@@ -1,0 +1,5 @@
+{"time":"2026-12-11T01:37:31+00:00","event":"native_case_reply","role_id":2,"message":12508,"fields":[[1,"Local Lab"],[1,"Azure Hills"],[2,"Local Lab"],[3,"Local Lab"],[4,9999],[4,10007]]}
+{"time":"2026-12-11T01:39:18+00:00","event":"native_case_reply","role_id":1,"message":12508,"fields":[[1,"Local Lab"],[1,"Azure Hills"],[2,"Local Lab"],[3,"Local Lab"],[4,9999],[4,10007]]}
+{"time":"2026-12-11T01:39:56+00:00","event":"native_case_request","role_id":2,"message":10879,"fields":{"1":"LabCrossSender","2":22}}
+{"time":"2026-12-11T01:39:56+00:00","event":"native_case_reply","role_id":2,"message":12560,"fields":[[1,"LabCrossSender"],[2,22]]}
+{"time":"2026-12-11T01:39:56+00:00","event":"native_case_reply","role_id":1,"message":12560,"fields":[[1,"LabCrossSender"],[2,22]]}

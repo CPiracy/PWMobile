@@ -28362,8 +28362,12 @@ class GlobalGameTest(unittest.TestCase):
     def test_authored_bigworld_chat_checks_levels_and_keeps_its_own_cooldown(self):
         """Deliver channel 22 between ready roles and keep its interval separate from World."""
         profile = {"server_level": 18, "minimum_server_level": 15, "minimum_role_level": 10,
-                   "cooldown_seconds": 60}
-        factory = partial(GlobalGameServer, bigworld_chat=profile)
+                   "cooldown_seconds": 60, "worlds": [
+                       {"id": 9999, "name": "Common Vale"}, {"id": 10007, "name": "Azure Hills"},
+                   ]}
+        factory = partial(GlobalGameServer, world_id=9999, bigworld_chat=profile)
+        world_list = [(1, b"Common Vale"), (1, b"Azure Hills"), (2, b"Common Vale"), (3, b"Common Vale"),
+                      (4, 9999), (4, 10007)]
         remote_scene = Scene(93, (20, 0, 20))
         config = {223: 1, 587: 0, 592: 0, 733: 0, 2207: 1, 2208: 15, 2209: 10}
         with self.serve(extra_scenes=(remote_scene,), starting_stats=LAB_STARTING_STATS,
@@ -28381,7 +28385,9 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role["id"]))
                     self.take(client, 12354)
-                    self.read_scene(client, role["id"], level, class_id=scene_class, config=config)
+                    self.assertEqual(self.take(client, 12035), config)
+                    self.assertEqual(self.take(client, 12508, repeated=True), world_list)
+                    self.read_scene(client, role["id"], level, class_id=scene_class, include_config=False)
                     client.send(10276, integer(1, 1))
                     self.assertEqual(self.take(client, 12432)[79], 18)
                     self.flush_commands(client)

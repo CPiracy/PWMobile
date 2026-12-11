@@ -540,6 +540,28 @@ Shift это слот 0 и `skillId=25`. Запрос `11276` и ответ `129
 получают одну строку с индексом брони. До и после окна, для постороннего
 и после расторжения отношений список пуст. [TCP-тест](../experiments/test_global_game.py).
 
+#### Согласие и отказ на втором APK
+
+11 декабря обе роли в Global AppGallery 17990 / ASTC 3715 вошли в
+Archosaur City `6/1` на RTX с сохранённым браком. Инициатор пригласил
+партнёра штатной кнопкой **Invite**. Партнёр нажал **Agree** в своём APK.
+Лидер открыл **Divorce by Consent** у Servant Boy и отправил `11034` типа 5.
+Второй APK показал имя инициатора и подтверждение `12333` типа 6. Нажатие
+**Cancel** отправило тип 8. SQLite сохранила принятую связь между ролями.
+[Окно адресата](screenshots/partnership/rtx-20261211-divorce-dual/recipient-request.png) ·
+[Состояние после отказа](screenshots/partnership/rtx-20261211-divorce-dual/declined.json)
+
+В той же игровой сессии лидер повторил запрос. Кнопка **Confirm** во
+втором APK отправила тип 7. Обе роли получили пустое поле супруга
+в `12003`, в SQLite не осталось записи пары. **Stats → Other → Spouse**
+показало `N/A` на обоих экранах без смены роли. Условия цены и Affection
+были заданы авторским профилем. Штатное бронирование и отмена церемонии
+остаются в приёмке.
+[Stats инициатора](screenshots/partnership/rtx-20261211-divorce-dual/initiator-stats.png) ·
+[Stats адресата](screenshots/partnership/rtx-20261211-divorce-dual/recipient-stats.png) ·
+[Журнал](screenshots/partnership/rtx-20261211-divorce-dual/events.ndjson) ·
+[Состояние после согласия](screenshots/partnership/rtx-20261211-divorce-dual/accepted.json)
+
 #### Календарь у Golden Boy в Global
 
 10 декабря Global AppGallery 17990 / ASTC 3715 открыл **Enter Wedding** у Golden Boy (`NpcAttr[3485]`) на авторской точке Archosaur City. APK отправил пустой `11557` и отобразил **Chinese Wedding #1**, имена обоих партнёров и подсказку входа. Третья приглашённая роль получила ту же строку `11962` по TCP. Пара и бронь были подготовлены на стенде. [Диалог Golden Boy](screenshots/partnership/windows-20261210-wedding/golden-boy.png) · [Календарь](screenshots/partnership/windows-20261210-wedding/wedding-list.png)

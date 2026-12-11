@@ -1222,6 +1222,7 @@ class GlobalGameTest(unittest.TestCase):
 
         selection = integer(1, owner_id)
         clear = integer(1, (1 << 64) - 1)
+        cast = integer(1, 51101) + position((*spawn, -1.5, *([0.0] * 6)), start=3)
         with serve() as (web, game):
             _, ticket = self.ticket(web, OTHER_KEY)
             with self.connect(game, ticket) as visitor:
@@ -1231,6 +1232,8 @@ class GlobalGameTest(unittest.TestCase):
                 for request in (selection, integer(1, visitor_id), clear):
                     visitor.send(13022, request)
                     self.flush_commands(visitor)
+                visitor.send(12890, cast)
+                self.flush_commands(visitor)
 
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as owner:
@@ -1246,6 +1249,9 @@ class GlobalGameTest(unittest.TestCase):
                         owner.send(13022, request)
                         self.flush_commands(owner)
 
+                owner.send(12890, cast)
+                self.flush_commands(owner)
+
                 for _ in range(2):
                     owner.send(13022, selection)
                     owner.send(1)
@@ -1258,14 +1264,21 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(enter(owner, owner_id), roster | {2: owner_id})
                 owner.send(10276, integer(1, 1))
                 self.take(owner, 10870)
-                owner.send(10990, integer(1, 1))
+                for malformed_cast in (cast + integer(2, target_id), cast[:-5], cast + integer(1, 51101)):
+                    owner.send(12890, malformed_cast)
+                    self.flush_commands(owner)
+                owner.send(12890, cast)
                 pet = dict(scalar_fields(self.take(owner, 11851)[1]))[1]
                 self.assertEqual(self.take(owner, 11872), {1: 1, 2: pet})
+                owner.send(12890, cast)
+                self.flush_commands(owner)
 
                 owner.send(13022, clear)
                 self.assertEqual(self.take_body(owner, 12044), clear)
                 self.assertEqual(self.take(owner, 10528), {1: pet})
                 self.assertEqual(self.take(owner, 11872), {1: 0, 2: pet})
+                owner.send(12890, cast)
+                self.flush_commands(owner)
                 owner.send(13022, clear)
                 self.assertEqual(self.take_body(owner, 12044), clear)
                 self.flush_commands(owner)

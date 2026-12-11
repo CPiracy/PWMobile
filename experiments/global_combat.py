@@ -681,8 +681,28 @@ def attack_arguments(payload):
     return None
 
 
+def target_free_skill_id(payload):
+    """Read the skill ID of a cast that has no target.
+
+    Args:
+        payload: Encoded skill request with its native coordinate fields.
+
+    Returns:
+        The positive skill ID, or None if the cast lacks the native fields.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types=ATTACK_FIELDS))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if (len(fields) == len(values) and values.keys() == ATTACK_FIELDS.keys() - {2}
+            and positive_item_integer(values[1])):
+        return values[1]
+    return None
+
+
 def ball_skill_action(payload):
-    """Recognize the two observed target-free Cuju casts.
+    """Match a target-free cast to its authored round action.
 
     Args:
         payload: Encoded skill request with its native coordinate fields.
@@ -690,14 +710,7 @@ def ball_skill_action(payload):
     Returns:
         The authored round action, or None for any other skill request.
     """
-    try:
-        fields = list(scalar_fields(payload, wire_types=ATTACK_FIELDS))
-    except (IndexError, ValueError):
-        return None
-    values = dict(fields)
-    if len(fields) == len(values) and values.keys() == ATTACK_FIELDS.keys() - {2}:
-        return {912001: "protect_ball", 912101: "snatch_ball"}.get(values[1])
-    return None
+    return {912001: "protect_ball", 912101: "snatch_ball"}.get(target_free_skill_id(payload))
 
 
 def known_skill_message(skill_id, index, level=1):

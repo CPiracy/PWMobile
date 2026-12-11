@@ -79,7 +79,7 @@ from global_combat import (
     parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, reset_practice_skill_ranks,
     restore_due_shared_spawns,
     save_practice_skill_learn, save_practice_skill_rank, shared_defeat_count, shared_spawn_rooms_due,
-    skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message,
+    skill_bar_arguments, skill_bar_message, skill_bar_slots, skill_result_message, target_free_skill_id,
 )
 from global_craft import (
     COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
@@ -237,6 +237,7 @@ PET_SUMMON_SKILL_BASE = 511
 PET_TAME_SKILL_BASE_FIELD = 682
 PET_SUMMON_SKILL_BASE_FIELD = 687
 PRACTICE_TAME_SKILL = 51301
+PRACTICE_SUMMON_SKILL = PET_SUMMON_SKILL_BASE * NORMAL_SKILL_ID_RADIX + 1
 PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
 PRACTICE_ADMISSION_REQUEST = 11449
@@ -1826,11 +1827,12 @@ class GameHandler(BaseRequestHandler):
             peer.write_reply(MOUNT_DATA, packet, expected_player=receiver, visible_player=player)
         record("game_mount_changed", role_id=self.role_id, mount_id=mount_id, riding=riding)
 
-    def handle_pet_request(self, payload):
+    def handle_pet_request(self, payload, *, requires_selection=False):
         """Summon or recall the owner's pet and refresh observers in the scene.
 
         Args:
             payload: Encoded request containing a single summon or recall flag.
+            requires_selection: Restrict the native skill to the selected, captured pet.
         """
         if payload not in (integer(1, 0), integer(1, 1)):
             return
@@ -1841,9 +1843,12 @@ class GameHandler(BaseRequestHandler):
                     or (pet := player.scene.practice_pet) is None or pet.role_id != self.role_id
                     or self.practice_pet_active == summoned):
                 return
+            if requires_selection and (not self.owns_scene_player(player) or pet.tame_target_id is None):
+                return
             if summoned and pet.tame_target_id is not None:
                 owned = self.server.tamed_practice_pet(self.account.id, self.role_id)
-                if owned is None or owned["data_id"] != pet.data_id:
+                if (owned is None or owned["data_id"] != pet.data_id
+                        or (requires_selection and not owned["battle_selected"])):
                     return
             self.practice_pet_active = summoned
             listeners = [peer for peer in self.server.connections if peer is not self
@@ -3014,8 +3019,8 @@ class GameHandler(BaseRequestHandler):
     def use_skill(self, payload, sequence):
         """Resolve one attack or an opted-in scene skill.
 
-        A bound Cuju round handles its target-free casts before target-based
-        combat. Spar handles its visible player targets before NPC combat.
+        A bound Cuju round and the selected companion handle native casts
+        without a target. Spar handles its visible player targets before NPC combat.
 
         Args:
             payload: Encoded attack arguments from the acting role.
@@ -3029,6 +3034,9 @@ class GameHandler(BaseRequestHandler):
             return
         if self.scene.ball_round_id is not None and (action := ball_skill_action(payload)) is not None:
             self.use_ball_skill(action)
+            return
+        if self.scene.practice_pet is not None and target_free_skill_id(payload) == PRACTICE_SUMMON_SKILL:
+            self.handle_pet_request(integer(1, 1), requires_selection=True)
             return
         if (arguments := attack_arguments(payload)) is None:
             return

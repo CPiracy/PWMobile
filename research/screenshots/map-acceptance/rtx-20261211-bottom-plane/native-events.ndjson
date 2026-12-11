@@ -1,0 +1,24 @@
+{"time": "2026-12-11T09:15:31+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 11, "instance": 1, "position": [121.64, 299.48, 72.14]}
+{"time": "2026-12-11T09:15:37+00:00", "event": "bottom44_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 11, "fields": [[1, 1]]}
+{"time": "2026-12-11T09:15:37+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 11}
+{"time": "2026-12-11T09:15:54+00:00", "event": "game_scene_transition", "role_id": 1, "source": 11, "destination": 450, "position": [88.89, 306.08, 109.71]}
+{"time": "2026-12-11T09:15:54+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 450, "instance": 1, "position": [88.89, 306.08, 109.71]}
+{"time": "2026-12-11T09:15:54+00:00", "event": "map_test_result", "destination": 450, "role_id": 1, "transferred": true}
+{"time": "2026-12-11T09:16:05+00:00", "event": "bottom44_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 450, "fields": [[1, 1]]}
+{"time": "2026-12-11T09:16:05+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 450}
+{"time": "2026-12-11T09:16:35+00:00", "event": "game_position_saved", "role_id": 1, "scene": 450, "position": [89.24992370605469, 306.0799865722656, 109.71298217773438]}
+{"time": "2026-12-11T09:16:35+00:00", "event": "game_position_saved", "role_id": 1, "scene": 450, "position": [89.66989135742188, 306.08001708984375, 109.71638488769531]}
+{"time": "2026-12-11T09:16:35+00:00", "event": "game_position_saved", "role_id": 1, "scene": 450, "position": [90.02986145019531, 306.0801086425781, 109.71932220458984]}
+{"time": "2026-12-11T09:16:35+00:00", "event": "game_position_saved", "role_id": 1, "scene": 450, "position": [90.38983154296875, 306.080078125, 109.72224426269531]}
+{"time": "2026-12-11T09:16:35+00:00", "event": "game_position_saved", "role_id": 1, "scene": 450, "position": [90.55481719970703, 306.0799865722656, 109.7236099243164]}
+{"time": "2026-12-11T09:16:52+00:00", "event": "game_scene_transition", "role_id": 1, "source": 450, "destination": 451, "position": [162.28, 171.82, 275.04]}
+{"time": "2026-12-11T09:16:52+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 451, "instance": 1, "position": [162.28, 171.82, 275.04]}
+{"time": "2026-12-11T09:16:52+00:00", "event": "map_test_result", "destination": 451, "role_id": 1, "transferred": true}
+{"time": "2026-12-11T09:16:59+00:00", "event": "bottom44_native", "direction": "CG", "message": 10276, "role_id": 1, "scene": 451, "fields": [[1, 1]]}
+{"time": "2026-12-11T09:16:59+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 451}
+{"time": "2026-12-11T09:17:22+00:00", "event": "game_position_saved", "role_id": 1, "scene": 451, "position": [162.36502075195312, 171.8313751220703, 275.1239318847656]}
+{"time": "2026-12-11T09:17:22+00:00", "event": "game_position_saved", "role_id": 1, "scene": 451, "position": [162.61004638671875, 171.7560577392578, 275.3657531738281]}
+{"time": "2026-12-11T09:17:22+00:00", "event": "game_position_saved", "role_id": 1, "scene": 451, "position": [162.8621368408203, 171.69541931152344, 275.61456298828125]}
+{"time": "2026-12-11T09:17:22+00:00", "event": "game_position_saved", "role_id": 1, "scene": 451, "position": [163.10169982910156, 171.58311462402344, 275.85101318359375]}
+{"time": "2026-12-11T09:17:22+00:00", "event": "game_position_saved", "role_id": 1, "scene": 451, "position": [163.3450469970703, 171.47036743164062, 276.0911560058594]}
+{"time": "2026-12-11T09:17:22+00:00", "event": "game_position_saved", "role_id": 1, "scene": 451, "position": [163.47535705566406, 171.41000366210938, 276.21978759765625]}

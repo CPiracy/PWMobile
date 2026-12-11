@@ -1,7 +1,8 @@
 """Manage the opt-in Phoenix Vale readiness window for a live local party."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass
+from socket import SHUT_RDWR
 from sqlite3 import Error
 
 from global_wire import integer
@@ -46,12 +47,21 @@ class Attempt:
         server.send_team_updates(self.peers, ((role, VIEW, body) for role in self.peers))
 
 
-class Readiness:
-    """Own transient ready checks and keep their original response window closed on retry."""
+@dataclass(frozen=True)
+class Admission:
+    """Defer a unanimous admission until the responding account lock is released."""
 
-    def __init__(self):
-        """Start with no pending or recently completed attempts."""
+    party_id: int
+    attempt: Attempt
+
+
+class Readiness:
+    """Own transient ready checks and the optional authored copy admission."""
+
+    def __init__(self, admission_roles=()):
+        """Start with no window and the optional fixed admission roster."""
         self.attempts = {}
+        self.admission_roles = frozenset(admission_roles)
 
     def handle(self, server, handler, message, payload):
         """Open an authored check or process one answer from its active connection.
@@ -61,6 +71,9 @@ class Readiness:
             handler: Connection that owns the requesting role.
             message: Native open or answer opcode.
             payload: Unmasked native fields.
+
+        Returns:
+            A deferred assignment after unanimous approval, or None.
         """
         valid_payloads = (OPEN_PAYLOAD,) if message == OPEN else (OPEN_PAYLOAD, NO_PAYLOAD)
         if (payload not in valid_payloads or not handler.scene_acknowledged
@@ -88,6 +101,8 @@ class Readiness:
                     attempt.ready.add(role)
                     if len(attempt.ready) == len(attempt.peers):
                         self._close(server, party, attempt, "ready")
+                        if self.admission_roles:
+                            return Admission(party, attempt)
                     else:
                         attempt.publish(server)
                 return
@@ -106,6 +121,8 @@ class Readiness:
         if state is None:
             return
         party, signature, roster = state
+        if self.admission_roles and roster.keys() != self.admission_roles:
+            return
         if roster[leader][0] is not handler or any(
             party == existing or roster.keys() & attempt.peers.keys() for existing, attempt in self.attempts.items()
         ):
@@ -113,6 +130,53 @@ class Readiness:
         attempt = Attempt(leader, signature, roster, now + WINDOW_SECONDS, {leader})
         self.attempts[party] = attempt
         attempt.publish(server, initial=True)
+
+    def admit(self, server, admission):
+        """Commit one agreed roster before publishing any scene assignments.
+
+        Input processing holds one account lock. Here all involved accounts
+        are locked in order before rechecking the live roster under team_lock.
+        A connection that fails after commit must rejoin its saved scene.
+
+        Args:
+            server: Local Global game server hosting the ready check.
+            admission: Deferred assignment returned by the final answer.
+        """
+        attempt = admission.attempt
+        party = admission.party_id
+        handlers = tuple(peer for peer, _ in attempt.peers.values())
+        destination = server.scenes[DESTINATION]
+        with ExitStack() as locks:
+            for handler in sorted(handlers, key=lambda peer: peer.account.id):
+                locks.enter_context(handler.account.lock)
+            try:
+                with server.team_lock:
+                    if (self.attempts.get(party) is not attempt or attempt.outcome != "ready"
+                            or server.world.clock() >= attempt.deadline
+                            or self._snapshot(server, attempt.leader, server.team_peers())
+                            != (party, attempt.signature, attempt.peers)
+                            or any(peer.practice_aircraft is not None or peer.airbus_ride is not None
+                                   for peer in handlers)):
+                        return
+                    entries = tuple((peer.account.id, role) for role, (peer, _) in attempt.peers.items())
+                    roles = server.persist_phoenix_admission(entries, destination)
+                    if roles is None:
+                        return
+                    attempt.outcome = "admitted"
+            except Error as error:
+                record("game_phoenix_admission_unavailable", party_id=party, reason=type(error).__name__)
+                return
+
+            record("game_phoenix_party_admitted", party_id=party, instance=destination.instance)
+            for peer, role in zip(handlers, roles, strict=True):
+                try:
+                    peer.enter_scene(role, destination=destination)
+                except (Error, OSError) as error:
+                    if peer.account.game_socket is peer.request:
+                        peer.account.game_socket = None
+                    with suppress(OSError):
+                        peer.request.shutdown(SHUT_RDWR)
+                    record("game_phoenix_assignment_interrupted", role_id=role["id"], reason=type(error).__name__)
 
     def advance(self, server):
         """Close expired checks and retire their retry guards between requests.

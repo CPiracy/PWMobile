@@ -800,6 +800,7 @@ class Scene:
     practice_admission: PracticeAdmission | dict[str, object] | None = None
     practice_maze: bool = False
     phoenix_readiness: bool = False
+    phoenix_admission_roles: tuple[int, ...] = ()
     maze_phase_checkpoint: tuple[float, float, float] | None = None
     party_ground_loot: bool = False
     copy_deadline: int | None = None
@@ -844,6 +845,14 @@ class Scene:
             raise ValueError("Party ground loot must be explicitly enabled")
         if type(self.phoenix_readiness) is not bool or (self.phoenix_readiness and self.class_id != global_phoenix.SOURCE):
             raise ValueError("Phoenix readiness requires explicit opt-in on scene 6")
+        if (not isinstance(self.phoenix_admission_roles, (list, tuple))
+                or (self.phoenix_admission_roles and (
+                    not self.phoenix_readiness or len(self.phoenix_admission_roles) != 3
+                    or not all(positive_item_integer(role) for role in self.phoenix_admission_roles)
+                    or len(set(self.phoenix_admission_roles)) != 3
+                ))):
+            raise ValueError("Phoenix admission requires readiness and three distinct role IDs")
+        object.__setattr__(self, "phoenix_admission_roles", tuple(self.phoenix_admission_roles))
         if type(self.practice_maze) is not bool:
             raise ValueError("Practice maze entry must be explicitly enabled")
         if self.maze_phase_checkpoint is not None:
@@ -1987,17 +1996,19 @@ class GameHandler(BaseRequestHandler):
                 if (self.account.game_socket is not self.request or
                         not self.server.session_valid(self.account, self.token)):
                     return
-                chat = self.dispatch(message, body, sequence=sequence)
-            if isinstance(chat, PreparedLoudspeakerChat):
+                deferred = self.dispatch(message, body, sequence=sequence)
+            if isinstance(deferred, global_phoenix.Admission):
+                self.server.phoenix_readiness.admit(self.server, deferred)
+            elif isinstance(deferred, PreparedLoudspeakerChat):
                 try:
-                    self.publish_bag_slots(chat.bag_slots)
+                    self.publish_bag_slots(deferred.bag_slots)
                     self.reply(USE_LOUDSPEAKER, b"")
                 finally:
                     for role_id, (peer, player) in self.server.team_peers().items():
-                        if role_id not in chat.blocked_role_ids:
-                            peer.write_reply(RECEIVE_WORLD_CHAT, chat.payload, expected_player=player)
-            elif chat is not None:
-                self.server.broadcast_public_chat(chat)
+                        if role_id not in deferred.blocked_role_ids:
+                            peer.write_reply(RECEIVE_WORLD_CHAT, deferred.payload, expected_player=player)
+            elif deferred is not None:
+                self.server.broadcast_public_chat(deferred)
 
     def dispatch(self, message, body, *, sequence=None):
         """Handle a game frame for the authenticated socket.
@@ -2008,8 +2019,8 @@ class GameHandler(BaseRequestHandler):
             sequence: Sequence number of the client frame, when present.
 
         Returns:
-            A public chat message to deliver after releasing the account lock,
-            or None when no deferred delivery is needed.
+            A public chat message or a party admission to process after
+            releasing the account lock, or None.
         """
         if message == HEARTBEAT:
             self.reply(HEARTBEAT_RESULT, b"")
@@ -2085,8 +2096,7 @@ class GameHandler(BaseRequestHandler):
             return
         if (message in (global_phoenix.OPEN, global_phoenix.ANSWER)
                 and self.server.phoenix_readiness is not None):
-            self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
-            return
+            return self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
                 self.use_mission_portal(transform(body, self.nonce))
@@ -7934,10 +7944,17 @@ class GlobalGameServer(ThreadingTCPServer):
                         if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None]
         self.has_practice_tames = bool(tame_targets)
         self.scenes = {profile.class_id: profile for profile in profiles}
-        phoenix_enabled = any(profile.phoenix_readiness for profile in profiles)
-        if phoenix_enabled and (not scene_players or global_phoenix.DESTINATION not in self.scenes):
-            raise ValueError("Phoenix readiness requires scene players and a registered scene 43")
-        self.phoenix_readiness = global_phoenix.Readiness() if phoenix_enabled else None
+        phoenix = self.scenes.get(global_phoenix.SOURCE)
+        self.phoenix_readiness = None
+        if phoenix is not None and phoenix.phoenix_readiness:
+            destination = self.scenes.get(global_phoenix.DESTINATION)
+            if not scene_players or destination is None:
+                raise ValueError("Phoenix readiness requires scene players and a registered scene 43")
+            if phoenix.phoenix_admission_roles and (
+                destination.exit_to != phoenix.class_id or scene is destination
+            ):
+                raise ValueError("Phoenix admission requires a separate scene 43 with an exit to scene 6")
+            self.phoenix_readiness = global_phoenix.Readiness(phoenix.phoenix_admission_roles)
         if any(profile.copy_reward is not None and (self.bag is None
                or profile.copy_reward["item_id"] not in self.bag.items) for profile in profiles):
             raise ValueError("Group-copy rewards require items configured for the backpack")
@@ -10964,6 +10981,31 @@ class GlobalGameServer(ThreadingTCPServer):
         self.restore_mount(database, role, scene)
         return dict(role, scene_class=scene.class_id, scene_instance=scene.instance,
                     ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
+
+    def persist_phoenix_admission(self, entries, destination):
+        """Write every consenting member's copy destination in one transaction.
+
+        The live roster was checked while holding the participating account
+        locks and the team lock. Validate the saved source and life state before
+        writing any destination, so an unavailable role leaves the group in its source.
+
+        Args:
+            entries: Account ID and character ID pairs in live roster order.
+            destination: Registered authored Phoenix Vale scene.
+
+        Returns:
+            Saved role records in roster order, or None if entry is unavailable.
+
+        Raises:
+            sqlite3.Error: A roster query or scene write failed.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            roles = tuple(database.execute(ROLE_COLUMNS + " AND c.id = ?", entry).fetchone() for entry in entries)
+            if any(role is None or role["scene_class"] != global_phoenix.SOURCE or role["hp"] == 0 for role in roles):
+                return None
+            return tuple(self.save_copy_position(database, account_id, role, destination)
+                         for (account_id, _), role in zip(entries, roles, strict=True))
 
     def restore_wedding_scene(self, account_id, role):
         """Revalidate a saved wedding instance before advertising the room.

@@ -27622,6 +27622,123 @@ class GlobalGameTest(unittest.TestCase):
             saved = game.role("guest", guest_id)
             self.assertEqual((saved["scene_class"], saved["scene_instance"]), (11, source.instance))
 
+    def test_authored_phoenix_admission_is_atomic_and_restores_the_roster(self):
+        """Assign only an approved roster to the configured copy and restore it after reconnect."""
+        accounts = ACCOUNTS | {"third": "phoenix-third-lab-admission-account",
+                               "outsider": "phoenix-outsider-lab-admission-account"}
+        source = Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=(1, 2, 3))
+        copy = Scene(43, SPAWN, instance=37, exit_to=6)
+        factory = partial(GlobalGameServer, scene_players=True)
+        request = integer(1, 43) + integer(2, 1)
+
+        def until(client, expected, *, forbid=()):
+            """Read the selected frame and service heartbeats during asynchronous scene updates."""
+            while (packet := client.receive()) is not None:
+                message, payload = packet
+                if message == expected:
+                    return payload
+                self.assertNotIn(message, forbid)
+                if message == 1:
+                    client.send(2)
+            self.fail(f"Disconnected while waiting for {expected}")
+
+        def barrier(clients):
+            """Verify no scene assignment before each connection's heartbeat response."""
+            for client in clients:
+                client.send(1)
+                self.assertEqual(until(client, 2, forbid=(10954,)), b"")
+
+        def assigned(client, role, scene):
+            """Verify the assigned copy identity and acknowledge it as this role."""
+            scene_fields = dict(scalar_fields(until(client, 10954)))
+            self.assertEqual((scene_fields[1], scene_fields[2]), (scene.class_id, scene.instance))
+            self.assertEqual(dict(scalar_fields(until(client, 12507)))[4], role)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(dict(scalar_fields(until(client, 12432)))[1], role)
+
+        with self.serve(source, extra_scenes=(copy,), game_factory=factory, accounts=accounts,
+                        starting_stats=LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+            now = [1000]
+            web.clock = lambda: now[0]
+            roles = [game.create_role(account_id, name, {2: 0, 3: 1}, ())["id"]
+                     for account_id, name in zip(accounts, ("PhoenixA", "PhoenixB", "PhoenixC", "PhoenixD"),
+                                                 strict=True)]
+
+            def saved_rooms():
+                """Read all four persisted destinations in role order."""
+                with closing(web.connect()) as database:
+                    return [tuple(row) for row in database.execute(
+                        "SELECT scene_class, scene_instance FROM global_roles ORDER BY character_id"
+                    )]
+
+            def select(index, scene=source):
+                """Use a fresh ticket to restore an existing role into the expected scene."""
+                _, ticket = self.ticket(web, tuple(accounts.values())[index])
+                client = stack.enter_context(self.connect(game, ticket))
+                until(client, 10003)
+                client.send(11271, integer(1, roles[index]))
+                self.assertEqual(dict(scalar_fields(until(client, 12354)))[2], roles[index])
+                assigned(client, roles[index], scene)
+                return client
+
+            with closing(web.connect()) as database, database:
+                party = local_party.create(database, roles[0])
+                for role in roles[1:3]:
+                    local_party.join(database, role, party)
+                database.execute(f"""
+                    CREATE TRIGGER reject_phoenix_middle BEFORE UPDATE ON global_roles
+                    WHEN NEW.character_id = {roles[1]} AND NEW.scene_class = 43
+                    BEGIN SELECT RAISE(ABORT, 'test scene write failure'); END
+                """)
+            group = tuple(select(i) for i in range(3))
+            outsider = select(3)
+            leader, member, third = group
+
+            def agree():
+                """Open and finish a check in a known order on the original ready sockets."""
+                leader.send(10426, request)
+                for client in group:
+                    opened = list(scalar_fields(until(client, 11354, forbid=(10954,))))
+                    self.assertIn((6, 1), opened)
+                member.send(10137, request)
+                for client in group:
+                    update = list(scalar_fields(until(client, 11354, forbid=(10954,))))
+                    self.assertEqual([value for field, value in update if field == 2], [1, 1, 0])
+                third.send(10137, request)
+                for client in group:
+                    closed = list(scalar_fields(until(client, 11354, forbid=(10954,))))
+                    self.assertEqual([value for field, value in closed if field == 2], [4, 4, 4])
+
+            agree()
+            barrier((*group, outsider))
+            self.assertEqual(saved_rooms(), [(6, None)] * 4)
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER reject_phoenix_middle")
+            now[0] += 17
+
+            enter_scene = GameHandler.enter_scene
+
+            def lose_assignment(handler, role, **kwargs):
+                """Interrupt the middle client's outgoing scene after the durable admission."""
+                if role["id"] == roles[1] and kwargs.get("destination") is copy:
+                    raise OSError("test scene publication interrupted")
+                return enter_scene(handler, role, **kwargs)
+
+            with patch.object(GameHandler, "enter_scene", lose_assignment):
+                agree()
+                assigned(leader, roles[0], copy)
+                assigned(third, roles[2], copy)
+                while packet := member.receive():
+                    self.assertNotEqual(packet[0], 10954)
+            barrier((outsider,))
+            self.assertEqual(saved_rooms(), [(43, 37)] * 3 + [(6, None)])
+
+            replacement = select(1, copy)
+            replacement.send(10449, b"")
+            assigned(replacement, roles[1], source)
+            barrier((leader, third, outsider))
+            self.assertEqual(saved_rooms(), [(43, 37), (6, 1), (43, 37), (6, None)])
+
     def test_authored_phoenix_readiness_is_bound_to_the_team_and_its_live_roles(self):
         """Close the authored readiness on agreement, refusal, expiry or disconnection."""
         accounts = ACCOUNTS | {"third": "phoenix-third-account-key-for-readiness-test", "outsider": "phoenix-outsider-account-key-for-readiness-test"}

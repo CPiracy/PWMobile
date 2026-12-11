@@ -6085,7 +6085,8 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database:
                 rank = global_guild_training.personal_rank(database, self.role_id, profile.attribute_index)
                 opened = global_guild_training.guild_addition_is_open(database, guild_id)
-            body += global_guild_training.guild_info_fields(profile.attribute_index, cap, rank, opened=opened)
+            hall_level = profile.guild_hall_levels.get(guild_id, cap)
+            body += global_guild_training.guild_info_fields(profile.attribute_index, hall_level, rank, opened=opened)
             expected_guild = guild_id
         with self.send_lock:
             self.write_reply(GUILD_INFO, body, expected_player=self.scene_player, guild_id=expected_guild)

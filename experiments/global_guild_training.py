@@ -1,6 +1,6 @@
 """Personal training ranks for an authored Global guild hall."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sqlite3 import IntegrityError
 
 from global_craft import contribution_balance, save_craft_contribution
@@ -39,10 +39,11 @@ class TrainingProfile:
     guild_limits: dict[int, int]
     rank_costs: tuple[tuple[int, int], ...]
     basic_damage_per_rank: int = 0
+    guild_hall_levels: dict[int, int] = field(default_factory=dict)
 
 
 def parse_training(raw):
-    """Validate costs, caps and the optional basic damage bonus.
+    """Validate costs, caps and the optional hall levels and basic damage bonus.
 
     Args:
         raw: Profile dictionary, or None when training is disabled.
@@ -51,12 +52,13 @@ def parse_training(raw):
         Validated profile or None.
 
     Raises:
-        ValueError: The attribute, a cost, a guild cap, or the bonus is invalid.
+        ValueError: The attribute, a cost, a guild cap or hall level, or the bonus is invalid.
     """
     if raw is None:
         return None
     if (not isinstance(raw, dict)
-            or raw.keys() - {"basic_damage_per_rank"} != {"attribute_index", "guild_limits", "rank_costs"}):
+            or raw.keys() - {"basic_damage_per_rank", "guild_hall_levels"}
+            != {"attribute_index", "guild_limits", "rank_costs"}):
         raise ValueError("Guild training requires an attribute index, guild limits, and rank costs")
     damage_bonus = raw.get("basic_damage_per_rank", 0)
     if "basic_damage_per_rank" in raw and not positive_item_integer(damage_bonus):
@@ -79,7 +81,12 @@ def parse_training(raw):
                 or type(cap) is not int or not 1 <= cap <= len(costs)):
             raise ValueError("Invalid guild ID or training rank cap")
         guild_limits[int(guild)] = cap
-    return TrainingProfile(index, guild_limits, tuple(costs), basic_damage_per_rank=damage_bonus)
+    levels = raw.get("guild_hall_levels", {})
+    if (not isinstance(levels, dict) or not levels.keys() <= limits.keys()
+            or not all(positive_item_integer(level) for level in levels.values())):
+        raise ValueError("Guild training hall levels require configured guild IDs and positive levels")
+    return TrainingProfile(index, guild_limits, tuple(costs), basic_damage_per_rank=damage_bonus,
+                           guild_hall_levels={int(guild): level for guild, level in levels.items()})
 
 
 def training_request(payload, index):
@@ -183,19 +190,19 @@ def personal_rank(database, role_id, index):
     return row[0] if row is not None else 0
 
 
-def guild_info_fields(index, cap, rank, *, opened=True):
+def guild_info_fields(index, hall_level, rank, *, opened=True):
     """Encode the authored hall and its indexed training state in guild info.
 
     Args:
         index: Configured attribute index.
-        cap: Author's hall level and corresponding maximum rank.
+        hall_level: Author's guild hall level shown to the client.
         rank: Personal rank in the configured attribute.
         opened: Whether this guild has the direction enabled.
 
     Returns:
         Training fields to append to the guild info packet.
     """
-    return integer(26, cap) + b"".join(
+    return integer(26, hall_level) + b"".join(
         integer(tag, value if slot == index else 0)
         for tag, value in ((28, int(opened)), (29, rank), (30, 0))
         for slot in range(ATTRIBUTE_COUNT)

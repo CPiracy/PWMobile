@@ -82,20 +82,20 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         client.send(10276, integer(1, 1))
         return self.replies(client)
 
-    def assert_snapshot(self, messages, rank, *, guild=GUILD, cap=2, opened=1):
+    def assert_snapshot(self, messages, rank, *, guild=GUILD, hall_level=2, opened=1):
         """Verify the current hall and all indexed training lists.
 
         Args:
             messages: Packets received during scene confirmation or refresh.
             rank: Expected personal rank in the configured attribute.
             guild: Expected guild GUID.
-            cap: Expected authored hall limit.
+            hall_level: Expected authored guild hall level.
             opened: Expected configured direction state.
         """
         payload, = [payload for message, payload in messages if message == 11279]
         fields = list(scalar_fields(payload))
         self.assertEqual(dict(fields)[1], guild)
-        self.assertEqual(dict(fields)[26], cap)
+        self.assertEqual(dict(fields)[26], hall_level)
         for field, selected in ((28, opened), (29, rank), (30, 0)):
             self.assertEqual([value for tag, value in fields if tag == field],
                              [selected if index == INDEX else 0 for index in range(45)])
@@ -213,7 +213,11 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
     def test_move_to_lower_hall_preserves_rank_and_uses_current_cap(self):
         """Retain the role's attack bonus across hall changes and restarts."""
         high, low = 1, 2
-        profile = PROFILE | {"guild_limits": {str(high): 3, str(low): 1}}
+        profile = PROFILE | {
+            "guild_limits": {str(high): 4, str(low): 2},
+            "guild_hall_levels": {str(high): 2, str(low): 1},
+            "rank_costs": [*PROFILE["rank_costs"], {"contribution": 1, "silver": 1}],
+        }
         target, legacy_target = 739092, 739093
         skill, followup = 739094, 739095
         scene = replace(SCENE, npcs=tuple(
@@ -255,7 +259,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             high_chief = game.create_role("local", "PineKeeper", {2: 0, 3: 1}, ())["id"]
             low_chief = game.create_role("local", "LinenCompass", {2: 0, 3: 1}, ())["id"]
             member = self.seed_role(game, "second", "ReedMarker", contribution=15, silver=30)
-            untrained = game.create_role("second", "SedgeMarker", {2: 0, 3: 1}, ())["id"]
+            untrained = self.seed_role(game, "second", "SedgeMarker", contribution=15, silver=30)
             with closing(game.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 local_guild.create(database, high_chief, "Daystone Crew")
@@ -264,6 +268,8 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 self.assertEqual(local_guild.membership(database, low_chief)["id"], low)
                 local_guild.apply(database, high_chief, "local", {"action": "invite", "target": member})
                 local_guild.accept(database, member, high)
+                local_guild.apply(database, low_chief, "local", {"action": "invite", "target": untrained})
+                local_guild.accept(database, untrained, low)
 
             chief_token, _ = self.ticket(web, game_tests.TEST_KEY)
             member_token, ticket = self.ticket(web, game_tests.OTHER_KEY)
@@ -271,7 +277,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                 self.assertEqual(game_tests.request(web.server_port, "POST", "/world/enter", token,
                                                    {"character_id": role, "locale": "EN"})[0], 200)
             with self.connect(game, ticket) as client:
-                self.assert_snapshot(self.enter(client, member), 0, guild=high, cap=3)
+                self.assert_snapshot(self.enter(client, member), 0, guild=high, hall_level=2)
                 attack(client, 54, 10)
                 for rank, contribution, silver, hp in ((1, 12, 23, 42), (2, 3, 12, 28)):
                     client.send(12639, high_request)
@@ -287,7 +293,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
                                                    {"action": "invite", "target": member})[0], 200)
                 self.assertEqual(game_tests.request(web.server_port, "POST", "/world/guild", member_token,
                                                    {"action": "accept", "guild_id": low})[0], 200)
-                self.assert_snapshot(self.replies(client), 2, guild=low, cap=1)
+                self.assert_snapshot(self.replies(client), 2, guild=low, hall_level=1)
                 for payload in (high_request, low_request):
                     client.send(12639, payload)
                     self.assertEqual(self.replies(client), [])
@@ -296,14 +302,19 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
 
             _, ticket = self.ticket(web, game_tests.OTHER_KEY)
             with self.connect(game, ticket) as client:
-                self.enter(client, untrained)
+                self.assert_snapshot(self.enter(client, untrained), 0, guild=low, hall_level=1)
                 attack(client, 54, 10)
+                for rank, contribution, silver in ((1, 12, 23), (2, 3, 12)):
+                    client.send(12639, low_request)
+                    self.assertEqual(self.take(client, 10152), {1: INDEX, 2: rank, 3: 0, 4: contribution, 5: silver})
+                client.send(12639, low_request)
+                self.assertEqual(self.replies(client), [])
 
         with serve() as (web, game):
             _, ticket = self.ticket(web, game_tests.OTHER_KEY)
             with self.connect(game, ticket) as client:
                 messages = self.enter(client, member)
-                self.assert_snapshot(messages, 2, guild=low, cap=1)
+                self.assert_snapshot(messages, 2, guild=low, hall_level=1)
                 self.assertIn({1: member, 10: 12, 32: 3},
                               [dict(scalar_fields(payload)) for msg, payload in messages if msg == 12432])
                 client.send(12639, low_request)
@@ -315,7 +326,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         with serve(game_factory=legacy_factory) as (web, game):
             _, ticket = self.ticket(web, game_tests.OTHER_KEY)
             with self.connect(game, ticket) as client:
-                self.assert_snapshot(self.enter(client, member), 2, guild=low, cap=1)
+                self.assert_snapshot(self.enter(client, member), 2, guild=low, hall_level=1)
                 now += 1_000_000_000
                 attack(client, 10, 10, actor=legacy_target)
 
@@ -328,6 +339,16 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         for value in (None, True, 0, -1, 1.5, "2", MAX_ITEM_INTEGER + 1):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_training(PROFILE | {"basic_damage_per_rank": value})
+
+    def test_explicit_hall_levels_only_accept_configured_guilds_and_positive_levels(self):
+        """Validate authored hall overrides independently from training costs and caps."""
+        valid = {"1": MAX_ITEM_INTEGER}
+        self.assertEqual(parse_training(PROFILE | {"guild_hall_levels": valid}).guild_hall_levels,
+                         {GUILD: MAX_ITEM_INTEGER})
+        for levels in (None, [], {"2": 1}, {"01": 1}, {GUILD: 1}, {"1": True},
+                       {"1": 0}, {"1": -1}, {"1": "2"}, {"1": MAX_ITEM_INTEGER + 1}):
+            with self.subTest(levels=levels), self.assertRaises(ValueError):
+                parse_training(PROFILE | {"guild_hall_levels": levels})
 
     def test_chief_controls_guild_scoped_direction_and_closed_rank_refuses(self):
         """Keep the authored direction chief-controlled, guild-scoped and persistent."""

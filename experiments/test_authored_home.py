@@ -2,12 +2,13 @@
 
 from contextlib import closing
 from functools import partial
+import json
 import sqlite3
 from struct import unpack
 import unittest
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene
+from global_game import GlobalGameServer, Scene, load_scene
 from global_wire import blob, integer, real, scalar_fields
 import local_campaign
 import test_global_game as game_tests
@@ -29,17 +30,18 @@ class AuthoredHomeTest(unittest.TestCase):
     create = game_tests.GlobalGameTest.create
     flush_commands = game_tests.GlobalGameTest.flush_commands
 
-    def select(self, client, role):
+    def select(self, client, role, *, config=CONFIG):
         """Select an existing role after the loopback login succeeds.
 
         Args:
             client: Loopback TCP client.
             role: Character GUID owned by the authenticated account.
+            config: Expected home settings in the native configuration packet.
         """
         self.take(client, 10003)
         client.send(11271, integer(1, role))
         self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-        self.assertEqual(self.take(client, 12035), CONFIG)
+        self.assertEqual(self.take(client, 12035), config)
 
     def assigned_home(self, client, role):
         """Read the exact self-home binding from the role entry.
@@ -297,6 +299,125 @@ class AuthoredHomeTest(unittest.TestCase):
                 "target": {"role_id": guest, "allowed": allowed}}
         status, response = game_tests.request(web.server_port, "POST", "/world/action", token, body)
         self.assertEqual(status, 200, response)
+
+    def test_owner_upgrades_a_configured_function_and_keeps_it_after_restart(self):
+        """Debit the owner only once and publish the replacement function before the receipt."""
+        profile = self.directory / "home.json"
+        profile.write_text(json.dumps({
+            "class_id": HOME.class_id, "spawn": HOME.spawn, "exit_to": START.class_id,
+            "home_function_upgrade": {
+                "old_guid": 73101, "old_config_id": 733401, "new_guid": 73102, "new_config_id": 733402,
+                "material_id": 734001, "quantity": 2,
+            },
+        }), encoding="utf-8")
+        factory = partial(GlobalGameServer, home_scene=load_scene(profile), home_min_level=1)
+        config = {587: 0, 824: 1, 825: 1}
+        bag = {"slots": 2, "items": {"734001": {"max_stack": 10, "bound": True}}}
+        serve = partial(self.serve, START, game_factory=factory, bag=bag,
+                        starting_stats=game_tests.LAB_STARTING_STATS)
+
+        with serve() as (web, game):
+            owner_token, owner_ticket = self.ticket(web, game_tests.TEST_KEY)
+            _, guest_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, guest_ticket) as guest:
+                roles, homes = [], []
+                for client, name in ((owner, "CedarSmith"), (guest, "LinenVisitor")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.assertEqual(self.take(client, 12035), config)
+                    homes.append(self.assigned_home(client, role))
+                    self.expect_scene(client, role, START)
+                    self.acknowledge(client)
+                    roles.append(role)
+                owner_id, guest_id = roles
+                home, guest_home = homes
+                request = integer(1, home) + integer(2, 73101)
+                self.set_guest_access(web, owner_token, owner_id, guest_id, allowed=True)
+                owner.send(10984, request)
+                self.flush_commands(owner)
+
+                for client, role in ((owner, owner_id), (guest, guest_id)):
+                    client.send(11866, integer(1, home))
+                    self.expect_scene(client, role, HOME, instance=owner_id)
+                    self.expect_home_function(client, home, owner_id, 73101, 733401, entering=True)
+
+                self.assertTrue(game.grant_item("second", guest_id, 734001, 4))
+                self.take(guest, 10408)
+                self.assertTrue(game.grant_item("local", owner_id, 734001, 1))
+                self.take(owner, 10408)
+                guest.send(10984, request)
+                self.flush_commands(guest)
+                owner.send(10984, request)
+                self.flush_commands(owner)
+                self.assertTrue(game.grant_item("local", owner_id, 734001, 3))
+                self.take(owner, 10408)
+
+                for invalid in (integer(1, home + 1) + integer(2, 73101),
+                                integer(1, home) + integer(2, 73102), request + integer(2, 73101)):
+                    owner.send(10984, invalid)
+                    self.flush_commands(owner)
+
+                with closing(game.world.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_home_upgrade BEFORE UPDATE ON campaign_state
+                        BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+                    """)
+                    owner.send(10984, request)
+                    self.flush_commands(owner)
+                    database.execute("DROP TRIGGER reject_home_upgrade")
+                    self.assertEqual(list(map(tuple, database.execute("""
+                        SELECT character_id, quantity FROM global_bag ORDER BY character_id
+                    """))), [(owner_id, 4), (guest_id, 4)])
+
+                owner.send(10984, request)
+                self.expect_home_function(owner, home, owner_id, 73102, 733402)
+                self.assertEqual(self.take(owner, 12966), {1: 0, 2: home, 3: 73101, 4: 73102})
+                item = dict(scalar_fields(self.take(owner, 10408)[3]))
+                self.assertEqual((item[1], item[4]), (734001, 2))
+                self.expect_home_function(guest, home, owner_id, 73102, 733402)
+                owner.send(10984, request)
+                self.flush_commands(owner)
+
+        with serve() as (web, game):
+            for key, role, own_home in ((game_tests.TEST_KEY, owner_id, home),
+                                        (game_tests.OTHER_KEY, guest_id, guest_home)):
+                _, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.select(client, role, config=config)
+                    self.assertEqual(self.assigned_home(client, role), own_home)
+                    self.expect_scene(client, role, HOME, instance=owner_id)
+                    self.expect_home_function(client, home, owner_id, 73102, 733402, entering=True)
+                    client.send(10984, request)
+                    self.flush_commands(client)
+            with closing(game.world.connect()) as database:
+                self.assertEqual(list(map(tuple, database.execute("""
+                    SELECT character_id, quantity FROM global_bag ORDER BY character_id
+                """))), [(owner_id, 2), (guest_id, 4)])
+
+    def expect_home_function(self, client, home, owner_id, guid, config_id, *, entering=False):
+        """Read the authored function list and optionally complete scene entry.
+
+        Args:
+            client: Loopback TCP client receiving the scene-home snapshot.
+            home: Identifier of the active home.
+            owner_id: Character who owns the home.
+            guid: Expected function instance identifier.
+            config_id: Expected function configuration identifier.
+            entering: Whether the test must acknowledge initial scene entry.
+        """
+        if entering:
+            client.send(10276, integer(1, 1))
+            client.send(1)
+        snapshot = self.take(client, 12510, repeated=True)
+        self.assertEqual([dict(scalar_fields(body)) for field, body in snapshot if field == 64],
+                         [{1: guid, 2: config_id}])
+        self.assertEqual(dict(snapshot)[66], 1)
+        self.assertEqual([dict(snapshot)[field] for field in (1, 2, 3)], [2, home, owner_id])
+        if entering:
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet == (1, b""):
+                    client.send(2)
 
     def test_owner_relocates_one_saved_object_through_the_native_editor(self):
         """Move a legacy object in the owned scene and restore it from SQLite."""

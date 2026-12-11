@@ -103,10 +103,11 @@ from global_ground_items import (
     pickup_object_id, place_ground_drop,
 )
 from global_homestead import (
-    ENTER_HOME, FREE_SETTLEMENT, HOME_SETTLEMENT_SCHEMA, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL,
-    OPEN_HOME_LEVEL_FIELD, OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, SCENE_BUILDING_UPDATE, SETTLE_HOME,
-    SYNC_HOME_DATA, can_visit_home, free_home_settlement, home_layout_message, map_reply, move_home_building,
-    personal_home, personal_home_message, personal_home_owner, prepare_personal_home, requested_home, settle_home,
+    ENTER_HOME, FREE_SETTLEMENT, HOME_FUNCTION_UPGRADED, HOME_SETTLEMENT_SCHEMA, MAP_REQUESTS, OPEN_HOME_FIELD,
+    OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, SCENE_BUILDING_UPDATE,
+    SETTLE_HOME, SYNC_HOME_DATA, UPGRADE_HOME_FUNCTION, HomeFunctionUpgrade, can_visit_home, free_home_settlement,
+    home_layout_message, map_reply, move_home_building, personal_home, personal_home_message, personal_home_owner,
+    prepare_personal_home, requested_home, requested_home_function, settle_home,
 )
 from global_inventory import (
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
@@ -791,10 +792,15 @@ class Scene:
     jump_landing: global_jump.LandingProfile | dict[str, object] | None = None
     wedding_scene_class: int | None = None
     mission_portal: MissionPortal | dict[str, object] | None = None
+    home_function_upgrade: HomeFunctionUpgrade | dict[str, int] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
-        """Normalize scene profiles and check that authored actors exist in the scene."""
+        """Normalize scene profiles and validate their authored actors and rules.
+
+        Raises:
+            ValueError: A scene, actor, or configured rule has invalid data.
+        """
         if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
             raise ValueError("Invalid scene class or instance")
         if not valid_position(self.spawn):
@@ -894,6 +900,8 @@ class Scene:
                                               for point in (portal.entrance.position, portal.destination)):
                 raise ValueError("Mission portal requires ground surfaces at both ends")
             object.__setattr__(self, "mission_portal", portal)
+        if self.home_function_upgrade is not None and not isinstance(self.home_function_upgrade, HomeFunctionUpgrade):
+            object.__setattr__(self, "home_function_upgrade", HomeFunctionUpgrade.parse(self.home_function_upgrade))
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
@@ -2348,12 +2356,15 @@ class GameHandler(BaseRequestHandler):
                 if claimed:
                     self.reply(FREE_SETTLEMENT, integer(1, 0))
             return
-        if message == OPERATE_SCENE_BUILDING:
+        if message in (OPERATE_SCENE_BUILDING, UPGRADE_HOME_FUNCTION):
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id
                     and self.scene.instance == self.role_id
                     and self.server.active_handler(self.account, self.role_id) is self):
-                self.sync_home_layout(transform(body, self.nonce))
+                if message == OPERATE_SCENE_BUILDING:
+                    self.sync_home_layout(transform(body, self.nonce))
+                elif self.server.home_scene.home_function_upgrade is not None:
+                    self.upgrade_home_function(transform(body, self.nonce))
             return
         if message == ENTER_HOME and self.server.home_scene is not None:
             if (self.scene_acknowledged and not self.role_selection_pending
@@ -6427,6 +6438,9 @@ class GameHandler(BaseRequestHandler):
     def sync_home_layout(self, edit=None):
         """Publish a scene-home snapshot or its committed object update.
 
+        A full snapshot includes the current function when its upgrade is
+        configured in the authored home scene.
+
         Args:
             edit: Optional editor operation from the confirmed master.
         """
@@ -6441,7 +6455,8 @@ class GameHandler(BaseRequestHandler):
                 layout.require_plot_access(owner, self.role_id)
                 if edit is None:
                     message = SYNC_HOME_DATA
-                    payload = home_layout_message(guid, owner, layout, self.scene.spawn)
+                    payload = home_layout_message(guid, owner, layout, self.scene.spawn,
+                                                  self.server.home_scene.home_function_upgrade)
                 else:
                     message = SCENE_BUILDING_UPDATE
                     payload = move_home_building(edit, guid, owner, layout, self.scene.spawn)
@@ -6455,7 +6470,51 @@ class GameHandler(BaseRequestHandler):
             return
         self.reply(message, payload)
         if edit is not None:
-            self.server.broadcast_home_building_update(self, owner, payload)
+            self.server.broadcast_home_update(self, owner, SCENE_BUILDING_UPDATE, payload)
+
+    def upgrade_home_function(self, payload):
+        """Commit the selected function upgrade and its configured material cost.
+
+        A stale function GUID cannot spend materials again. Publish the
+        replacement function before the receipt so the client can resolve it.
+
+        Args:
+            payload: Encoded request from the active owner in their home scene.
+        """
+        request = requested_home_function(payload)
+        upgrade = self.server.home_scene.home_function_upgrade
+        if request is None or request[1] != upgrade.old_guid:
+            return
+        home_guid, old_guid = request
+        owner = self.role_id
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                if personal_home(database, owner) != home_guid:
+                    return
+                layout = local_campaign.load(database, owner, int(self.server.world.clock()))
+                layout.require_plot_access(owner, owner)
+                completed = layout.data.setdefault("home_function_upgrades", [])
+                if old_guid in completed:
+                    return
+                slots = spend_material(database, owner, upgrade.material_id, upgrade.quantity)
+                if slots is None:
+                    return
+                completed.append(old_guid)
+                local_campaign.save(database, owner, layout)
+                snapshot = home_layout_message(home_guid, owner, layout, self.scene.spawn, upgrade)
+        except RuleError:
+            return
+        except sqlite3.Error:
+            record("game_home_upgrade_unavailable", role_id=owner)
+            return
+        try:
+            self.reply(SYNC_HOME_DATA, snapshot)
+            self.reply(HOME_FUNCTION_UPGRADED,
+                       integer(1, 0) + integer(2, home_guid) + integer(3, old_guid) + integer(4, upgrade.new_guid))
+            self.publish_bag_slots(slots)
+        finally:
+            self.server.broadcast_home_update(self, owner, SYNC_HOME_DATA, snapshot)
 
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.
@@ -7632,6 +7691,9 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Personal homes require a separate scene without practice or duel rules")
         self.home_scene = home_scene
+        if home_scene is not None and (upgrade := home_scene.home_function_upgrade) is not None:
+            if self.bag is None or upgrade.material_id not in self.bag.items:
+                raise ValueError("A home function upgrade requires its material in the backpack profile")
         self.home_min_level = home_min_level or (1 if home_scene is not None else OPEN_HOME_LEVEL)
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
         flight_rewards = [profile.practice_flight.tutorial_reward for profile in profiles
@@ -8077,16 +8139,16 @@ class GlobalGameServer(ThreadingTCPServer):
             except OSError:
                 pass
 
-    def broadcast_home_building_update(self, author, owner_id, payload):
-        """Send a committed home edit to active guests who may enter the home.
+    def broadcast_home_update(self, author, owner_id, message, payload):
+        """Send committed home state to active guests with current access.
 
-        Queue the edit against the guest's confirmed scene entry so a change
-        of role, room, or guest permission can invalidate it before delivery.
+        Check the confirmed scene entry and guest permission before delivery.
 
         Args:
-            author: Handler that committed the building edit.
-            owner_id: Owner whose home instance contains the edit.
-            payload: Encoded building update to publish.
+            author: Handler that committed the home update.
+            owner_id: Owner whose home instance contains the update.
+            message: Game message carrying the home snapshot or edit.
+            payload: Encoded home update.
         """
         with self.connections_lock:
             peers = tuple(self.connections)
@@ -8104,7 +8166,7 @@ class GlobalGameServer(ThreadingTCPServer):
                                     or not self.session_valid(peer.account, peer.token)
                                     or not can_visit_home(database, owner_id, peer.role_id, now)):
                                 continue
-                            peer.write_reply(SCENE_BUILDING_UPDATE, payload, expected_player=peer.scene_player)
+                            peer.write_reply(message, payload, expected_player=peer.scene_player)
                     except OSError:
                         pass
         except sqlite3.Error:

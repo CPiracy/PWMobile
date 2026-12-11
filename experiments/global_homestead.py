@@ -1,8 +1,10 @@
 """Homestead Tribe maps and private homes for the authored TCP profile."""
 
+from dataclasses import dataclass
 from math import floor
 from struct import unpack
 
+from global_inventory import positive_item_integer
 from global_wire import blob, integer, real, scalar_fields
 from local_campaign import CONTENT, load
 from local_rules import RuleError
@@ -20,6 +22,8 @@ SYNC_HOME_DATA = 12510
 ENTER_HOME = 11866
 OPERATE_SCENE_BUILDING = 12712
 SCENE_BUILDING_UPDATE = 10971
+UPGRADE_HOME_FUNCTION = 10984
+HOME_FUNCTION_UPGRADED = 12966
 SELF_HOME_TYPE = 1
 SCENE_HOME_TYPE = 2
 MOVE_BUILDING = 2
@@ -45,6 +49,70 @@ HOME_SETTLEMENT_SCHEMA = """
         UNIQUE (region, plot)
     )
 """
+
+
+@dataclass(frozen=True)
+class HomeFunctionUpgrade:
+    """Describe one optional authored transition between two function entries."""
+
+    old_guid: int
+    old_config_id: int
+    new_guid: int
+    new_config_id: int
+    material_id: int
+    quantity: int
+
+    def __post_init__(self):
+        """Check identifiers and cost for a single transition.
+
+        Raises:
+            ValueError: Entry identifiers are invalid or repeated, or the material cost is invalid.
+        """
+        if (not all(type(guid) is int and 0 < guid < NO_HOME_GUID for guid in (self.old_guid, self.new_guid))
+                or self.old_guid == self.new_guid or self.old_config_id == self.new_config_id
+                or not all(positive_item_integer(value) for value in (
+                    self.old_config_id, self.new_config_id, self.material_id, self.quantity
+                ))):
+            raise ValueError("A home function upgrade requires distinct entries and positive IDs and quantity")
+
+    @classmethod
+    def parse(cls, config):
+        """Validate one upgrade in the authored home scene profile.
+
+        Args:
+            config: Mapping with the old and new function GUIDs, their
+                configuration IDs, the material ID, and its quantity.
+
+        Returns:
+            The validated function transition.
+
+        Raises:
+            ValueError: Required fields are missing or outside their supported range.
+        """
+        if not isinstance(config, dict) or config.keys() != {
+            "old_guid", "old_config_id", "new_guid", "new_config_id", "material_id", "quantity"
+        }:
+            raise ValueError("A home function upgrade requires two function entries and a material cost")
+        return cls(**config)
+
+
+def requested_home_function(payload):
+    """Read the home and selected function GUIDs from an upgrade request.
+
+    Args:
+        payload: Protobuf body of the function upgrade request.
+
+    Returns:
+        The home and function GUIDs, or None for a malformed request.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    if len(fields) == len(values) == 2:
+        return values[1], values[2]
+    return None
 
 
 def personal_home(database, role_id):
@@ -150,17 +218,19 @@ def requested_home(payload):
     return guid if 0 < guid < NO_HOME_GUID else None
 
 
-def home_layout_message(home_guid, owner_id, campaign, spawn):
-    """Encode the current placed objects as a scene-home synchronization.
+def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=None):
+    """Encode the current placement and configured function for the home scene.
 
     Args:
         home_guid: Stable identifier of the home whose scene was assigned.
         owner_id: Character who owns that home.
         campaign: Authorized owner's loaded plot state.
         spawn: Scene spawn used as the origin of the authored grid.
+        function_upgrade: Optional authored function and its available upgrade.
 
     Returns:
-        Native SceneHome payload carrying the replacement element list.
+        Native SceneHome payload carrying the replacement element list and,
+        when configured, the current function list.
     """
     base_x, base_y, base_z = map(floor, spawn)
     payload = integer(1, SCENE_HOME_TYPE) + integer(2, home_guid) + integer(3, owner_id)
@@ -172,7 +242,14 @@ def home_layout_message(home_guid, owner_id, campaign, spawn):
             element = (integer(1, item["guid"]) + integer(2, wire_id) + integer(3, 0)
                        + real(4, base_x + x) + real(5, base_y) + real(6, base_z + z))
             payload += blob(20, element)
-    return payload + integer(48, 1)
+    payload += integer(48, 1)
+    if function_upgrade is not None:
+        if function_upgrade.old_guid in campaign.data.get("home_function_upgrades", ()):
+            guid, config_id = function_upgrade.new_guid, function_upgrade.new_config_id
+        else:
+            guid, config_id = function_upgrade.old_guid, function_upgrade.old_config_id
+        payload += blob(64, integer(1, guid) + integer(2, config_id)) + integer(66, 1)
+    return payload
 
 
 def move_home_building(payload, home_guid, owner_id, campaign, spawn):

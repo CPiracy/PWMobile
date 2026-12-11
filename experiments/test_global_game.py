@@ -19737,8 +19737,10 @@ class GlobalGameTest(unittest.TestCase):
                 second.send(12890, attack)
                 self.assertFalse({10639, 11292, 11468} & dict(through(second)).keys())
                 first.send(10483, integer(1, drop_id))
-                self.assertIn((12749, {1: drop_id, 2: 1}), through(first))
                 second.send(10483, integer(1, drop_id))
+                denied = through(first)
+                self.assertIn((12749, {1: drop_id, 2: 1}), denied)
+                self.assertNotIn(10408, dict(denied))
                 picked = through(second)
                 self.assertIn((12749, {1: drop_id, 2: 0}), picked)
                 update, = [body for message, body in picked if message == 10408]

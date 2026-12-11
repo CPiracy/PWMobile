@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from global_game import GlobalGameServer, Scene, load_scene
+import global_homestead
 from global_wire import blob, integer, real, scalar_fields
 import local_campaign
 import test_global_game as game_tests
@@ -29,6 +30,21 @@ class AuthoredHomeTest(unittest.TestCase):
     take = game_tests.GlobalGameTest.take
     create = game_tests.GlobalGameTest.create
     flush_commands = game_tests.GlobalGameTest.flush_commands
+
+    def test_home_stats_are_optional_and_reject_invalid_values(self):
+        """Keep the default home snapshot unchanged and validate UI fixture values."""
+        payload = global_homestead.home_layout_message(
+            1, 2, local_campaign.Campaign(0), HOME.spawn,
+        )
+        self.assertFalse({8, 9, 10, 11} & {tag for tag, _ in scalar_fields(payload)})
+        for stats in (
+            {"level": True, "plant": 180, "tame": 180, "mining": 180},
+            {"level": 1, "plant": -1, "tame": 180, "mining": 180},
+            {"level": 1, "plant": 180, "tame": 180, "mining": 2**31},
+            {"level": 1, "plant": 180, "tame": 180},
+        ):
+            with self.subTest(stats=stats), self.assertRaises(ValueError):
+                Scene(HOME.class_id, HOME.spawn, home_stats=stats)
 
     def select(self, client, role, *, config=CONFIG):
         """Select an existing role after the loopback login succeeds.
@@ -309,6 +325,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 "old_guid": 73101, "old_config_id": 733401, "new_guid": 73102, "new_config_id": 733402,
                 "material_id": 734001, "quantity": 2,
             },
+            "home_stats": {"level": 1, "plant": 180, "tame": 180, "mining": 180},
         }), encoding="utf-8")
         factory = partial(GlobalGameServer, home_scene=load_scene(profile), home_min_level=1)
         config = {587: 0, 824: 1, 825: 1}
@@ -339,7 +356,8 @@ class AuthoredHomeTest(unittest.TestCase):
                 for client, role in ((owner, owner_id), (guest, guest_id)):
                     client.send(11866, integer(1, home))
                     self.expect_scene(client, role, HOME, instance=owner_id)
-                    self.expect_home_function(client, home, owner_id, 73101, 733401, entering=True)
+                    self.expect_home_function(client, home, owner_id, 73101, 733401, entering=True,
+                                              stats={8: 1, 9: 180, 10: 180, 11: 180})
 
                 self.assertTrue(game.grant_item("second", guest_id, 734001, 4))
                 self.take(guest, 10408)
@@ -370,11 +388,13 @@ class AuthoredHomeTest(unittest.TestCase):
                     """))), [(owner_id, 4), (guest_id, 4)])
 
                 owner.send(10984, request)
-                self.expect_home_function(owner, home, owner_id, 73102, 733402)
+                self.expect_home_function(owner, home, owner_id, 73102, 733402,
+                                          stats={8: 1, 9: 180, 10: 180, 11: 180})
                 self.assertEqual(self.take(owner, 12966), {1: 0, 2: home, 3: 73101, 4: 73102})
                 item = dict(scalar_fields(self.take(owner, 10408)[3]))
                 self.assertEqual((item[1], item[4]), (734001, 2))
-                self.expect_home_function(guest, home, owner_id, 73102, 733402)
+                self.expect_home_function(guest, home, owner_id, 73102, 733402,
+                                          stats={8: 1, 9: 180, 10: 180, 11: 180})
                 owner.send(10984, request)
                 self.flush_commands(owner)
 
@@ -386,7 +406,8 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.select(client, role, config=config)
                     self.assertEqual(self.assigned_home(client, role), own_home)
                     self.expect_scene(client, role, HOME, instance=owner_id)
-                    self.expect_home_function(client, home, owner_id, 73102, 733402, entering=True)
+                    self.expect_home_function(client, home, owner_id, 73102, 733402, entering=True,
+                                              stats={8: 1, 9: 180, 10: 180, 11: 180})
                     client.send(10984, request)
                     self.flush_commands(client)
             with closing(game.world.connect()) as database:
@@ -394,7 +415,7 @@ class AuthoredHomeTest(unittest.TestCase):
                     SELECT character_id, quantity FROM global_bag ORDER BY character_id
                 """))), [(owner_id, 2), (guest_id, 4)])
 
-    def expect_home_function(self, client, home, owner_id, guid, config_id, *, entering=False):
+    def expect_home_function(self, client, home, owner_id, guid, config_id, *, entering=False, stats=None):
         """Read the authored function list and optionally complete scene entry.
 
         Args:
@@ -404,6 +425,7 @@ class AuthoredHomeTest(unittest.TestCase):
             guid: Expected function instance identifier.
             config_id: Expected function configuration identifier.
             entering: Whether the test must acknowledge initial scene entry.
+            stats: Optional authored home snapshot fields for the UI fixture.
         """
         if entering:
             client.send(10276, integer(1, 1))
@@ -413,6 +435,8 @@ class AuthoredHomeTest(unittest.TestCase):
                          [{1: guid, 2: config_id}])
         self.assertEqual(dict(snapshot)[66], 1)
         self.assertEqual([dict(snapshot)[field] for field in (1, 2, 3)], [2, home, owner_id])
+        if stats is not None:
+            self.assertEqual({field: dict(snapshot)[field] for field in stats}, stats)
         if entering:
             while (packet := client.receive()) != (2, b""):
                 self.assertIsNotNone(packet)

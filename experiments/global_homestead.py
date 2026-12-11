@@ -35,6 +35,7 @@ REGION_COUNT = 12
 PLOTS_PER_REGION = 20
 NO_HOME_GUID = 2**64 - 1
 MAP_REQUESTS = (REGION_HOME_COUNTS_REQUEST, REGION_CHANNELS_REQUEST, CHANNEL_MAP_REQUEST)
+MAX_HOME_STAT = 2**31 - 1
 PERSONAL_HOME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_personal_homes (
         home_guid INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,6 +50,52 @@ HOME_SETTLEMENT_SCHEMA = """
         UNIQUE (region, plot)
     )
 """
+
+
+@dataclass(frozen=True)
+class HomeStats:
+    """Provide optional client snapshot values for the authored home UI."""
+
+    level: int
+    plant: int
+    tame: int
+    mining: int
+
+    def __post_init__(self):
+        """Validate the authored values for the client home snapshot.
+
+        Raises:
+            ValueError: A value is not a nonnegative signed int32.
+        """
+        if not all(type(value) is int and 0 <= value <= MAX_HOME_STAT
+                   for value in (self.level, self.plant, self.tame, self.mining)):
+            raise ValueError("Home snapshot stats must be nonnegative int32 values")
+
+    @classmethod
+    def parse(cls, config):
+        """Parse the exact optional Home UI snapshot fields.
+
+        Args:
+            config: Mapping with level, plant, tame, and mining values.
+
+        Returns:
+            Validated client snapshot values.
+
+        Raises:
+            ValueError: Fields are missing, extra, or outside the supported range.
+        """
+        if not isinstance(config, dict) or config.keys() != {"level", "plant", "tame", "mining"}:
+            raise ValueError("Home stats require level, plant, tame, and mining")
+        return cls(**config)
+
+    def message(self):
+        """Encode the confirmed Global 12510 fields for the authored UI fixture.
+
+        Returns:
+            Protobuf fields 8 through 11 for the home scene snapshot.
+        """
+        return (integer(8, self.level) + integer(9, self.plant) + integer(10, self.tame)
+                + integer(11, self.mining))
 
 
 @dataclass(frozen=True)
@@ -218,7 +265,7 @@ def requested_home(payload):
     return guid if 0 < guid < NO_HOME_GUID else None
 
 
-def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=None):
+def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=None, home_stats=None):
     """Encode the current placement and configured function for the home scene.
 
     Args:
@@ -227,6 +274,7 @@ def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=N
         campaign: Authorized owner's loaded plot state.
         spawn: Scene spawn used as the origin of the authored grid.
         function_upgrade: Optional authored function and its available upgrade.
+        home_stats: Optional client snapshot values for the native upgrade UI.
 
     Returns:
         Native SceneHome payload carrying the replacement element list and,
@@ -249,6 +297,8 @@ def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=N
         else:
             guid, config_id = function_upgrade.old_guid, function_upgrade.old_config_id
         payload += blob(64, integer(1, guid) + integer(2, config_id)) + integer(66, 1)
+    if home_stats is not None:
+        payload += home_stats.message()
     return payload
 
 

@@ -106,7 +106,8 @@ from global_ground_items import (
 from global_homestead import (
     ENTER_HOME, FREE_SETTLEMENT, HOME_FUNCTION_UPGRADED, HOME_SETTLEMENT_SCHEMA, MAP_REQUESTS, OPEN_HOME_FIELD,
     OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, SCENE_BUILDING_UPDATE,
-    SETTLE_HOME, SYNC_HOME_DATA, UPGRADE_HOME_FUNCTION, HomeFunctionUpgrade, can_visit_home, free_home_settlement,
+    SETTLE_HOME, SYNC_HOME_DATA, UPGRADE_HOME_FUNCTION, HomeFunctionUpgrade, HomeStats, can_visit_home,
+    free_home_settlement,
     home_layout_message, map_reply, move_home_building, personal_home, personal_home_message, personal_home_owner,
     prepare_personal_home, requested_home, requested_home_function, settle_home,
 )
@@ -804,6 +805,7 @@ class Scene:
     wedding_booking_guest_id: int | None = None
     mission_portal: MissionPortal | dict[str, object] | None = None
     home_function_upgrade: HomeFunctionUpgrade | dict[str, int] | None = None
+    home_stats: HomeStats | dict[str, int] | None = None
     ball_round_id: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
@@ -922,6 +924,8 @@ class Scene:
             object.__setattr__(self, "mission_portal", portal)
         if self.home_function_upgrade is not None and not isinstance(self.home_function_upgrade, HomeFunctionUpgrade):
             object.__setattr__(self, "home_function_upgrade", HomeFunctionUpgrade.parse(self.home_function_upgrade))
+        if self.home_stats is not None and not isinstance(self.home_stats, HomeStats):
+            object.__setattr__(self, "home_stats", HomeStats.parse(self.home_stats))
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
@@ -6636,7 +6640,8 @@ class GameHandler(BaseRequestHandler):
                 if edit is None:
                     message = SYNC_HOME_DATA
                     payload = home_layout_message(guid, owner, layout, self.scene.spawn,
-                                                  self.server.home_scene.home_function_upgrade)
+                                                  self.server.home_scene.home_function_upgrade,
+                                                  self.server.home_scene.home_stats)
                 else:
                     message = SCENE_BUILDING_UPDATE
                     payload = move_home_building(edit, guid, owner, layout, self.scene.spawn)
@@ -6682,7 +6687,8 @@ class GameHandler(BaseRequestHandler):
                     return
                 completed.append(old_guid)
                 local_campaign.save(database, owner, layout)
-                snapshot = home_layout_message(home_guid, owner, layout, self.scene.spawn, upgrade)
+                snapshot = home_layout_message(home_guid, owner, layout, self.scene.spawn, upgrade,
+                                               self.server.home_scene.home_stats)
         except RuleError:
             return
         except sqlite3.Error:

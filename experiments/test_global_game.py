@@ -20415,6 +20415,90 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.read_scene(client, role, class_id=destination.class_id, include_config=False),
                                      destination.spawn)
 
+    def test_practice_onsite_revival_debits_once_and_keeps_the_defeat_position(self):
+        """Keep defeat state on refusal and restore it atomically at the paid position."""
+        scene = Scene(74232, (0, 0, 0), practice_recovery=True,
+                      npcs=(SceneNpc(600, 612, (8, 0, 0), 1, 0),))
+        defeat_position = (2.0, 0.0, 0.0)
+        shop = {"shop_id": 91, "scene_class": scene.class_id, "npc_data_id": 612, "radius": 2,
+                "starting_balances": {"0": 499}, "offers": {
+                    "62": {"item_id": 6000, "buy_currency": 0, "buy_price": 7, "sell_currency": 0, "sell_price": 1},
+                }}
+        onsite = integer(1, 0)
+        serve = partial(self.serve, scene, shop=shop, bag=HEALING_BAG, starting_stats=LAB_STARTING_STATS)
+
+        def acknowledge(client, hp, mp, silver):
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            self.take(client, 11606)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: silver})
+            stats = self.take(client, 12432)
+            self.assertEqual((stats[2], stats[3]), (hp, mp))
+            self.assertEqual(self.take(client, 10716), {1: role, 6: int(hp == 0)})
+
+        def saved(web, game):
+            state = game.role("local", role)
+            with closing(web.connect()) as database:
+                wallet = database.execute(
+                    "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,),
+                ).fetchone()
+            status = tuple(state[key] for key in ("scene_class", "x", "y", "z", "hp", "mp"))
+            return status, wallet[0] if wallet else 499
+
+        with serve() as (web, game), ExitStack() as stack:
+            client = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+            self.take(client, 10003)
+            role = self.create(client, "SiteRevive")
+            self.read_scene(client, role, class_id=scene.class_id)
+            acknowledge(client, 49, 61, 499)
+            client.send(13032, position(defeat_position))
+            self.flush_commands(client)
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET hp = 0, mp = 7 WHERE character_id = ?", (role,))
+            defeated = (scene.class_id, *defeat_position, 0, 7)
+            client.send(12399, onsite)
+            self.flush_commands(client)
+            self.assertEqual(saved(web, game), (defeated, 499))
+
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO global_wallet VALUES (?, 0, 1100)", (role,))
+                database.execute("""
+                    CREATE TRIGGER reject_onsite_revival BEFORE UPDATE OF hp ON global_role_stats
+                    WHEN OLD.hp = 0 AND NEW.hp > 0 BEGIN SELECT RAISE(IGNORE); END
+                """)
+            client.send(12399, onsite)
+            self.assertIsNone(client.receive_before_disconnect())
+            self.assertEqual(saved(web, game), (defeated, 1100))
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER reject_onsite_revival")
+
+            replacement = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+            self.take(replacement, 10003)
+            replacement.send(11271, integer(1, role))
+            self.assertEqual(self.take(replacement, 12354), {1: 0, 2: role})
+            self.assertEqual(self.read_scene(replacement, role, class_id=scene.class_id), defeat_position)
+            acknowledge(replacement, 0, 7, 1100)
+
+            replacement.send(12399, onsite)
+            revived = self.take(replacement, 12643)
+            self.assertEqual(revived[1], role)
+            self.assertEqual(tuple(struct.unpack("<f", revived[tag])[0] for tag in (2, 3, 4)), defeat_position)
+            stats = self.take(replacement, 12432)
+            self.assertEqual((stats[2], stats[3]), (49, 61))
+            self.assertEqual(self.take(replacement, 10716), {1: role, 6: 0})
+            self.assertEqual(self.take(replacement, 12432), {1: role, 10: 600})
+
+            replacement.send(12399, onsite)
+            self.flush_commands(replacement)
+            self.assertEqual(saved(web, game), ((scene.class_id, *defeat_position, 49, 61), 600))
+
+            reentered = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+            self.take(reentered, 10003)
+            reentered.send(11271, integer(1, role))
+            self.assertEqual(self.take(reentered, 12354), {1: 0, 2: role})
+            self.assertEqual(self.read_scene(reentered, role, class_id=scene.class_id), defeat_position)
+            acknowledge(reentered, 49, 61, 600)
+
     def test_authored_vendor_recovers_hp_and_mp_after_combat_with_one_silver_charge(self):
         """Recover at the selected vendor, with failed writes and reconnect visible over TCP."""
         target, basic_skill, skill = 8001, 77001, 77002

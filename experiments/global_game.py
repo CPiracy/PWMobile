@@ -250,6 +250,9 @@ PRACTICE_BATTLE_SCORE = 13057
 PRACTICE_BATTLE_RESULT = 10943
 PRACTICE_BATTLE_SECONDS = 900
 PRACTICE_RECOVERY_REQUEST = 12399
+PRACTICE_RECOVERY_ONSITE = integer(1, 0)
+PRACTICE_RECOVERY_SILVER = 500
+PRACTICE_RECOVERY_RESULT = 12643
 PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS = (integer(1, 2), integer(1, 5))
 NPC_RECOVERY_REQUEST = 10531
 AUTO_COMBAT_UPDATE = 11214
@@ -2132,11 +2135,23 @@ class GameHandler(BaseRequestHandler):
         if message == global_pet_feeding.FEED_REQUEST and self.server.scene_players:
             self.feed_practice_pet(transform(body, self.nonce))
             return
-        if (message == PRACTICE_RECOVERY_REQUEST and self.scene_acknowledged and not self.role_selection_pending
-                and self.scene.practice_recovery
-                and transform(body, self.nonce) in PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS):
-            recovered = self.server.recover_practice_role(self.account.id, self.role_id, self.scene)
-            if recovered is not None:
+        if message == PRACTICE_RECOVERY_REQUEST:
+            if not (self.scene_acknowledged and not self.role_selection_pending and self.scene.practice_recovery):
+                return
+            payload = transform(body, self.nonce)
+            onsite = payload == PRACTICE_RECOVERY_ONSITE
+            if not onsite and payload not in PRACTICE_RECOVERY_CHECKPOINT_PAYLOADS:
+                return
+            recovered = self.server.recover_practice_role(self.account.id, self.role_id, self.scene, onsite=onsite)
+            if recovered is None:
+                return
+            if onsite:
+                position = b"".join(real(tag, recovered[axis]) for tag, axis in enumerate("xyz", start=2))
+                self.reply(PRACTICE_RECOVERY_RESULT, integer(1, self.role_id) + position)
+                self.sync_attributes(recovered)
+                self.sync_practice_life_state(recovered)
+                self.publish_wallet({SILVER_COIN: recovered["revival_silver"]})
+            else:
                 self.enter_scene(recovered, destination=self.scene)
             return
         if message == NPC_RECOVERY_REQUEST:
@@ -10109,37 +10124,48 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise sqlite3.IntegrityError("Could not save practice flight")
             return destination
 
-    def recover_practice_role(self, account_id, role_id, scene):
-        """Restore a defeated practice role to the scene checkpoint.
+    def recover_practice_role(self, account_id, role_id, scene, *, onsite=False):
+        """Restore a defeated practice role at its checkpoint or saved position.
 
-        Persist resources and the checkpoint together so a failed position
-        write leaves the character defeated with its last saved position.
+        The live role and wallet are checked in the same transaction. Onsite
+        recovery charges its SilverCoin cost only when the restoration commits.
 
         Args:
             account_id: Account expected to own the selected role.
             role_id: Selected character requesting recovery.
-            scene: Active practice scene whose spawn is the checkpoint.
+            scene: Active practice scene whose spawn is the free checkpoint.
+            onsite: Whether to spend silver and retain the saved position.
 
         Returns:
-            The saved role with restored resources and coordinates, or None
-            if it is ineligible for practice recovery.
+            The restored role with the remaining silver for onsite recovery,
+            or None when the request is ineligible.
 
         Raises:
             sqlite3.Error: A required read or write could not be completed.
         """
         if not scene.practice_recovery or self.scenes.get(scene.class_id) is not scene:
             return None
+        starting_silver = self.wallet_defaults.get(SILVER_COIN)
+        if onsite and starting_silver is None:
+            return None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["hp"] != 0 or role["scene_class"] != scene.class_id:
                 return None
+            if onsite:
+                balance = wallet_balance(database, role_id, SILVER_COIN, starting_silver) - PRACTICE_RECOVERY_SILVER
+                if balance < 0:
+                    return None
+                save_wallet_balance(database, role_id, SILVER_COIN, balance)
             saved = database.execute("""
-                UPDATE global_role_stats SET hp = max_hp, mp = max_mp WHERE character_id = ?
+                UPDATE global_role_stats SET hp = max_hp, mp = max_mp WHERE character_id = ? AND hp = 0
             """, (role_id,))
             if saved.rowcount != 1:
                 raise sqlite3.IntegrityError("Could not save practice recovery resources")
             restored = dict(role, hp=role["max_hp"], mp=role["max_mp"])
+            if onsite:
+                return restored | {"revival_silver": balance}
             return self.save_copy_position(database, account_id, restored, scene)
 
     def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False,

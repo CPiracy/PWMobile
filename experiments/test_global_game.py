@@ -16601,16 +16601,17 @@ class GlobalGameTest(unittest.TestCase):
     def test_opt_in_quick_config_restores_default_skill_slots_across_restart(self):
         """Restore the configured layout through the full-panel request."""
         scene = Scene(41, (0, 0, 0), npcs=(SceneNpc(1100, 1200, (1, 0, 0), 1, 2),))
-        basic, chosen, fixed = 25001, 25101, 25201
+        basic, chosen, fixed, optional = 25001, 25101, 25201, 25301
         combat = {
             "attacks": [{"profession": 4, "skill_id": basic, "min_level": 1,
                          "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
             "targets": [{"scene_class": 41, "server_id": 1100, "hp": 10}],
-            "skill_bar": [{"profession": 4, "known_skills": [chosen, fixed], "editable_slots": [1, 2],
+            "skill_bar": [{"profession": 4, "known_skills": [chosen, fixed, optional], "editable_slots": [1, 2],
                            "default_slots": {"1": chosen, "3": fixed}, "allow_slot_moves": True}],
         }
         empty = 2**64 - 1
         restore = integer(1, 0) + integer(2, empty) + integer(3, 1)
+        restore_without_forms = integer(1, empty) + integer(2, empty) + integer(3, 1)
 
         def verify_bar(client, first, second):
             """Expect complete serialized positions, including the fixed skill."""
@@ -16641,6 +16642,7 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10579, integer(1, 2) + integer(2, chosen))
             verify_bar(client, empty, chosen)
             client.send(10579, restore)
+            client.send(10579, restore_without_forms)
             self.flush_commands(client)
 
         enabled = combat | {"skill_bar": [combat["skill_bar"][0] | {"allow_quick_config": True}]}
@@ -16648,8 +16650,16 @@ class GlobalGameTest(unittest.TestCase):
             verify_bar(client, empty, chosen)
             client.send(10579, integer(1, 2) + integer(2, empty) + integer(3, 1))
             self.flush_commands(client)
-            for _ in range(2):
-                client.send(10579, restore)
+            client.send(10579, restore)
+            verify_bar(client, chosen, empty)
+            for request in (restore_without_forms, restore):
+                client.send(10579, integer(1, 2) + integer(2, chosen))
+                verify_bar(client, empty, chosen)
+                client.send(10579, integer(1, 1) + integer(2, optional))
+                verify_bar(client, optional, chosen)
+                client.send(10579, request)
+                verify_bar(client, chosen, empty)
+                client.send(10579, request)
                 verify_bar(client, chosen, empty)
 
         with enter(enabled, role) as (client, _):

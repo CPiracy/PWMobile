@@ -501,11 +501,13 @@ def parse_skill_bars(entries, attacks, missions):
 def skill_bar_arguments(payload):
     """Decode a single assignment or a full-layout request.
 
-    Quick Config uses the empty skill ID with the full-layout flag and slot
-    zero. Keep that tuple distinct from an assignment to an editable slot.
+    Quick Config uses the empty skill ID with the full-layout flag. The
+    native client sends index -1 when the form selector is hidden and zero
+    for form zero. Both restore the single layout in the local profile.
 
     Args:
         payload: Protobuf body of the panel request.
+
     Returns:
         The requested slot, skill ID and full-layout flag, or None if malformed.
     """
@@ -517,7 +519,7 @@ def skill_bar_arguments(payload):
     if len(fields) != len(values) or 1 not in values or 2 not in values:
         return None
     slot, skill, change_all = values[1], values[2], values.get(3, 0)
-    if change_all == 0 or (slot, skill, change_all) == (0, 2**64 - 1, 1):
+    if change_all == 0 or (change_all == 1 and skill == 2**64 - 1 and slot in (0, 2**64 - 1)):
         return slot, skill, bool(change_all)
 
 

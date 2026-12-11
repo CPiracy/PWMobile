@@ -277,7 +277,7 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
 
     An immediate transaction serializes competing bids and closures. Its time
     sample governs the same saved balance and lot that the request updates.
-    The leading bidder only pays the increase when raising their own bid.
+    Guild lots reject self-raises; other lots charge only the increase.
 
     Args:
         database: Synthetic profile connection outside a transaction.
@@ -288,8 +288,10 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
         initial: Profile credits for a role without a wallet row.
         bag: Current catalogue used to verify an escrowed item is still offered.
         role_selected: Whether the bidder is the session's selected HTTP role.
+
     Returns:
         The bidder's remaining available balance.
+
     Raises:
         RuleError: The bidder, amount, lot, or funds fail a bid rule.
         sqlite3.Error: A required write failed.
@@ -313,6 +315,7 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
         require(role_id != owner_id, "own_auction_lot")
         _require_role(database, role_id)
         require(amount > previous_amount, "auction_bid_too_low")
+        require(guild_id is None or previous_bidder != role_id, "auction_bid_too_low")
 
         debit = amount - previous_amount if role_id == previous_bidder else amount
         remaining = wallet_balance(database, role_id, BID_CREDIT_CURRENCY, initial) - debit

@@ -4051,6 +4051,15 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(database.execute(
                     "SELECT bidder_id, amount FROM lab_auction_bid_lots WHERE id = ?", (lot_id,)).fetchone()),
                     (first_bidder_id, 37))
+            clients[1].send(12500, integer(1, 1) + integer(2, lot_guid) + integer(3, 40)
+                            + integer(4, 0) + integer(5, 184561))
+            self.assertEqual(self.take(clients[1], 10550), {1: lot_guid})
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(database.execute(
+                    "SELECT bidder_id, amount FROM lab_auction_bid_lots WHERE id = ?", (lot_id,)).fetchone()),
+                    (first_bidder_id, 40))
+            self.assertEqual(request(web.server_port, "POST", f"/characters/{first_bidder_id}/auction/test-bids",
+                                     tokens[1], {"action": "balance"}), (200, {"available": 51}))
             clients[2].send(12500, integer(1, 1) + integer(2, lot_guid) + integer(3, 45)
                             + integer(4, 0) + integer(5, 184561))
             self.assertEqual(self.take(clients[2], 10550), {1: lot_guid})
@@ -4217,6 +4226,9 @@ class GlobalGameTest(unittest.TestCase):
                              (MAX_BAG_GUID + lot_id, 37, roles[1]))
 
             after_bid = saved_bid()
+            native_bid(1, 38, 184561)
+            self.flush_commands(clients[1])
+            self.assertEqual(saved_bid(), after_bid)
             native_bid(1, 36, 184561)
             self.flush_commands(clients[1])
             self.assertEqual(saved_bid(), after_bid)
@@ -4225,26 +4237,40 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(saved_bid(), after_bid)
             self.assertEqual(bid_action(1, "balance"), (200, {"available": 54}))
 
+            guild(2, "leave")
+            guild(0, "invite", target=roles[2])
+            self.assertEqual(guild(2, "accept", guild_id=guild_id)["id"], guild_id)
+            native_bid(2, 38, 184561)
+            update = self.take(clients[2], 10771)
+            row = dict(scalar_fields(update[2]))
+            self.assertEqual((row[1], row[9], row[11]), (MAX_BAG_GUID + lot_id, 38, roles[2]))
+            native_bid(1, 45, 184561)
+            update = self.take(clients[1], 10771)
+            row = dict(scalar_fields(update[2]))
+            self.assertEqual((row[1], row[9], row[11]), (MAX_BAG_GUID + lot_id, 45, roles[1]))
+            self.assertEqual(bid_action(1, "balance"), (200, {"available": 46}))
+            self.assertEqual(bid_action(2, "balance"), (200, {"available": 91}))
+
             waiting, release = Event(), Event()
             current_membership = game.has_guild_membership
 
             def pause_membership_check(role_id, current_guild_id):
                 """Pause queued update delivery while the bidder leaves the guild."""
-                if role_id == roles[1] and current_guild_id == guild_id:
+                if role_id == roles[2] and current_guild_id == guild_id:
                     waiting.set()
                     release.wait(3)
                 return current_membership(role_id, current_guild_id)
 
             with patch.object(game, "has_guild_membership", pause_membership_check):
                 try:
-                    native_bid(1, 38, 184561)
+                    native_bid(2, 46, 184561)
                     self.assertTrue(waiting.wait(2))
-                    guild(1, "leave", observe=False)
+                    guild(2, "leave", observe=False)
                 finally:
                     release.set()
-                self.assertEqual(self.take(clients[1], 11279), {1: NO_GUILD})
-                self.flush_commands(clients[1])
-            self.assertEqual(bid_action(1, "balance"), (200, {"available": 53}))
+                self.assertEqual(self.take(clients[2], 11279), {1: NO_GUILD})
+                self.flush_commands(clients[2])
+            self.assertEqual(bid_action(2, "balance"), (200, {"available": 45}))
 
     def guild_auction_list_scenario(self, *, scene_players, expire_lots=False):
         """Check guild listings in one game reply mode.

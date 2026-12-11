@@ -1602,6 +1602,7 @@ class GameHandler(BaseRequestHandler):
                                         PRACTICE_BATTLE_START,
                                         PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT,
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
+                                        UPDATE_ITEM,
                                     )))
                     with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
                         if check_player and (
@@ -3824,6 +3825,7 @@ class GameHandler(BaseRequestHandler):
                         database, lot_id, clock, initial=self.server.test_bid_credits, viewer_id=self.role_id,
                         bag=self.server.bag, required_guild_id=guild_id,
                         role_selected=self.account.character_id == self.role_id,
+                        publish_delivery=self.server.publish_bid_delivery,
                     )
                 database.execute("BEGIN")
                 if guild_auction:
@@ -4152,25 +4154,39 @@ class GameHandler(BaseRequestHandler):
         with (nullcontext(database) if database is not None else closing(self.server.world.connect())) as reader:
             return lab_refinement.refinement_levels(reader, self.role_id, rule.item_id)
 
-    def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None):
+    def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None, recipient_id=None):
         """Send changed slots from the selected role's backpack or Knapsack.
 
         Args:
             slots: Changed stacks keyed by slot, with None for cleared slots.
             kitbag: Whether these slots belong to Knapsack.
             refinement_levels: Previously read refinement ranks by GUID for the main backpack.
+            recipient_id: When publishing for another session, the exact role that may receive these slots.
         """
-        occupied = self.kitbag_slots if kitbag else self.bag_slots
-        offset = self.bag_capacity if kitbag else 0
         if refinement_levels is None:
             refinement_levels = {} if kitbag else self.refinement_levels(slots.values())
-        for slot, stack in sorted(slots.items()):
-            level = refinement_levels.get(stack.guid) if stack is not None else None
-            self.reply(UPDATE_ITEM, item_message(offset + slot, stack, refinement_level=level))
-            if stack is None:
-                occupied.discard(slot)
-            else:
-                occupied.add(slot)
+        with self.send_lock if recipient_id is not None else nullcontext():
+            player = None
+            if recipient_id is not None:
+                if (self.role_id != recipient_id or self.role_selection_pending or not self.scene_acknowledged
+                        or self.account.game_socket is not self.request or not self.server.session_valid(self.account, self.token)):
+                    return
+                player = self.scene_player
+                if self.scene_update_thread is not None and player is None:
+                    return
+            occupied = self.kitbag_slots if kitbag else self.bag_slots
+            offset = self.bag_capacity if kitbag else 0
+            for slot, stack in sorted(slots.items()):
+                level = refinement_levels.get(stack.guid) if stack is not None else None
+                body = item_message(offset + slot, stack, refinement_level=level)
+                if recipient_id is None:
+                    self.reply(UPDATE_ITEM, body)
+                else:
+                    self.write_reply(UPDATE_ITEM, body, expected_player=player)
+                if stack is None:
+                    occupied.discard(slot)
+                else:
+                    occupied.add(slot)
 
     def native_kit_pack_rule(self):
         """Return the container rule when native KitPack exchange is enabled."""
@@ -10235,7 +10251,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
                 if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
                     local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial, viewer_id=role_id,
-                                                   bag=self.bag, role_selected=role_selected)
+                                                   bag=self.bag, role_selected=role_selected,
+                                                   publish_delivery=self.publish_bid_delivery)
                     lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
                 return lot
             if action == "bid":
@@ -10244,8 +10261,25 @@ class GlobalGameServer(ThreadingTCPServer):
                                                     bag=self.bag, role_selected=role_selected)
                 return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
             closed = local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial,
-                                                     owner_id=role_id, bag=self.bag, role_selected=role_selected)
+                                                     owner_id=role_id, bag=self.bag, role_selected=role_selected,
+                                                     publish_delivery=self.publish_bid_delivery)
             return {"lot_id": lot_id, "closed": closed}
+
+    def publish_bid_delivery(self, account_id, role_id, slots):
+        """Publish the committed item to the auction recipient's live backpack.
+
+        The player who refreshed the lot can differ from the recipient.
+        Offline recipients receive the saved backpack on their next login.
+
+        Args:
+            account_id: Account owning the recipient's character.
+            role_id: Exact role receiving the item.
+            slots: Changed backpack slots from the committed delivery.
+        """
+        account = self.world.account_for_session(account_id)
+        if account is not None and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_bag_slots(slots, recipient_id=role_id)
 
     def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):
         """Commit a local auction buyout and publish both roles' updates.

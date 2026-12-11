@@ -307,7 +307,7 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
 
 
 def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=None, bag=None,
-                  role_selected=True, required_guild_id=None):
+                  role_selected=True, required_guild_id=None, publish_delivery=None):
     """Close a synthetic lot, settling delivery or releasing the hold once.
 
     An expired lot with an item and a winner pays the seller and delivers the
@@ -325,6 +325,8 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
         bag: Catalogue used to deliver or return an item to a backpack.
         role_selected: Whether the actor is the session's selected role.
         required_guild_id: Require current membership in this guild for a native refresh.
+        publish_delivery: Optional callback receiving the owner account, recipient role and changed
+            backpack slots after the item delivery commits.
     Returns:
         Whether the lot was closed by this call.
     Raises:
@@ -332,6 +334,7 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
         sqlite3.Error: A required write failed.
     """
     _require_initial_credits(initial)
+    delivery = None
     database.execute("BEGIN IMMEDIATE")
     with database:
         now = int(clock())
@@ -357,8 +360,11 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
             require(bag is not None, "auction_bid_delivery_unavailable")
             if item_id not in bag.items:
                 bag = replace(bag, items=bag.items | {item_id: BagItem(max_stack=1, bound=False)})
-            require(add_items(database, recipient, bag, item_id, 1, bound=False) is not None,
-                    "auction_bid_delivery_no_space")
+            slots = add_items(database, recipient, bag, item_id, 1, bound=False)
+            require(slots is not None, "auction_bid_delivery_no_space")
+            if publish_delivery is not None:
+                account_id, = database.execute("SELECT account_id FROM characters WHERE id = ?", (recipient,)).fetchone()
+                delivery = account_id, recipient, slots
             delivered = database.execute("""
                 UPDATE lab_auction_bid_deliveries SET recipient_id = ?, price = ?
                 WHERE lot_id = ? AND recipient_id IS NULL
@@ -370,6 +376,8 @@ def close_bid_lot(database, lot_id, clock, *, initial, owner_id=None, viewer_id=
         """, (now, lot_id))
         if saved.rowcount != 1:
             raise IntegrityError("Could not close auction bid lot")
+    if delivery is not None:
+        publish_delivery(*delivery)
     return True
 
 

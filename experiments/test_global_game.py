@@ -4076,13 +4076,17 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual((row[1], row[2], row[5], row[9]), (lot_guid, 1, 1, 45))
 
             now += 1
-            for client in (clients[2], clients[1], clients[2]):
+            for index, client in enumerate((clients[1], clients[2], clients[1])):
                 client.send(11955, refresh)
                 update = self.take(client, 10771)
                 self.assertEqual(update[1], global_auction.WORLD_TYPE)
                 row = dict(scalar_fields(update[2]))
                 self.assertEqual((row[1], row[2], row[5], row[9], row[11]),
                                  (lot_guid, 2, 0, 45, second_bidder_id))
+                if index == 0:
+                    bag_update = dict(scalar_fields(self.take(clients[2], 10408)[3]))
+                    self.assertEqual((bag_update[1], bag_update[4]), (184561, 1))
+            self.flush_commands(clients[2])
             with closing(web.connect()) as database:
                 delivery = database.execute("""
                     SELECT recipient_id, price FROM lab_auction_bid_deliveries WHERE lot_id = ?
@@ -4090,6 +4094,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(delivery), (second_bidder_id, 45))
                 item, = load_bag(database, second_bidder_id).values()
                 self.assertEqual((item.item_id, item.quantity), (184561, 1))
+                self.assertEqual(item.guid, bag_update[2])
                 self.assertEqual(load_bag(database, first_bidder_id), {})
             for index, expected in enumerate((136, 91, 46)):
                 self.assertEqual(request(web.server_port, "POST", f"/characters/{roles[index]}/auction/test-bids",
@@ -4376,12 +4381,15 @@ class GlobalGameTest(unittest.TestCase):
             if not expire_lots:
                 return
 
-            def refresh(viewer, guid, *, visible=True):
+            def refresh(viewer, guid, *, visible=True, receives_return=False):
                 client = clients[viewer]
                 client.send(11955, integer(1, 0) + integer(2, guid))
                 if not visible:
                     self.flush_commands(client)
                     return None
+                if receives_return:
+                    returned = dict(scalar_fields(self.take(client, 10408)[3]))
+                    self.assertEqual((returned[1], returned[4]), (184561, 1))
                 update = self.take(client, 10771)
                 self.assertEqual(update[1], 0)
                 return dict(scalar_fields(update[2]))
@@ -4395,7 +4403,7 @@ class GlobalGameTest(unittest.TestCase):
             clients[0].send(11955, integer(1, 1) + integer(2, MAX_BAG_GUID + unsold_lot))
             self.flush_commands(clients[0])
             self.assertEqual(saved_state(), before)
-            failed = refresh(0, MAX_BAG_GUID + unsold_lot)
+            failed = refresh(0, MAX_BAG_GUID + unsold_lot, receives_return=True)
             self.assertEqual((failed[1], failed[2], failed[5]), (MAX_BAG_GUID + unsold_lot, 3, 0))
             self.assertEqual(bid_action(0, "read", lot_id=unsold_lot)["delivery"], {
                 "item_id": 184561, "recipient_id": roles[0], "price": 0,
@@ -4410,6 +4418,8 @@ class GlobalGameTest(unittest.TestCase):
 
             finish = refresh(0, lot_guid)
             self.assertEqual(finish, expected | {2: 2, 5: 0})
+            awarded = dict(scalar_fields(self.take(clients[1], 10408)[3]))
+            self.assertEqual((awarded[1], awarded[4]), (184561, 1))
             settled = saved_state()
             self.assertEqual(refresh(0, lot_guid), finish)
             self.assertEqual(saved_state(), settled)

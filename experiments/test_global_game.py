@@ -29644,6 +29644,7 @@ class GlobalGameTest(unittest.TestCase):
                 for invalid in (
                     linked_message(6000, guid_b),
                     linked_message(6000, guid_a, item_label=" "),
+                    linked_message(6000, guid_a).replace(b"<a^Healing Pill^a>", b"^a>Healing Pill<a^"),
                     text(1, "<a^6000^a>") + world + varint((10 << 3) | 2)
                     + varint(len(integer(1, 0) + integer(2, 6000))) + integer(1, 0) + integer(2, 6000),
                 ):

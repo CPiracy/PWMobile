@@ -512,8 +512,8 @@ def world_item_link_request(payload):
                 or any(type(value) is not int or not 0 <= value <= MAX_STAT
                        for value in by_field.get(5, ()))):
             return None
-        label = decoded.partition("<a^")[2].partition("^a>")[0]
-        if decoded.count("<a^") != 1 or decoded.count("^a>") != 1 or not label.strip():
+        label, end_tag, _ = decoded.partition("<a^")[2].partition("^a>")
+        if decoded.count("<a^") != 1 or decoded.count("^a>") != 1 or not end_tag or not label.strip():
             return None
         return content, values.get(9), item_id, item_guid
     except (IndexError, UnicodeDecodeError, ValueError):

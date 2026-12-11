@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-11",
+  "host": "rtx5090",
+  "edition": "AppGallery 17990",
+  "resources": "ASTC 3715",
+  "scene": 11,
+  "instance": 1,
+  "initial_mission_stages": {
+    "1977": 3,
+    "311": 3,
+    "312": 2
+  },
+  "trace_events": 380,
+  "jump_reports": 376,
+  "ground_reports": 2,
+  "jump_phases": {
+    "0": 3,
+    "1": 7,
+    "2": 22,
+    "3": 338,
+    "4": 3,
+    "5": 3
+  },
+  "horizontal_displacement_in_air": {
+    "x": 0,
+    "z": 0
+  },
+  "final_position": [
+    95.65558624267578,
+    351.260009765625,
+    201.17910766601562
+  ],
+  "final_mission_stages": {
+    "1977": 3,
+    "311": 3,
+    "312": 2
+  },
+  "reward_item_id": 2080,
+  "reward_quantity": 0
+}

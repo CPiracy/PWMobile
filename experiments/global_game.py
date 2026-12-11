@@ -288,6 +288,8 @@ MAZE_MIN_LEVEL = 20
 MAZE_LEAVE_TRIGGER = 283
 MAZE_START_TRIGGER = 312
 MAZE_PHASE_NOTICE = 10111
+MAZE_AIRWALL_SYNC = 12456
+MAZE_AIRWALL_GROUPS = ((311, 312, 321, 322), (421, 422, 411, 412))
 MAZE_PHASE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_maze_phase (
         character_id INTEGER PRIMARY KEY REFERENCES global_roles(character_id) ON DELETE CASCADE,
@@ -6909,7 +6911,7 @@ class GameHandler(BaseRequestHandler):
             record("game_maze_phase_write_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
         if saved.rowcount == 1:
-            self.reply(MAZE_PHASE_NOTICE, integer(1, self.scene.class_id) + integer(2, 1) + integer(3, 1))
+            self.publish_maze_phase(1)
 
     def sync_maze_phase(self):
         if self.scene.maze_phase_checkpoint is None or self.scene.class_id != MAZE_SCENE_CLASS:
@@ -6918,7 +6920,25 @@ class GameHandler(BaseRequestHandler):
             row = database.execute("SELECT phase FROM global_maze_phase WHERE character_id = ?",
                                    (self.role_id,)).fetchone()
         if row is not None:
-            self.reply(MAZE_PHASE_NOTICE, integer(1, self.scene.class_id) + integer(2, row[0]) + integer(3, 1))
+            self.publish_maze_phase(row[0])
+
+    def publish_maze_phase(self, phase):
+        """Send the committed maze layout and its matching collision state.
+
+        The notice selects a visible wall group. The client also needs the
+        corresponding region operations to open and close physical gates.
+        Every sync includes both groups for a resumed scene entry.
+
+        Args:
+            phase: Saved phase whose wall group is open.
+        """
+        notice = integer(1, MAZE_SCENE_CLASS) + integer(2, phase) + integer(3, 1)
+        regions = b"".join(integer(1, region) for group in MAZE_AIRWALL_GROUPS for region in group)
+        operations = b"".join(integer(2, index != phase) * len(group)
+                              for index, group in enumerate(MAZE_AIRWALL_GROUPS, start=1))
+        with self.send_lock:
+            self.write_reply(MAZE_PHASE_NOTICE, notice)
+            self.write_reply(MAZE_AIRWALL_SYNC, regions + operations)
 
     def board_airbus(self, payload):
         """Start the configured ride at an eligible boarding point in this scene.
@@ -7540,8 +7560,7 @@ class GameHandler(BaseRequestHandler):
         for mission_id in completed.missions:
             self.publish_completed_mission(mission_id)
         if completed.maze_event is not None:
-            self.reply(MAZE_PHASE_NOTICE, integer(1, scene.class_id) + integer(2, completed.maze_event)
-                       + integer(3, 1))
+            self.publish_maze_phase(completed.maze_event)
         record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
 
 

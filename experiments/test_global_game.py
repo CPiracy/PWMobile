@@ -21414,6 +21414,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(game.role("local", role)["scene_class"], source.class_id)
 
     def test_authored_maze_wall_phase_uses_notice_and_restores_per_role(self):
+        """Check that each saved phase selects its physical airwall groups."""
         source = Scene(41, (0.0, 0.0, 0.0), practice_maze=True)
         maze = Scene(463, (6.0, 0.0, 4.0), exit_to=source.class_id,
                      maze_phase_checkpoint=(10.0, 0.0, 10.0))
@@ -21424,16 +21425,31 @@ class GlobalGameTest(unittest.TestCase):
         progression = {"automatic": {"max_auto_level": 20, "server_level": 20,
                                       "levels": {str(level): transition for level in range(1, 20)}}}
 
-        def notice(client, event):
-            packet = client.receive()
-            while packet is not None and packet[0] != 10111:
-                if packet[0] == 1:
+        def phase_packets(client, phase):
+            packets = set()
+            group_ids = [311, 312, 321, 322, 421, 422, 411, 412]
+            operations = [0, 0, 0, 0, 1, 1, 1, 1] if phase == 1 else [1, 1, 1, 1, 0, 0, 0, 0]
+            while packets != {10111, 12456}:
+                try:
+                    packet = client.receive()
+                except TimeoutError:
+                    self.fail(f"Missing maze phase packets {sorted({10111, 12456} - packets)}")
+                self.assertIsNotNone(packet)
+                message, body = packet
+                if message == 1:
                     client.send(2)
+                elif message == 10111:
+                    self.assertNotIn(message, packets)
+                    self.assertEqual(dict(scalar_fields(body)), {1: maze.class_id, 2: phase, 3: 1})
+                    packets.add(message)
+                elif message == 12456:
+                    self.assertEqual(packets, {10111})
+                    fields = list(scalar_fields(body))
+                    self.assertEqual([value for field, value in fields if field == 1], group_ids)
+                    self.assertEqual([value for field, value in fields if field == 2], operations)
+                    packets.add(message)
                 else:
-                    self.assertIn(packet[0], (10615, 10716, 11468, 12035, 12261, 12432))
-                packet = client.receive()
-            self.assertIsNotNone(packet)
-            self.assertEqual(dict(scalar_fields(packet[1])), {1: maze.class_id, 2: event, 3: 1})
+                    self.assertIn(message, (10615, 10716, 11468, 12035, 12261, 12432))
 
         def finish_commands(client):
             client.send(1)
@@ -21466,11 +21482,11 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(11637, start)
                     finish_commands(client)
                 client.send(11637, start)
-                notice(client, 1)
+                phase_packets(client, 1)
                 client.send(11637, start)
                 finish_commands(client)
                 client.send(13032, position((10.0, 0.0, 10.0)))
-                notice(client, 2)
+                phase_packets(client, 2)
                 with closing(web.connect()) as database:
                     self.assertEqual(database.execute(
                         "SELECT phase FROM global_maze_phase WHERE character_id = ?", (role,),
@@ -21492,7 +21508,7 @@ class GlobalGameTest(unittest.TestCase):
                     second.send(10276, integer(1, 1))
                     finish_commands(second)
                     second.send(11637, start)
-                    notice(second, 1)
+                    phase_packets(second, 1)
                     with closing(web.connect()) as database:
                         self.assertEqual(dict(database.execute(
                             "SELECT character_id, phase FROM global_maze_phase ORDER BY character_id"
@@ -21508,7 +21524,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.read_scene(client, role, class_id=maze.class_id, level=20),
                                  (10.0, 0.0, 10.0))
                 client.send(10276, integer(1, 1))
-                notice(client, 2)
+                phase_packets(client, 2)
                 _, second_ticket = self.ticket(web, OTHER_KEY)
                 with self.connect(game, second_ticket) as second:
                     self.take(second, 10003)
@@ -21517,7 +21533,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.read_scene(second, second_role, class_id=maze.class_id, level=20),
                                      (6.0, 0.0, 4.0))
                     second.send(10276, integer(1, 1))
-                    notice(second, 1)
+                    phase_packets(second, 1)
                 client.send(11637, leave)
                 self.assertEqual(self.read_scene(client, role, class_id=source.class_id, level=20,
                                                  include_config=False), source.spawn)

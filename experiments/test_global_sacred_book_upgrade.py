@@ -48,7 +48,7 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
                 role = self.create(client, "LanternScholar")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1461: 1})
                 for item, amount in ((FIRST_ITEM, 1), (SECOND_ITEM, 1), (MATERIAL, 2)):
                     self.assertTrue(game.grant_item("local", role, item, amount))
                 client.send(12604, first_request)
@@ -116,7 +116,7 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1461: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 actual = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(3)]

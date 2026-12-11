@@ -8238,6 +8238,7 @@ class GlobalGameTest(unittest.TestCase):
             str(first_id): {"item_id": first_item, "luck_bonus": 13},
             str(second_id): {"item_id": second_item, "luck_bonus": 27},
         }
+        sacred_config = {587: 0, 1461: 1}
         bag = {"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True}
                                      for item in (first_item, second_item)}}
         serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
@@ -8272,7 +8273,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "LanternKeeper")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=sacred_config)
                 with closing(web.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET luck = 3 WHERE character_id = ?", (role,))
                 self.assertTrue(game.grant_item("local", role, first_item, 1))
@@ -8301,7 +8302,7 @@ class GlobalGameTest(unittest.TestCase):
                 verify_stats(client, 43)
 
                 sibling = self.create(client, "OtherLantern")
-                self.read_scene(client, sibling)
+                self.read_scene(client, sibling, config=sacred_config)
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 for slot in range(2):
@@ -8319,7 +8320,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 1})
                 other = self.create(client, "ForeignLantern")
-                self.read_scene(client, other)
+                self.read_scene(client, other, config=sacred_config)
                 acknowledge(client, [], None)
                 client.send(11657, first_request)
                 self.flush_commands(client)
@@ -8331,7 +8332,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=sacred_config)
                 self.assertEqual(acknowledge(client, both_books, 43, (first_item, second_item)),
                                  [first_guid, second_guid])
                 client.send(11657, first_request)

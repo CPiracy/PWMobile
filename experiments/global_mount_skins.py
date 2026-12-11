@@ -79,7 +79,8 @@ class MountSkinDefinition:
     color_charm_values: tuple[int, ...] = ()
 
 
-def fashion_sync(owned_skins, *, transient_fashion=None, costumes=(), equipped_costume=-1, aircraft_fashions=()):
+def fashion_sync(owned_skins, *, transient_fashion=None, costumes=(), equipped_costume=-1, costume_shown=False,
+                 aircraft_fashions=()):
     """Encode the owned wardrobe and the current selection by part.
 
     Args:
@@ -87,6 +88,7 @@ def fashion_sync(owned_skins, *, transient_fashion=None, costumes=(), equipped_c
         transient_fashion: Encoded session-only mount appearance, if any.
         costumes: Owned body costume IDs.
         equipped_costume: Selected body costume ID, or -1 when unequipped.
+        costume_shown: Whether the selected costume is visible.
         aircraft_fashions: Owned aircraft FashionBase IDs using their default appearance.
 
     Returns:
@@ -97,7 +99,7 @@ def fashion_sync(owned_skins, *, transient_fashion=None, costumes=(), equipped_c
         collection += blob(1, transient_fashion)
     collection += b"".join(blob(1, costume_entry(fashion_id)) for fashion_id in (*costumes, *aircraft_fashions))
     selected = [(-1, False)] * FASHION_PART_COUNT
-    selected[BODY_FASHION_PART] = (equipped_costume, equipped_costume != -1)
+    selected[BODY_FASHION_PART] = (equipped_costume, costume_shown)
     return collection + b"".join(integer(2, entry) for entry, _ in selected) + b"".join(
         integer(3, shown) for _, shown in selected
     )

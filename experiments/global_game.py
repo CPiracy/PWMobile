@@ -2169,9 +2169,13 @@ class GameHandler(BaseRequestHandler):
                 else:
                     self.upgrade_artifact_sync(payload)
             return
-        if message == global_costumes.EQUIP_COSTUME:
+        if message in (global_costumes.EQUIP_COSTUME, global_costumes.TOGGLE_COSTUME_VISIBILITY):
             if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
-                self.change_body_costume(transform(body, self.nonce))
+                payload = transform(body, self.nonce)
+                if message == global_costumes.EQUIP_COSTUME:
+                    self.change_body_costume(payload)
+                else:
+                    self.toggle_body_costume(payload)
             return
         if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
             self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)
@@ -5125,12 +5129,12 @@ class GameHandler(BaseRequestHandler):
         Returns:
             Active mount entries used to publish the selected mount.
         """
-        skins, costumes, worn, aircraft_fashions = [], (), -1, ()
+        skins, costumes, worn, shown, aircraft_fashions = [], (), -1, False, ()
         with closing(self.server.world.connect()) as database:
             if self.server.bag.mount_skins_enabled:
                 skins = load_mount_skins(database, self.role_id, now=now)
             if self.server.costumes_enabled:
-                costumes, worn = global_costumes.load_costumes(database, self.role_id)
+                costumes, worn, shown = global_costumes.load_costumes(database, self.role_id)
             if self.server.flight_activations:
                 aircraft_fashions = load_flight_fashions(database, self.role_id)
         self.next_mount_skin_deadline = min((skin.expires_at for skin in skins if skin.expires_at), default=None)
@@ -5139,7 +5143,7 @@ class GameHandler(BaseRequestHandler):
         if transient_fashion is not None:
             visible = [skin for skin in skins if skin.fashion_id != self.copy_mount[0].fashion_id]
         self.reply(FASHION_SYNC, fashion_sync(visible, transient_fashion=transient_fashion,
-                                             costumes=costumes, equipped_costume=worn,
+                                             costumes=costumes, equipped_costume=worn, costume_shown=shown,
                                              aircraft_fashions=aircraft_fashions))
         return skins
 
@@ -5152,7 +5156,7 @@ class GameHandler(BaseRequestHandler):
         Args:
             payload: Encoded request containing a body costume ID.
         """
-        if (fashion_id := global_costumes.costume_equip_argument(payload)) is None:
+        if (fashion_id := global_costumes.costume_argument(payload)) is None:
             return
         visual = None
         if self.show_costume_visuals:
@@ -5160,13 +5164,40 @@ class GameHandler(BaseRequestHandler):
             if visual is None:
                 return
         with closing(self.server.world.connect()) as database, database:
-            if not global_costumes.equip_costume(database, self.role_id, fashion_id):
+            if (shown := global_costumes.equip_costume(database, self.role_id, fashion_id)) is None:
                 return
         self.reply(global_costumes.COSTUME_EQUIPPED,
                    integer(1, global_costumes.BODY_FASHION_PART) + integer(2, fashion_id))
-        if visual is None:
+        self.publish_body_costume(visual if shown else None)
+
+    def toggle_body_costume(self, payload):
+        """Store and confirm visibility for the selected body costume.
+
+        Args:
+            payload: Encoded request containing the wardrobe part to toggle.
+        """
+        if global_costumes.costume_argument(payload) != global_costumes.BODY_FASHION_PART:
             return
-        announcement = integer(1, self.role_id) + integer(global_costumes.BROADCAST_BODY_FASHION_VISUAL, visual)
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            result = global_costumes.toggle_costume(database, self.role_id)
+        if result is None:
+            return
+        fashion_id, shown = result
+        self.reply(global_costumes.COSTUME_VISIBILITY,
+                   integer(1, global_costumes.BODY_FASHION_PART) + integer(2, shown))
+        visual = self.server.costume_visuals.get(fashion_id) if shown and self.show_costume_visuals else None
+        self.publish_body_costume(visual)
+
+    def publish_body_costume(self, visual):
+        """Update the model for the owner and players seeing it in the scene.
+
+        Args:
+            visual: Costume visual ID, or None to restore the normal model.
+        """
+        announcement = integer(1, self.role_id) + integer(
+            global_costumes.BROADCAST_BODY_FASHION_VISUAL, -1 if visual is None else visual,
+        )
         with self.server.connections_lock:
             if visual == self.costume_visual:
                 return
@@ -6860,9 +6891,9 @@ class GameHandler(BaseRequestHandler):
         self.show_costume_visuals = False
         with closing(self.server.world.connect()) as database:
             if self.server.costume_visuals:
-                costumes, worn = global_costumes.load_costumes(database, self.role_id)
+                costumes, worn, shown = global_costumes.load_costumes(database, self.role_id)
                 self.show_costume_visuals = self.server.costume_visuals.keys() >= set(costumes)
-                if self.show_costume_visuals:
+                if self.show_costume_visuals and shown:
                     self.costume_visual = self.server.costume_visuals.get(worn)
             titles = load_titles(database, role["id"])
             title_id = selected_title(database, role["id"], titles)
@@ -7927,6 +7958,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if self.costumes_enabled:
                     database.execute(global_costumes.COSTUME_SCHEMA)
                     database.execute(global_costumes.COSTUME_SELECTION_SCHEMA)
+                    database.execute(global_costumes.COSTUME_HIDDEN_SCHEMA)
             if self.starplate is not None:
                 database.execute(global_starplate.STARPLATE_SCHEMA)
                 global_starplate.create_experience_schema(database)

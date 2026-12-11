@@ -10584,6 +10584,75 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(owner, 10540), {1: 2, 2: fashion})
                         self.flush_commands(owner)
 
+    def test_native_body_costume_visibility_persists_without_losing_selection(self):
+        """Hide a selected costume, change it while hidden, then show it after a restart."""
+        bag = {"slots": 2, "items": {
+            "21629": {"max_stack": 1, "bound": True, "costume": 236, "costume_visual": 671},
+            "940004": {"max_stack": 1, "bound": True, "costume": 4, "costume_visual": 131},
+        }}
+        scene = Scene(11, SPAWN, instance=1)
+        factory = partial(GlobalGameServer, scene_players=True)
+        config = {587: 0, 801: 1}
+        body = integer(1, 2)
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer:
+                self.take(owner, 10003)
+                self.take(observer, 10003)
+                owner_id = self.create(owner, "WardrobeOwner")
+                observer_id = self.create(observer, "WardrobeObserver")
+                for client, role in ((owner, owner_id), (observer, observer_id)):
+                    self.read_scene(client, role, config=config)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    self.take(client, 10431)
+                self.assertEqual(self.take(observer, 12507)[4], owner_id)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+
+                for item in (21629, 940004):
+                    self.assertTrue(game.grant_item("local", owner_id, item, 1))
+                    stack = dict(scalar_fields(self.take(owner, 10408)[3]))
+                    owner.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                    self.take(owner, 10408)
+                    self.take(owner, 13062)
+
+                owner.send(10631, integer(1, 236))
+                self.assertEqual(self.take(owner, 10540), {1: 2, 2: 236})
+                for client in (owner, observer):
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: 671})
+
+                for invalid in (body + integer(2, 1), integer(1, 1)):
+                    owner.send(11614, invalid)
+                    self.flush_commands(owner)
+                owner.send(11614, body)
+                self.assertEqual(self.take(owner, 13027), {1: 2, 2: 0})
+                for client in (owner, observer):
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: 2**64 - 1})
+
+                owner.send(10631, integer(1, 4))
+                self.assertEqual(self.take(owner, 10540), {1: 2, 2: 4})
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as owner:
+                self.take(owner, 10003)
+                owner.send(11271, integer(1, owner_id))
+                self.take(owner, 12354)
+                self.assertEqual(self.take(owner, 12035), config)
+                self.take(owner, 10954)
+                self.assertNotIn(54, self.take(owner, 12507))
+                owner.send(10276, integer(1, 1))
+                self.take(owner, 11606)
+                wardrobe = self.take(owner, 10431, repeated=True)
+                self.assertEqual([value for tag, value in wardrobe if tag == 2][2], 4)
+                self.assertEqual([value for tag, value in wardrobe if tag == 3][2], 0)
+                owner.send(11614, body)
+                self.assertEqual(self.take(owner, 13027), {1: 2, 2: 1})
+                self.assertEqual(self.take(owner, 10716), {1: owner_id, 42: 131})
+
     def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
         bag = self.mount_skin_items_from_tables()
         unequipped = [(2, 2**64 - 1)] * 9 + [(3, 0)] * 9

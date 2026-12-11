@@ -544,6 +544,36 @@
       }
     }
   },
+  "10053": {
+    "message": "FairyLearnSkill",
+    "direction": "client_to_server",
+    "cases": {
+      "normal_book_example": {
+        "body_hex": ["08 01 10 04 18 00"],
+        "fields": {"companion_guid": 1, "skill_id": 4, "learn_type": 0}
+      }
+    }
+  },
+  "11276": {
+    "message": "EidolonLearnSkill",
+    "direction": "client_to_server",
+    "cases": {
+      "moon_shift": {
+        "body_hex": ["08 01 10 19 18 00"],
+        "fields": {"companion_guid": 1, "skill_id": 25, "learn_type": 0}
+      }
+    }
+  },
+  "12923": {
+    "message": "EidolonLearnSkillResult",
+    "direction": "server_to_client",
+    "cases": {
+      "moon_shift": {
+        "body_hex": ["08 01 10 19 18 00"],
+        "fields": {"companion_guid": 1, "skill_id": 25, "learn_type": 0}
+      }
+    }
+  },
   "10068": {
     "message": "CujuShowResult",
     "direction": "server_to_client",

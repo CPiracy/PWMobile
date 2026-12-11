@@ -1,0 +1,24 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_LEARN_FAIRY_SKILL (10053).
+message FairyLearnSkill {
+  optional uint64 companion_guid = 1;
+  optional int32 skill_id = 2;
+  optional int32 learn_type = 3;
+}
+
+// CG_LEARN_EIDOLON_SKILL (11276).
+message EidolonLearnSkill {
+  optional uint64 companion_guid = 1;
+  optional int32 skill_id = 2;
+  optional int32 learn_type = 3;
+}
+
+// GC_RET_LEARN_EIDOLON_SKILL (12923).
+message EidolonLearnSkillResult {
+  optional uint64 companion_guid = 1;
+  optional int32 skill_id = 2;
+  optional int32 learn_type = 3;
+}

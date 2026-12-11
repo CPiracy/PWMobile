@@ -5712,7 +5712,7 @@ class GameHandler(BaseRequestHandler):
         self.achievement_level_seen = role["id"], level
 
     def claim_achievement_reward(self, payload):
-        """Publish the backpack and claimed record after a qualified grant commits.
+        """Publish the recorded claim and its rewards after the grant commits.
 
         Args:
             payload: Request with the authored achievement record ID in field 1.
@@ -5726,14 +5726,23 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None or role["level"] < entry.min_level:
                     return
-                slots = global_achievements.claim_record_reward(database, self.role_id, self.server.bag, entry)
+                result = global_achievements.claim_record_reward(
+                    database, self.role_id, self.server.bag, entry,
+                    starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0),
+                )
+                if result is None:
+                    database.rollback()
+                    return
         except sqlite3.Error as error:
             record("game_achievement_claim_failed", role_id=self.role_id, reason=type(error).__name__)
             return
-        if slots is not None:
+        slots, balance = result
+        if slots:
             self.publish_bag_slots(slots)
-            self.reply(global_achievements.UPDATE_ACHIEVEMENT_INFO,
-                       global_achievements.record_update(entry.record_id, claimed=True))
+        if balance is not None:
+            self.publish_wallet({SILVER_COIN: balance})
+        self.reply(global_achievements.UPDATE_ACHIEVEMENT_INFO,
+                   global_achievements.record_update(entry.record_id, claimed=True))
 
     def claim_achievement_point_reward(self, payload):
         """Publish the backpack and milestone snapshot after the grant commits.
@@ -7404,11 +7413,12 @@ class GlobalGameServer(ThreadingTCPServer):
             self.automatic_progression.achievement_level_records if self.automatic_progression is not None else ()
         )
         self.achievement_reward_requests = {
-            integer(1, entry.record_id): entry for entry in achievement_level_records if entry.reward is not None
+            integer(1, entry.record_id): entry for entry in achievement_level_records
+            if entry.reward is not None or entry.silver
         }
         self.achievement_point_rewards = (self.automatic_progression.achievement_point_rewards
                                           if self.automatic_progression is not None else {})
-        achievement_items = {entry.reward[0] for entry in self.achievement_reward_requests.values()}
+        achievement_items = {entry.reward[0] for entry in achievement_level_records if entry.reward is not None}
         achievement_items.update(item_id for entry in self.achievement_point_rewards.values() for item_id, _ in entry.items)
         if achievement_items and (self.bag is None or not achievement_items <= self.bag.items.keys()):
             raise ValueError("Achievement rewards require items configured for the backpack")
@@ -7544,6 +7554,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.wallet_defaults.setdefault(GOLD_COIN, 0)
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if (self.mail is not None or any(quest.silver for quest in self.missions.values())
+                or any(entry.silver for entry in achievement_level_records)
                 or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.practice, self.practice_xiu_zhen = global_practice.parse_profile(practice)

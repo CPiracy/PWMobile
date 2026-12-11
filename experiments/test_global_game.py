@@ -15911,6 +15911,98 @@ class GlobalGameTest(unittest.TestCase):
                 enter(client, other, 0)
                 self.assertEqual(replies(client, 12191, claim), [])
 
+    def test_green_achievement_claim_grants_its_silver_once_without_a_backpack(self):
+        """Claim the real Green row over TCP and recover the same wallet after restart."""
+        from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+
+        progression = {"automatic": {
+            "max_auto_level": 40, "server_level": 40,
+            "levels": {"39": {"exp_required": 7, "stat_increases_by_profession": {"1": {}}}},
+            "achievement_level_records": {"0": {"min_level": 40, "silver": 1000}},
+        }}
+        profile = dict(progression=progression, starting_stats=LAB_STARTING_STATS)
+        config = {587: 0, 448: 1}
+        claim = integer(1, 0)
+        pending = claim + integer(2, 1) + integer(3, 0)
+        received = claim + integer(2, 1) + integer(3, 1)
+
+        def claim_state(client):
+            """Read achievement, silver and bag updates through the heartbeat barrier."""
+            client.send(1)
+            replies = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                elif packet[0] in (10408, 10511, 11798):
+                    replies.append(packet)
+                elif packet[0] == 12432 and 10 in dict(scalar_fields(packet[1])):
+                    replies.append(packet)
+            return replies
+
+        def balance_and_mark(web, role, balance, mark):
+            """Verify the committed wallet and claim flag for this role."""
+            with closing(web.connect()) as database:
+                self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), balance)
+                self.assertEqual(database.execute("""
+                    SELECT COUNT(*) FROM global_achievement_claims WHERE character_id = ? AND record_id = 0
+                """, (role,)).fetchone()[0], mark)
+
+        with self.serve(**profile) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "GreenRecord", profession=1)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                wallet = integer(1, role) + integer(10, 0)
+                self.assertEqual(claim_state(client), [(12432, wallet), (10511, claim + integer(2, 0) + integer(3, 0))])
+                client.send(10346, claim)
+                self.assertEqual(claim_state(client), [])
+                balance_and_mark(web, role, 0, 0)
+
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = 39 WHERE character_id = ?", (role,))
+                self.assertTrue(game.grant_experience("local", role, 7))
+                self.assertEqual(claim_state(client), [(11798, pending)])
+                with closing(web.connect()) as database, database:
+                    save_wallet_balance(database, role, SILVER_COIN, MAX_BALANCE - 999)
+                client.send(10346, claim)
+                self.assertEqual(claim_state(client), [])
+                balance_and_mark(web, role, MAX_BALANCE - 999, 0)
+
+                with closing(web.connect()) as database, database:
+                    save_wallet_balance(database, role, SILVER_COIN, 150)
+                    database.execute("""
+                        CREATE TRIGGER skip_green_claim BEFORE INSERT ON global_achievement_claims
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10346, claim)
+                self.assertEqual(claim_state(client), [])
+                balance_and_mark(web, role, 150, 0)
+                with closing(web.connect()) as database:
+                    database.execute("DROP TRIGGER skip_green_claim")
+                client.send(10346, claim)
+                self.assertEqual(claim_state(client), [(12432, integer(1, role) + integer(10, 1150)),
+                                                       (11798, received)])
+                client.send(10346, claim)
+                self.assertEqual(claim_state(client), [])
+                balance_and_mark(web, role, 1150, 1)
+
+        with self.serve(**profile) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=40, config=config)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(claim_state(client), [(12432, integer(1, role) + integer(10, 1150)),
+                                                       (10511, received)])
+                client.send(10346, claim)
+                self.assertEqual(claim_state(client), [])
+                balance_and_mark(web, role, 1150, 1)
+
     def test_authored_achievement_record_reward_is_atomic_and_role_owned(self):
         """Check claims before completion, atomic award, retry and role isolation over TCP."""
         achievement, item = 2401901, 2401902

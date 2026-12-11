@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
+from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer
 
 CLAIM_ACHIEVEMENT_RECORD_REWARD = 10346
@@ -30,12 +31,13 @@ POINT_CLAIMS_SCHEMA = """
 
 @dataclass(frozen=True)
 class LevelRecord:
-    """Define an authored achievement threshold and its optional backpack reward."""
+    """Define an authored level threshold and its optional item or silver reward."""
 
     record_id: int
     min_level: int
     reward: tuple[int, int] | None = None
     points: int = 0
+    silver: int = 0
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,7 @@ def configured_id(value):
 
 
 def parse_level_records(config):
-    """Validate achievement IDs, minimum levels and optional item rewards.
+    """Validate achievement IDs, threshold levels, points and optional rewards.
 
     Args:
         config: JSON mapping from decimal IDs to levels or reward-bearing records.
@@ -80,18 +82,22 @@ def parse_level_records(config):
     records = []
     for key, definition in config.items():
         record_id = configured_id(key)
-        level, reward, points = definition, None, 0
+        level, reward, points, silver = definition, None, 0, 0
         if isinstance(definition, dict):
             fields = definition.keys() - {"points"}
-            if fields not in ({"min_level"}, {"min_level", "item_id", "quantity"}):
+            if fields not in ({"min_level"}, {"min_level", "silver"}, {"min_level", "item_id", "quantity"}):
                 raise ValueError("Invalid achievement record fields")
             level, points = definition["min_level"], definition.get("points", 0)
+            if "silver" in definition:
+                silver = definition["silver"]
+                if type(silver) is not int or not 1 <= silver <= MAX_BALANCE:
+                    raise ValueError("Invalid achievement silver reward")
             if "item_id" in fields:
                 reward = definition["item_id"], definition["quantity"]
         if (not positive_item_integer(level) or type(points) is not int or not 0 <= points <= MAX_ITEM_INTEGER
                 or (reward is not None and not all(map(positive_item_integer, reward)))):
             raise ValueError("Invalid achievement level or reward")
-        records.append(LevelRecord(record_id, level, reward, points))
+        records.append(LevelRecord(record_id, level, reward, points, silver))
     if sum(record.points for record in records) > MAX_ITEM_INTEGER:
         raise ValueError("Total achievement points exceed the client range")
     return tuple(sorted(records, key=lambda record: record.record_id))
@@ -208,32 +214,44 @@ def claimed_records(database, role_id):
     )}
 
 
-def claim_record_reward(database, role_id, bag, record):
-    """Save an unclaimed reward inside the caller's write transaction.
+def claim_record_reward(database, role_id, bag, record, *, starting_silver):
+    """Save an unclaimed achievement reward in the caller's write transaction.
+
+    A silver reward can be claimed independently of backpack configuration
+    or capacity. Both alternatives record the claim in the same transaction.
 
     Args:
         database: Connection holding the write transaction.
         role_id: Qualified character claiming the reward.
-        bag: Backpack profile for the configured item.
-        record: Achievement with an item reward.
+        bag: Backpack profile if the record awards an item.
+        record: Completed achievement with a configured reward.
+        starting_silver: Balance for this role before its first wallet write.
     Returns:
-        Changed backpack slots, or None if already claimed or the grant cannot fit.
+        Changed backpack slots and optional new silver balance, or None when
+        the reward is already claimed or would exceed an inventory limit.
     Raises:
-        IntegrityError: A backpack write or the claim marker was refused.
+        IntegrityError: The backpack, wallet, or claim marker was not written.
     """
     key = role_id, record.record_id
     if database.execute("""
         SELECT 1 FROM global_achievement_claims WHERE character_id = ? AND record_id = ?
     """, key).fetchone() is not None:
         return None
-    slots = add_items(database, role_id, bag, *record.reward)
-    if slots is None:
-        return None
+    slots, balance = (), None
+    if record.silver:
+        balance = wallet_balance(database, role_id, SILVER_COIN, starting_silver) + record.silver
+        if balance > MAX_BALANCE:
+            return None
+        save_wallet_balance(database, role_id, SILVER_COIN, balance)
+    else:
+        slots = add_items(database, role_id, bag, *record.reward)
+        if slots is None:
+            return None
     if database.execute("""
         INSERT INTO global_achievement_claims (character_id, record_id) VALUES (?, ?)
     """, key).rowcount != 1:
         raise IntegrityError("Could not save the achievement reward claim")
-    return slots
+    return slots, balance
 
 
 def level_snapshot(records, level, claimed):

@@ -4528,6 +4528,126 @@ class GlobalGameTest(unittest.TestCase):
                              (200, {"lot_id": lot_id, "amount": 40, "balance_after": 60}))
             self.assertEqual(lot(member, "balance"), (200, {"available": 100}))
 
+    def test_authored_guild_bid_requires_an_accepted_day_when_enabled(self):
+        """Use the accepted membership's age in both bid routes across rejoin and migration."""
+        from global_inventory import MAX_BAG_GUID, load_bag
+
+        item_id = 820708
+        bag = {"slots": 4, "items": {str(item_id): {"max_stack": 10, "bound": False}}}
+        factory = partial(GlobalGameServer, test_bid_credits=100, test_guild_auction=True,
+                          test_guild_auction_membership_24h=True)
+        unavailable = (404, {"error": "auction_lot_unavailable"})
+        start = 1_800_000_000
+        joined = start + 90_000
+        now = start
+
+        def post(token, path, body):
+            """Send an action in the supplied test account's current session."""
+            return request(web.server_port, "POST", path, token, body)
+
+        def guild(token, operation, *, status=200, **fields):
+            """Apply a local guild action and return its response."""
+            actual, result = post(token, "/world/guild", {"action": operation, **fields})
+            self.assertEqual(actual, status, result)
+            return result
+
+        def auction(token, role, operation, **fields):
+            """Send a request to the authored bidding ledger."""
+            return post(token, f"/characters/{role}/auction/test-bids", {"action": operation, **fields})
+
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            web.clock = lambda: now
+            owner_token, _ = self.ticket(web, TEST_KEY)
+            owner = game.create_role("local", "GuildAgeSeller", {2: 0, 3: 1}, ())["id"]
+            self.assertEqual(post(owner_token, "/world/enter", {"character_id": owner, "locale": "EN"})[0], 200)
+
+            bidder_token, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                bidder = self.create(client, "GuildAgeBidder")
+                self.read_scene(client, bidder, config={587: 0, 484: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.flush_commands(client)
+                self.assertEqual(post(bidder_token, "/world/enter", {"character_id": bidder, "locale": "EN"})[0], 200)
+
+                guild_id = guild(owner_token, "create", name="Daystone Exchange")["guild"]["id"]
+                guild(owner_token, "invite", target=bidder)
+                self.assertTrue(game.grant_item("local", owner, item_id, 3))
+                with closing(web.connect()) as database:
+                    item, = load_bag(database, owner).values()
+                guild_lots = []
+                expires = joined + 400_000
+                for _ in range(3):
+                    status, result = auction(owner_token, owner, "create", expires_at=expires,
+                                             item_guid=item.guid, guild_only=True)
+                    self.assertEqual(status, 200, result)
+                    guild_lots.append(result["lot_id"])
+                http_lot, tcp_lot, unused_lot = guild_lots
+                status, result = auction(owner_token, owner, "create", expires_at=expires)
+                self.assertEqual(status, 200, result)
+                world_lot = result["lot_id"]
+
+                now = joined
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=http_lot, amount=20), unavailable)
+                guild(bidder_token, "accept", guild_id=guild_id)
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=http_lot, amount=20), unavailable)
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=world_lot, amount=7),
+                                 (200, {"lot_id": world_lot, "amount": 7, "balance_after": 93}))
+
+                now = joined + 43_200
+                guild(bidder_token, "accept", guild_id=guild_id, status=409)
+                now = joined + 86_399
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=http_lot, amount=20), unavailable)
+                native_bid = (integer(1, 0) + integer(2, MAX_BAG_GUID + tcp_lot) + integer(3, 30)
+                              + integer(4, 0) + integer(5, item_id))
+                client.send(12500, native_bid)
+                self.flush_commands(client)
+                self.assertEqual(auction(bidder_token, bidder, "balance"), (200, {"available": 93}))
+                for lot_id in (http_lot, tcp_lot):
+                    status, saved = auction(owner_token, owner, "read", lot_id=lot_id)
+                    self.assertEqual((status, saved["bidder_id"], saved["amount"]), (200, None, 0))
+
+                now = joined + 86_400
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=http_lot, amount=20),
+                                 (200, {"lot_id": http_lot, "amount": 20, "balance_after": 73}))
+                client.send(12500, native_bid)
+                update = self.take(client, 10771)
+                row = dict(scalar_fields(update[2]))
+                self.assertEqual((update[1], row[9], row[11]), (0, 30, bidder))
+                status, _ = auction(bidder_token, bidder, "bid", lot_id=http_lot, amount=20)
+                self.assertEqual(status, 409)
+                client.send(12500, native_bid)
+                self.flush_commands(client)
+                self.assertEqual(auction(bidder_token, bidder, "balance"), (200, {"available": 43}))
+
+                guild(bidder_token, "leave")
+                guild(owner_token, "invite", target=bidder)
+                guild(bidder_token, "accept", guild_id=guild_id)
+                self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=unused_lot, amount=21), unavailable)
+                self.assertEqual(auction(bidder_token, bidder, "balance"), (200, {"available": 43}))
+                with closing(web.connect()) as database:
+                    self.assertEqual(list(map(tuple, database.execute("""
+                        SELECT character_id, accepted_at FROM local_guild_relationships
+                        WHERE guild_id = ? ORDER BY character_id
+                    """, (guild_id,)))), [(owner, start), (bidder, now)])
+
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute("ALTER TABLE local_guild_relationships DROP COLUMN accepted_at")
+        with self.serve(bag=bag, game_factory=factory) as (web, _):
+            now += 86_401
+            web.clock = lambda: now
+            bidder_token, _ = self.ticket(web, OTHER_KEY)
+            self.assertEqual(post(bidder_token, "/world/enter", {"character_id": bidder, "locale": "EN"})[0], 200)
+            self.assertEqual(auction(bidder_token, bidder, "bid", lot_id=unused_lot, amount=21), unavailable)
+            self.assertEqual(auction(bidder_token, bidder, "balance"), (200, {"available": 43}))
+            with closing(web.connect()) as database:
+                legacy = database.execute("""
+                    SELECT accepted, accepted_at FROM local_guild_relationships
+                    WHERE character_id = ?
+                """, (bidder,)).fetchone()
+                self.assertEqual(tuple(legacy), (1, None))
+
     def test_authored_guild_bid_requires_current_roles_and_settles_after_both_leave(self):
         """Keep guild access separate from settlement of credits and held items."""
         item = 820702

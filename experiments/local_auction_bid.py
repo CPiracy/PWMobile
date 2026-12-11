@@ -14,6 +14,7 @@ from local_rules import require
 BID_CREDIT_CURRENCY = -1
 MAX_BID_CREDITS = MAX_ITEM_INTEGER
 WORLD_BID_GUID_BASE = 2**52
+GUILD_LEAGUE_MEMBERSHIP_SECONDS = 86_400
 SCHEMA = f"""
     CREATE TABLE IF NOT EXISTS lab_auction_bid_lots (
         id INTEGER PRIMARY KEY,
@@ -272,12 +273,14 @@ def sale_rows(database, role_id):
     """, {"role_id": role_id})
 
 
-def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, role_selected=True):
+def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, role_selected=True,
+              guild_membership_24h=False):
     """Reserve a strictly higher bid and release a replaced bidder's hold.
 
     An immediate transaction serializes competing bids and closures. Its time
     sample governs the same saved balance and lot that the request updates.
     Guild lots reject self-raises; other lots charge only the increase.
+    When enabled, the membership age uses that same time sample.
 
     Args:
         database: Synthetic profile connection outside a transaction.
@@ -288,6 +291,7 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
         initial: Profile credits for a role without a wallet row.
         bag: Current catalogue used to verify an escrowed item is still offered.
         role_selected: Whether the bidder is the session's selected HTTP role.
+        guild_membership_24h: Whether Guild League bids require one full day of membership.
 
     Returns:
         The bidder's remaining available balance.
@@ -309,7 +313,8 @@ def place_bid(database, lot_id, role_id, amount, clock, *, initial, bag=None, ro
         require(lot is not None, "auction_lot_unavailable", 404)
         owner_id, previous_bidder, previous_amount, item_id, guild_id = lot
         if guild_id is not None:
-            require(role_selected and _is_guild_member(database, guild_id, role_id)
+            accepted_by = now - GUILD_LEAGUE_MEMBERSHIP_SECONDS if guild_membership_24h else None
+            require(role_selected and _is_guild_member(database, guild_id, role_id, accepted_by=accepted_by)
                     and _is_guild_member(database, guild_id, owner_id), "auction_lot_unavailable", 404)
         require(item_id is None or (bag is not None and item_id in bag.items), "auction_bid_delivery_unavailable")
         require(role_id != owner_id, "own_auction_lot")
@@ -425,19 +430,21 @@ def _can_view(database, guild_id, owner_id, actor_id, role_selected):
                                                    or _is_guild_member(database, guild_id, actor_id)))
 
 
-def _is_guild_member(database, guild_id, role_id):
-    """Check for an accepted role in the captured guild.
+def _is_guild_member(database, guild_id, role_id, *, accepted_by=None):
+    """Check current guild membership and any required acceptance deadline.
 
     Args:
         database: Connection in the transaction reading or changing the lot.
         guild_id: Guild captured when the lot was created.
         role_id: Role to check.
+        accepted_by: Latest eligible Unix acceptance time, or None to accept any age.
 
     Returns:
-        Whether the role currently belongs to that guild.
+        Whether the role currently belongs to that guild and meets the deadline.
     """
     member = membership(database, role_id)
-    return member is not None and member["id"] == guild_id
+    return (member is not None and member["id"] == guild_id
+            and (accepted_by is None or member["accepted_at"] is not None and member["accepted_at"] <= accepted_by))
 
 
 def _require_role(database, role_id):

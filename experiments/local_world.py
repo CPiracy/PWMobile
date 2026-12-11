@@ -1343,6 +1343,8 @@ class WorldHandler(BaseHTTPRequestHandler):
     def world_guild(self, *, update=False):
         """Show the selected guild's state or storage, or apply a guild action.
 
+        Membership changes use the world clock in the action transaction.
+
         Args:
             update: Whether to read and apply a guild action from JSON.
         """
@@ -1361,7 +1363,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                     database.execute("BEGIN IMMEDIATE" if update else "BEGIN")
                     self.owned_character(database, account, character_id)
                     if body is not None:
-                        guild.apply(database, character_id, account.id, body)
+                        guild.apply(database, character_id, account.id, body, clock=self.server.clock)
                     if self.path == "/world/guild/storage":
                         result = guild.storage_view(database, character_id, campaign.GUILD_STORAGE_ITEM)
                     else:
@@ -2011,7 +2013,9 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-auction", type=Path, help="JSON profile for local World Auction listings")
     parser.add_argument("--game-test-bid-credits", type=int, help="initial credits for local synthetic auction bids")
     parser.add_argument("--game-test-guild-auction", action="store_true",
-                        help="expose the local guild bidding ledger as a read-only game auction list")
+                        help="enable local Guild League listings and bids")
+    parser.add_argument("--game-test-guild-auction-membership-24h", action="store_true",
+                        help="require 24 hours of accepted membership to bid in the local Guild League")
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     parser.add_argument("--game-bigworld-chat", type=Path, help="JSON profile for local BigWorld text chat")
@@ -2033,6 +2037,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-bag-data requires --game-bag with backpack capacity and item selection")
     if args.game_item_combine is not None and args.game_bag is None:
         parser.error("--game-item-combine requires --game-bag with the material and product items")
+    if args.game_test_guild_auction_membership_24h and not args.game_test_guild_auction:
+        parser.error("--game-test-guild-auction-membership-24h requires --game-test-guild-auction")
     if args.game_home_min_level is not None and args.game_home_scene is None:
         parser.error("--game-home-min-level requires --game-home-scene")
     if args.game_meridians is not None and args.game_bag is None:
@@ -2336,6 +2342,8 @@ def main(argv=None, *, game_factory=None):
                     **({"test_bid_credits": args.game_test_bid_credits}
                        if args.game_test_bid_credits is not None else {}),
                     **({"test_guild_auction": True} if args.game_test_guild_auction else {}),
+                    **({"test_guild_auction_membership_24h": True}
+                       if args.game_test_guild_auction_membership_24h else {}),
                     **({"mall": mall} if mall is not None else {}),
                     **({"exchange": exchange} if exchange is not None else {}),
                     **({"currency_exchange": currency_exchange} if currency_exchange is not None else {}),

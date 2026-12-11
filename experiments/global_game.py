@@ -3874,9 +3874,8 @@ class GameHandler(BaseRequestHandler):
     def bid_on_guild_auction(self, request):
         """Apply an eligible native bid using the authored credit ledger.
 
-        The route is available only in the opt-in Guild Auction test profile.
-        Its currency is the synthetic bid-credit ledger and does not touch the
-        role's game wallet.
+        Apply the configured membership rule through the shared bid
+        transaction. The authored ledger uses its own synthetic credit balance.
 
         Args:
             request: Validated fields from a native type-0 bid request.
@@ -3901,6 +3900,7 @@ class GameHandler(BaseRequestHandler):
                     database, lot_id, self.role_id, request[3], self.server.world.clock,
                     initial=self.server.test_bid_credits, bag=self.server.bag,
                     role_selected=self.account.character_id == self.role_id,
+                    guild_membership_24h=self.server.test_guild_auction_membership_24h,
                 )
             now = int(self.server.world.clock())
             with closing(self.server.world.connect()) as database:
@@ -7354,7 +7354,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  daily_sign_in=False, artifacts=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
-                 test_guild_auction=False,
+                 test_guild_auction=False, test_guild_auction_membership_24h=False,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
                  guild_horn=False, loudspeaker_item_id=None, guild_alliance_accept=False, currency_exchange=None,
@@ -7408,7 +7408,8 @@ class GlobalGameServer(ThreadingTCPServer):
             test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
-            test_guild_auction: Expose the authored guild bid listing to native read requests.
+            test_guild_auction: Enable the authored Guild League listings and bids.
+            test_guild_auction_membership_24h: Require a full day of accepted membership for Guild League bids.
             guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
@@ -7604,7 +7605,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.test_bid_credits = test_bid_credits
         if test_guild_auction and test_bid_credits is None:
             raise ValueError("The test Guild Auction requires a local bidding profile")
+        if test_guild_auction_membership_24h and not test_guild_auction:
+            raise ValueError("The 24-hour membership rule requires the test Guild Auction")
         self.test_guild_auction = test_guild_auction
+        self.test_guild_auction_membership_24h = test_guild_auction_membership_24h
         self.market = parse_market_lab(market, self.bag)
         self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
         if mail is None and (self.market is not None or self.auction is not None):
@@ -10320,9 +10324,9 @@ class GlobalGameServer(ThreadingTCPServer):
     def test_bid_action(self, account, role_id, body):
         """Apply an isolated test bid action for an owned role.
 
-        Use the profile clock for deadlines and keep synthetic credits in
-        their own wallet currency. Expose each role's balance and sales to
-        its account only.
+        Use the profile clock for deadlines and the optional Guild League
+        membership rule. Keep synthetic credits in their own wallet currency
+        and expose each role's balance and sales to its account only.
 
         Args:
             account: Authenticated acting account.
@@ -10377,8 +10381,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 return lot
             if action == "bid":
                 amount = body["amount"]
-                balance = local_auction_bid.place_bid(database, lot_id, role_id, amount, clock, initial=initial,
-                                                    bag=self.bag, role_selected=role_selected)
+                balance = local_auction_bid.place_bid(
+                    database, lot_id, role_id, amount, clock, initial=initial, bag=self.bag,
+                    role_selected=role_selected, guild_membership_24h=self.test_guild_auction_membership_24h,
+                )
                 return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
             closed = local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial,
                                                      owner_id=role_id, bag=self.bag, role_selected=role_selected,

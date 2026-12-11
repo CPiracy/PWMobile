@@ -29710,6 +29710,117 @@ class GlobalGameTest(unittest.TestCase):
                 b.send(10776, integer(1, 0) + integer(2, download_index) + integer(4, real_index))
                 assert_no_download(b)
 
+    def test_nearby_item_link_is_radius_scoped_ignored_and_recipient_scoped(self):
+        """Deliver a Nearby item link only to its authorized live audience.
+
+        Verify the in-radius reader can resolve its scoped pair, while a distant
+        or ignoring role receives neither the message nor an item response.
+        """
+        scene = Scene(11, (200, 320, 200), instance=1)
+        config = {225: 1, 587: 0}
+        bag = {"slots": 4, "items": {"6000": {"max_stack": 5, "bound": True}}}
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-nearby-item-link"}
+        factory = partial(GlobalGameServer, scene_players=True, nearby_chat_radius=4)
+
+        def linked_message(item_id, guid, label="Healing Pill"):
+            """Encode a plain Nearby message with one item-link record.
+
+            Args:
+                item_id: Authored item identifier.
+                guid: Sender bag GUID.
+                label: Visible link label.
+
+            Returns:
+                The encoded ``CG_CHAT`` payload.
+            """
+            info = integer(1, 0) + integer(3, guid) + integer(4, item_id)
+            return (text(1, f"<a^{label}^a>") + integer(2, 0)
+                    + varint((10 << 3) | 2) + varint(len(info)) + info)
+
+        def drain(client, forbidden=()):
+            """Drain queued packets and reject any forbidden response opcode.
+
+            Args:
+                client: Connected TCP client.
+                forbidden: Packet IDs that must not arrive before heartbeat.
+            """
+            client.send(1)
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    self.assertNotIn(packet[0], forbidden)
+
+        with self.serve(scene, bag=bag, accounts=accounts, game_factory=factory) as (web, game):
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            _, ticket_c = self.ticket(web, accounts["third"])
+            with (self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b,
+                  self.connect(game, ticket_c) as c):
+                for client in (a, b, c):
+                    self.take(client, 10003)
+                role_a = self.create(a, "NearbyLinkSender")
+                role_b = self.create(b, "NearbyLinkReader")
+                role_c = self.create(c, "NearbyLinkFarReader")
+                for client, role in ((a, role_a), (b, role_b), (c, role_c)):
+                    self.read_scene(client, role, config=config)
+                    client.send(10276, integer(1, 1))
+                    drain(client)
+                for client in (a, b, c):
+                    drain(client)
+
+                with closing(web.connect()) as database, database:
+                    add_items(database, role_a, game.bag, 6000, 1)
+                    guid_a = database.execute(
+                        "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = 6000", (role_a,),
+                    ).fetchone()[0]
+
+                def move(client, role, point):
+                    """Move a role and consume the resulting scene updates.
+
+                    Args:
+                        client: TCP client controlling the role.
+                        role: Role ID expected in peer movement updates.
+                        point: Destination XYZ tuple.
+                    """
+                    client.send(13032, position(point))
+                    drain(client)
+                    for peer in (a, b, c):
+                        if peer is not client:
+                            self.assertEqual(self.take(peer, 11542)[1], role)
+
+                move(b, role_b, (203, 320, 200))
+                move(c, role_c, (205, 320, 200))
+                a.send(10879, linked_message(6000, guid_a))
+                delivered_a = self.take(a, 12560, repeated=True)
+                delivered_b = self.take(b, 12560, repeated=True)
+                self.assertEqual(dict((field, value) for field, value in delivered_a if field != 10)[1],
+                                 b"<a^Healing Pill^a>")
+                self.assertEqual(dict((field, value) for field, value in delivered_a if field != 10)[2], 0)
+                self.assertEqual(dict((field, value) for field, value in delivered_b if field != 10)[1],
+                                 b"<a^Healing Pill^a>")
+                drain(c, (12560, 10253))
+                link_fields = [value for field, value in delivered_b if field == 10]
+                self.assertEqual(len(link_fields), 1)
+                pair_fields = dict(scalar_fields(link_fields[0]))
+                download_index, real_index = [value for field, value in scalar_fields(link_fields[0]) if field == 5]
+                self.assertEqual((pair_fields[1], pair_fields[3], pair_fields[4]), (0, guid_a, 6000))
+
+                for client in (a, c):
+                    client.send(10776, integer(1, 0) + integer(2, download_index) + integer(4, real_index))
+                    drain(client, (10253,))
+                b.send(10776, integer(1, 0) + integer(2, download_index) + integer(4, real_index))
+                item = dict(scalar_fields(self.take_body(b, 10253)))[1]
+                self.assertEqual(dict(scalar_fields(item)), {1: 6000, 2: guid_a, 3: 1, 4: 1})
+
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO local_chat_blocks VALUES (?, ?)", (role_b, role_a))
+                a.send(10879, linked_message(6000, guid_a))
+                self.take(a, 12560)
+                drain(b, (12560, 10253))
+                drain(c, (12560, 10253))
+
     def test_authored_bigworld_chat_checks_levels_and_keeps_its_own_cooldown(self):
         """Deliver channel 22 between ready roles and keep its interval separate from World."""
         profile = {"server_level": 18, "minimum_server_level": 15, "minimum_role_level": 10,

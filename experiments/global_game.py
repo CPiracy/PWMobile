@@ -481,8 +481,16 @@ def plain_chat_request(payload, channel):
     return content, values.get(9)
 
 
-def world_item_link_request(payload):
-    """Parse one item link in a World chat request without trusting its metadata."""
+def item_link_chat_request(payload, channel):
+    """Parse one item link without trusting client-supplied item metadata.
+
+    Args:
+        payload: Encoded ``CG_CHAT`` request body.
+        channel: Supported public chat channel required in field 2.
+
+    Returns:
+        Text, optional frame style, item ID and bag GUID, or None if malformed.
+    """
     try:
         fields = list(scalar_fields(payload, wire_types=WORLD_CHAT_WIRE_TYPES | {CHATLINK_INFO_FIELD: 2}))
         values = {}
@@ -496,7 +504,7 @@ def world_item_link_request(payload):
                 values[field] = value
         content = values.get(1, b"")
         decoded = content.decode("utf-8")
-        if (len(infos) != 1 or values.get(2) != WORLD_CHAT_CHANNEL
+        if (len(infos) != 1 or values.get(2) != channel
                 or not 1 <= len(content) <= MAX_WORLD_CHAT_BYTES
                 or not decoded.isprintable() or not decoded.strip()):
             return None
@@ -1409,7 +1417,7 @@ class PreparedLoudspeakerChat:
 
 
 @dataclass(frozen=True)
-class PreparedWorldItemChat:
+class PreparedItemLinkChat:
     content: bytes
     author: bytes
     item_id: int
@@ -1417,6 +1425,7 @@ class PreparedWorldItemChat:
     sender_role_id: int
     sender: object
     style: int | None
+    channel: int
 
 
 @dataclass(frozen=True)
@@ -2121,8 +2130,8 @@ class GameHandler(BaseRequestHandler):
                     for role_id, (peer, player) in self.server.team_peers().items():
                         if role_id not in deferred.blocked_role_ids:
                             peer.write_reply(RECEIVE_WORLD_CHAT, deferred.payload, expected_player=player)
-            elif isinstance(deferred, PreparedWorldItemChat):
-                self.server.broadcast_world_item_chat(deferred)
+            elif isinstance(deferred, PreparedItemLinkChat):
+                self.server.broadcast_item_link_chat(deferred)
             elif deferred is not None:
                 self.server.broadcast_public_chat(deferred)
 
@@ -2301,9 +2310,12 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None
                                            or self.server.bigworld_chat is not None):
             payload = transform(body, self.nonce)
+            if (self.server.scene_players and self.server.nearby_chat_radius is not None
+                    and (linked_chat := item_link_chat_request(payload, NEARBY_CHAT_CHANNEL)) is not None):
+                return self.prepare_item_link_chat(linked_chat, NEARBY_CHAT_CHANNEL)
             if (self.server.scene_players and self.server.world_chat_cooldown is not None
-                    and (linked_chat := world_item_link_request(payload)) is not None):
-                return self.prepare_world_item_chat(linked_chat)
+                    and (linked_chat := item_link_chat_request(payload, WORLD_CHAT_CHANNEL)) is not None):
+                return self.prepare_item_link_chat(linked_chat, WORLD_CHAT_CHANNEL)
             if self.server.loudspeaker_item_id is not None and (
                 horn := plain_chat_request(payload, LOUDSPEAKER_CHANNEL)
             ) is not None:
@@ -6204,13 +6216,22 @@ class GameHandler(BaseRequestHandler):
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
-    def prepare_world_item_chat(self, chat):
+    def prepare_item_link_chat(self, chat, channel):
+        """Prepare one owned item link for Nearby or World chat.
+
+        Args:
+            chat: Validated text, frame style, item ID and bag GUID.
+            channel: Nearby or World chat channel.
+
+        Returns:
+            The prepared link, or None when the role or item is invalid.
+        """
         if (not self.scene_acknowledged or self.role_selection_pending
                 or self.server.active_handler(self.account, self.role_id) is not self):
             return None
         content, style, item_id, item_guid = chat
-        now = monotonic()
-        if now < self.account.public_chat_deadlines.get(WORLD_CHAT_CHANNEL, 0):
+        now = monotonic() if channel == WORLD_CHAT_CHANNEL else None
+        if now is not None and now < self.account.public_chat_deadlines.get(channel, 0):
             return None
         with closing(self.server.world.connect()) as database:
             owned = owned_bag_stack(database, self.role_id, item_guid)
@@ -6222,9 +6243,11 @@ class GameHandler(BaseRequestHandler):
         if self.server.chat_frame:
             with closing(self.server.world.connect()) as database:
                 style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
-        self.account.public_chat_deadlines[WORLD_CHAT_CHANNEL] = now + self.server.world_chat_cooldown
-        self.world_chat_author = (role["id"], role["level"])
-        return PreparedWorldItemChat(content, chat_actor(role), item_id, item_guid, role["id"], self, style)
+        if channel == WORLD_CHAT_CHANNEL:
+            self.account.public_chat_deadlines[channel] = now + self.server.world_chat_cooldown
+            self.world_chat_author = (role["id"], role["level"])
+        return PreparedItemLinkChat(content, chat_actor(role), item_id, item_guid, role["id"], self, style,
+                                    channel)
 
     def prepare_loudspeaker_chat(self, chat, sequence):
         """Spend one configured Horn and prepare its authored public message.
@@ -9710,30 +9733,62 @@ class GlobalGameServer(ThreadingTCPServer):
             return None
         return stack[1]
 
-    def broadcast_world_item_chat(self, chat):
-        with self.connections_lock:
-            connections = tuple(self.connections)
-        for handler in connections:
-            role_id = handler.role_id
-            player = handler.scene_player
-            if (role_id is None or handler.role_selection_pending or not handler.scene_acknowledged
-                    or player is None or handler.account.game_socket is not handler.request):
-                continue
+    def broadcast_item_link_chat(self, chat):
+        """Send an owned item link to its eligible public chat audience.
+
+        Args:
+            chat: Prepared Nearby or World item link.
+
+        Nearby keeps the sender lock only while taking the audience snapshot;
+        release it before fanout to avoid nesting it with recipient session locks.
+        """
+        if chat.channel == NEARBY_CHAT_CHANNEL:
+            sender = chat.sender
+            with sender.account.lock:
+                if (sender.role_id != chat.sender_role_id or sender.role_selection_pending
+                        or not sender.scene_acknowledged
+                        or self.active_handler(sender.account, chat.sender_role_id) is not sender):
+                    return
+                reachable = self.nearby_chat_audience(sender.account)
+                if reachable is None:
+                    return
+                player, audience = reachable
+                if (player is not sender.scene_player or player.role["id"] != chat.sender_role_id):
+                    return
+                with closing(self.world.connect()) as database:
+                    blocked = local_friends.blocked_chat_recipient_ids(database, chat.sender_role_id)
+            recipients = [(role_id, peer, player) for role_id, (peer, player) in self.team_peers().items()
+                          if player in audience and role_id not in blocked]
+        else:
+            with self.connections_lock:
+                connections = tuple(self.connections)
+            recipients = []
+            for handler in connections:
+                role_id = handler.role_id
+                player = handler.scene_player
+                if (role_id is None or player is None or handler.role_selection_pending
+                        or not handler.scene_acknowledged or handler.account.game_socket is not handler.request):
+                    continue
+                recipients.append((role_id, handler, player))
+
+        for role_id, handler, player in recipients:
             pair = self.allocate_world_chat_link_indices()
             if pair is None:
                 return
             info = (integer(1, CHATLINK_ITEM) + integer(3, chat.item_guid) + integer(4, chat.item_id)
                     + integer(5, pair[0]) + integer(5, pair[1]))
-            body = (blob(1, chat.content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, chat.author)
+            body = (blob(1, chat.content) + integer(2, chat.channel) + blob(5, chat.author)
                     + blob(CHATLINK_INFO_FIELD, info))
             if chat.style is not None:
                 body += integer(9, chat.style)
-            handler.reply(RECEIVE_WORLD_CHAT, body, expected_player=player,
-                          on_sent=lambda h=handler, r=role_id, p=pair:
-                          self.remember_world_chat_link(p, chat.sender, chat.item_id, chat.item_guid, h)
-                          if h.role_id == r and h.scene_acknowledged and not h.role_selection_pending
-                          and self.active_handler(h.account, r) is h
-                          and self.active_handler(chat.sender.account, chat.sender_role_id) is chat.sender else None)
+            handler.reply(
+                RECEIVE_WORLD_CHAT, body, expected_player=player,
+                on_sent=lambda h=handler, r=role_id, p=pair:
+                self.remember_world_chat_link(p, chat.sender, chat.item_id, chat.item_guid, h)
+                if h.role_id == r and h.scene_acknowledged and not h.role_selection_pending
+                and self.active_handler(h.account, r) is h
+                and self.active_handler(chat.sender.account, chat.sender_role_id) is chat.sender else None,
+            )
 
     def service_actions(self):
         """Advance each live session's timers and heartbeat independently.

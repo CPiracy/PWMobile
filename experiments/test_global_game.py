@@ -3942,13 +3942,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(purchase(web, token, role, "confirm", "cancel")[0], 409)
                 self.flush_commands(client)
 
-    def test_late_test_recharge_during_reentry_appears_once_in_wallet_snapshot(self):
-        """Show a confirmation received during reentry in the initial wallet snapshot.
-
-        A late confirmation of a cancelled order is rejected. Replaying a
-        successful confirmation returns the receipt without a second update.
-        """
-        factory = partial(GlobalGameServer, test_recharges={"paper-pack": 17})
+    def test_first_test_recharge_bonus_syncs_once_and_is_account_wide(self):
+        """Sync the first recharge bonus live and preserve it across role entry."""
+        profile = {"products": {"paper-pack": 17}, "first_bonus": 9}
+        factory = partial(GlobalGameServer, test_recharges=profile)
         product = {"product": "paper-pack", "amount": 17}
         with self.serve(game_factory=factory) as (web, game):
             bearer, ticket = self.ticket(web, TEST_KEY)
@@ -3959,33 +3956,60 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.assertEqual(self.take(client, 12432), {1: role, 51: 0})
                 path = f"/characters/{role}/wallet/test-recharges"
-                for order in ("abandoned", "replacement"):
-                    start = {"action": "start", "order_id": order, "product": "paper-pack"}
-                    pending = product | {"order_id": order, "state": "pending"}
-                    self.assertEqual(request(web.server_port, "POST", path, bearer, start), (200, pending))
-                self.flush_commands(client)
-
-            bearer, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                client.send(11271, integer(1, role))
-                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                start = {"action": "start", "order_id": "first", "product": "paper-pack"}
+                pending = product | {"order_id": "first", "state": "pending"}
+                self.assertEqual(request(web.server_port, "POST", path, bearer, start), (200, pending))
+                abandoned = {"action": "start", "order_id": "abandoned", "product": "paper-pack"}
+                abandoned_pending = product | {"order_id": "abandoned", "state": "pending"}
+                self.assertEqual(request(web.server_port, "POST", path, bearer, abandoned),
+                                 (200, abandoned_pending))
                 cancel = {"action": "cancel", "order_id": "abandoned"}
                 cancelled = product | {"order_id": "abandoned", "state": "cancelled"}
                 self.assertEqual(request(web.server_port, "POST", path, bearer, cancel), (200, cancelled))
                 late = {"action": "confirm", "order_id": "abandoned"}
                 self.assertEqual(request(web.server_port, "POST", path, bearer, late),
                                  (409, {"error": "test_recharge_already_finalized"}))
-                confirm = {"action": "confirm", "order_id": "replacement"}
-                confirmed = product | {"order_id": "replacement", "state": "confirmed", "balance_after": 17}
+                confirm = {"action": "confirm", "order_id": "first"}
+                confirmed = product | {
+                    "order_id": "first", "state": "confirmed", "first_bonus": 9, "balance_after": 26,
+                }
+                self.assertEqual(request(web.server_port, "POST", path, bearer, confirm), (200, confirmed))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 26})
                 self.assertEqual(request(web.server_port, "POST", path, bearer, confirm), (200, confirmed))
                 self.flush_commands(client)
 
-                client.send(10276, integer(1, 1))
-                self.assertEqual(self.take(client, 12432), {1: role, 51: 17})
-                self.assertEqual(request(web.server_port, "POST", path, bearer, confirm), (200, confirmed))
-                self.flush_commands(client)
+            bearer, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as sibling_client:
+                self.take(sibling_client, 10003)
+                sibling = self.create(sibling_client, "PaperSibling")
+                self.read_scene(sibling_client, sibling)
+                sibling_client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(sibling_client, 12432), {1: sibling, 51: 0})
+                sibling_path = f"/characters/{sibling}/wallet/test-recharges"
+                sibling_start = start | {"order_id": "sibling"}
+                sibling_pending = product | {"order_id": "sibling", "state": "pending"}
+                self.assertEqual(request(web.server_port, "POST", sibling_path, bearer, sibling_start),
+                                 (200, sibling_pending))
+                self.flush_commands(sibling_client)
+
+            bearer, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as sibling_client:
+                self.take(sibling_client, 10003)
+                sibling_client.send(11271, integer(1, sibling))
+                self.assertEqual(self.take(sibling_client, 12354), {1: 0, 2: sibling})
+                self.read_scene(sibling_client, sibling)
+                sibling_confirm = {"action": "confirm", "order_id": "sibling"}
+                sibling_receipt = product | {
+                    "order_id": "sibling", "state": "confirmed", "balance_after": 17,
+                }
+                self.assertEqual(request(web.server_port, "POST", sibling_path, bearer, sibling_confirm),
+                                 (200, sibling_receipt))
+                self.flush_commands(sibling_client)
+                sibling_client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(sibling_client, 12432), {1: sibling, 51: 17})
+                self.assertEqual(request(web.server_port, "POST", sibling_path, bearer, sibling_confirm),
+                                 (200, sibling_receipt))
+                self.flush_commands(sibling_client)
 
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -3994,7 +4018,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                 self.read_scene(client, role)
                 client.send(10276, integer(1, 1))
-                self.assertEqual(self.take(client, 12432), {1: role, 51: 17})
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 26})
                 self.flush_commands(client)
 
     def test_weekly_test_recharge_reward_requires_confirmed_orders_and_survives_restart(self):

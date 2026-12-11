@@ -289,6 +289,7 @@ MAZE_PHASE_SCHEMA = """
 """
 
 
+OPEN_GUILD = 40
 OPEN_ACHIEVEMENT = 448
 OPEN_PARTNERSHIP_SHARE = 667
 SEASON_PREPARE_START_LEVEL = 2084
@@ -7100,6 +7101,8 @@ class GameHandler(BaseRequestHandler):
             if (limited := self.server.common_limit_shop) is not None and any(
                     offer.shop_type == limited_shop.PAVILION_SHOP_TYPE for offer in limited.offers.values()):
                 config += integer(limited_shop.OPEN_PAVILION_FIELD, 1)
+            if self.server.guild_training is not None:
+                config += integer(OPEN_GUILD, 1) + integer(global_guild_training.OPEN_GUILD_TRAINING, 1)
             if self.server.test_guild_auction:
                 config += integer(global_auction.OPEN_GUILD_AUCTION, 1)
             if self.server.auction is not None:

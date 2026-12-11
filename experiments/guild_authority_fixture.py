@@ -4,13 +4,12 @@ from contextlib import closing
 from dataclasses import dataclass
 import sqlite3
 
-from global_game import GAME_CONFIG, GUILD_INFO, GameHandler, GlobalGameServer, ScenePlayer, record
+from global_game import GAME_CONFIG, GUILD_INFO, OPEN_GUILD, GameHandler, GlobalGameServer, ScenePlayer, record
 from global_wire import blob, integer, scalar_fields, transform
 import local_guild
 from local_rules import RuleError
 
 
-OPEN_GUILD = 40
 REQUEST_GUILD_INFO = 11369
 REQUEST_MEMBER_LIST = 12274
 MEMBER_LIST = 12572
@@ -101,7 +100,7 @@ def encode_roster(roles, tag):
 class GuildAuthorityHandler(GameHandler):
     def reply(self, message, body):
         """Enable the native guild menu only for an opted-in author profile."""
-        if message == GAME_CONFIG and self.server.guild_menu:
+        if message == GAME_CONFIG and self.server.guild_menu and self.server.guild_training is None:
             body += integer(OPEN_GUILD, 1)
         return super().reply(message, body)
 

@@ -1,0 +1,31 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// Functional building entry in GC_SYNC_HOME_DATA.
+message HomeFunction {
+  optional uint64 guid = 1;
+  optional int32 id = 2;
+}
+
+// GC_SYNC_HOME_DATA (12510), functional building fields only.
+message HomeFunctionSnapshot {
+  optional int32 data_type = 1;
+  optional uint64 home_guid = 2;
+  repeated HomeFunction function_list = 64;
+  optional bool function_list_changed = 66;
+}
+
+// CG_LEVELUP_BUILDING (10984).
+message HomeBuildingLevelup {
+  optional uint64 home_guid = 1;
+  optional uint64 building_guid = 2;
+}
+
+// GC_LEVELUP_BUILDING (12966).
+message HomeBuildingLevelupResult {
+  optional int32 result = 1;
+  optional uint64 home_guid = 2;
+  optional uint64 old_function_guid = 3;
+  optional uint64 new_function_guid = 4;
+}

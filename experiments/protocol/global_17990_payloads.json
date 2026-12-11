@@ -608,6 +608,55 @@
       }
     }
   },
+  "10984": {
+    "message": "HomeBuildingLevelup",
+    "direction": "client_to_server",
+    "cases": {
+      "selected_hue_house_example": {
+        "body_hex": ["08 81 80 80 80 10 10 91 80 80 80 10"],
+        "fields": {"home_guid": 4294967297, "building_guid": 4294967313}
+      }
+    }
+  },
+  "12510": {
+    "message": "HomeFunctionSnapshot",
+    "direction": "server_to_client",
+    "cases": {
+      "hue_house_level_one_example": {
+        "body_hex": ["08 02 10 81 80 80 80 10 82 04 09 08 91 80 80 80 10 10 d9 04 90 04 01"],
+        "fields": {
+          "data_type": 2,
+          "home_guid": 4294967297,
+          "function_list": [{"guid": 4294967313, "id": 601}],
+          "function_list_changed": true
+        }
+      },
+      "hue_house_level_two_example": {
+        "body_hex": ["08 02 10 81 80 80 80 10 82 04 09 08 92 80 80 80 10 10 da 04 90 04 01"],
+        "fields": {
+          "data_type": 2,
+          "home_guid": 4294967297,
+          "function_list": [{"guid": 4294967314, "id": 602}],
+          "function_list_changed": true
+        }
+      }
+    }
+  },
+  "12966": {
+    "message": "HomeBuildingLevelupResult",
+    "direction": "server_to_client",
+    "cases": {
+      "hue_house_levelup_example": {
+        "body_hex": ["08 00 10 81 80 80 80 10 18 91 80 80 80 10 20 92 80 80 80 10"],
+        "fields": {
+          "result": 0,
+          "home_guid": 4294967297,
+          "old_function_guid": 4294967313,
+          "new_function_guid": 4294967314
+        }
+      }
+    }
+  },
   "13041": {
     "message": "CujuPlayerInfo",
     "direction": "server_to_client",

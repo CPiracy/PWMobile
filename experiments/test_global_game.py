@@ -27179,6 +27179,21 @@ class GlobalGameTest(unittest.TestCase):
                     self.read_scene(client, role)
                     confirm_entry(client, preset)
 
+    def test_partnership_album_flag_is_sent_only_on_request(self):
+        """Keep the partnership export control off until the lab opts in."""
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                options = {"partnership_share": True} if enabled else {"partnership_snapshots": True}
+                with self.serve(game_factory=partial(GlobalGameServer, **options)) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, f"AlbumFixture{int(enabled)}")
+                        config = {587: 0, 667: 1} if enabled else {587: 0}
+                        self.read_scene(client, role, config=config)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 12003)
+
     def test_wedding_entrance_lists_only_the_active_reservation_for_its_roles(self):
         """Use the calendar's committed slot and check the native list for each viewer."""
         guest_key, outsider_key = "local-test-key-wedding-guest-profile", "local-test-key-wedding-outsider-profile"

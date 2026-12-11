@@ -290,6 +290,7 @@ MAZE_PHASE_SCHEMA = """
 
 
 OPEN_ACHIEVEMENT = 448
+OPEN_PARTNERSHIP_SHARE = 667
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
 OPEN_FASHION = 801
@@ -7072,6 +7073,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
             if self.server.weekly_recharge is not None:
                 config += integer(lab_test_recharges.OPEN_WEEKLY_REWARD, 1)
+            if self.server.partnership_share:
+                config += integer(OPEN_PARTNERSHIP_SHARE, 1)
             if self.server.show_achievement_level:
                 config += integer(OPEN_ACHIEVEMENT, 1)
             if self.server.wardrobe_enabled:
@@ -7454,7 +7457,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
                  guild_horn=False, loudspeaker_item_id=None, guild_alliance_accept=False, currency_exchange=None,
-                 partnership_snapshots=False, fate_presets=False, guild_alliance_propose=False,
+                 partnership_snapshots=False, partnership_share=False, fate_presets=False,
+                 guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
         """Initialize the game service with scene and feature profiles.
 
@@ -7511,6 +7515,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
             loudspeaker_item_id: Backpack item charged for authored normal Horn messages.
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
+            partnership_share: Send snapshots and enable the client certificate export menu.
             fate_presets: Enable the three selectable presets for each local role.
             card_formations: Optional authored owner, card and ordinary slot positions.
             guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
@@ -7552,7 +7557,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.scene_players = scene_players
         self.guild_alliance_accept = guild_alliance_accept
         self.guild_alliance_propose = guild_alliance_propose
-        self.partnership_snapshots = partnership_snapshots
+        self.partnership_snapshots = partnership_snapshots or partnership_share
+        self.partnership_share = partnership_share
         self.fate_presets = fate_presets
         self.card_formation = global_card_formation.CardFormation.parse(card_formations)
         self.nearby_chat_radius = nearby_chat_radius

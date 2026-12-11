@@ -6737,11 +6737,13 @@ class GameHandler(BaseRequestHandler):
                 placed = (edit is not None and owned and self.home_decoration_guid == guid
                           and place_home_furniture(edit, guid, owner, layout, grid_origin, owned))
                 if edit is None or placed:
+                    owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner,)).fetchone()
                     stats = (workshop_home_stats(layout, profile.home_stats) if profile.home_workshop
                              else profile.home_stats)
                     message = SYNC_HOME_DATA
                     payload = home_layout_message(guid, owner, layout, grid_origin,
-                                                  profile.home_function_upgrade, stats)
+                                                  profile.home_function_upgrade, stats,
+                                                  master_name=owner_name[0] if owner_name else None)
                 else:
                     message = SCENE_BUILDING_UPDATE
                     payload = move_home_building(edit, guid, owner, layout, grid_origin)
@@ -6780,6 +6782,7 @@ class GameHandler(BaseRequestHandler):
                 database.execute("BEGIN IMMEDIATE")
                 if personal_home(database, owner) != home_guid:
                     return
+                owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner,)).fetchone()
                 layout = local_campaign.load(database, owner, int(self.server.world.clock()))
                 layout.require_plot_access(owner, owner)
                 completed = layout.data.setdefault("home_function_upgrades", [])
@@ -6792,7 +6795,8 @@ class GameHandler(BaseRequestHandler):
                 local_campaign.save(database, owner, layout)
                 profile = self.server.home_scene
                 stats = workshop_home_stats(layout, profile.home_stats) if profile.home_workshop else profile.home_stats
-                snapshot = home_layout_message(home_guid, owner, layout, profile.home_layout_origin, upgrade, stats)
+                snapshot = home_layout_message(home_guid, owner, layout, profile.home_layout_origin, upgrade, stats,
+                                               master_name=owner_name[0] if owner_name else None)
                 owned = home_furniture_counts(layout, profile.home_furniture_id, profile.home_workshop)
                 ownership = home_furniture_ownership(owned)
         except RuleError:

@@ -275,7 +275,8 @@ def requested_home(payload):
     return guid if 0 < guid < NO_HOME_GUID else None
 
 
-def home_layout_message(home_guid, owner_id, campaign, grid_origin, function_upgrade=None, home_stats=None):
+def home_layout_message(home_guid, owner_id, campaign, grid_origin, function_upgrade=None, home_stats=None,
+                        master_name=None):
     """Encode the current placement and configured function for the home scene.
 
     Args:
@@ -285,6 +286,7 @@ def home_layout_message(home_guid, owner_id, campaign, grid_origin, function_upg
         grid_origin: Home grid origin used to encode furniture positions.
         function_upgrade: Optional authored function and its available upgrade.
         home_stats: Optional client snapshot values for the native upgrade UI.
+        master_name: Optional canonical name of the character who owns this home.
 
     Returns:
         Native SceneHome payload carrying the replacement element list and,
@@ -292,6 +294,8 @@ def home_layout_message(home_guid, owner_id, campaign, grid_origin, function_upg
     """
     base_x, base_y, base_z = map(floor, grid_origin)
     payload = integer(1, SCENE_HOME_TYPE) + integer(2, home_guid) + integer(3, owner_id)
+    if master_name is not None:
+        payload += blob(4, master_name.encode("utf-8"))
     catalog = CONTENT["plot"]["objects"]
     for item in campaign.plot_objects():
         wire_id = item.get("furniture_id") or catalog.get(item["kind"], {}).get("wire_id")

@@ -301,7 +301,8 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.expect_scene(client, guest, expected, instance=instance,
                                       position=HOME_WORLD_POSITION if expected is HOME else None)
                     if expected is HOME:
-                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True)
+                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True,
+                                                         owner_name="PaintedHeron")
                         self.assertEqual(list(layout.values()), [HOME_GRID_ORIGIN])
                     else:
                         self.acknowledge(client)
@@ -313,7 +314,8 @@ class AuthoredHomeTest(unittest.TestCase):
                         self.set_guest_access(web, host_token, host, guest, allowed=True)
                         client.send(11866, integer(1, host_guid))
                         self.expect_scene(client, guest, home_scene, instance=host, position=HOME_WORLD_POSITION)
-                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True)
+                        layout = self.expect_home_layout(client, host_guid, host, acknowledge=True,
+                                                         owner_name="PaintedHeron")
                         self.assertEqual(list(layout.values()), [HOME_GRID_ORIGIN])
 
     def set_guest_access(self, web, token, host, guest, *, allowed):
@@ -383,7 +385,8 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.expect_scene(client, role, HOME, instance=owner_id)
                     self.expect_home_function(client, home, owner_id, 73101, 733401, entering=True,
                                               stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                              expected_layout=[(241.0, 300.0, 226.0)])
+                                              expected_layout=[(241.0, 300.0, 226.0)],
+                                              expected_master_name="CedarSmith")
 
                 self.assertTrue(game.grant_item("second", guest_id, 734001, 4))
                 self.take(guest, 10408)
@@ -416,13 +419,15 @@ class AuthoredHomeTest(unittest.TestCase):
                 owner.send(10984, request)
                 self.expect_home_function(owner, home, owner_id, 73102, 733402,
                                           stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                          expected_layout=[(241.0, 300.0, 226.0)])
+                                          expected_layout=[(241.0, 300.0, 226.0)],
+                                          expected_master_name="CedarSmith")
                 self.assertEqual(self.take(owner, 12966), {1: 0, 2: home, 3: 73101, 4: 73102})
                 item = dict(scalar_fields(self.take(owner, 10408)[3]))
                 self.assertEqual((item[1], item[4]), (734001, 2))
                 self.expect_home_function(guest, home, owner_id, 73102, 733402,
                                           stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                          expected_layout=[(241.0, 300.0, 226.0)])
+                                          expected_layout=[(241.0, 300.0, 226.0)],
+                                          expected_master_name="CedarSmith")
                 owner.send(10984, request)
                 self.flush_commands(owner)
 
@@ -436,7 +441,8 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.expect_scene(client, role, HOME, instance=owner_id)
                     self.expect_home_function(client, home, owner_id, 73102, 733402, entering=True,
                                               stats={8: 1, 9: 180, 10: 180, 11: 180},
-                                              expected_layout=[(241.0, 300.0, 226.0)])
+                                              expected_layout=[(241.0, 300.0, 226.0)],
+                                              expected_master_name="CedarSmith")
                     client.send(10984, request)
                     self.flush_commands(client)
             with closing(game.world.connect()) as database:
@@ -445,7 +451,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 """))), [(owner_id, 2), (guest_id, 4)])
 
     def expect_home_function(self, client, home, owner_id, guid, config_id, *, entering=False, stats=None,
-                             expected_layout=None):
+                             expected_layout=None, expected_master_name=None):
         """Read the authored function list and optionally complete scene entry.
 
         Args:
@@ -457,6 +463,7 @@ class AuthoredHomeTest(unittest.TestCase):
             entering: Whether the test must acknowledge initial scene entry.
             stats: Optional authored home snapshot fields for the UI fixture.
             expected_layout: Optional ordered list of native furniture coordinates.
+            expected_master_name: Optional canonical owner name in the snapshot.
         """
         if entering:
             client.send(10276, integer(1, 1))
@@ -466,6 +473,8 @@ class AuthoredHomeTest(unittest.TestCase):
                          [{1: guid, 2: config_id}])
         self.assertEqual(dict(snapshot)[66], 1)
         self.assertEqual([dict(snapshot)[field] for field in (1, 2, 3)], [2, home, owner_id])
+        if expected_master_name is not None:
+            self.assertEqual(dict(snapshot)[4], expected_master_name.encode("utf-8"))
         if stats is not None:
             self.assertEqual({field: dict(snapshot)[field] for field in stats}, stats)
         if expected_layout is not None:
@@ -503,7 +512,7 @@ class AuthoredHomeTest(unittest.TestCase):
         def scene_snapshot(client, home, master, *, owned):
             """Verify the shared layout identity and return the encoded objects."""
             fields = self.take(client, 12510, repeated=True)
-            identity = [(1, 2), (2, home), (3, master), (48, 1)]
+            identity = [(1, 2), (2, home), (3, master), (4, b"LampOwner"), (48, 1)]
             if owned is not None:
                 identity += [(65, fields65 + integer(2, owned)), (67, 1)]
             self.assertEqual([(tag, value) for tag, value in fields if tag != 20], identity)
@@ -615,6 +624,7 @@ class AuthoredHomeTest(unittest.TestCase):
             fields = self.take(client, 12510, repeated=True)
             selected = dict(fields)
             self.assertEqual((selected[1], selected[2], selected[3]), (2, home, owner))
+            self.assertEqual(selected[4], b"WorkshopOwner")
             self.assertEqual(tuple(selected[tag] for tag in (8, 9, 10, 11)), (1, *states))
             self.assertEqual([body for tag, body in fields if tag == 65],
                              [] if owned is None else [integer(1, 14) + integer(2, owned)])
@@ -728,7 +738,8 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.acknowledge(client)
                 client.send(11866, integer(1, home))
                 self.expect_scene(client, role, HOME, instance=role)
-                before = self.expect_home_layout(client, home, role, acknowledge=True)
+                before = self.expect_home_layout(client, home, role, acknowledge=True,
+                                                 owner_name="MapleArchitect")
                 self.assertEqual(list(before.values()), [(11.0, 7.0, 81.0), (13.0, 7.0, 82.0)])
                 moving, stationary = before
 
@@ -780,7 +791,8 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.select(client, role)
                 self.assertEqual(self.assigned_home(client, role), home)
                 self.expect_scene(client, role, HOME, instance=role)
-                self.assertEqual(self.expect_home_layout(client, home, role, acknowledge=True),
+                self.assertEqual(self.expect_home_layout(client, home, role, acknowledge=True,
+                                                         owner_name="MapleArchitect"),
                                  {moving: (12.0, 7.0, 82.0), stationary: before[stationary]})
 
                 status, _ = game_tests.request(web.server_port, "POST", "/world/enter", token, {"character_id": role, "locale": "EN"})
@@ -801,7 +813,7 @@ class AuthoredHomeTest(unittest.TestCase):
                     {"kind": "waypost", "cell": [2, 1], "level": 1},
                 ])
 
-    def expect_home_layout(self, client, home, role, *, acknowledge=False):
+    def expect_home_layout(self, client, home, role, *, acknowledge=False, owner_name=None):
         """Decode the native scene home synchronization and its placed elements.
 
         Args:
@@ -809,6 +821,7 @@ class AuthoredHomeTest(unittest.TestCase):
             home: Expected persistent home GUID.
             role: Expected master of the scene home.
             acknowledge: Send the scene acknowledgment that initiates the snapshot.
+            owner_name: Optional canonical owner name in the snapshot.
 
         Returns:
             Object GUIDs mapped to their three coordinates.
@@ -817,8 +830,12 @@ class AuthoredHomeTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             client.send(1)
         fields = self.take(client, 12510, repeated=True)
-        self.assertEqual([(key, value) for key, value in fields if key != 20],
-                         [(1, 2), (2, home), (3, role), (48, 1)])
+        snapshot = [(key, value) for key, value in fields if key != 20 and (owner_name is not None or key != 4)]
+        expected = [(1, 2), (2, home), (3, role)]
+        if owner_name is not None:
+            expected.append((4, owner_name.encode("utf-8")))
+        expected.append((48, 1))
+        self.assertEqual(snapshot, expected)
         layout = {}
         for tag, payload in fields:
             if tag == 20:

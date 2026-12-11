@@ -54,6 +54,33 @@ def surface(ground, position):
     return None
 
 
+def departure_supported(ground, departure, origin, takeoff):
+    """Check that the saved origin has recognized support at takeoff.
+
+    Ground movement accepts positions within one cell step of a surface. If
+    the saved origin is off the exact POLE height, the first report can
+    identify the sole nearby surface on the same grounded path.
+
+    Args:
+        ground: POLE geometry for the active scene.
+        departure: The authored departure zone.
+        origin: The role's server-saved position.
+        takeoff: Position in the first jump report.
+
+    Returns:
+        Whether the saved position has grounded support for the departure.
+    """
+    if surface(ground, origin) is not None:
+        return True
+    contact = surface(ground, takeoff)
+    if contact is None or not departure.contains(contact):
+        return False
+    x, y, z = origin
+    nearby = {height for height in ground.surfaces_at(x, z) if abs(height - y) <= ground.step}
+    return (nearby == {contact[1]} and surface(ground, (x, contact[1], z)) is not None
+            and ground.supports_grounded_move(origin, contact))
+
+
 @dataclass(frozen=True)
 class Report:
     """Represent one decoded native jump report."""

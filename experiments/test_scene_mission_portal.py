@@ -9,7 +9,10 @@ from time import monotonic
 from unittest.mock import patch
 
 from global_game import GlobalGameServer, load_scene
-from global_wire import blob, integer
+from global_jump import departure_supported
+from global_missions import MissionArea
+from global_wire import blob, integer, scalar_fields
+from inspect_poles import PoleGrid
 import test_global_game as fixture
 import test_global_practice as practice_fixture
 
@@ -123,10 +126,39 @@ class SceneMissionPortalTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role_id})
                     self.assertEqual(self.read_scene(client, role_id, class_id=scene_class), destination)
 
+    def test_ledge_departure_needs_unique_grounded_contact(self):
+        """Reject reports that cannot identify the saved role's ledge surface."""
+        upper, ledge = (0.25, 6.0, 0.25), (0.25, 5.75, 0.25)
+        center = MissionArea(upper, 1.25)
+        cases = (
+            ("recognized ledge", ((600,),), ledge, (0.265625, 6.0, 0.25), center, True),
+            ("different floor", ((600,), (625,)), ledge, (0.75, 6.25, 0.25), center, False),
+            ("ambiguous floor", ((550, 600),), ledge, upper, center, False),
+            ("unrecognized height", ((600,),), ledge, (0.25, 6.125, 0.25), center, False),
+            ("unsupported origin", ((600,),), (0.25, 5.375, 0.25), upper, center, False),
+            ("gap between endpoints", ((600,), (), (600,)), ledge, (1.25, 6.0, 0.25), center, False),
+            ("outside departure", ((600,),), ledge, upper, MissionArea(ledge, 0.125), False),
+        )
+        for label, heights, origin, report, departure, allowed in cases:
+            with self.subTest(case=label):
+                grid = struct.pack("<4sI4fii", b"POLE", 2, 0.5, len(heights) * 0.5, 0.5, 0.0, len(heights), 1)
+                for cell in heights:
+                    grid += struct.pack("<IBB", 0, len(cell), 0)
+                    grid += b"".join(struct.pack("<HH", top, top - 25) for top in cell)
+                self.assertEqual(departure_supported(PoleGrid(grid), departure, origin, report), allowed)
+
+        conditional_origin = (
+            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 0.0, 2, 1)
+            + struct.pack("<IBBHHHH", 0, 1, 1, 600, 575, 620, 605)
+            + struct.pack("<IBBHH", 0, 1, 0, 600, 575)
+        )
+        self.assertFalse(departure_supported(PoleGrid(conditional_origin), center, ledge, (0.75, 6.0, 0.25)))
+
     def test_portal_jump_and_reward_use_one_connection(self):
-        """Save the jump landing and grant the follow-up reward without relogging."""
+        """Start from a saved ledge, land, and grant the reward without relogging."""
         scene_class, first, second, portal, reward = 9431, 7431, 7432, 43, 28431
         lower, upper = (2.25, 2.5, 0.25), (0.25, 6.0, 0.25)
+        ledge = (upper[0], 5.75, upper[2])
         spawn = (2.125, 2.5, 0.25)
         poles = self.directory / "portal-jump.poles"
         poles.write_bytes(
@@ -144,7 +176,7 @@ class SceneMissionPortalTest(unittest.TestCase):
                 "radius": 0.1, "destination": upper,
             },
             "jump_landing": {
-                "mission_id": first, "departure": upper, "departure_radius": 0.1,
+                "mission_id": first, "departure": upper, "departure_radius": 0.375,
                 "landing": lower, "landing_radius": 0.1,
             },
         }), encoding="utf-8")
@@ -166,8 +198,9 @@ class SceneMissionPortalTest(unittest.TestCase):
         ]
         bag = {"slots": 2, "items": {str(reward): {"max_stack": 12, "bound": True}}}
         phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
+        takeoff = (upper[0] + 0.015625, upper[1], upper[2])
         points = (
-            upper, upper, (0.75, 5.75, 0.25), (1.0, 5.25, 0.25),
+            takeoff, takeoff, (0.75, 5.75, 0.25), (1.0, 5.25, 0.25),
             (1.25, 4.75, 0.25), (1.5, 4.25, 0.25), (2.25, 3.75, 0.25),
             lower, lower,
         )
@@ -223,6 +256,10 @@ class SceneMissionPortalTest(unittest.TestCase):
             self.assertIn((12550, integer(1, first) + integer(2, 1)), self.replies(client))
             self.assertEqual(saved_state(database, role), ((scene_class, 1, *upper), stages, []))
 
+            client.send(13032, fixture.position(ledge) + integer(4, 1) + integer(6, serial))
+            self.assertNotIn(10049, [message for message, _ in self.replies(client)])
+            self.assertEqual(saved_state(database, role), ((scene_class, 1, *ledge), stages, []))
+
             for index, ((times, section), xyz, seconds) in enumerate(zip(phases, points, elapsed, strict=True)):
                 now += 0.125
                 if index < 2:
@@ -234,12 +271,14 @@ class SceneMissionPortalTest(unittest.TestCase):
                 client.send(12027, integer(1, times) + fixture.position(xyz, 2)
                             + fixture.position((27 + seconds,), 5)
                             + integer(6, section) + fixture.position(motion, 7))
-                ack = self.take(client, 11101)
+                ack = dict(self.replies(client)).get(11101)
+                self.assertIsNotNone(ack, (times, section))
+                ack = dict(scalar_fields(ack))
                 self.assertEqual((ack[1], ack[2], ack[7]), (role, times, section))
                 if index >= 7:
                     self.assertEqual(tuple(ack[tag] for tag in (3, 4, 5)),
                                      tuple(struct.pack("<f", axis) for axis in lower))
-            self.assertEqual(saved_state(database, role), ((scene_class, 1, *upper), stages, []))
+            self.assertEqual(saved_state(database, role), ((scene_class, 1, *ledge), stages, []))
             client.send(13032, fixture.position(lower) + integer(4, 1) + integer(6, serial))
             self.assertNotIn(10049, [message for message, _ in self.replies(client)])
             self.assertEqual(saved_state(database, role), ((scene_class, 1, *lower), stages, []))

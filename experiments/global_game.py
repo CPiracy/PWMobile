@@ -1746,7 +1746,15 @@ class GameHandler(BaseRequestHandler):
             peer.write_reply(global_jump.NOTIFY, notice, expected_player=receiver, visible_player=player)
 
     def landing_jump_report(self, report, role_id):
-        """Acknowledge reports on the scoped route without moving the saved role."""
+        """Acknowledge reports on the scoped route without moving the saved role.
+
+        Args:
+            report: Decoded native jump report.
+            role_id: Public scene ID of the jumping role.
+
+        Returns:
+            The encoded confirmation for an accepted report, or None.
+        """
         attempt, self.jump_attempt = self.jump_attempt, None
         profile, ground, now = self.scene.jump_landing, self.scene.ground, monotonic()
         if (self.copy_mount is not None or self.practice_aircraft is not None
@@ -1760,8 +1768,8 @@ class GameHandler(BaseRequestHandler):
         if (attempt is None or attempt.serial != self.client_move_serial
                 or not attempt.advance(report, now, ground_contact=ground_contact)):
             if (report.phase != global_jump.PHASES[0] or not profile.departure.contains(self.position)
-                    or global_jump.surface(ground, self.position) is None
                     or math.dist(report.position, self.position) > 2 or report.position[1] < self.position[1] - 0.02
+                    or not global_jump.departure_supported(ground, profile.departure, self.position, report.position)
                     or not self.jump_mission_finished(profile)):
                 return None
             attempt = global_jump.JumpAttempt(self.client_move_serial, self.position, report, report.timestamp, now, now)

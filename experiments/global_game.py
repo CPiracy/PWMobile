@@ -3571,10 +3571,10 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-                if role is None or role["level"] > global_limit_shop.MAX_ROLE_LEVEL:
+                if role is None:
                     return
                 result = self.server.limit_shop.buy(
-                    database, self.role_id, self.server.bag, payload, now=self.server.world.clock(),
+                    database, role, self.server.bag, payload, now=self.server.world.clock(),
                 )
         except sqlite3.Error as error:
             record("game_limit_shop_write_rejected", role_id=self.role_id, reason=type(error).__name__)

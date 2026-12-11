@@ -41,6 +41,7 @@ class DailyLimitOffer:
     expires_at: int
     show_sort: int
     shop_type: int
+    max_level: int = MAX_ROLE_LEVEL
 
 
 @dataclass(frozen=True)
@@ -76,15 +77,15 @@ class LimitShop:
                    int(now), DAILY)
             fields.extend(integer(tag, value) for tag, value in enumerate(row, start=2))
             fields.extend(integer(tag, value)
-                          for tag, value in enumerate((0, offer.shop_type, MAX_ROLE_LEVEL, -1), start=14))
+                          for tag, value in enumerate((0, offer.shop_type, offer.max_level, -1), start=14))
         return b"".join(fields) + integer(13, bought)
 
-    def buy(self, database, role_id, bag, payload, *, now):
+    def buy(self, database, role, bag, payload, *, now):
         """Write item, wallet and daily quota as one local purchase.
 
         Args:
             database: Connection in the caller's immediate transaction.
-            role_id: Current character making the purchase.
+            role: Authenticated character, including its level in this transaction.
             bag: Backpack profile for the configured items.
             payload: Proposed catalogue version, offer, quantity and payment mode.
             now: World clock time in Unix seconds.
@@ -100,8 +101,9 @@ class LimitShop:
         version, index, count, buy_type = order
         offer = self.offers.get(index)
         if (version != self.version or offer is None or now >= offer.expires_at or buy_type != ONLY_BOUND
-                or not 1 <= count <= MAX_PURCHASE_QUANTITY):
+                or role["level"] > offer.max_level or not 1 <= count <= MAX_PURCHASE_QUANTITY):
             return None
+        role_id = role["id"]
         day = int(now) // DAY_SECONDS
         previous = database.execute("""
             SELECT quantity FROM global_limit_shop_purchases
@@ -147,8 +149,12 @@ def parse_limit_shop(config, bag):
             or not isinstance(entries, dict) or not entries):
         raise ValueError("Invalid Limit Shop version, starting balance or offers")
     offers = {}
+    required_fields = DailyLimitOffer.__dataclass_fields__.keys() - {"max_level"}
     for key, entry in entries.items():
-        if (not isinstance(entry, dict) or entry.keys() != DailyLimitOffer.__dataclass_fields__.keys()
+        if not isinstance(entry, dict) or entry.keys() - {"max_level"} != required_fields:
+            raise ValueError("Invalid daily Limit Shop offer fields")
+        max_level = entry.get("max_level", MAX_ROLE_LEVEL)
+        if (type(max_level) is not int or not 1 <= max_level <= MAX_ROLE_LEVEL
                 or not all(positive_item_integer(entry[field])
                            for field in ("item_id", "stack", "price", "discount", "limit", "show_sort"))
                 or not 0 < entry["discount"] <= entry["price"]

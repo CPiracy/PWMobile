@@ -6525,6 +6525,78 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10941, order)
             self.flush_commands(client)
 
+    def test_daily_limit_shop_enforces_each_offers_maximum_role_level(self):
+        """Keep older offers unchanged when a newer offer has a lower cap."""
+        bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+        base = {"item_id": 4950, "stack": 1, "price": 170, "discount": 98, "limit": 2,
+                "expires_at": 200000, "show_sort": 41, "shop_type": 0}
+        profile = {"version": 6, "starting_bound_ingots": 300,
+                   "offers": {"37": base | {"max_level": 1}, "38": base}}
+
+        def game_factory(world, *args, **kwargs):
+            world.clock = lambda: 86399
+            return GlobalGameServer(world, *args, limit_shop=profile, **kwargs)
+
+        def order(index):
+            return integer(1, 6) + integer(2, index) + integer(3, 1) + integer(4, 0)
+
+        def catalogue(client, quotas, *, bought):
+            fields = self.take(client, 10158, repeated=True)
+            self.assertEqual([value for tag, value in fields if tag == 9], [37, 38])
+            self.assertEqual([value for tag, value in fields if tag == 16], [1, 200])
+            self.assertEqual([value for tag, value in fields if tag == 7], quotas)
+            self.assertIn((13, bought), fields)
+
+        def saved(database, role):
+            balance = database.execute(
+                "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 4", (role,),
+            ).fetchone()
+            bag_slots = database.execute(
+                "SELECT item_id, quantity FROM global_bag WHERE character_id = ? ORDER BY slot", (role,),
+            )
+            purchases = database.execute(
+                "SELECT goods_index, quantity FROM global_limit_shop_purchases "
+                "WHERE character_id = ? ORDER BY goods_index", (role,),
+            )
+            return (balance[0], [tuple(row) for row in bag_slots], [tuple(row) for row in purchases])
+
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS, game_factory=game_factory) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LevelOffer")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432)[51], 300)
+                catalogue(client, [2, 2], bought=0)
+                self.assertEqual(self.take(client, 12432)[5], 49)
+
+                client.send(10941, order(37))
+                self.take_body(client, 10408)
+                self.assertEqual(self.take(client, 12432)[51], 202)
+                catalogue(client, [1, 2], bought=1)
+
+                with closing(web.connect()) as database, database:
+                    level_up = database.execute(
+                        "UPDATE global_role_stats SET level = 2 WHERE character_id = ?", (role,),
+                    )
+                    self.assertEqual(level_up.rowcount, 1)
+                    after_first = saved(database, role)
+
+                client.send(10941, order(37))
+                self.flush_commands(client)
+                client.send(12396)
+                catalogue(client, [1, 2], bought=0)
+                with closing(web.connect()) as database:
+                    self.assertEqual(saved(database, role), after_first)
+
+                client.send(10941, order(38))
+                self.take_body(client, 10408)
+                self.assertEqual(self.take(client, 12432)[51], 104)
+                catalogue(client, [1, 1], bought=1)
+                with closing(web.connect()) as database:
+                    self.assertEqual(saved(database, role), (104, [(4950, 2)], [(37, 1), (38, 1)]))
+
     def test_common_limit_shop_publishes_offers_and_spends_one_role_quota(self):
         """Check dynamic stock, quoted price, rollback, replay, and expiration."""
         bag = {"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}}

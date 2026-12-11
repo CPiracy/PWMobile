@@ -1,0 +1,32 @@
+{"time": "2026-12-11T17:16:08+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10954, "fields": [[1, 6], [2, 1], [3, 1]]}
+{"time": "2026-12-11T17:16:08+00:00", "event": "game_scene_assigned", "role_id": 1, "scene": 6, "instance": 1, "position": [187.67999267578125, 300.01, 182.0399932861328]}
+{"time": "2026-12-11T17:16:13+00:00", "event": "combat13_native_request", "role_id": 1, "message": 10276, "fields": [[1, 1]]}
+{"time": "2026-12-11T17:16:13+00:00", "event": "game_scene_acknowledged", "role_id": 1, "scene": 6}
+{"time": "2026-12-11T17:16:13+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10408, "fields": [[1, 0], [2, 0]]}
+{"time": "2026-12-11T17:16:13+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [10, 450]]}
+{"time": "2026-12-11T17:16:13+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [2, 120], [3, 61], [5, 120], [6, 61]]}
+{"time": "2026-12-11T17:16:13+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10716, "fields": [[1, 1], [6, 0]]}
+{"time": "2026-12-11T17:16:56+00:00", "event": "combat13_native_request", "role_id": 1, "message": 12890, "fields": [[1, 95101], [2, 2006667]]}
+{"time": "2026-12-11T17:16:56+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95101, "target_id": 2006667, "hp": 83, "damage": 27}
+{"time": "2026-12-11T17:16:56+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10672, "fields": [[1, 2006667], [2, 83]]}
+{"time": "2026-12-11T17:16:56+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [2, 95], [3, 61], [5, 120], [6, 61]]}
+{"time": "2026-12-11T17:16:57+00:00", "event": "combat13_native_request", "role_id": 1, "message": 12890, "fields": [[1, 95201], [2, 2006667]]}
+{"time": "2026-12-11T17:16:57+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95201, "target_id": 2006667, "hp": 56, "damage": 27}
+{"time": "2026-12-11T17:16:57+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10672, "fields": [[1, 2006667], [2, 56]]}
+{"time": "2026-12-11T17:16:57+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [2, 70], [3, 61], [5, 120], [6, 61]]}
+{"time": "2026-12-11T17:16:57+00:00", "event": "combat13_native_request", "role_id": 1, "message": 12890, "fields": [[1, 95301], [2, 2006667]]}
+{"time": "2026-12-11T17:16:57+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95301, "target_id": 2006667, "hp": 29, "damage": 27}
+{"time": "2026-12-11T17:16:57+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10672, "fields": [[1, 2006667], [2, 29]]}
+{"time": "2026-12-11T17:16:57+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [2, 45], [3, 61], [5, 120], [6, 61]]}
+{"time": "2026-12-11T17:17:51+00:00", "event": "combat13_native_request", "role_id": 1, "message": 10894, "fields": [[1, 0], [2, 1], [3, 1]]}
+{"time": "2026-12-11T17:17:51+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10408, "fields": [[1, 0], [2, 0]]}
+{"time": "2026-12-11T17:17:51+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [2, 120], [3, 61], [5, 120], [6, 61]]}
+{"time": "2026-12-11T17:18:32+00:00", "event": "combat13_native_request", "role_id": 1, "message": 12890, "fields": [[1, 95101], [2, 2006667]]}
+{"time": "2026-12-11T17:18:32+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95101, "target_id": 2006667, "hp": 2, "damage": 27}
+{"time": "2026-12-11T17:18:32+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10672, "fields": [[1, 2006667], [2, 2]]}
+{"time": "2026-12-11T17:18:32+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [2, 95], [3, 61], [5, 120], [6, 61]]}
+{"time": "2026-12-11T17:18:33+00:00", "event": "combat13_native_request", "role_id": 1, "message": 12890, "fields": [[1, 95201], [2, 2006667]]}
+{"time": "2026-12-11T17:18:33+00:00", "event": "game_skill_hit", "role_id": 1, "skill_id": 95201, "target_id": 2006667, "hp": 0, "damage": 2}
+{"time": "2026-12-11T17:18:33+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10672, "fields": [[1, 2006667], [2, 0]]}
+{"time": "2026-12-11T17:18:33+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 10716, "fields": [[1, 2006667], [6, 1]]}
+{"time": "2026-12-11T17:18:33+00:00", "event": "combat13_native_reply", "role_id": 1, "message": 12432, "fields": [[1, 1], [2, 95], [3, 61], [5, 120], [6, 61]]}

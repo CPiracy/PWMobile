@@ -9,6 +9,29 @@
 В авторском профиле типы 2 и 5 используют одну настроенную точку. TCP-тест проверяет отказ для других типов, поражение после повторного входа и общий откат HP, MP и позиции при ошибке восстановления. Для [#13](https://github.com/CPiracy/PWMobile/issues/13) остаются исходные правила добычи NPC и результат группового боя. [Тест](../experiments/test_global_game.py)
 
 
+## Лечение до победы над целью
+
+Global AppGallery 17990 / ASTC 3715 на `emulator-5622` (SwiftShader)
+атаковал цель модели 22964 в авторской сцене Archosaur City 6/1.
+Для контроля три удара снизили HP цели `110 → 83 → 56 → 29`, а HP
+PracticeProbe `120 → 95 → 70 → 45`. В открытой Bag лежала одна
+Healing Pill. **Use** отправило `10894 {1:0,2:1,3:1}`, сняло предмет
+из слота 0 и восстановило 120/120 HP при ещё живой цели с 29 HP.
+
+Два следующих удара уменьшили HP цели `29 → 2 → 0`. Сервер подтвердил
+поражение в `10716`. SQLite сохранила пустую сумку, 95/120 HP роли,
+ноль HP цели и прирост опыта с 16 до 24. Значения HP, урона и награды
+заданы авторским профилем. В сохранённых исходных событиях эта модель
+наблюдалась в Tellus 592/0.
+Состав добычи и выдача между аккаунтами остаются в приёмке.
+[Исходные точки Tellus](respawn-slot-comparison.md) ·
+[HP перед лечением](screenshots/practice-combat/rtx-20261211-healing/heal-after-attack.png) ·
+[Healing Pill](screenshots/practice-combat/rtx-20261211-healing/heal-item.png) ·
+[Живая цель после лечения](screenshots/practice-combat/rtx-20261211-healing/heal-after.png) ·
+[Добивание](screenshots/practice-combat/rtx-20261211-healing/heal-kill.png) ·
+[События](screenshots/practice-combat/rtx-20261211-healing/heal-events.ndjson) ·
+[Результат SQLite](screenshots/practice-combat/rtx-20261211-healing/heal-final.json)
+
 ## Возрождение на месте за серебро
 
 На RTX меню поражения Global 17990 / ASTC 3715 предлагает **Revive Onsite**

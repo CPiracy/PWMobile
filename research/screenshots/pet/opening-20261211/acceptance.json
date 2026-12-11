@@ -1,0 +1,78 @@
+{
+  "mode": "two authored stages; repeat entry incomplete",
+  "roles": [
+    {
+      "role_id": 1,
+      "name": "FoxBefore",
+      "profession": 1,
+      "sex": 1,
+      "level": 3,
+      "scene": 592,
+      "stage1988": 2
+    },
+    {
+      "role_id": 2,
+      "name": "FoxAfter",
+      "profession": 1,
+      "sex": 1,
+      "level": 3,
+      "scene": 592,
+      "stage1988": 3
+    }
+  ],
+  "events": [
+    {
+      "time": "2026-12-11T08:35:59+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-11T08:35:59+00:00",
+      "event": "pet21_unlock_snapshot",
+      "role_id": 1,
+      "message": 10433,
+      "fields": [
+        [
+          2,
+          1
+        ]
+      ]
+    },
+    {
+      "time": "2026-12-11T08:39:38+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 592
+    },
+    {
+      "time": "2026-12-11T08:39:38+00:00",
+      "event": "pet21_unlock_snapshot",
+      "role_id": 2,
+      "message": 10433,
+      "fields": [
+        [
+          1,
+          92
+        ],
+        [
+          2,
+          1
+        ]
+      ]
+    }
+  ],
+  "renderer": "Google SwiftShader 4.0.0.1, OpenGL ES 3.0",
+  "apk": "Global AppGallery 1.799.0 (17990), ASTC 3715",
+  "avd": 5704,
+  "frames": [
+    {
+      "frame": "before-pet-click.png",
+      "sha256": "4f159156d0289df22a182347e984cbd32586f9a7e071e4ac5b3923fec3d67183"
+    },
+    {
+      "frame": "after-pet-archive.png",
+      "sha256": "cd7eaec977ff772fca9c17b3ab319c62dfaee9caef421bd19b32a25ed41c65b5"
+    }
+  ]
+}

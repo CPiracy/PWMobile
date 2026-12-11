@@ -1,0 +1,26 @@
+syntax = "proto2";
+
+package pwmobile.global17990;
+
+// CG_ACT_FOOTBALL_SIGNUP (10120).
+message CujuSignup {}
+
+// GC_FOOTBALL_SHOWRESULT (10068).
+message CujuShowResult {}
+
+// GC_SYNC_FOOTBALL_DATA (10754).
+message CujuRewardState {
+  optional int32 reward_count = 1;
+}
+
+// GC_SYNC_FOOTBALL_PLAYERINFO (13041).
+message CujuPlayerInfo {
+  optional uint64 player_guid = 1;
+  optional int32 profession = 2;
+  optional string name = 3;
+  optional int32 score = 4;
+  optional int32 camp = 5;
+  optional int32 red_score = 6;
+  optional int32 blue_score = 7;
+  optional int32 sex = 8;
+}

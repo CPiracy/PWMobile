@@ -543,5 +543,75 @@
         }
       }
     }
+  },
+  "10068": {
+    "message": "CujuShowResult",
+    "direction": "server_to_client",
+    "cases": {
+      "show_result": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
+  "10120": {
+    "message": "CujuSignup",
+    "direction": "client_to_server",
+    "cases": {
+      "sign_up": {
+        "body_hex": [],
+        "fields": {}
+      }
+    }
+  },
+  "10754": {
+    "message": "CujuRewardState",
+    "direction": "server_to_client",
+    "cases": {
+      "no_rewards_claimed": {
+        "body_hex": [
+          "08 00"
+        ],
+        "fields": {
+          "reward_count": 0
+        }
+      }
+    }
+  },
+  "13041": {
+    "message": "CujuPlayerInfo",
+    "direction": "server_to_client",
+    "cases": {
+      "red_goal": {
+        "body_hex": [
+          "08 01 10 09 1a 0a 4c 61 62 43 75 6a 75 52 65 64 20 01 28 01 30 01 38 00 40 00"
+        ],
+        "fields": {
+          "player_guid": 1,
+          "profession": 9,
+          "name": "LabCujuRed",
+          "score": 1,
+          "camp": 1,
+          "red_score": 1,
+          "blue_score": 0,
+          "sex": 0
+        }
+      },
+      "blue_player_after_red_goal": {
+        "body_hex": [
+          "08 02 10 09 1a 0b 4c 61 62 43 75 6a 75 42 6c 75 65 20 00 28 02 30 01 38 00 40 00"
+        ],
+        "fields": {
+          "player_guid": 2,
+          "profession": 9,
+          "name": "LabCujuBlue",
+          "score": 0,
+          "camp": 2,
+          "red_score": 1,
+          "blue_score": 0,
+          "sex": 0
+        }
+      }
+    }
   }
 }

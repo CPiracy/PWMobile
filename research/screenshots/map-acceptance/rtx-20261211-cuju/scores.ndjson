@@ -1,0 +1,4 @@
+{"time": "2026-12-11T01:52:48+00:00", "event": "cuju_score_packet", "role_id": 1, "message": 13041, "fields": {"1": 1, "2": 9, "3": "LabCujuRed", "4": 0, "5": 1, "6": 0, "7": 0, "8": 0}}
+{"time": "2026-12-11T01:52:48+00:00", "event": "cuju_score_packet", "role_id": 1, "message": 13041, "fields": {"1": 2, "2": 9, "3": "LabCujuBlue", "4": 0, "5": 2, "6": 0, "7": 0, "8": 0}}
+{"time": "2026-12-11T01:52:56+00:00", "event": "cuju_score_packet", "role_id": 1, "message": 13041, "fields": {"1": 1, "2": 9, "3": "LabCujuRed", "4": 1, "5": 1, "6": 1, "7": 0, "8": 0}}
+{"time": "2026-12-11T01:52:56+00:00", "event": "cuju_score_packet", "role_id": 1, "message": 13041, "fields": {"1": 2, "2": 9, "3": "LabCujuBlue", "4": 0, "5": 2, "6": 1, "7": 0, "8": 0}}

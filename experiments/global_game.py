@@ -34,6 +34,7 @@ import global_jump
 import global_meridians
 import global_party
 import global_pet_feeding
+import global_phoenix
 import global_practice
 import global_sacred_books
 import global_starplate
@@ -795,6 +796,7 @@ class Scene:
     practice_pet: PracticePet | dict[str, int | str] | None = None
     practice_admission: PracticeAdmission | dict[str, object] | None = None
     practice_maze: bool = False
+    phoenix_readiness: bool = False
     maze_phase_checkpoint: tuple[float, float, float] | None = None
     party_ground_loot: bool = False
     copy_deadline: int | None = None
@@ -836,6 +838,8 @@ class Scene:
             raise ValueError("Duplicate NPC ID in scene profile")
         if type(self.party_ground_loot) is not bool:
             raise ValueError("Party ground loot must be explicitly enabled")
+        if type(self.phoenix_readiness) is not bool or (self.phoenix_readiness and self.class_id != global_phoenix.SOURCE):
+            raise ValueError("Phoenix readiness requires explicit opt-in on scene 6")
         if type(self.practice_maze) is not bool:
             raise ValueError("Practice maze entry must be explicitly enabled")
         if self.maze_phase_checkpoint is not None:
@@ -2069,6 +2073,10 @@ class GameHandler(BaseRequestHandler):
                 request, mission_id = self.server.cultivation
                 if transform(body, self.nonce) == request:
                     self.enter_mission_copy_scene(mission_id)
+            return
+        if (message in (global_phoenix.OPEN, global_phoenix.ANSWER)
+                and self.server.phoenix_readiness is not None):
+            self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
             return
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
@@ -7877,6 +7885,10 @@ class GlobalGameServer(ThreadingTCPServer):
                         if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None]
         self.has_practice_tames = bool(tame_targets)
         self.scenes = {profile.class_id: profile for profile in profiles}
+        phoenix_enabled = any(profile.phoenix_readiness for profile in profiles)
+        if phoenix_enabled and (not scene_players or global_phoenix.DESTINATION not in self.scenes):
+            raise ValueError("Phoenix readiness requires scene players and a registered scene 43")
+        self.phoenix_readiness = global_phoenix.Readiness() if phoenix_enabled else None
         if any(profile.copy_reward is not None and (self.bag is None
                or profile.copy_reward["item_id"] not in self.bag.items) for profile in profiles):
             raise ValueError("Group-copy rewards require items configured for the backpack")
@@ -9369,11 +9381,13 @@ class GlobalGameServer(ThreadingTCPServer):
     def service_actions(self):
         """Advance each live session's timers and heartbeat independently.
 
-        Check mission, combat and scored match deadlines between heartbeats.
+        Check readiness, mission, combat and scored match deadlines between heartbeats.
         """
         with self.connections_lock:
             if self.duels.pairs:
                 self.advance_duels_locked(self.world.clock())
+        if self.phoenix_readiness is not None:
+            self.phoenix_readiness.advance(self)
         if self.shared_targets:
             self.advance_shared_respawns()
         now = monotonic()

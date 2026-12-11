@@ -27622,6 +27622,133 @@ class GlobalGameTest(unittest.TestCase):
             saved = game.role("guest", guest_id)
             self.assertEqual((saved["scene_class"], saved["scene_instance"]), (11, source.instance))
 
+    def test_authored_phoenix_readiness_is_bound_to_the_team_and_its_live_roles(self):
+        """Close the authored readiness on agreement, refusal, expiry or disconnection."""
+        accounts = ACCOUNTS | {"third": "phoenix-third-account-key-for-readiness-test", "outsider": "phoenix-outsider-account-key-for-readiness-test"}
+        source = Scene(6, SPAWN, phoenix_readiness=True)
+        factory = partial(GlobalGameServer, scene_players=True)
+        open_request = integer(1, 43) + integer(2, 1)
+        yes = open_request
+        no = integer(1, 43) + integer(2, 2)
+
+        def until(client, expected):
+            """Read the selected packet while answering routine server heartbeats."""
+            while (packet := client.receive()) is not None:
+                message, payload = packet
+                if message == expected:
+                    return payload
+                if message == 1:
+                    client.send(2)
+                elif message in (2, 10954, 11354, 11466):
+                    self.fail(f"Unexpected readiness or barrier packet {message}")
+            self.fail(f"Disconnected while waiting for {expected}")
+
+        def get_view(clients, states, *, initial=False):
+            """Check equal native readiness fields across these recipients."""
+            expected = ([(1, role) for role in roles[:3]] + [(2, state) for state in states]
+                        + [(3, 43), (6, int(initial))])
+            for client in clients:
+                self.assertEqual(list(scalar_fields(until(client, 11354))), expected)
+
+        def unchanged(clients):
+            """Wait for a per-socket barrier without any pending readiness update."""
+            for client in clients:
+                client.send(1)
+                self.assertEqual(until(client, 2), b"")
+
+        with self.serve(source, extra_scenes=(Scene(43, SPAWN),), game_factory=factory,
+                        accounts=accounts, starting_stats=LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+            now = [1000]
+            web.clock = lambda: now[0]
+            roles = [game.create_role(account_id, name, {2: 0, 3: 1}, ())["id"]
+                     for account_id, name in zip(accounts, ("PhoenixA", "PhoenixB", "PhoenixC", "PhoenixD"),
+                                                 strict=True)]
+            with closing(web.connect()) as database, database:
+                party = local_party.create(database, roles[0])
+                for role in roles[1:3]:
+                    local_party.join(database, role, party)
+
+            def select(index):
+                """Use a fresh ticket and select the same authored role on a new socket."""
+                key = tuple(accounts.values())[index]
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                until(client, 10003)
+                client.send(11271, integer(1, roles[index]))
+                self.assertEqual(dict(scalar_fields(until(client, 12354)))[2], roles[index])
+                self.assertEqual(dict(scalar_fields(until(client, 10954)))[1], 6)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(dict(scalar_fields(until(client, 12432)))[1], roles[index])
+                return client
+
+            leader, member = [select(index) for index in (0, 1)]
+            leader.send(10426, open_request)
+            unchanged((leader, member))
+            third, outsider = [select(index) for index in (2, 3)]
+            group = (leader, member, third)
+
+            for client, request in ((member, open_request), (outsider, open_request),
+                                    (leader, open_request + integer(3, 0))):
+                client.send(10426, request)
+                unchanged((client,))
+            leader.send(10426, open_request)
+            get_view(group, (1, 0, 0), initial=True)
+            outsider.send(10137, yes)
+            unchanged((outsider,))
+            member.send(10137, yes)
+            get_view(group, (1, 1, 0))
+            member.send(10137, yes)
+            unchanged((member,))
+            third.send(10137, yes)
+            get_view(group, (4, 4, 4))
+            third.send(10137, no)
+            unchanged(group)
+
+            for clock in (1015, 1016.99):
+                now[0] = clock
+                leader.send(10426, open_request)
+                unchanged(group)
+            now[0] = 1017
+            leader.send(10426, open_request)
+            get_view(group, (1, 0, 0), initial=True)
+            member.send(10137, no)
+            get_view(group, (4, 4, 4))
+
+            now[0] = 1034
+            leader.send(10426, open_request)
+            get_view(group, (1, 0, 0), initial=True)
+            third.socket.shutdown(socket.SHUT_RDWR)
+            get_view((leader, member), (4, 4, 4))
+            third = select(2)
+            group = (leader, member, third)
+            third.send(10137, yes)
+            leader.send(10426, open_request)
+            unchanged(group)
+
+            now[0] = 1051
+            leader.send(10426, open_request)
+            get_view(group, (1, 0, 0), initial=True)
+            now[0] = 1066
+            game.service_actions()
+            get_view(group, (4, 4, 4))
+
+            now[0] = 1068
+            leader.send(10426, open_request)
+            get_view(group, (1, 0, 0), initial=True)
+            with web.team_lock, closing(web.connect()) as database, database:
+                membership = local_party.party_for(database, roles[2])
+                local_party.leave(database, roles[2], party, membership["membership_id"])
+                local_party.join(database, roles[2], party)
+            game.service_actions()
+            get_view(group, (4, 4, 4))
+            third.send(10137, yes)
+            unchanged(group)
+
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute(
+                    "SELECT scene_class, scene_instance FROM global_roles ORDER BY character_id"
+                )], [(6, None)] * len(roles))
+
     def test_authored_free_wedding_booking_uses_the_future_slot_once(self):
         """Reserve the free native preset for the confirmed leader and spouse."""
         guest_key = "synthetic-free-wedding-guest-key"

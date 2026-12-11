@@ -29593,11 +29593,10 @@ class GlobalGameTest(unittest.TestCase):
         accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
         world = integer(2, 1)
 
-        def linked_message(item_id, guid, *, text_item_id=None, download=None):
-            text_item_id = item_id if text_item_id is None else text_item_id
-            link = (integer(1, 0) + integer(2, item_id) + integer(3, guid)
+        def linked_message(item_id, guid, *, item_label="Healing Pill", download=None):
+            link = (integer(1, 0) + integer(3, guid) + integer(4, item_id)
                     + (b"" if download is None else integer(5, download[0]) + integer(5, download[1])))
-            return (text(1, f"Found <a^{text_item_id}^a>") + world
+            return (text(1, f"<a^{item_label}^a>") + world
                     + varint((10 << 3) | 2) + varint(len(link)) + link)
 
         def drain(client, forbidden=()):
@@ -29640,11 +29639,11 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(10276, integer(1, 1))
                     drain(client)
 
-                # Foreign ownership, mismatched text/data, and malformed link metadata
+                # Foreign ownership, an empty label, and malformed link metadata
                 # must not consume the World cooldown.
                 for invalid in (
                     linked_message(6000, guid_b),
-                    linked_message(6000, guid_a, text_item_id=6001),
+                    linked_message(6000, guid_a, item_label=" "),
                     text(1, "<a^6000^a>") + world + varint((10 << 3) | 2)
                     + varint(len(integer(1, 0) + integer(2, 6000))) + integer(1, 0) + integer(2, 6000),
                 ):
@@ -29658,8 +29657,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([len(values) for values in links], [1, 1])
                 sender_fields, receiver_fields = (list(scalar_fields(values[0])) for values in links)
                 sender_info, receiver_info = dict(sender_fields), dict(receiver_fields)
-                self.assertEqual((sender_info[1], sender_info[2], sender_info[3]), (0, 6000, guid_a))
-                self.assertEqual((receiver_info[1], receiver_info[2], receiver_info[3]), (0, 6000, guid_a))
+                self.assertEqual((sender_info[1], sender_info[3], sender_info[4]), (0, guid_a, 6000))
+                self.assertEqual((receiver_info[1], receiver_info[3], receiver_info[4]), (0, guid_a, 6000))
                 download_index, real_index = [value for field, value in receiver_fields if field == 5]
                 self.assertNotEqual((download_index, real_index), (11, 12))
 

@@ -503,17 +503,17 @@ def world_item_link_request(payload):
         by_field = {}
         for field, value in info:
             by_field.setdefault(field, []).append(value)
-        if (by_field.get(1) != [CHATLINK_ITEM] or len(by_field.get(2, ())) != 1
-                or len(by_field.get(3, ())) != 1):
+        if (by_field.get(1) != [CHATLINK_ITEM] or len(by_field.get(3, ())) != 1
+                or len(by_field.get(4, ())) != 1):
             return None
-        item_id, item_guid = by_field[2][0], by_field[3][0]
+        item_guid, item_id = by_field[3][0], by_field[4][0]
         if (not positive_item_integer(item_id) or item_id > MAX_ITEM_INTEGER
                 or not 0 < item_guid <= MAX_BAG_GUID
                 or any(type(value) is not int or not 0 <= value <= MAX_STAT
                        for value in by_field.get(5, ()))):
             return None
-        anchor = f"<a^{item_id}^a>"
-        if decoded.count("<a^") != 1 or decoded.count("^a>") != 1 or anchor not in decoded:
+        label = decoded.partition("<a^")[2].partition("^a>")[0]
+        if decoded.count("<a^") != 1 or decoded.count("^a>") != 1 or not label.strip():
             return None
         return content, values.get(9), item_id, item_guid
     except (IndexError, UnicodeDecodeError, ValueError):
@@ -9701,7 +9701,7 @@ class GlobalGameServer(ThreadingTCPServer):
             pair = self.allocate_world_chat_link_indices()
             if pair is None:
                 return
-            info = (integer(1, CHATLINK_ITEM) + integer(2, chat.item_id) + integer(3, chat.item_guid)
+            info = (integer(1, CHATLINK_ITEM) + integer(3, chat.item_guid) + integer(4, chat.item_id)
                     + integer(5, pair[0]) + integer(5, pair[1]))
             body = (blob(1, chat.content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, chat.author)
                     + blob(CHATLINK_INFO_FIELD, info))

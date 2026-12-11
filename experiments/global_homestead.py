@@ -22,7 +22,13 @@ SYNC_HOME_DATA = 12510
 ENTER_HOME = 11866
 OPEN_DECORATION = 12289
 DECORATION_OPENED = 12738
-DECORATION_CONFIG = integer(1698, 1) + integer(1765, 8)
+DECORATION_TYPE_LIMIT_FIELD = 1698
+DECORATION_COUNT_LIMIT_FIELD = 1765
+WORKSHOP_BUILD = 12422
+WORKSHOP_OPEN_FIELD = 849
+REDWOOD_STOOL = 14
+REDWOOD_COSTS = (33, 16, 16)
+MAX_WORKSHOP_QUANTITY = 999
 FURNITURE_POSITION_TOLERANCE = 0.01
 OPERATE_SCENE_BUILDING = 12712
 SCENE_BUILDING_UPDATE = 10971
@@ -306,20 +312,92 @@ def home_layout_message(home_guid, owner_id, campaign, spawn, function_upgrade=N
     return payload
 
 
-def home_furniture_ownership(furniture_id):
-    """Encode the owner's total quantity for the single supplied decoration.
+def workshop_home_stats(campaign, starting):
+    """Report the three home resource balances after the saved Workshop crafts.
 
-    The client subtracts placed objects from this total for the furniture card.
+    The authored profile supplies starting resources. One durable count records
+    the granted stools and the resource costs together.
 
     Args:
-        furniture_id: Optional author-configured furniture ID.
+        campaign: Authorized owner's loaded plot state.
+        starting: Configured initial HomeData values.
 
     Returns:
-        Native ownership fields to append to the owner's home snapshot.
+        HomeData values with the remaining plant, tame, and mining resources.
     """
-    if furniture_id is None:
+    stools = campaign.data.get("home_workshop_stools", 0)
+    balances = (starting.plant, starting.tame, starting.mining)
+    remaining = (max(0, balance - stools * cost) for balance, cost in zip(balances, REDWOOD_COSTS, strict=True))
+    return HomeStats(starting.level, *remaining)
+
+
+def apply_home_workshop(payload, home_guid, campaign, starting):
+    """Spend HomeData resources and add the requested Redwood Stools to total ownership.
+
+    The matched recipe has no backpack item cost. This profile uses the three
+    displayed base costs and serves the committed result as a full home snapshot.
+
+    Args:
+        payload: Native build request for the authorized home.
+        home_guid: Stable ID of the caller's own home.
+        campaign: Owner's plot state in a write transaction.
+        starting: Configured initial HomeData values.
+
+    Returns:
+        Whether the request could be fulfilled and changed the plot state.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return False
+
+    request = dict(fields)
+    if (len(fields) != 3 or len(request) != 3
+            or request[1] != home_guid or request[2] != REDWOOD_STOOL
+            or not 1 <= request[3] <= MAX_WORKSHOP_QUANTITY or starting.level < 1):
+        return False
+
+    quantity = request[3]
+    remaining = workshop_home_stats(campaign, starting)
+    balances = (remaining.plant, remaining.tame, remaining.mining)
+    if any(balance < quantity * cost for balance, cost in zip(balances, REDWOOD_COSTS, strict=True)):
+        return False
+    campaign.data["home_workshop_stools"] = campaign.data.get("home_workshop_stools", 0) + quantity
+    return True
+
+
+def home_furniture_counts(campaign, starter_id, workshop):
+    """Combine the configured starter with furniture earned in the enabled Workshop.
+
+    Args:
+        campaign: Authorized owner's loaded plot state.
+        starter_id: Optional ID of the single author-configured decoration.
+        workshop: Whether the crafted furniture is available in this profile.
+
+    Returns:
+        Total owned quantities keyed by furniture ID.
+    """
+    owned = {starter_id: 1} if starter_id is not None else {}
+    if workshop and (stools := campaign.data.get("home_workshop_stools", 0)):
+        owned[REDWOOD_STOOL] = owned.get(REDWOOD_STOOL, 0) + stools
+    return owned
+
+
+def home_furniture_ownership(owned):
+    """Encode the owner's total quantity independently of placement.
+
+    The client subtracts placed objects from this quantity. Removing the total
+    or sending zero after saving a placement makes the card undercount.
+
+    Args:
+        owned: Total owned quantities keyed by furniture ID.
+
+    Returns:
+        Replacement snapshot fields for this home owner's stock.
+    """
+    if not owned:
         return b""
-    return blob(65, integer(1, furniture_id) + integer(2, 1)) + integer(67, 1)
+    return b"".join(blob(65, integer(1, item) + integer(2, count)) for item, count in owned.items()) + integer(67, 1)
 
 
 def requested_decoration_home(payload, owner_id):
@@ -369,8 +447,8 @@ def requested_home_building(payload, home_guid, owner_id):
     return item, position, request[4]
 
 
-def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, furniture_id):
-    """Place the first supplied decoration on the authored home grid.
+def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, owned):
+    """Place one available decoration on the authored home grid.
 
     Args:
         payload: Native editor save body with the preview's zero GUID.
@@ -378,7 +456,7 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, furnitur
         owner_id: Selected role proven to own the current scene.
         campaign: Owner's plot state in a write transaction.
         spawn: Scene spawn used as the origin of the authored grid.
-        furniture_id: Positive furniture ID supplied by this home profile.
+        owned: Total quantities available to this home profile before placement.
 
     Returns:
         Whether the decoration was placed.
@@ -390,7 +468,8 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, furnitur
     if decoded is None:
         return False
     item, position, _ = decoded
-    if item[1] != 0 or item[2] != furniture_id or not all(isfinite(value) for value in position):
+    furniture_id = item[2]
+    if item[1] != 0 or furniture_id not in owned or not all(isfinite(value) for value in position):
         return False
     snapped = tuple(map(round, position))
     if any(abs(value - cell) > FURNITURE_POSITION_TOLERANCE for value, cell in zip(position, snapped, strict=True)):
@@ -399,7 +478,7 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, spawn, furnitur
     x, y, z = snapped
     if y != base_y:
         return False
-    return campaign.place_plot_furniture(furniture_id, [x - base_x, z - base_z])
+    return campaign.place_plot_furniture(furniture_id, [x - base_x, z - base_z], owned[furniture_id])
 
 
 def move_home_building(payload, home_guid, owner_id, campaign, spawn):

@@ -105,15 +105,14 @@ from global_ground_items import (
     pickup_object_id, place_ground_drop,
 )
 from global_homestead import (
-    DECORATION_CONFIG, DECORATION_OPENED, ENTER_HOME, FREE_SETTLEMENT, HOME_FUNCTION_UPGRADED,
-    HOME_SETTLEMENT_SCHEMA, MAP_REQUESTS, OPEN_DECORATION, OPEN_HOME_FIELD,
-    OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, SCENE_BUILDING_UPDATE,
-    SETTLE_HOME, SYNC_HOME_DATA, UPGRADE_HOME_FUNCTION, HomeFunctionUpgrade, HomeStats, can_visit_home,
-    free_home_settlement,
+    DECORATION_COUNT_LIMIT_FIELD, DECORATION_OPENED, DECORATION_TYPE_LIMIT_FIELD, ENTER_HOME, FREE_SETTLEMENT,
+    HOME_FUNCTION_UPGRADED, HOME_SETTLEMENT_SCHEMA, MAP_REQUESTS, OPEN_DECORATION, OPEN_HOME_FIELD,
+    OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, OPERATE_SCENE_BUILDING, PERSONAL_HOME_SCHEMA, REDWOOD_STOOL,
+    SCENE_BUILDING_UPDATE, SETTLE_HOME, SYNC_HOME_DATA, UPGRADE_HOME_FUNCTION, WORKSHOP_BUILD, WORKSHOP_OPEN_FIELD,
+    HomeFunctionUpgrade, HomeStats, apply_home_workshop, can_visit_home, free_home_settlement, home_furniture_counts,
     home_furniture_ownership, home_layout_message, map_reply, move_home_building, personal_home,
-    personal_home_message, personal_home_owner,
-    place_home_furniture, prepare_personal_home, requested_decoration_home, requested_home, requested_home_function,
-    settle_home,
+    personal_home_message, personal_home_owner, place_home_furniture, prepare_personal_home, requested_decoration_home,
+    requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
@@ -814,6 +813,7 @@ class Scene:
     home_function_upgrade: HomeFunctionUpgrade | dict[str, int] | None = None
     home_stats: HomeStats | dict[str, int] | None = None
     home_furniture_id: int | None = None
+    home_workshop: bool = False
     ball_round_id: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
@@ -948,6 +948,8 @@ class Scene:
             raise ValueError("Home decoration requires a positive furniture ID")
         if self.home_stats is not None and not isinstance(self.home_stats, HomeStats):
             object.__setattr__(self, "home_stats", HomeStats.parse(self.home_stats))
+        if type(self.home_workshop) is not bool or (self.home_workshop and self.home_stats is None):
+            raise ValueError("Home Workshop requires an explicit opt-in and home resource values")
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
@@ -2433,14 +2435,18 @@ class GameHandler(BaseRequestHandler):
                 if claimed:
                     self.reply(FREE_SETTLEMENT, integer(1, 0))
             return
-        if message in (OPEN_DECORATION, OPERATE_SCENE_BUILDING, UPGRADE_HOME_FUNCTION):
+        if message in (OPEN_DECORATION, OPERATE_SCENE_BUILDING, UPGRADE_HOME_FUNCTION, WORKSHOP_BUILD):
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id
                     and self.scene.instance == self.role_id
                     and self.server.active_handler(self.account, self.role_id) is self):
+                profile = self.server.home_scene
                 if message == OPEN_DECORATION:
-                    if self.server.home_scene.home_furniture_id is not None:
+                    if profile.home_furniture_id is not None or profile.home_workshop:
                         self.change_home_decoration(transform(body, self.nonce))
+                elif message == WORKSHOP_BUILD:
+                    if profile.home_workshop:
+                        self.sync_home_layout(craft=transform(body, self.nonce))
                 elif message == OPERATE_SCENE_BUILDING:
                     self.sync_home_layout(transform(body, self.nonce))
                 elif self.server.home_scene.home_function_upgrade is not None:
@@ -6676,41 +6682,46 @@ class GameHandler(BaseRequestHandler):
         if begin:
             self.reply(DECORATION_OPENED, integer(1, guid) + integer(2, 1) + integer(3, 1))
 
-    def sync_home_layout(self, edit=None):
+    def sync_home_layout(self, edit=None, *, craft=None):
         """Publish a scene-home snapshot or its committed object update.
 
         A full snapshot includes configured functions and supplied furniture.
-        A new decoration publishes its allocated identity with the layout.
+        A placement publishes its identity and a craft publishes the debited resources.
 
         Args:
             edit: Optional editor operation from the confirmed master.
+            craft: Optional Workshop request from the confirmed master.
         """
         owner = self.scene.instance
         profile = self.server.home_scene
+        changed = edit is not None or craft is not None
         try:
             with closing(self.server.world.connect()) as database, database:
-                database.execute("BEGIN" if edit is None else "BEGIN IMMEDIATE")
+                database.execute("BEGIN IMMEDIATE" if changed else "BEGIN")
                 guid = personal_home(database, owner)
                 if guid is None:
                     return
                 layout = local_campaign.load(database, owner, int(self.server.world.clock()))
                 layout.require_plot_access(owner, self.role_id)
-                placed = (edit is not None and profile.home_furniture_id is not None
-                          and self.home_decoration_guid == guid
-                          and place_home_furniture(edit, guid, owner, layout, self.scene.spawn,
-                                                   profile.home_furniture_id))
+                if craft is not None and not apply_home_workshop(craft, guid, layout, profile.home_stats):
+                    return
+                owned = home_furniture_counts(layout, profile.home_furniture_id, profile.home_workshop)
+                placed = (edit is not None and owned and self.home_decoration_guid == guid
+                          and place_home_furniture(edit, guid, owner, layout, self.scene.spawn, owned))
                 if edit is None or placed:
+                    stats = (workshop_home_stats(layout, profile.home_stats) if profile.home_workshop
+                             else profile.home_stats)
                     message = SYNC_HOME_DATA
                     payload = home_layout_message(guid, owner, layout, self.scene.spawn,
-                                                  profile.home_function_upgrade, profile.home_stats)
+                                                  profile.home_function_upgrade, stats)
                 else:
                     message = SCENE_BUILDING_UPDATE
                     payload = move_home_building(edit, guid, owner, layout, self.scene.spawn)
                     if payload is None:
                         return
-                if edit is not None:
+                if changed:
                     local_campaign.save(database, owner, layout)
-                ownership = (home_furniture_ownership(profile.home_furniture_id)
+                ownership = (home_furniture_ownership(owned)
                              if message == SYNC_HOME_DATA and owner == self.role_id else b"")
         except RuleError:
             return
@@ -6718,7 +6729,7 @@ class GameHandler(BaseRequestHandler):
             record("game_home_layout_unavailable", role_id=self.role_id)
             return
         self.reply(message, payload + ownership)
-        if edit is not None:
+        if changed:
             self.server.broadcast_home_update(self, owner, message, payload)
 
     def upgrade_home_function(self, payload):
@@ -6751,9 +6762,11 @@ class GameHandler(BaseRequestHandler):
                     return
                 completed.append(old_guid)
                 local_campaign.save(database, owner, layout)
-                snapshot = home_layout_message(home_guid, owner, layout, self.scene.spawn, upgrade,
-                                               self.server.home_scene.home_stats)
-                ownership = home_furniture_ownership(self.server.home_scene.home_furniture_id)
+                profile = self.server.home_scene
+                stats = workshop_home_stats(layout, profile.home_stats) if profile.home_workshop else profile.home_stats
+                snapshot = home_layout_message(home_guid, owner, layout, self.scene.spawn, upgrade, stats)
+                owned = home_furniture_counts(layout, profile.home_furniture_id, profile.home_workshop)
+                ownership = home_furniture_ownership(owned)
         except RuleError:
             return
         except sqlite3.Error:
@@ -7280,8 +7293,13 @@ class GameHandler(BaseRequestHandler):
             if self.server.has_practice_tames:
                 config += (integer(PET_TAME_SKILL_BASE_FIELD, PET_TAME_SKILL_BASE)
                            + integer(PET_SUMMON_SKILL_BASE_FIELD, PET_SUMMON_SKILL_BASE))
-            if self.server.home_scene is not None and self.server.home_scene.home_furniture_id is not None:
-                config += DECORATION_CONFIG
+            if (home := self.server.home_scene) is not None:
+                if home.home_furniture_id is not None or home.home_workshop:
+                    types = {home.home_furniture_id, REDWOOD_STOOL if home.home_workshop else None} - {None}
+                    config += (integer(DECORATION_TYPE_LIMIT_FIELD, len(types))
+                               + integer(DECORATION_COUNT_LIMIT_FIELD, 8))
+                if home.home_workshop:
+                    config += integer(WORKSHOP_OPEN_FIELD, 1)
             self.reply(GAME_CONFIG, config)
             if bigworld is not None and bigworld.world_info:
                 self.reply(global_bigworld_chat.SYNC_WORLD_INFO, bigworld.world_info)

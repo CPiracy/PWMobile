@@ -560,6 +560,105 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[1], owner)
                 self.flush_commands(client)
 
+    def test_owner_crafts_redwood_stools_and_restores_workshop_resources(self):
+        """Debit all three home resources and restore the granted furniture together."""
+        workshop = Scene(HOME.class_id, (240.0, 300.0, 224.0), exit_to=START.class_id,
+                         home_workshop=True, home_stats={"level": 1, "plant": 66, "tame": 32, "mining": 32})
+        factory = partial(GlobalGameServer, home_scene=workshop)
+        serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+        config = {587: 0, 824: 1, 825: 1, 849: 1, 1698: 1, 1765: 8}
+
+        def craft(home, recipe=14, quantity=1):
+            """Encode the measured Workshop request for the active home."""
+            return integer(1, home) + integer(2, recipe) + integer(3, quantity)
+
+        def snapshot(client, home, owner, states, *, owned=None, placed=None):
+            """Verify the shared resources and the owner's optional furniture count."""
+            fields = self.take(client, 12510, repeated=True)
+            selected = dict(fields)
+            self.assertEqual((selected[1], selected[2], selected[3]), (2, home, owner))
+            self.assertEqual(tuple(selected[tag] for tag in (8, 9, 10, 11)), (1, *states))
+            self.assertEqual([body for tag, body in fields if tag == 65],
+                             [] if owned is None else [integer(1, 14) + integer(2, owned)])
+            if owned is None:
+                self.assertNotIn(67, selected)
+            else:
+                self.assertEqual(selected[67], 1)
+            if placed is None:
+                self.assertNotIn(20, selected)
+            else:
+                element = dict(scalar_fields(selected[20]))
+                self.assertEqual((element[1], element[2]), (placed, 14))
+
+        initial = (66, 32, 32)
+        with serve() as (web, game):
+            owner = game.create_role("local", "WorkshopOwner", {2: 0, 3: 1}, ())["id"]
+            guest = game.create_role("second", "WorkshopGuest", {2: 0, 3: 1}, ())["id"]
+            owner_session, ticket = self.ticket(web, game_tests.TEST_KEY)
+            self.set_guest_access(web, owner_session, owner, guest, allowed=True)
+            _, guest_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, ticket) as client, self.connect(game, guest_ticket) as visitor:
+                for peer, role in ((client, owner), (visitor, guest)):
+                    self.select(peer, role, config=config)
+                    assigned = self.assigned_home(peer, role)
+                    if role == owner:
+                        home = assigned
+                    self.expect_scene(peer, role, START)
+                    self.acknowledge(peer)
+                    peer.send(11866, integer(1, home))
+                    self.expect_scene(peer, role, workshop, instance=owner)
+                    peer.send(10276, integer(1, 1))
+                    snapshot(peer, home, owner, initial)
+                    self.assertEqual(self.take(peer, 12432)[1], role)
+                    self.flush_commands(peer)
+
+                for peer, rejected in ((visitor, craft(home)), (client, craft(home + 1)),
+                                       (client, craft(home, 999)), (client, craft(home, quantity=0)),
+                                       (client, craft(home, quantity=3)),
+                                       (client, craft(home) + integer(3, 1))):
+                    peer.send(12422, rejected)
+                    self.flush_commands(client)
+                    self.flush_commands(visitor)
+                with closing(web.connect()) as database:
+                    before = local_campaign.load(database, owner, 0).data
+                    database.execute("""
+                        CREATE TRIGGER reject_workshop_write BEFORE UPDATE ON campaign_state
+                        BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+                    """)
+                    client.send(12422, craft(home))
+                    self.flush_commands(client)
+                    self.flush_commands(visitor)
+                    self.assertEqual(local_campaign.load(database, owner, 0).data, before)
+                    database.execute("DROP TRIGGER reject_workshop_write")
+
+                for remaining, owned in (((33, 16, 16), 1), ((0, 0, 0), 2)):
+                    client.send(12422, craft(home))
+                    snapshot(client, home, owner, remaining, owned=owned)
+                    snapshot(visitor, home, owner, remaining)
+                client.send(12422, craft(home))
+                self.flush_commands(client)
+                self.flush_commands(visitor)
+
+                client.send(12289, integer(1, home) + integer(2, 1) + integer(3, owner))
+                self.assertEqual(self.take(client, 12738), {1: home, 2: 1, 3: 1})
+                preview = (integer(1, 0) + integer(2, 14) + integer(3, 2) + integer(4, 0)
+                           + real(5, 240) + real(6, 300) + real(7, 224))
+                placement = integer(1, home) + integer(2, owner) + integer(3, 2) + blob(4, preview)
+                client.send(12712, placement)
+                snapshot(client, home, owner, (0, 0, 0), owned=2, placed=1)
+                snapshot(visitor, home, owner, (0, 0, 0), placed=1)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.select(client, owner, config=config)
+                self.assertEqual(self.assigned_home(client, owner), home)
+                self.expect_scene(client, owner, workshop, instance=owner)
+                client.send(10276, integer(1, 1))
+                snapshot(client, home, owner, (0, 0, 0), owned=2, placed=1)
+                self.assertEqual(self.take(client, 12432)[1], owner)
+                self.flush_commands(client)
+
     def test_owner_relocates_one_saved_object_through_the_native_editor(self):
         """Move a legacy object in the owned scene and restore it from SQLite."""
         factory = partial(GlobalGameServer, home_scene=HOME, home_min_level=MIN_LEVEL)

@@ -1879,22 +1879,23 @@ class Campaign:
         else:
             current["level"] += 1
 
-    def place_plot_furniture(self, furniture_id, cell):
-        """Install the one supplied decoration using the existing plot identity counter.
+    def place_plot_furniture(self, furniture_id, cell, owned):
+        """Install an available decoration using the existing plot identity counter.
 
         Args:
             furniture_id: Authored furniture identifier for the home profile.
             cell: Free cell on the owner's existing plot grid.
+            owned: Total quantity of this furniture before counting placements.
 
         Returns:
-            Whether the decoration was placed for the first time.
+            Whether one more instance could be placed.
 
         Raises:
             RuleError: The cell lies outside the plot or is occupied.
         """
         plot = self.data.setdefault("plot", {})
         objects = plot.setdefault("objects", [])
-        if any("furniture_id" in item for item in objects):
+        if sum(item.get("furniture_id") == furniture_id for item in objects) >= owned:
             return False
         self.require_plot_cell(cell)
         require(not any(item["cell"] == cell for item in objects), "plot_cell_occupied")

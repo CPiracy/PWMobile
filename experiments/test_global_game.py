@@ -29587,6 +29587,106 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(received, {b"Alpha": (role_a, b"CourierA"), b"Bravo": (role_b, b"CourierB")})
                     self.flush_commands(client)
 
+    def test_world_item_link_download_is_bag_owned_and_recipient_scoped(self):
+        config = {223: 1, 587: 0, 592: 0, 733: 10}
+        bag = {"slots": 4, "items": {"6000": {"max_stack": 5, "bound": True}}}
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
+        world = integer(2, 1)
+
+        def linked_message(item_id, guid, *, text_item_id=None, download=None):
+            text_item_id = item_id if text_item_id is None else text_item_id
+            link = (integer(1, 0) + integer(2, item_id) + integer(3, guid)
+                    + (b"" if download is None else integer(5, download[0]) + integer(5, download[1])))
+            return (text(1, f"Found <a^{text_item_id}^a>") + world
+                    + varint((10 << 3) | 2) + varint(len(link)) + link)
+
+        def drain(client, forbidden=()):
+            client.send(1)
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                else:
+                    self.assertNotIn(packet[0], forbidden)
+
+        def assert_no_download(client):
+            drain(client, (10253, 12560))
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(world_chat_cooldown=10, bag=bag, accounts=accounts, game_factory=factory) as (web, game):
+            _, ticket_a = self.ticket(web, TEST_KEY)
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            _, ticket_c = self.ticket(web, accounts["third"])
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b, self.connect(game, ticket_c) as c:
+                for client in (a, b, c):
+                    self.take(client, 10003)
+                role_a = self.create(a, "LinkSender")
+                role_b = self.create(b, "LinkReader")
+                role_c = self.create(c, "LateReader")
+                for client, role in ((a, role_a), (b, role_b)):
+                    self.read_scene(client, role, config=config)
+
+                with closing(web.connect()) as database, database:
+                    add_items(database, role_a, game.bag, 6000, 1)
+                    add_items(database, role_b, game.bag, 6000, 1)
+                    guid_a = database.execute(
+                        "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = 6000", (role_a,),
+                    ).fetchone()[0]
+                    guid_b = database.execute(
+                        "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = 6000", (role_b,),
+                    ).fetchone()[0]
+
+                for client in (a, b):
+                    client.send(10276, integer(1, 1))
+                    drain(client)
+
+                # Foreign ownership, mismatched text/data, and malformed link metadata
+                # must not consume the World cooldown.
+                for invalid in (
+                    linked_message(6000, guid_b),
+                    linked_message(6000, guid_a, text_item_id=6001),
+                    text(1, "<a^6000^a>") + world + varint((10 << 3) | 2)
+                    + varint(len(integer(1, 0) + integer(2, 6000))) + integer(1, 0) + integer(2, 6000),
+                ):
+                    a.send(10879, invalid)
+                    assert_no_download(a)
+                    drain(b, (12560, 10253))
+
+                a.send(10879, linked_message(6000, guid_a))
+                messages = [self.take(client, 12560, repeated=True) for client in (a, b)]
+                links = [[value for field, value in message if field == 10] for message in messages]
+                self.assertEqual([len(values) for values in links], [1, 1])
+                sender_fields, receiver_fields = (list(scalar_fields(values[0])) for values in links)
+                sender_info, receiver_info = dict(sender_fields), dict(receiver_fields)
+                self.assertEqual((sender_info[1], sender_info[2], sender_info[3]), (0, 6000, guid_a))
+                self.assertEqual((receiver_info[1], receiver_info[2], receiver_info[3]), (0, 6000, guid_a))
+                download_index, real_index = [value for field, value in receiver_fields if field == 5]
+                self.assertNotEqual((download_index, real_index), (11, 12))
+
+                self.read_scene(c, role_c, config=config)
+                c.send(10276, integer(1, 1))
+                drain(c, (12560, 10253))
+                c.send(10776, integer(1, 0) + integer(2, download_index) + integer(4, real_index))
+                assert_no_download(c)
+                b.send(10776, integer(1, 0) + integer(2, download_index + 1) + integer(4, real_index))
+                assert_no_download(b)
+
+                b.send(10776, integer(1, 0) + integer(2, download_index) + integer(4, real_index))
+                item = dict(scalar_fields(self.take_body(b, 10253)))[1]
+                self.assertEqual(dict(scalar_fields(item)), {1: 6000, 2: guid_a, 3: 1, 4: 1})
+
+            # A link from a closed session is stale even when the same role reconnects.
+            _, ticket_b = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket_b) as b:
+                self.take(b, 10003)
+                b.send(11271, integer(1, role_b))
+                self.take(b, 12354)
+                self.read_scene(b, role_b, config=config)
+                b.send(10276, integer(1, 1))
+                drain(b)
+                b.send(10776, integer(1, 0) + integer(2, download_index) + integer(4, real_index))
+                assert_no_download(b)
+
     def test_authored_bigworld_chat_checks_levels_and_keeps_its_own_cooldown(self):
         """Deliver channel 22 between ready roles and keep its interval separate from World."""
         profile = {"server_level": 18, "minimum_server_level": 15, "minimum_role_level": 10,

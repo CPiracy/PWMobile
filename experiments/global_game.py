@@ -368,6 +368,12 @@ NEARBY_CHAT_CHANNEL = 0
 WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
 TEAM_CHAT_WIRE_TYPES = WORLD_CHAT_WIRE_TYPES | {7: 0}
 MAX_WORLD_CHAT_BYTES = 512
+CHATLINK_DOWNLOAD = 10776
+CHATLINK_ITEM_DOWNLOAD = 10253
+CHATLINK_ITEM = 0
+CHATLINK_INFO_FIELD = 10
+MAX_WORLD_CHAT_LINKS = 256
+WORLD_CHAT_LINK_TTL = 120
 ASK_SELF_ROLE_VIEW = 12356
 SELF_ROLE_VIEW = 10333
 SYNC_ATTRIBUTES = 12432
@@ -472,6 +478,61 @@ def plain_chat_request(payload, channel):
     if any(MAX_STAT < values.get(field, 0) < 2**64 - 2**31 for field in (7, 9)):
         return None
     return content, values.get(9)
+
+
+def world_item_link_request(payload):
+    """Parse one item link in a World chat request without trusting its metadata."""
+    try:
+        fields = list(scalar_fields(payload, wire_types=WORLD_CHAT_WIRE_TYPES | {CHATLINK_INFO_FIELD: 2}))
+        values = {}
+        infos = []
+        for field, value in fields:
+            if field == CHATLINK_INFO_FIELD:
+                infos.append(value)
+            elif field in values:
+                return None
+            else:
+                values[field] = value
+        content = values.get(1, b"")
+        decoded = content.decode("utf-8")
+        if (len(infos) != 1 or values.get(2) != WORLD_CHAT_CHANNEL
+                or not 1 <= len(content) <= MAX_WORLD_CHAT_BYTES
+                or not decoded.isprintable() or not decoded.strip()):
+            return None
+        info = list(scalar_fields(infos[0], wire_types={1: 0, 2: 0, 3: 0, 4: 0, 5: 0}))
+        by_field = {}
+        for field, value in info:
+            by_field.setdefault(field, []).append(value)
+        if (by_field.get(1) != [CHATLINK_ITEM] or len(by_field.get(2, ())) != 1
+                or len(by_field.get(3, ())) != 1):
+            return None
+        item_id, item_guid = by_field[2][0], by_field[3][0]
+        if (not positive_item_integer(item_id) or item_id > MAX_ITEM_INTEGER
+                or not 0 < item_guid <= MAX_BAG_GUID
+                or any(type(value) is not int or not 0 <= value <= MAX_STAT
+                       for value in by_field.get(5, ()))):
+            return None
+        anchor = f"<a^{item_id}^a>"
+        if decoded.count("<a^") != 1 or decoded.count("^a>") != 1 or anchor not in decoded:
+            return None
+        return content, values.get(9), item_id, item_guid
+    except (IndexError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def world_chat_link_download_request(payload):
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
+        values = dict(fields)
+        if len(values) != len(fields) or values.get(1) != CHATLINK_ITEM:
+            return None
+        first, second = values.get(2), values.get(4)
+        if (type(first) is not int or type(second) is not int
+                or not 0 < first <= MAX_STAT or not 0 < second <= MAX_STAT):
+            return None
+        return first, second
+    except (IndexError, ValueError):
+        return None
 
 
 def parse_starting_stats(config):
@@ -1332,6 +1393,17 @@ class PreparedLoudspeakerChat:
 
 
 @dataclass(frozen=True)
+class PreparedWorldItemChat:
+    content: bytes
+    author: bytes
+    item_id: int
+    item_guid: int
+    sender_role_id: int
+    sender: object
+    style: int | None
+
+
+@dataclass(frozen=True)
 class CopyVictory:
     """Describe a committed result awaiting the return from a story copy."""
 
@@ -1438,11 +1510,13 @@ class GameHandler(BaseRequestHandler):
                 if self.scene_update_thread is not None:
                     self.stop_scene_updates()
                     self.scene_update_thread.join()
+                if self.role_id is not None:
+                    self.server.clear_world_chat_links_for_handler(self)
                 self.set_friend_presence(None)
                 if departing_player is not None:
                     self.server.refresh_team(departing_player.role["id"])
 
-    def reply(self, message, body):
+    def reply(self, message, body, *, expected_player=None, on_sent=None):
         """Send a message, gating World chat on the selected role's scene.
 
         Args:
@@ -1450,16 +1524,18 @@ class GameHandler(BaseRequestHandler):
             body: Protobuf payload bytes.
         """
         with self.send_lock:
+            if expected_player is not None and self.scene_player is not expected_player:
+                return
             if message == RECEIVE_WORLD_CHAT and (
                 self.role_selection_pending or not self.scene_acknowledged
                 or self.account.game_socket is not self.request
                 or not self.server.session_valid(self.account, self.token)
             ):
                 return
-            self.write_reply(message, body)
+            self.write_reply(message, body, expected_player=expected_player, on_sent=on_sent)
 
     def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None,
-                    expected_friend_role=None, duel_health=None):
+                    expected_friend_role=None, duel_health=None, on_sent=None):
         """Queue a reply guarded by its optional scene and visibility requirements.
 
         Args:
@@ -1474,6 +1550,8 @@ class GameHandler(BaseRequestHandler):
         """
         if self.scene_update_thread is None:
             self.write_wire_frame(message, body)
+            if on_sent is not None:
+                on_sent()
             return
         size = HEADER.size + len(body)
         if duel_health is not None and duel_health.before is None:
@@ -1487,7 +1565,7 @@ class GameHandler(BaseRequestHandler):
                 return
             self.scene_replies.append(
                 (message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role,
-                 duel_health)
+                 duel_health, on_sent)
             )
             self.scene_reply_bytes += size
             self.scene_update_condition.notify()
@@ -1623,10 +1701,11 @@ class GameHandler(BaseRequestHandler):
                     frame = None
                     expected_player = echo = visible_player = guild_id = expected_friend_role = None
                     duel_health = None
+                    on_sent = None
                     if not (refresh or tick):
                         if self.scene_replies:
                             (message, body, size, expected_player, echo, visible_player, guild_id,
-                             expected_friend_role, duel_health) = self.scene_replies.popleft()
+                             expected_friend_role, duel_health, on_sent) = self.scene_replies.popleft()
                             self.scene_reply_bytes -= size
                             frame = message, body
                         else:
@@ -1702,6 +1781,8 @@ class GameHandler(BaseRequestHandler):
                             elif role["hp"] != duel_health.before:
                                 continue
                         self.write_wire_frame(*frame)
+                        if on_sent is not None:
+                            on_sent()
                     if echo is not None:
                         sender.write_reply(*frame, expected_player=sender_player)
         except (OSError, sqlite3.Error):
@@ -2024,6 +2105,8 @@ class GameHandler(BaseRequestHandler):
                     for role_id, (peer, player) in self.server.team_peers().items():
                         if role_id not in deferred.blocked_role_ids:
                             peer.write_reply(RECEIVE_WORLD_CHAT, deferred.payload, expected_player=player)
+            elif isinstance(deferred, PreparedWorldItemChat):
+                self.server.broadcast_world_item_chat(deferred)
             elif deferred is not None:
                 self.server.broadcast_public_chat(deferred)
 
@@ -2202,6 +2285,9 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None
                                            or self.server.bigworld_chat is not None):
             payload = transform(body, self.nonce)
+            if (self.server.scene_players and self.server.world_chat_cooldown is not None
+                    and (linked_chat := world_item_link_request(payload)) is not None):
+                return self.prepare_world_item_chat(linked_chat)
             if self.server.loudspeaker_item_id is not None and (
                 horn := plain_chat_request(payload, LOUDSPEAKER_CHANNEL)
             ) is not None:
@@ -2225,6 +2311,15 @@ class GameHandler(BaseRequestHandler):
             elif (self.server.world_chat_cooldown is not None
                   and (chat := plain_chat_request(payload, WORLD_CHAT_CHANNEL)) is not None):
                 return self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
+            return
+        if message == CHATLINK_DOWNLOAD and self.server.scene_players:
+            if (self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                pair = world_chat_link_download_request(transform(body, self.nonce))
+                if pair is not None and (stack := self.server.resolve_world_chat_link(self, pair)) is not None:
+                    item = (integer(1, stack.item_id) + integer(2, stack.guid)
+                            + integer(3, int(stack.bound)) + integer(4, stack.quantity))
+                    self.reply(CHATLINK_ITEM_DOWNLOAD, blob(1, item))
             return
         if message == global_chat_frames.SET_CHAT_FRAME:
             if self.server.chat_frame and self.scene_acknowledged:
@@ -6092,6 +6187,28 @@ class GameHandler(BaseRequestHandler):
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
+    def prepare_world_item_chat(self, chat):
+        if (not self.scene_acknowledged or self.role_selection_pending
+                or self.server.active_handler(self.account, self.role_id) is not self):
+            return None
+        content, style, item_id, item_guid = chat
+        now = monotonic()
+        if now < self.account.public_chat_deadlines.get(WORLD_CHAT_CHANNEL, 0):
+            return None
+        with closing(self.server.world.connect()) as database:
+            owned = owned_bag_stack(database, self.role_id, item_guid)
+        if owned is None or owned[1].item_id != item_id:
+            return None
+        role = self.server.role(self.account.id, self.role_id)
+        if role is None:
+            return None
+        if self.server.chat_frame:
+            with closing(self.server.world.connect()) as database:
+                style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
+        self.account.public_chat_deadlines[WORLD_CHAT_CHANNEL] = now + self.server.world_chat_cooldown
+        self.world_chat_author = (role["id"], role["level"])
+        return PreparedWorldItemChat(content, chat_actor(role), item_id, item_guid, role["id"], self, style)
+
     def prepare_loudspeaker_chat(self, chat, sequence):
         """Spend one configured Horn and prepare its authored public message.
 
@@ -6528,6 +6645,8 @@ class GameHandler(BaseRequestHandler):
         if role is None:
             self.reply(SELECT_ROLE_RESULT, integer(1, 1))
             return
+        if self.role_id is not None and self.role_id != role_id:
+            self.server.clear_world_chat_links_for_handler(self)
         if self.server.shop is not None and self.server.shop.buyback:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
@@ -8234,6 +8353,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.send_mask = send_mask
         self.connections = set()
         self.connections_lock = Lock()
+        self.world_chat_links_lock = Lock()
+        self.world_chat_links = {}
+        self.next_world_chat_link_index = 1
         self.partnership_divorce_requests = {}
         self.partnership_divorce_lock = Lock()
         self.practice_score_lock = Lock()
@@ -9523,6 +9645,74 @@ class GlobalGameServer(ThreadingTCPServer):
                 handler.reply(RECEIVE_WORLD_CHAT, payload)
             except OSError:
                 pass
+
+    def allocate_world_chat_link_indices(self):
+        with self.world_chat_links_lock:
+            if self.next_world_chat_link_index + 1 > MAX_STAT:
+                return None
+            pair = (self.next_world_chat_link_index, self.next_world_chat_link_index + 1)
+            self.next_world_chat_link_index += 2
+            return pair
+
+    def remember_world_chat_link(self, pair, sender, item_id, item_guid, recipient):
+        now = monotonic()
+        with self.world_chat_links_lock:
+            self.world_chat_links = {key: value for key, value in self.world_chat_links.items()
+                                     if value[6] > now}
+            if len(self.world_chat_links) >= MAX_WORLD_CHAT_LINKS:
+                oldest = min(self.world_chat_links, key=lambda key: self.world_chat_links[key][6])
+                del self.world_chat_links[oldest]
+            self.world_chat_links[pair] = (sender, sender.role_id, item_id, item_guid, recipient,
+                                           recipient.role_id, now + WORLD_CHAT_LINK_TTL)
+
+    def clear_world_chat_links_for_handler(self, handler):
+        with self.world_chat_links_lock:
+            self.world_chat_links = {key: value for key, value in self.world_chat_links.items()
+                                     if handler not in (value[0], value[4])}
+
+    def resolve_world_chat_link(self, recipient, pair):
+        with self.world_chat_links_lock:
+            entry = self.world_chat_links.get(pair)
+            if entry is None or entry[4] is not recipient or entry[6] <= monotonic():
+                return None
+            sender, sender_role_id, item_id, item_guid = entry[:4]
+        if (sender.role_id != sender_role_id or sender.account.game_socket is not sender.request
+                or self.active_handler(sender.account, sender_role_id) is not sender):
+            with self.world_chat_links_lock:
+                self.world_chat_links.pop(pair, None)
+            return None
+        with closing(self.world.connect()) as database:
+            stack = owned_bag_stack(database, sender_role_id, item_guid)
+        if stack is None or stack[1].item_id != item_id:
+            with self.world_chat_links_lock:
+                self.world_chat_links.pop(pair, None)
+            return None
+        return stack[1]
+
+    def broadcast_world_item_chat(self, chat):
+        with self.connections_lock:
+            connections = tuple(self.connections)
+        for handler in connections:
+            role_id = handler.role_id
+            player = handler.scene_player
+            if (role_id is None or handler.role_selection_pending or not handler.scene_acknowledged
+                    or player is None or handler.account.game_socket is not handler.request):
+                continue
+            pair = self.allocate_world_chat_link_indices()
+            if pair is None:
+                return
+            info = (integer(1, CHATLINK_ITEM) + integer(2, chat.item_id) + integer(3, chat.item_guid)
+                    + integer(5, pair[0]) + integer(5, pair[1]))
+            body = (blob(1, chat.content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, chat.author)
+                    + blob(CHATLINK_INFO_FIELD, info))
+            if chat.style is not None:
+                body += integer(9, chat.style)
+            handler.reply(RECEIVE_WORLD_CHAT, body, expected_player=player,
+                          on_sent=lambda h=handler, r=role_id, p=pair:
+                          self.remember_world_chat_link(p, chat.sender, chat.item_id, chat.item_guid, h)
+                          if h.role_id == r and h.scene_acknowledged and not h.role_selection_pending
+                          and self.active_handler(h.account, r) is h
+                          and self.active_handler(chat.sender.account, chat.sender_role_id) is chat.sender else None)
 
     def service_actions(self):
         """Advance each live session's timers and heartbeat independently.

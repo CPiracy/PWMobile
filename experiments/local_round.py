@@ -12,6 +12,7 @@ from local_rules import require
 ROUND_SECONDS = 30
 MAX_PREPARATION_SECONDS = 30
 BALL_EDGE = 3
+BALL_PROTECTION_SECONDS = 5
 BALL_POSITION_SQL = f"INTEGER NOT NULL DEFAULT 0 CHECK (ball_position BETWEEN {1 - BALL_EDGE} AND {BALL_EDGE - 1})"
 
 
@@ -110,7 +111,8 @@ def season_tally(season, round_views, character_id):
 def initialize(database):
     """Create the durable records for tutorial rounds.
 
-    Existing rounds retain their mode and outcomes. Only seasonal rounds count toward season totals.
+    Existing rounds retain their mode and outcomes and start with no ball
+    protection. Only seasonal rounds count toward season totals.
     Reward receipts are independent of round history and unique for each season and character.
 
     Args:
@@ -133,6 +135,7 @@ def initialize(database):
             season_id TEXT,
             ball_version INTEGER CHECK (ball_version >= 0),
             ball_position {BALL_POSITION_SQL},
+            ball_protected_until INTEGER,
             ball_goals TEXT,
             match_profile TEXT,
             CHECK (first_id <> second_id),
@@ -167,6 +170,8 @@ def initialize(database):
             database.execute("ALTER TABLE local_rounds ADD COLUMN ball_version INTEGER CHECK (ball_version >= 0)")
         if "ball_position" not in columns:
             database.execute(f"ALTER TABLE local_rounds ADD COLUMN ball_position {BALL_POSITION_SQL}")
+        if "ball_protected_until" not in columns:
+            database.execute("ALTER TABLE local_rounds ADD COLUMN ball_protected_until INTEGER")
         if "ball_goals" not in columns:
             database.execute("ALTER TABLE local_rounds ADD COLUMN ball_goals TEXT")
         if "match_profile" not in columns:
@@ -192,22 +197,25 @@ def ball_turn(row):
     return row["second_id"] if row["ball_version"] % 2 else row["first_id"]
 
 
-def ball_snapshot(row, status):
+def ball_snapshot(row, status, now):
     """Include the shared ball state for the authored ball mode.
 
     Args:
         row: An authorized round record.
         status: Current lifecycle status.
+        now: Current server time in seconds.
 
     Returns:
-        Ball-mode fields, or an empty mapping for a marker round.
+        Ball-mode fields with any active protection, or an empty mapping for a marker round.
     """
     if row["ball_version"] is None:
         return {}
-    return {"mode": "ball", "ball": {
-        "position": row["ball_position"], "version": row["ball_version"],
-        "turn_id": ball_turn(row) if status == "active" else None,
-    }}
+    ball = {"position": row["ball_position"], "version": row["ball_version"],
+            "turn_id": ball_turn(row) if status == "active" else None}
+    until = row["ball_protected_until"]
+    if status == "active" and until is not None and now < until:
+        ball["protected_until"] = until
+    return {"mode": "ball", "ball": ball}
 
 
 def ball_scores(row):
@@ -237,7 +245,7 @@ def validate_ball_match_profile(profile, mode):
 
 
 def view(row, now):
-    """Report the time, server-owned marker, scores and final outcome.
+    """Report round timing, play state, scores, and the final outcome.
 
     Both participants use the same stored start and deadline. The server
     publishes the marker only once play becomes available.
@@ -273,7 +281,7 @@ def view(row, now):
                     {"character_id": row["second_id"], "score": second}],
         "marker": f"marker-{row['id']}" if status == "active" and row["ball_version"] is None else None,
         "result": result,
-        **ball_snapshot(row, status),
+        **ball_snapshot(row, status, now),
         **({"target_score": target_score} if target_score is not None else {}),
         **({"match": {"location": match["location"], "teams": [
             {"name": match["teams"][0], "score": first},
@@ -416,6 +424,8 @@ def active(database, row, now):
 def move_ball(database, row, character_id, now, body):
     """Move the ball one cell and reset it at each scored boundary.
 
+    Clear protection when the move passes control to the other participant.
+
     Args:
         database: SQLite connection in the caller's immediate transaction.
         row: Round already verified for this actor.
@@ -452,11 +462,60 @@ def move_ball(database, row, character_id, now, body):
         first_score, second_score = 0, 0
     saved = database.execute("""
         UPDATE local_rounds
-        SET ball_version = ?, ball_position = ?, first_score = ?, second_score = ?, finished = ?, ball_goals = ?
+        SET ball_version = ?, ball_position = ?, ball_protected_until = NULL,
+            first_score = ?, second_score = ?, finished = ?, ball_goals = ?
         WHERE id = ? AND ball_version = ? AND finished = 0
     """, (version + 1, 0 if goal else position, first_score, second_score, finished, ball_goals, row["id"], version))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save ball move")
+    return True
+
+
+def contest_ball(database, row, character_id, now, body):
+    """Protect the ball or transfer control to the opposing participant.
+
+    Protection belongs to the current turn. Repeating an active protection
+    leaves its deadline in place, and a snatch advances the turn without a move.
+
+    Args:
+        database: SQLite connection in the caller's immediate transaction.
+        row: Round already verified for this actor.
+        character_id: Local participant requesting protection or a snatch.
+        now: Current server time in seconds.
+        body: JSON object with the action and current ball version.
+
+    Returns:
+        True for an accepted action, or False when play has finished.
+
+    Raises:
+        local_rules.RuleError: The action, role, or current ball state is ineligible.
+        IntegrityError: A protection or control change was not saved.
+    """
+    version = body.get("version")
+    require(body.keys() == {"action", "round_id", "version"}
+            and type(version) is int and 0 <= version < 2**63, "invalid_round_ball_event", 400)
+    require(row["ball_version"] is not None, "round_ball_unavailable")
+    if not active(database, row, now):
+        return False
+    require(version == row["ball_version"], "round_ball_stale")
+    controls_ball = character_id == ball_turn(row)
+    until = row["ball_protected_until"]
+    protected = until is not None and now < until
+    if body["action"] == "protect_ball":
+        require(controls_ball, "round_ball_not_your_turn")
+        if protected:
+            return True
+        next_version, next_until = version, now + BALL_PROTECTION_SECONDS
+    else:
+        require(not controls_ball, "round_ball_already_controlled")
+        require(not protected, "round_ball_protected")
+        next_version, next_until = version + 1, None
+    saved = database.execute("""
+        UPDATE local_rounds SET ball_version = ?, ball_protected_until = ?
+        WHERE id = ? AND ball_version = ? AND finished = 0
+    """, (next_version, next_until, row["id"], version))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save ball control")
     return True
 
 
@@ -569,7 +628,8 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         require(body.keys() == {"action", "season_id"} and isinstance(season_id, str),
                 "invalid_round_season_claim", 400)
         return claim_season_reward(database, character_id, now, season_id, seasons)
-    require(action in ("invite", "accept", "score", "leave", "move_ball"), "invalid_round_action", 400)
+    require(action in ("invite", "accept", "score", "leave", "move_ball", "protect_ball", "snatch_ball"),
+            "invalid_round_action", 400)
     if action == "invite":
         target = body.get("target")
         mode = body.get("mode")
@@ -631,7 +691,12 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         if updated.rowcount != 1:
             raise IntegrityError("Could not save round departure")
     else:
-        play = move_ball if action == "move_ball" else score
+        if action == "move_ball":
+            play = move_ball
+        elif action in ("protect_ball", "snatch_ball"):
+            play = contest_ball
+        else:
+            play = score
         if not play(database, row, character_id, now, body):
             return 409, {"error": "round_finished"}
     return 200, {"round": view(owned_round(database, character_id, round_id), now)}

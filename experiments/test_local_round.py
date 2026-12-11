@@ -315,6 +315,77 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.rounds("second"), [finished])
             self.assertEqual(self.act("first", "move_ball", **goal, status=409), {"error": "round_finished"})
 
+    def test_ball_protection_expires_without_extending_or_changing_the_score(self):
+        """Keep control for five seconds and transfer it without moving or scoring."""
+        with self.serve():
+            roles = {account: self.enter(account) for account in ACCOUNTS}
+            start = self.now
+            first, second = (roles[account]["id"] for account in ("first", "second"))
+            pending = self.act("first", "invite", target=second, mode="ball", target_score=2, status=201)["round"]
+            request = {"round_id": pending["id"], "version": 0}
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            protected = self.act("first", "protect_ball", **request)["round"]
+            self.assertEqual(protected["ball"], {"position": 0, "version": 0, "turn_id": first,
+                                                 "protected_until": start + 5})
+            self.assertEqual(protected["players"], started["players"])
+            self.now = start + 1
+            self.assertEqual(self.act("first", "protect_ball", **request)["round"]["ball"], protected["ball"])
+            self.assertEqual(self.act("second", "protect_ball", **request, status=409),
+                             {"error": "round_ball_not_your_turn"})
+            self.assertEqual(self.act("first", "snatch_ball", **request, status=409),
+                             {"error": "round_ball_already_controlled"})
+            self.assertEqual(self.act("outsider", "snatch_ball", **request, status=404),
+                             {"error": "round_not_found"})
+            self.assertEqual(self.act("second", "snatch_ball", round_id=pending["id"], version=True, status=400),
+                             {"error": "invalid_round_ball_event"})
+
+        with self.serve():
+            for account, role in roles.items():
+                self.enter(account, role)
+            self.now = start + 4
+            before, = self.rounds("second")
+            self.assertEqual(before["ball"], protected["ball"])
+            self.assertEqual(self.act("second", "snatch_ball", **request, status=409),
+                             {"error": "round_ball_protected"})
+            self.assertEqual(self.rounds("first"), [before])
+            self.now = start + 5
+            self.assertEqual(self.rounds("second")[0]["ball"], started["ball"])
+            snatched = self.act("second", "snatch_ball", **request)["round"]
+            self.assertEqual(snatched["ball"], {"position": 0, "version": 1, "turn_id": second})
+            self.assertEqual(snatched["players"], before["players"])
+            self.assertEqual(self.act("second", "snatch_ball", **request, status=409),
+                             {"error": "round_ball_stale"})
+            self.assertEqual(self.act("second", "protect_ball", **request, status=409),
+                             {"error": "round_ball_stale"})
+            self.assertEqual(self.rounds("first"), [snatched])
+
+            for version, owner, next_owner in ((1, "second", first), (2, "first", second), (3, "second", first)):
+                turn = request | {"version": version}
+                self.act(owner, "protect_ball", **turn)
+                moved = self.act(owner, "move_ball", direction=1, **turn)["round"]
+                self.assertEqual(moved["ball"], {"position": version % 3, "version": version + 1,
+                                                "turn_id": next_owner})
+            self.assertEqual([player["score"] for player in moved["players"]], [1, 0])
+
+            final_turn = request | {"version": 4}
+            self.now = started["deadline"] - 1
+            self.act("first", "protect_ball", **final_turn)
+            self.now = started["deadline"]
+            self.assertEqual(self.act("second", "snatch_ball", **final_turn, status=409),
+                             {"error": "round_finished"})
+            self.assertEqual(self.act("first", "protect_ball", **final_turn, status=409),
+                             {"error": "round_finished"})
+            finished, = self.rounds("first")
+            self.assertEqual(finished["ball"], {"position": 0, "version": 4, "turn_id": None})
+            self.assertEqual(finished["players"], moved["players"])
+
+            marker = self.act("first", "invite", target=second, status=201)["round"]
+            self.act("second", "accept", round_id=marker["id"])
+            for account, action in (("first", "protect_ball"), ("second", "snatch_ball")):
+                self.assertEqual(self.act(account, action, round_id=marker["id"], version=0, status=409),
+                                 {"error": "round_ball_unavailable"})
+            self.assertNotIn("ball", self.rounds("first")[-1])
+
     def test_ball_target_score_persists_goal_reset_and_finishes_on_the_second_goal(self):
         """Keep the next turn and accumulated score in one durable ball move."""
         with self.serve():
@@ -404,14 +475,14 @@ class LocalRoundTest(unittest.TestCase):
                                       version=2, status=409), {"error": "round_ball_stale"})
 
     def test_ball_respects_deadline_and_preserves_a_legacy_marker_invitation(self):
-        """Migrate older rounds and prevent a ball move at the exact deadline."""
+        """Migrate marker rounds and reject overdue play in the new ball schema."""
         with self.serve():
             roles = {account: self.enter(account) for account in ("first", "second")}
             target = roles["second"]["id"]
             marker = self.act("first", "invite", target=target, status=201)["round"]
         with closing(sqlite3.connect(self.database)) as database, database:
             columns = {row[1] for row in database.execute("PRAGMA table_info(local_rounds)")}
-            for column in ("ball_version", "ball_position", "ball_goals"):
+            for column in ("ball_version", "ball_position", "ball_goals", "ball_protected_until"):
                 if column in columns:
                     database.execute(f"ALTER TABLE local_rounds DROP COLUMN {column}")
 

@@ -1,0 +1,179 @@
+{
+  "application": "Global AppGallery 1.799.0.3715",
+  "renderer": "Google SwiftShader 4.0.0.1, OpenGL ES 3.0",
+  "profile": {
+    "level": 19,
+    "origin": {
+      "class": 6,
+      "instance": 1,
+      "position": [
+        210.23,
+        300.01,
+        139.88
+      ]
+    },
+    "peers": "Two synthetic TCP peers acknowledge ordinary scene 6; the APK is the leader",
+    "world_open": 20261125000000,
+    "epoch": 59,
+    "world_level": 79,
+    "ticket_ttl_seconds": 300,
+    "firewall": "Existing guest IPv4 allowlist of ports 8681,8751,3670 to 10.0.2.2, IPv6 loopback only"
+  },
+  "driver": "One ordinary Event > Phoenix Vale > Go tap. No further inputs through the countdown.",
+  "diagnostic_reaction": "One authored GC 11354 reply to the leader. No invitations, state changes or scene assignments.",
+  "tcp_scene_acknowledgements": [
+    {
+      "time": "2026-12-11T12:01:27+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 6
+    },
+    {
+      "time": "2026-12-11T12:01:27+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 3,
+      "scene": 6
+    },
+    {
+      "time": "2026-12-11T12:03:28+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 6
+    }
+  ],
+  "trace": [
+    {
+      "time": "2026-12-11T12:05:08+00:00",
+      "event": "phoenix5_wire",
+      "message": 10426,
+      "direction": "CG",
+      "role_id": 1,
+      "scene": 6,
+      "instance": 1,
+      "fields": [
+        [
+          1,
+          43
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "payload_hex": "082b1001"
+    },
+    {
+      "time": "2026-12-11T12:05:08+00:00",
+      "event": "phoenix5_wire",
+      "message": 11354,
+      "direction": "GC",
+      "role_id": 1,
+      "fields": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          3,
+          43
+        ],
+        [
+          6,
+          1
+        ]
+      ],
+      "payload_hex": "080108020803100110001000182b3001"
+    },
+    {
+      "time": "2026-12-11T12:05:21+00:00",
+      "event": "phoenix5_wire",
+      "message": 10137,
+      "direction": "CG",
+      "role_id": 1,
+      "scene": 6,
+      "instance": 1,
+      "fields": [
+        [
+          1,
+          43
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "payload_hex": "082b1001"
+    },
+    {
+      "time": "2026-12-11T12:05:23+00:00",
+      "event": "phoenix5_wire",
+      "message": 10137,
+      "direction": "CG",
+      "role_id": 1,
+      "scene": 6,
+      "instance": 1,
+      "fields": [
+        [
+          1,
+          43
+        ],
+        [
+          2,
+          2
+        ]
+      ],
+      "payload_hex": "082b1002"
+    }
+  ],
+  "saved_roles": [
+    {
+      "character_id": 1,
+      "scene_class": 6,
+      "scene_instance": null,
+      "x": 210.23,
+      "y": 300.01,
+      "z": 139.88
+    },
+    {
+      "character_id": 2,
+      "scene_class": 6,
+      "scene_instance": null,
+      "x": 210.23,
+      "y": 300.01,
+      "z": 139.88
+    },
+    {
+      "character_id": 3,
+      "scene_class": 6,
+      "scene_instance": null,
+      "x": 210.23,
+      "y": 300.01,
+      "z": 139.88
+    }
+  ],
+  "frames": [
+    "ready.png",
+    "after-timeout.png"
+  ],
+  "app_return": "The leader's pane shows all three names and returns to Event after the countdown."
+}

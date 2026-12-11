@@ -11,6 +11,7 @@ from local_guild import membership
 
 
 REQUEST_GUILD_INFO = 11369
+SET_GUILD_ADDITION = 11291
 LEVEL_UP = 12639
 TRAINING_RESULT = 10152
 ADD_EXPERIENCE = 0
@@ -21,6 +22,12 @@ SCHEMA = """
         attribute_index INTEGER NOT NULL,
         rank INTEGER NOT NULL CHECK (rank > 0),
         PRIMARY KEY (role_id, attribute_index)
+    )
+"""
+ADDITION_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_guild_training_additions (
+        guild_id INTEGER PRIMARY KEY REFERENCES local_guilds (id) ON DELETE CASCADE,
+        is_open INTEGER NOT NULL CHECK (is_open IN (0, 1))
     )
 """
 
@@ -94,6 +101,70 @@ def training_request(payload, index):
     return None
 
 
+def guild_addition_request(payload, index):
+    """Parse one authored guild and its optional configured open index.
+
+    Args:
+        payload: Protobuf body of the guild-addition request.
+        index: The only configured training attribute index.
+
+    Returns:
+        Guild ID and whether its configured direction is open, or None if malformed.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    guild_ids = [value for field, value in fields if field == 1]
+    indices = [value for field, value in fields if field == 2]
+    if (len(guild_ids) != 1 or len(indices) > 1 or not 0 < guild_ids[0] <= MAX_BALANCE
+            or (indices and indices[0] != index)):
+        return None
+    return guild_ids[0], bool(indices)
+
+
+def guild_addition_is_open(database, guild_id):
+    """Return the saved direction state, defaulting old guilds to open.
+
+    Args:
+        database: Open local world connection.
+        guild_id: Authored guild identifier.
+
+    Returns:
+        Whether the configured direction is open for this guild.
+    """
+    row = database.execute("""
+        SELECT is_open FROM global_guild_training_additions WHERE guild_id = ?
+    """, (guild_id,)).fetchone()
+    return row is None or bool(row[0])
+
+
+def save_guild_addition(database, role_id, guild_id, opened, profile):
+    """Save the authored direction state for its current guild leader.
+
+    Args:
+        database: Connection in the caller's immediate transaction.
+        role_id: Character requesting the change.
+        guild_id: Guild ID from the request.
+        opened: Whether the configured index is in the open list.
+        profile: Validated authored training rules.
+
+    Returns:
+        True when the leader's guild-scoped state was saved, otherwise False.
+    """
+    guild = membership(database, role_id)
+    if (guild is None or guild["id"] != guild_id or guild["leader_id"] != role_id
+            or guild_id not in profile.guild_limits):
+        return False
+    saved = database.execute("""
+        INSERT INTO global_guild_training_additions (guild_id, is_open) VALUES (?, ?)
+        ON CONFLICT (guild_id) DO UPDATE SET is_open = excluded.is_open
+    """, (guild_id, int(opened)))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the validated guild training direction")
+    return True
+
+
 def personal_rank(database, role_id, index):
     """Read the character's rank for the configured training attribute.
 
@@ -111,20 +182,21 @@ def personal_rank(database, role_id, index):
     return row[0] if row is not None else 0
 
 
-def guild_info_fields(index, cap, rank):
+def guild_info_fields(index, cap, rank, *, opened=True):
     """Encode the authored hall and its indexed training state in guild info.
 
     Args:
         index: Configured attribute index.
         cap: Author's hall level and corresponding maximum rank.
         rank: Personal rank in the configured attribute.
+        opened: Whether this guild has the direction enabled.
 
     Returns:
         Training fields to append to the guild info packet.
     """
     return integer(26, cap) + b"".join(
         integer(tag, value if slot == index else 0)
-        for tag, value in ((28, 1), (29, rank), (30, 0))
+        for tag, value in ((28, int(opened)), (29, rank), (30, 0))
         for slot in range(ATTRIBUTE_COUNT)
     )
 
@@ -149,6 +221,8 @@ def advance_rank(database, role_id, guild_id, profile, *, starting_contribution,
     guild = membership(database, role_id)
     cap = profile.guild_limits.get(guild_id)
     if guild is None or guild["id"] != guild_id or cap is None:
+        return None
+    if not guild_addition_is_open(database, guild_id):
         return None
     index = profile.attribute_index
     rank = personal_rank(database, role_id, index)

@@ -1977,12 +1977,15 @@ class GameHandler(BaseRequestHandler):
                     suggestions = global_character_names.random_names_packet(database)
                 self.reply(global_character_names.NAME_SUGGESTIONS, suggestions)
             return
-        if (message in (global_guild_training.LEVEL_UP, global_guild_training.REQUEST_GUILD_INFO)
+        if (message in (global_guild_training.SET_GUILD_ADDITION, global_guild_training.LEVEL_UP,
+                        global_guild_training.REQUEST_GUILD_INFO)
                 and self.server.guild_training is not None):
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.active_handler(self.account, self.role_id) is self):
                 payload = transform(body, self.nonce)
-                if message == global_guild_training.LEVEL_UP:
+                if message == global_guild_training.SET_GUILD_ADDITION:
+                    self.server.set_guild_addition(self.account.id, self.role_id, payload)
+                elif message == global_guild_training.LEVEL_UP:
                     result = self.server.train_guild_rank(self.account.id, self.role_id, payload)
                     if result is not None:
                         self.reply(global_guild_training.TRAINING_RESULT, result)
@@ -6009,7 +6012,8 @@ class GameHandler(BaseRequestHandler):
         if profile is not None and (cap := profile.guild_limits.get(guild_id)) is not None:
             with closing(self.server.world.connect()) as database:
                 rank = global_guild_training.personal_rank(database, self.role_id, profile.attribute_index)
-            body += global_guild_training.guild_info_fields(profile.attribute_index, cap, rank)
+                opened = global_guild_training.guild_addition_is_open(database, guild_id)
+            body += global_guild_training.guild_info_fields(profile.attribute_index, cap, rank, opened=opened)
             expected_guild = guild_id
         with self.send_lock:
             self.write_reply(GUILD_INFO, body, expected_player=self.scene_player, guild_id=expected_guild)
@@ -8162,6 +8166,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 initialize_craft_ranks(database)
             if self.guild_training is not None:
                 database.execute(global_guild_training.SCHEMA)
+                database.execute(global_guild_training.ADDITION_SCHEMA)
             if self.fate_presets:
                 database.execute(global_fate_presets.SCHEMA)
             if self.card_formation is not None:
@@ -11334,6 +11339,28 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, role_id, guild_id, profile, starting_contribution=self.starting_contribution,
                 starting_silver=self.wallet_defaults[SILVER_COIN],
             )
+
+    def set_guild_addition(self, account_id, role_id, payload):
+        """Apply one validated direction change by the authored guild leader.
+
+        Args:
+            account_id: Account expected to own the selected role.
+            role_id: Selected character requesting the change.
+            payload: Protobuf body of the guild-addition request.
+
+        Returns:
+            True when the configured state was saved, otherwise False.
+        """
+        profile = self.guild_training
+        if profile is None or (request := global_guild_training.guild_addition_request(
+                payload, profile.attribute_index)) is None:
+            return False
+        guild_id, opened = request
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+                return False
+            return global_guild_training.save_guild_addition(database, role_id, guild_id, opened, profile)
 
     def use_inventory_item(self, account_id, role_id, guid, count=1):
         """Commit a consumable's effect, stack and any cooldown together.

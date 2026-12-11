@@ -81,7 +81,7 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         client.send(10276, integer(1, 1))
         return self.replies(client)
 
-    def assert_snapshot(self, messages, rank, *, guild=GUILD, cap=2):
+    def assert_snapshot(self, messages, rank, *, guild=GUILD, cap=2, opened=1):
         """Verify the current hall and all indexed training lists.
 
         Args:
@@ -89,12 +89,13 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
             rank: Expected personal rank in the configured attribute.
             guild: Expected guild GUID.
             cap: Expected authored hall limit.
+            opened: Expected configured direction state.
         """
         payload, = [payload for message, payload in messages if message == 11279]
         fields = list(scalar_fields(payload))
         self.assertEqual(dict(fields)[1], guild)
         self.assertEqual(dict(fields)[26], cap)
-        for field, selected in ((28, 1), (29, rank), (30, 0)):
+        for field, selected in ((28, opened), (29, rank), (30, 0)):
             self.assertEqual([value for tag, value in fields if tag == field],
                              [selected if index == INDEX else 0 for index in range(45)])
 
@@ -326,3 +327,93 @@ class AuthoredGuildTrainingTest(unittest.TestCase):
         for value in (None, True, 0, -1, 1.5, "2", MAX_ITEM_INTEGER + 1):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_training(PROFILE | {"basic_damage_per_rank": value})
+
+    def test_chief_controls_guild_scoped_direction_and_closed_rank_refuses(self):
+        """Keep the authored direction chief-controlled, guild-scoped and persistent."""
+        profile = PROFILE | {"guild_limits": {"1": 2, "2": 2}}
+        factory = partial(GlobalGameServer, guild_training=profile)
+        serve = partial(self.serve, SCENE, bag=BAG, game_factory=factory,
+                        starting_stats=game_tests.LAB_STARTING_STATS)
+        close_request = integer(1, GUILD)
+        open_request = close_request + integer(2, INDEX)
+        duplicate_request = open_request + integer(2, INDEX)
+        rank_request = integer(1, INDEX) + integer(2, GUILD) + integer(3, 0)
+
+        with serve() as (web, game):
+            chief = game.create_role("local", "PineKeeper", {2: 0, 3: 1}, ())["id"]
+            second_chief = game.create_role("local", "LinenCompass", {2: 0, 3: 1}, ())["id"]
+            member = self.seed_role(game, "second", "ReedMarker", contribution=11, silver=30)
+            with closing(game.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                local_guild.create(database, chief, "Daystone Crew")
+                local_guild.create(database, second_chief, "Wind Lanterns")
+                local_guild.apply(database, chief, "local", {"action": "invite", "target": member})
+                local_guild.accept(database, member, GUILD)
+
+            _, chief_ticket = self.ticket(web, game_tests.TEST_KEY)
+            _, member_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, chief_ticket) as client:
+                self.assert_snapshot(self.enter(client, chief), 0)
+                client.send(11291, close_request)
+                client.send(11369)
+                self.assert_snapshot(self.replies(client), 0, opened=0)
+
+                client.send(11291, duplicate_request)
+                client.send(11369)
+                self.assert_snapshot(self.replies(client), 0, opened=0)
+                client.send(11291, integer(1, GUILD + 1) + integer(2, INDEX))
+                client.send(11369)
+                self.assert_snapshot(self.replies(client), 0, opened=0)
+
+            with self.connect(game, member_ticket) as client:
+                self.assert_snapshot(self.enter(client, member), 0, opened=0)
+                client.send(11291, open_request)
+                client.send(11369)
+                self.assert_snapshot(self.replies(client), 0, opened=0)
+                with closing(game.world.connect()) as database:
+                    before = (contribution_balance(database, member, 0),
+                              wallet_balance(database, member, SILVER_COIN, 0))
+                client.send(12639, rank_request)
+                self.assertEqual(self.replies(client), [])
+                with closing(game.world.connect()) as database:
+                    self.assertEqual((contribution_balance(database, member, 0),
+                                      wallet_balance(database, member, SILVER_COIN, 0)), before)
+
+            _, chief_ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, chief_ticket) as client:
+                self.enter(client, chief)
+                client.send(11291, open_request)
+                client.send(11369)
+                self.assert_snapshot(self.replies(client), 0)
+
+            _, member_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, member_ticket) as client:
+                self.enter(client, member)
+                client.send(12639, rank_request)
+                self.assertEqual(self.take(client, 10152), {1: INDEX, 2: 1, 3: 0, 4: 8, 5: 23})
+
+            _, chief_ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, chief_ticket) as client:
+                self.enter(client, chief)
+                client.send(11291, close_request)
+                client.send(11369)
+                self.assert_snapshot(self.replies(client), 0, opened=0)
+
+        with serve() as (web, game):
+            _, chief_ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, chief_ticket) as client:
+                self.assert_snapshot(self.enter(client, chief), 0, opened=0)
+                with closing(game.world.connect()) as database:
+                    before = (contribution_balance(database, member, 0),
+                              wallet_balance(database, member, SILVER_COIN, 0))
+            _, member_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, member_ticket) as client:
+                self.assert_snapshot(self.enter(client, member), 1, opened=0)
+                client.send(12639, rank_request)
+                self.assertEqual(self.replies(client), [])
+                with closing(game.world.connect()) as database:
+                    self.assertEqual((contribution_balance(database, member, 0),
+                                      wallet_balance(database, member, SILVER_COIN, 0)), before)
+            _, second_ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, second_ticket) as client:
+                self.assert_snapshot(self.enter(client, second_chief), 0, guild=2)

@@ -13,6 +13,7 @@ ROUND_SECONDS = 30
 MAX_PREPARATION_SECONDS = 30
 BALL_EDGE = 3
 BALL_PROTECTION_SECONDS = 5
+BALL_CAST_COOLDOWN_SECONDS = 10
 BALL_POSITION_SQL = f"INTEGER NOT NULL DEFAULT 0 CHECK (ball_position BETWEEN {1 - BALL_EDGE} AND {BALL_EDGE - 1})"
 
 
@@ -114,6 +115,7 @@ def initialize(database):
     Existing rounds retain their mode and outcomes and start with no ball
     protection. Only seasonal rounds count toward season totals.
     Reward receipts are independent of round history and unique for each season and character.
+    Native cast deadlines are scoped to a round, participant, and action.
 
     Args:
         database: SQLite connection used to initialize the local world.
@@ -143,6 +145,13 @@ def initialize(database):
         );
         CREATE INDEX IF NOT EXISTS local_rounds_by_first ON local_rounds (first_id);
         CREATE INDEX IF NOT EXISTS local_rounds_by_second ON local_rounds (second_id);
+        CREATE TABLE IF NOT EXISTS local_round_ball_casts (
+            round_id INTEGER NOT NULL REFERENCES local_rounds (id) ON DELETE CASCADE,
+            character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+            action TEXT NOT NULL,
+            ready_at INTEGER NOT NULL,
+            PRIMARY KEY (round_id, character_id, action)
+        );
         CREATE TABLE IF NOT EXISTS local_round_season_receipts (
             season_id TEXT NOT NULL,
             character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
@@ -471,7 +480,7 @@ def move_ball(database, row, character_id, now, body):
     return True
 
 
-def contest_ball(database, row, character_id, now, body):
+def contest_ball(database, row, character_id, now, action, version, *, native_cooldown=False):
     """Protect the ball or transfer control to the opposing participant.
 
     Protection belongs to the current turn. Repeating an active protection
@@ -482,7 +491,9 @@ def contest_ball(database, row, character_id, now, body):
         row: Round already verified for this actor.
         character_id: Local participant requesting protection or a snatch.
         now: Current server time in seconds.
-        body: JSON object with the action and current ball version.
+        action: Validated action to protect or snatch the ball.
+        version: Expected ball version, read from the round for a native cast.
+        native_cooldown: Reserve a cooldown for each accepted state change.
 
     Returns:
         True for an accepted action, or False when play has finished.
@@ -491,9 +502,6 @@ def contest_ball(database, row, character_id, now, body):
         local_rules.RuleError: The action, role, or current ball state is ineligible.
         IntegrityError: A protection or control change was not saved.
     """
-    version = body.get("version")
-    require(body.keys() == {"action", "round_id", "version"}
-            and type(version) is int and 0 <= version < 2**63, "invalid_round_ball_event", 400)
     require(row["ball_version"] is not None, "round_ball_unavailable")
     if not active(database, row, now):
         return False
@@ -501,7 +509,7 @@ def contest_ball(database, row, character_id, now, body):
     controls_ball = character_id == ball_turn(row)
     until = row["ball_protected_until"]
     protected = until is not None and now < until
-    if body["action"] == "protect_ball":
+    if action == "protect_ball":
         require(controls_ball, "round_ball_not_your_turn")
         if protected:
             return True
@@ -510,6 +518,14 @@ def contest_ball(database, row, character_id, now, body):
         require(not controls_ball, "round_ball_already_controlled")
         require(not protected, "round_ball_protected")
         next_version, next_until = version + 1, None
+    if native_cooldown:
+        reserved = database.execute("""
+            INSERT INTO local_round_ball_casts (round_id, character_id, action, ready_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (round_id, character_id, action) DO UPDATE SET ready_at = excluded.ready_at
+            WHERE local_round_ball_casts.ready_at <= ?
+        """, (row["id"], character_id, action, now + BALL_CAST_COOLDOWN_SECONDS, now))
+        require(reserved.rowcount == 1, "round_ball_cooldown")
     saved = database.execute("""
         UPDATE local_rounds SET ball_version = ?, ball_protected_until = ?
         WHERE id = ? AND ball_version = ? AND finished = 0
@@ -691,12 +707,14 @@ def apply(database, character_id, account_id, now, body, seasons=()):
         if updated.rowcount != 1:
             raise IntegrityError("Could not save round departure")
     else:
-        if action == "move_ball":
-            play = move_ball
-        elif action in ("protect_ball", "snatch_ball"):
-            play = contest_ball
+        if action in ("protect_ball", "snatch_ball"):
+            version = body.get("version")
+            require(body.keys() == {"action", "round_id", "version"}
+                    and type(version) is int and 0 <= version < 2**63, "invalid_round_ball_event", 400)
+            played = contest_ball(database, row, character_id, now, action, version)
         else:
-            play = score
-        if not play(database, row, character_id, now, body):
+            play = move_ball if action == "move_ball" else score
+            played = play(database, row, character_id, now, body)
+        if not played:
             return 409, {"error": "round_finished"}
     return 200, {"round": view(owned_round(database, character_id, round_id), now)}

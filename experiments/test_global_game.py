@@ -23,7 +23,7 @@ from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
 from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_inventory import add_items
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
-from global_wire import HEADER, scalar_fields, send_frame, transform, varint, xor_with_mask
+from global_wire import HEADER, real, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer, WorldHandler
 from test_local_world import TEST_KEY, request
 
@@ -381,6 +381,154 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.read_scene(player, role, class_id=expected_class), expected_spawn)
                     player.send(10276, integer(1, 1))
                     self.flush_commands(player)
+
+    def test_authored_cuju_skills_share_ball_state_and_cooldowns(self):
+        """Use observed target-free casts in the configured match and persist cooldowns across login."""
+        accounts = ACCOUNTS | {"visitor": "cuju-authorized-lab-outsider-fixture"}
+        start = 1_800_000_000
+        now = start
+        protect = integer(1, 912001)
+        snatch = integer(1, 912101)
+        coordinates = b"".join(real(tag, 0.0) for tag in range(3, 13))
+        route = "/world/round"
+
+        def select_http(token, role):
+            """Select the authenticated participant for the round HTTP route.
+
+            Args:
+                token: Local account's HTTP session token.
+                role: Owned character to select.
+            """
+            status, state = request(web.server_port, "POST", "/world/enter", token,
+                                    {"character_id": role, "locale": "EN"})
+            self.assertEqual(status, 200, state)
+
+        def snapshot(token):
+            """Read the ball and check that native casts never alter scores.
+
+            Args:
+                token: HTTP session token of either participant.
+
+            Returns:
+                The ball snapshot shared by both participants.
+            """
+            status, data = request(web.server_port, "GET", route, token)
+            self.assertEqual(status, 200, data)
+            round_state, = data["rounds"]
+            self.assertEqual([player["score"] for player in round_state["players"]], [0, 0])
+            return round_state["ball"]
+
+        def select_tcp(client, role):
+            """Acknowledge this role's native scene before submitting a skill.
+
+            Args:
+                client: Loopback game client for the owning account.
+                role: Owned character to select in that session.
+            """
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.assertEqual(self.take(client, 12035), {587: 0})
+            scene = self.take(client, 10954)
+            self.assertEqual((scene[1], scene[5]), (11, role))
+            self.assertEqual(self.take(client, 12507)[4], role)
+            client.send(10276, integer(1, 1))
+            self.flush_commands(client)
+
+        def cast(client, skill):
+            """Send one skill payload and wait for the TCP barrier.
+
+            Args:
+                client: Acknowledged loopback game client.
+                skill: Encoded skill ID and any fields added by a negative case.
+            """
+            client.send(12890, skill + coordinates)
+            self.flush_commands(client)
+
+        with self.serve(accounts=accounts) as (web, game):
+            web.clock = lambda: now
+            first_token, first_ticket = self.ticket(web, TEST_KEY)
+            second_token, _ = self.ticket(web, OTHER_KEY)
+            first = game.create_role("local", "CujuCedar", {2: 0, 3: 1}, ())["id"]
+            second = game.create_role("second", "CujuRiver", {2: 0, 3: 1}, ())["id"]
+            outsider = game.create_role("visitor", "CujuVisitor", {2: 0, 3: 1}, ())["id"]
+            select_http(first_token, first)
+            select_http(second_token, second)
+            status, pending = request(web.server_port, "POST", route, first_token,
+                                      {"action": "invite", "target": second, "mode": "ball"})
+            self.assertEqual(status, 201, pending)
+            round_id = pending["round"]["id"]
+            status, active = request(web.server_port, "POST", route, second_token,
+                                     {"action": "accept", "round_id": round_id})
+            self.assertEqual(status, 200, active)
+            initial = active["round"]["ball"]
+            with self.connect(game, first_ticket) as owner:
+                select_tcp(owner, first)
+                cast(owner, protect)
+                self.assertEqual(snapshot(first_token), initial)
+
+        profile = self.directory / "cuju.json"
+        profile.write_text(json.dumps({"class_id": 11, "spawn": SPAWN, "ball_round_id": round_id}), encoding="utf-8")
+        with self.serve(load_scene(profile), accounts=accounts) as (web, game):
+            web.clock = lambda: now
+            first_token, first_ticket = self.ticket(web, TEST_KEY)
+            second_token, second_ticket = self.ticket(web, OTHER_KEY)
+            _, outsider_ticket = self.ticket(web, accounts["visitor"])
+            select_http(first_token, first)
+            select_http(second_token, second)
+            with self.connect(game, first_ticket) as owner, self.connect(game, outsider_ticket) as visitor:
+                select_tcp(owner, first)
+                select_tcp(visitor, outsider)
+                cast(visitor, snatch)
+                cast(owner, protect + integer(2, second))
+                cast(owner, protect + protect)
+                self.assertEqual(snapshot(first_token), initial)
+
+                with self.connect(game, second_ticket) as opponent:
+                    select_tcp(opponent, second)
+                    with closing(web.connect()) as database:
+                        database.execute("""
+                            CREATE TRIGGER skip_ball_cast BEFORE UPDATE OF ball_protected_until ON local_rounds
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                        cast(owner, protect)
+                        self.assertEqual(snapshot(first_token), initial)
+                        database.execute("DROP TRIGGER skip_ball_cast")
+                    cast(owner, protect)
+                    self.assertEqual(snapshot(first_token), initial | {"protected_until": start + 5})
+                    now = start + 4
+                    cast(owner, protect)
+                    cast(opponent, snatch)
+                    self.assertEqual(snapshot(second_token), initial | {"protected_until": start + 5})
+                    now = start + 5
+                    cast(opponent, snatch)
+                    self.assertEqual(snapshot(second_token), {"position": 0, "version": 1, "turn_id": second})
+                    cast(owner, snatch)
+                    cast(owner, protect)
+                    self.assertEqual(snapshot(first_token), {"position": 0, "version": 2, "turn_id": first})
+
+                now = start + 14
+                second_token, second_ticket = self.ticket(web, OTHER_KEY)
+                select_http(second_token, second)
+                with self.connect(game, second_ticket) as opponent:
+                    select_tcp(opponent, second)
+                    cast(opponent, snatch)
+                    self.assertEqual(snapshot(second_token), {"position": 0, "version": 2, "turn_id": first})
+                    now = start + 15
+                    replay_sequence = opponent.sequence
+                    cast(opponent, snatch)
+                    self.assertEqual(snapshot(second_token), {"position": 0, "version": 3, "turn_id": second})
+                    cast(owner, snatch)
+                    self.assertEqual(snapshot(first_token), {"position": 0, "version": 4, "turn_id": first})
+                    now = start + 25
+                    sequence = opponent.sequence
+                    opponent.sequence = replay_sequence
+                    opponent.send(12890, snatch + coordinates)
+                    opponent.sequence = sequence
+                    self.flush_commands(opponent)
+                    self.assertEqual(snapshot(second_token), {"position": 0, "version": 4, "turn_id": first})
+                    cast(opponent, snatch)
+                    self.assertEqual(snapshot(second_token), {"position": 0, "version": 5, "turn_id": second})
 
     def test_authored_match_snapshot_is_shared_until_its_deadline(self):
         """Publish the same private snapshot to both participants after scene acknowledgement."""

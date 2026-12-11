@@ -47,6 +47,7 @@ import local_friends
 import local_guild
 import local_partners
 import local_party
+import local_round
 from global_activeness import (
     ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE,
     ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness,
@@ -73,7 +74,7 @@ from global_combat import (
     PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, RESET_PRACTICE_SKILLS, SHOW_DAMAGE,
     SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, PreparedAttack, SharedSpawn,
-    apply_attack, attack_arguments, attack_is_ready,
+    apply_attack, attack_arguments, attack_is_ready, ball_skill_action,
     initialize_shared_spawns, known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health,
     parse_combat, practice_skill_upgrade_argument, remove_due_shared_corpses, reset_practice_skill_ranks,
     restore_due_shared_spawns,
@@ -793,6 +794,7 @@ class Scene:
     wedding_scene_class: int | None = None
     mission_portal: MissionPortal | dict[str, object] | None = None
     home_function_upgrade: HomeFunctionUpgrade | dict[str, int] | None = None
+    ball_round_id: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -805,6 +807,10 @@ class Scene:
             raise ValueError("Invalid scene class or instance")
         if not valid_position(self.spawn):
             raise ValueError("Invalid scene spawn")
+        if self.ball_round_id is not None and (
+            type(self.ball_round_id) is not int or not 0 < self.ball_round_id < 2**63
+        ):
+            raise ValueError("A Cuju scene requires a positive authored round ID")
         if self.wedding_scene_class is not None and (
             not positive_item_integer(self.wedding_scene_class) or self.wedding_scene_class == self.class_id
         ):
@@ -2280,7 +2286,7 @@ class GameHandler(BaseRequestHandler):
             self.update_mailbox(transform(body, self.nonce))
             return
         if (message == USE_SKILL and self.scene_acknowledged
-                and (self.server.attacks or self.server.has_practice_tames)):
+                and (self.server.attacks or self.server.has_practice_tames or self.scene.ball_round_id is not None)):
             self.use_skill(transform(body, self.nonce), sequence)
             return
         if message == BREAK_CURRENT_SKILL and self.scene_acknowledged:
@@ -2984,9 +2990,10 @@ class GameHandler(BaseRequestHandler):
         self.reply(global_starplate.SYNC_STARPLATE, packet)
 
     def use_skill(self, payload, sequence):
-        """Resolve one attack or announce an opted-in cast in preparation.
+        """Resolve one attack or an opted-in scene skill.
 
-        The Spar profile handles its visible player targets before NPC combat.
+        A bound Cuju round handles its target-free casts before target-based
+        combat. Spar handles its visible player targets before NPC combat.
 
         Args:
             payload: Encoded attack arguments from the acting role.
@@ -2996,7 +3003,12 @@ class GameHandler(BaseRequestHandler):
                                 and not 0 < (sequence - self.attack_sequence) % (2**32) < 2**31):
             return
         self.attack_sequence = sequence
-        if self.pending_cast is not None or (arguments := attack_arguments(payload)) is None:
+        if self.pending_cast is not None:
+            return
+        if self.scene.ball_round_id is not None and (action := ball_skill_action(payload)) is not None:
+            self.use_ball_skill(action)
+            return
+        if (arguments := attack_arguments(payload)) is None:
             return
         skill_id, target_id = arguments
         if (skill_id == PRACTICE_TAME_SKILL and (pet := self.scene.practice_pet) is not None
@@ -3026,6 +3038,26 @@ class GameHandler(BaseRequestHandler):
             timer.start()
         elif result is not None:
             self.publish_attack(skill_id, target_id, result)
+
+    def use_ball_skill(self, action):
+        """Apply one native scene cast to the selected role's authored round.
+
+        Args:
+            action: Recognized ball action from an acknowledged game socket.
+        """
+        if self.role_selection_pending or self.server.active_handler(self.account, self.role_id) is not self:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                row = local_round.owned_round(database, self.role_id, self.scene.ball_round_id)
+                now = int(self.server.world.clock())
+                local_round.contest_ball(database, row, self.role_id, now, action, row["ball_version"],
+                                         native_cooldown=True)
+        except RuleError:
+            return
+        except sqlite3.Error:
+            record("game_ball_skill_unavailable", role_id=self.role_id)
 
     def clear_pending_cast(self):
         """Discard the current cast while the caller owns the account lock.

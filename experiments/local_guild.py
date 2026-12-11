@@ -96,6 +96,27 @@ def membership(database, character_id):
     """, (character_id,)).fetchone()
 
 
+def single_active_alliance(database, guild_id):
+    """Read the other guild when exactly one active alliance can be shown.
+
+    Args:
+        database: SQLite connection in the caller's read transaction.
+        guild_id: Confirmed guild of the role requesting the snapshot.
+
+    Returns:
+        The allied guild's ID and name, or None without a unique active pact.
+    """
+    allies = database.execute("""
+        SELECT ally.id, ally.name FROM local_guild_pacts AS pact
+        JOIN local_guilds AS ally ON ally.id = CASE
+            WHEN pact.first_guild_id = ? THEN pact.second_guild_id ELSE pact.first_guild_id END
+        WHERE pact.kind = 'pact' AND pact.status = 'active'
+          AND (pact.first_guild_id = ? OR pact.second_guild_id = ?)
+        LIMIT 2
+    """, (guild_id, guild_id, guild_id)).fetchall()
+    return tuple(allies[0]) if len(allies) == 1 else None
+
+
 def storage_quantity(database, guild_id):
     """Read the number of supplies in one guild's store.
 

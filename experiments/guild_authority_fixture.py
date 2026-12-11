@@ -116,7 +116,9 @@ class GuildAuthorityHandler(GameHandler):
 
     def dispatch(self, message, body, *, sequence=None):
         """Route the scoped native guild requests from the current ready role."""
-        if message not in (REQUEST_GUILD_INFO, REQUEST_MEMBER_LIST, CHANGE_AUTHORITY):
+        if (message not in (REQUEST_GUILD_INFO, REQUEST_MEMBER_LIST, CHANGE_AUTHORITY)
+                or (message == REQUEST_GUILD_INFO
+                    and self.server.guild_alliance_propose and self.server.guild_alliance_accept)):
             return super().dispatch(message, body, sequence=sequence)
         if not self.owns_scene_player(self.scene_player):
             return
@@ -126,17 +128,26 @@ class GuildAuthorityHandler(GameHandler):
         elif not payload:
             self.send_authored_guild_view(message)
 
-    def publish_guild_chat_membership(self, guild_id):
-        """Refresh the real authored guild view while retaining the ordinary fallback."""
-        if guild_id is not None and self.send_authored_guild_view(REQUEST_GUILD_INFO):
-            return
-        super().publish_guild_chat_membership(guild_id)
+    def publish_guild_chat_membership(self, guild_id, *, alliance_fields=b""):
+        """Refresh the authored guild view while retaining the ordinary fallback.
 
-    def send_authored_guild_view(self, request):
+        Args:
+            guild_id: Confirmed local guild ID, or None without membership.
+            alliance_fields: Optional encoded ally ID and name for this guild.
+        """
+        if guild_id is not None and self.send_authored_guild_view(
+            REQUEST_GUILD_INFO, expected_guild_id=guild_id, alliance_fields=alliance_fields,
+        ):
+            return
+        super().publish_guild_chat_membership(guild_id, alliance_fields=alliance_fields)
+
+    def send_authored_guild_view(self, request, *, expected_guild_id=None, alliance_fields=b""):
         """Send a private guild view or member list to one confirmed member.
 
         Args:
             request: Native request for guild info or its member list.
+            expected_guild_id: Exact guild whose supplied fields may be included.
+            alliance_fields: Optional encoded ally ID and name for the guild info.
 
         Returns:
             Whether the authored guild view was queued.
@@ -147,6 +158,8 @@ class GuildAuthorityHandler(GameHandler):
         if pair is None:
             return False
         guild, roles = pair
+        if expected_guild_id is not None and guild["id"] != expected_guild_id:
+            return False
         header = integer(1, guild["id"])
         if request == REQUEST_MEMBER_LIST:
             message, body = MEMBER_LIST, header + encode_roster(roles, 2)
@@ -155,7 +168,7 @@ class GuildAuthorityHandler(GameHandler):
             names = b"".join(blob(14, name) for name in JOB_NAMES)
             body = (header + blob(2, guild["name"].encode("utf-8")) + integer(3, guild["leader_id"])
                     + integer(4, 1) + encode_authority(roles[1]["can_invite"], 10)
-                    + names + encode_roster(roles, 47))
+                    + names + alliance_fields + encode_roster(roles, 47))
             self.guild_chat_membership_announced = True
         self.write_reply(GuildAuthorityFrame(message, self.scene_player, guild["id"]), body)
         return True

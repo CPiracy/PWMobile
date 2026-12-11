@@ -325,6 +325,8 @@ TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
 GUILD_HORN_CHANNEL = 17
 GUILD_INFO = 11279
+GUILD_INFO_ALLY_GUID = 44
+GUILD_INFO_ALLY_NAME = 46
 PARTNERSHIP_SYNC = 12003
 NO_PARTNER = 2**64 - 1
 MARRIAGE_PROCESS = 11034
@@ -1993,9 +1995,12 @@ class GameHandler(BaseRequestHandler):
                     suggestions = global_character_names.random_names_packet(database)
                 self.reply(global_character_names.NAME_SUGGESTIONS, suggestions)
             return
-        if (message in (global_guild_training.SET_GUILD_ADDITION, global_guild_training.LEVEL_UP,
-                        global_guild_training.REQUEST_GUILD_INFO)
-                and self.server.guild_training is not None):
+        request_alliance_info = (message == global_guild_training.REQUEST_GUILD_INFO
+                                 and self.server.guild_alliance_propose and self.server.guild_alliance_accept)
+        if request_alliance_info or (
+            message in (global_guild_training.SET_GUILD_ADDITION, global_guild_training.LEVEL_UP,
+                        global_guild_training.REQUEST_GUILD_INFO) and self.server.guild_training is not None
+        ):
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.active_handler(self.account, self.role_id) is self):
                 payload = transform(body, self.nonce)
@@ -2006,7 +2011,7 @@ class GameHandler(BaseRequestHandler):
                     if result is not None:
                         self.reply(global_guild_training.TRAINING_RESULT, result)
                 elif not payload:
-                    self.publish_current_guild()
+                    self.publish_current_guild(include_alliance=request_alliance_info)
             return
         if message == GUILD_ALLIANCE_APPLY and self.server.guild_alliance_propose:
             if (self.scene_acknowledged and not self.role_selection_pending
@@ -6042,26 +6047,39 @@ class GameHandler(BaseRequestHandler):
             )
             self.write_reply(GUILD_ALLIANCE_APPLY_LIST, body, expected_player=self.scene_player, guild_id=guild_id)
 
-    def publish_current_guild(self):
-        """Read and publish the current role's accepted guild, if any."""
-        with closing(self.server.world.connect()) as database:
-            guild = local_guild.membership(database, self.role_id)
-        self.publish_guild_chat_membership(guild["id"] if guild is not None else None)
+    def publish_current_guild(self, *, include_alliance=False):
+        """Read and publish the current role's accepted guild, if any.
 
-    def publish_guild_chat_membership(self, guild_id):
-        """Publish the confirmed guild and any authored training fields.
+        Args:
+            include_alliance: Include the unique active pact in a requested snapshot.
+        """
+        with closing(self.server.world.connect()) as database:
+            database.execute("BEGIN")
+            guild = local_guild.membership(database, self.role_id)
+            guild_id = guild["id"] if guild is not None else None
+            alliance = local_guild.single_active_alliance(database, guild_id) if include_alliance and guild else None
+        if alliance is None:
+            self.publish_guild_chat_membership(guild_id)
+        else:
+            ally_id, ally_name = alliance
+            fields = integer(GUILD_INFO_ALLY_GUID, ally_id) + blob(GUILD_INFO_ALLY_NAME, ally_name.encode())
+            self.publish_guild_chat_membership(guild_id, alliance_fields=fields)
+
+    def publish_guild_chat_membership(self, guild_id, *, alliance_fields=b""):
+        """Publish the confirmed guild and any authored training or alliance fields.
 
         A fresh session without membership uses the client's default state.
         Once a GUID has been queued, clear it explicitly to cover role changes.
 
         Args:
             guild_id: Confirmed local guild ID, or None without membership.
+            alliance_fields: Optional encoded ally ID and name from the current snapshot.
         """
         if guild_id is None and not self.guild_chat_membership_announced:
             return
         self.guild_chat_membership_announced = True
-        body = integer(1, NO_GUILD if guild_id is None else guild_id)
-        expected_guild = None
+        body = integer(1, NO_GUILD if guild_id is None else guild_id) + alliance_fields
+        expected_guild = guild_id if alliance_fields else None
         profile = self.server.guild_training
         if profile is not None and (cap := profile.guild_limits.get(guild_id)) is not None:
             with closing(self.server.world.connect()) as database:

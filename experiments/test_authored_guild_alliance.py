@@ -217,3 +217,110 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 token, _ = self.ticket(web, key)
                 self.select_role(web, token, role)
                 self.assertEqual(self.guild(web, token)["pacts"], [active])
+
+    def test_guild_info_reports_only_one_active_alliance_to_its_members(self):
+        """Refresh a single confirmed alliance and omit ambiguous or unowned data."""
+        accounts = game_tests.ACCOUNTS | {"member": MEMBER_KEY, "observer": OBSERVER_KEY}
+        keys = game_tests.TEST_KEY, game_tests.OTHER_KEY, MEMBER_KEY, OBSERVER_KEY
+        factory = partial(GlobalGameServer, guild_alliance_accept=True, guild_alliance_propose=True)
+        with self.serve(SCENE, accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            roles = [game.create_role(account_id, name, {2: 0, 3: 1}, ())["id"]
+                     for account_id, name in zip(accounts, ("JuniperReed", "PineFerry", "LinenGrove", "OakAtlas"))]
+            clients, tokens = [], []
+            for key, role in zip(keys, roles):
+                token, ticket = self.ticket(web, key)
+                self.select_role(web, token, role)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.enter(client, role)
+                clients.append(client)
+                tokens.append(token)
+            source_client, recipient_client, member, observer = clients
+
+            source = self.guild(web, tokens[0], "create", name="Juniper Bank")["id"]
+            recipient = self.guild(web, tokens[1], "create", name="Caf\u00e9 Fern")["id"]
+            self.guild(web, tokens[0], "invite", target=roles[2])
+            self.guild(web, tokens[2], "accept", guild_id=source)
+
+            source_client.send(12064, blob(1, integer(1, recipient) + integer(2, 1)) + integer(2, 0))
+            self.take(source_client, 10817)
+            self.take(recipient_client, 10817)
+            recipient_client.send(12136, integer(1, source) + integer(2, 0))
+            for client in (source_client, recipient_client):
+                self.assertEqual(self.take_body(client, 10817), b"")
+                self.flush_commands(client)
+
+            source_info = {1: source, 44: recipient, 46: "Caf\u00e9 Fern".encode()}
+            recipient_info = {1: recipient, 44: source, 46: b"Juniper Bank"}
+            for client, expected in ((source_client, source_info), (member, source_info),
+                                     (recipient_client, recipient_info)):
+                client.send(11369)
+                self.assertEqual(self.take(client, 11279), expected)
+
+            observer.send(11369)
+            self.flush_commands(observer)
+            third = self.guild(web, tokens[3], "create", name="Oak Landing")["id"]
+            observer.send(11369)
+            self.assertEqual(self.take(observer, 11279), {1: third})
+
+            source_client.send(12064, blob(1, integer(1, third) + integer(2, 1)) + integer(2, 0))
+            self.take(source_client, 10817)
+            self.take(observer, 10817)
+            source_client.send(11369)
+            self.assertEqual(self.take(source_client, 11279), source_info)
+            observer.send(12136, integer(1, source) + integer(2, 0))
+            for client in (source_client, observer):
+                self.assertEqual(self.take_body(client, 10817), b"")
+                self.flush_commands(client)
+            for client in (source_client, member):
+                client.send(11369)
+                self.assertEqual(self.take(client, 11279), {1: source})
+            recipient_client.send(11369)
+            self.assertEqual(self.take(recipient_client, 11279), recipient_info)
+
+            member.send(11369, integer(1, recipient))
+            self.flush_commands(member)
+            self.assertIsNone(self.guild(web, tokens[2], "leave"))
+            member.send(11369)
+            self.assertEqual(self.take(member, 11279), {1: 2**64 - 1})
+
+    def test_authority_view_keeps_its_roster_when_alliance_is_enabled(self):
+        """Keep both the authored authority details and the requested alliance in one reply."""
+        from guild_authority_fixture import GuildAuthorityServer
+
+        accounts = game_tests.ACCOUNTS | {"member": MEMBER_KEY}
+        keys = game_tests.TEST_KEY, game_tests.OTHER_KEY, MEMBER_KEY
+        factory = partial(GuildAuthorityServer, scene_players=True, guild_menu=True,
+                          guild_alliance_accept=True, guild_alliance_propose=True)
+        with self.serve(SCENE, accounts=accounts, game_factory=factory) as (web, game):
+            roles = [game.create_role(account_id, name, {2: 0, 3: 1}, ())["id"]
+                     for account_id, name in zip(accounts, ("UnionChief", "UnionAlly", "UnionMember"))]
+            identities = [self.ticket(web, key) for key in keys]
+            tokens = [token for token, _ in identities]
+            for token, role in zip(tokens, roles):
+                self.select_role(web, token, role)
+            source = self.guild(web, tokens[0], "create", name="Juniper Bank")["id"]
+            recipient = self.guild(web, tokens[1], "create", name="Pine Landing")["id"]
+            self.guild(web, tokens[0], "invite", target=roles[2])
+            self.guild(web, tokens[2], "accept", guild_id=source)
+            pact, = self.guild(web, tokens[0], "propose_pact", target=recipient)["pacts"]
+            self.guild(web, tokens[1], "accept_pact", target=pact["id"])
+
+            with self.connect(game, identities[0][1]) as leader:
+                self.take(leader, 10003)
+                leader.send(11271, integer(1, roles[0]))
+                self.assertEqual(self.take(leader, 12354), {1: 0, 2: roles[0]})
+                self.take(leader, 12035)
+                self.take(leader, 10954)
+                self.take(leader, 12507)
+                leader.send(10276, integer(1, 1))
+                initial = self.take(leader, 11279, repeated=True)
+                self.assertEqual(dict(initial)[1], source)
+                self.assertNotIn(44, dict(initial))
+                self.assertEqual(self.take_body(leader, 10817), b"")
+
+                leader.send(11369)
+                latest = self.take(leader, 11279, repeated=True)
+                alliance = [(tag, value) for tag, value in latest if tag in (44, 45, 46)]
+                self.assertEqual(alliance, [(44, recipient), (46, b"Pine Landing")])
+                self.assertEqual([field for field in latest if field[0] not in (44, 45, 46)], initial)
+                self.flush_commands(leader)

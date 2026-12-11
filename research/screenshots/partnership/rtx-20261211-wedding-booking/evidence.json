@@ -1,0 +1,285 @@
+{
+  "client": "Global AppGallery 1.799.0.3715",
+  "renderer": "Google SwiftShader 4.0.0.1, OpenGL ES 3.0",
+  "author_config": "explicit guest 3, fixed future booking slot, pre-existing synthetic marriage and accepted two-role party; spouse via separate local TCP",
+  "role_events": [
+    {
+      "time": "2026-12-11T11:39:54+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 2,
+      "scene": 6
+    },
+    {
+      "time": "2026-12-11T11:41:46+00:00",
+      "event": "game_scene_acknowledged",
+      "role_id": 1,
+      "scene": 6
+    },
+    {
+      "time": "2026-12-11T11:43:31+00:00",
+      "event": "wedding60_wire",
+      "message": 11911,
+      "direction": "CG",
+      "role_id": 1,
+      "scene": 6,
+      "instance": 1,
+      "fields": [
+        [
+          1,
+          300
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          1
+        ],
+        [
+          3,
+          2
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          3,
+          7
+        ],
+        [
+          3,
+          8
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          4,
+          0
+        ]
+      ]
+    },
+    {
+      "time": "2026-12-11T11:45:15+00:00",
+      "event": "wedding60_wire",
+      "message": 11557,
+      "direction": "CG",
+      "role_id": 1,
+      "scene": 6,
+      "instance": 1,
+      "fields": []
+    },
+    {
+      "time": "2026-12-11T11:45:15+00:00",
+      "event": "wedding60_wire",
+      "message": 11962,
+      "direction": "GC",
+      "role_id": 1,
+      "fields": [
+        [
+          1,
+          300
+        ],
+        [
+          2,
+          "CedarHarbor"
+        ],
+        [
+          3,
+          "MapleLantern"
+        ],
+        [
+          4,
+          1
+        ],
+        [
+          5,
+          2
+        ],
+        [
+          6,
+          1
+        ]
+      ]
+    }
+  ],
+  "appointment": {
+    "id": 1,
+    "partnership_id": 1,
+    "guest_id": 3,
+    "starts_at": 1796989445,
+    "ends_at": 1796991245
+  },
+  "receipt_count": 1,
+  "cancellation": {
+    "capture_utc": "2026-12-11T11:50:08+00:00",
+    "http_cancel": {
+      "route": "/world/partner/appointment",
+      "owner_role": 1,
+      "request": {
+        "action": "cancel",
+        "reservation_id": 1
+      },
+      "status": 200,
+      "slot": null
+    },
+    "appointment_before": {
+      "id": 1,
+      "partnership_id": 1,
+      "guest_id": 3,
+      "starts_at": 1796989445,
+      "ends_at": 1796991245
+    },
+    "initial_guest_assignment": {
+      "time": "2026-12-11T11:50:08+00:00",
+      "event": "game_scene_assigned",
+      "role_id": 3,
+      "scene": 6,
+      "instance": 1,
+      "position": [
+        283.0,
+        300.01,
+        300.0
+      ]
+    },
+    "guest_tcp": [
+      {
+        "time": "2026-12-11T11:50:08+00:00",
+        "event": "wedding60_wire",
+        "message": 11557,
+        "direction": "CG",
+        "role_id": 3,
+        "scene": 6,
+        "instance": 1,
+        "fields": []
+      },
+      {
+        "time": "2026-12-11T11:50:08+00:00",
+        "event": "wedding60_wire",
+        "message": 11962,
+        "direction": "GC",
+        "role_id": 3,
+        "fields": [
+          [
+            1,
+            300
+          ],
+          [
+            2,
+            "CedarHarbor"
+          ],
+          [
+            3,
+            "MapleLantern"
+          ],
+          [
+            4,
+            1
+          ],
+          [
+            5,
+            2
+          ],
+          [
+            6,
+            1
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-11T11:50:08+00:00",
+        "event": "wedding60_wire",
+        "message": 12013,
+        "direction": "CG",
+        "role_id": 3,
+        "scene": 6,
+        "instance": 1,
+        "fields": [
+          [
+            1,
+            1
+          ]
+        ]
+      },
+      {
+        "time": "2026-12-11T11:50:08+00:00",
+        "event": "wedding60_wire",
+        "message": 11557,
+        "direction": "CG",
+        "role_id": 3,
+        "scene": 6,
+        "instance": 1,
+        "fields": []
+      },
+      {
+        "time": "2026-12-11T11:50:08+00:00",
+        "event": "wedding60_wire",
+        "message": 11962,
+        "direction": "GC",
+        "role_id": 3,
+        "fields": []
+      }
+    ],
+    "stale_join_barrier": {
+      "response": 2,
+      "scene_assignment": false
+    },
+    "guest_saved_position": {
+      "before": {
+        "scene_class": 6,
+        "scene_instance": null,
+        "x": 283.0,
+        "y": 300.01,
+        "z": 300.0
+      },
+      "after": {
+        "scene_class": 6,
+        "scene_instance": null,
+        "x": 283.0,
+        "y": 300.01,
+        "z": 300.0
+      }
+    },
+    "appointment_rows_after": 0,
+    "receipt_rows_after": 1
+  }
+}

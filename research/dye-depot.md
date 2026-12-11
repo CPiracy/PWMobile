@@ -64,3 +64,36 @@ TCP-тест проверил два костюма, смену, отказ дл
 для возврата к обычному виду. Сквозной TCP-тест проверяет изменение,
 неподдерживаемые запросы, новый вход и повторное включение видимости.
 [Сценарий TCP](../experiments/test_global_game.py)
+
+### Смена костюма в двух APK
+
+11 декабря две роли уровня 55 вошли в Tellus City `592/1` на стенде RTX.
+Владелец получил **HB Feathers: Perm** `21629` в Bag. Предмет в
+`UsableItem` связан с `FashionBase[236]`, а мужской Blademaster
+получает `FashionData[114]` с `VisualId=671`. Нажатие **Use** отправило
+`10894`, освободило ячейку и создало постоянную запись `13062`.
+[Предмет в Bag](screenshots/dye-depot-20261211/permanent-item.png)
+
+В **Skins → Outfit** владелец надел Heavenblue Feathers, затем Charming
+Youth (`FashionBase[4]`, `VisualId=131`). Charming Youth был заранее
+добавлен в гардероб стенда. Нативный `10631` передал `236`, затем `4`.
+Оба ответа `10540` показали **Equipped**. После перезапуска клиента
+`10431` восстановил выбор `4`, а `12507[54]` передал `131` владельцу и
+наблюдателю. В гардеробе восстановилась отметка **Equipped**.
+[Heavenblue Feathers](screenshots/dye-depot-20261211/feathers.png) ·
+[Charming Youth после входа](screenshots/dye-depot-20261211/youth.png)
+
+На версии с переключателем два нажатия на значок **Top** получили
+`13027` со значениями 0 и 1. Владелец увидел смену значка, его костюм
+остался выбранным. Оба APK получили `10716[42]` со значениями `-1` и
+`131`. Кадры в сцене пока не подтверждают смену модели у наблюдателя.
+[Скрытая видимость](screenshots/dye-depot-20261211/hidden.png) ·
+[Кадр наблюдателя](screenshots/dye-depot-20261211/observer.png) ·
+[Журнал](screenshots/dye-depot-20261211/wardrobe.ndjson)
+
+У Charming Youth **Dye** открыл Fixed Dye с разделами C1 и C2 и отдельно
+Random Dye. На тестовой роли единственный вариант Fixed Dye был закрыт,
+а в Random Dye показывалось `8/10` и недоступное подтверждение. Расход и
+результат окраски остаются в приёмке.
+[Fixed Dye](screenshots/dye-depot-20261211/dye-fixed.png) ·
+[Random Dye](screenshots/dye-depot-20261211/dye-random.png)

@@ -245,6 +245,7 @@ PRACTICE_SUMMON_SKILL = PET_SUMMON_SKILL_BASE * NORMAL_SKILL_ID_RADIX + 1
 PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
 PRACTICE_ADMISSION_REQUEST = 11449
+GUILD_LEAGUE_SCENE = 147
 PRACTICE_BATTLE_START = 11155
 PRACTICE_BATTLE_SCORE = 13057
 PRACTICE_BATTLE_RESULT = 10943
@@ -769,16 +770,17 @@ class PracticeBattle:
         """Return the end time derived by the ordinary client handler."""
         return self.start_at + PRACTICE_BATTLE_SECONDS
 
-    def packet(self, now):
+    def packet(self, now, *, second_side_first=False):
         """Encode the battle start and the current server time.
 
         Args:
             now: Current server epoch time in whole seconds.
+            second_side_first: Present the second configured army as the player's side.
 
         Returns:
             The battle-start payload with each side's identity and home position.
         """
-        first, second = self.armies
+        first, second = reversed(self.armies) if second_side_first else self.armies
         return (integer(1, first.id) + integer(2, second.id) + integer(3, self.start_at) + integer(4, now)
                 + blob(5, first.name.encode("utf-8")) + blob(6, second.name.encode("utf-8"))
                 + b"".join(real(tag, value) for tag, value in enumerate((*first.home, *second.home), 7)))
@@ -802,6 +804,20 @@ class PracticeAdmission:
         object.__setattr__(self, "role_ids", tuple(self.role_ids))
         if self.battle is not None and not isinstance(self.battle, PracticeBattle):
             object.__setattr__(self, "battle", PracticeBattle(**self.battle))
+
+    def second_side_first(self, role_id):
+        """Select the side order for a recipient in Guild League.
+
+        The client in class 147 treats the first side as its own. The
+        authored match still stores sides and awards in configured order.
+
+        Args:
+            role_id: Invited role receiving the battle snapshot.
+
+        Returns:
+            Whether the second configured side goes first on the wire.
+        """
+        return self.scene_class == GUILD_LEAGUE_SCENE and role_id == self.role_ids[1]
 
 
 @dataclass(frozen=True)
@@ -2925,7 +2941,8 @@ class GameHandler(BaseRequestHandler):
                 and role["scene_class"] == self.scene.class_id):
             now = int(self.server.world.clock())
             if 0 <= now < admission.battle.deadline:
-                self.reply(PRACTICE_BATTLE_START, admission.battle.packet(now))
+                reverse = admission.second_side_first(role["id"])
+                self.reply(PRACTICE_BATTLE_START, admission.battle.packet(now, second_side_first=reverse))
 
     def practice_result_due(self, now):
         """Check whether the current entry needs a finished match snapshot.
@@ -8931,7 +8948,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             reward_slots = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)
             except sqlite3.Error:
                 return
-            body = integer(1, army_a.id) + integer(2, points_a) + integer(3, army_b.id) + integer(4, points_b)
+            sides = (army_a, points_a), (army_b, points_b)
             peers = self.team_peers()
             for role_id in peers.keys() & set(admission.role_ids):
                 peer, player = peers[role_id]
@@ -8943,8 +8960,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     peer.practice_result_player = player
                     if winner is None and new_entry:
                         continue
+                reverse = admission.second_side_first(role_id)
+                (first, own_points), (second, rival_points) = reversed(sides) if reverse else sides
+                body = integer(1, first.id) + integer(2, own_points) + integer(3, second.id) + integer(4, rival_points)
                 if new_entry:
-                    peer.write_reply(PRACTICE_BATTLE_START, admission.battle.packet(now), expected_player=player)
+                    start = admission.battle.packet(now, second_side_first=reverse)
+                    peer.write_reply(PRACTICE_BATTLE_START, start, expected_player=player)
                 if previous != (player, body):
                     peer.practice_score_snapshot = player, body
                     peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)

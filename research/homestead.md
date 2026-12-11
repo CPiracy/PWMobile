@@ -209,6 +209,25 @@ TCP-контроль на авторском сервере изготовил �
 сбой записи сохранили прежнее состояние.
 [Профиль Workshop](../experiments/README.md#redwood-stool-в-авторском-workshop)
 
+В Global AppGallery 17990 / ASTC 3715 на `emulator-5704` (SwiftShader)
+владелец в сцене 87/1 открыл **Details → Workshop → Table/Chair →
+Redwood Stool**. Начальный снимок передал 66 Wood Spirit, 32 Pillet и
+32 Ore. Два подтверждения количества 1 отправили
+`12422 {1:1, 2:14, 3:1}`. После первого `12510` открытая панель показала
+33/16/16 и **Effective 1/7**. После второго осталось 0/0/0,
+**Effective 2/7**. Третье подтверждение отправило тот же запрос.
+Баланс и количество на экране сохранились. В ответе сервера не появился
+новый снимок.
+
+**Decoration → Table/Chair** показал два Redwood Stool. Штатный редактор
+этим прогоном подтвердил наличие стульев в запасе. Установка изготовленного
+стула проверена через TCP.
+[Начальные остатки](screenshots/homestead/rtx-20261211-workshop/redwood-initial.png) ·
+[Первый стул](screenshots/homestead/rtx-20261211-workshop/after-one.png) ·
+[После третьей попытки](screenshots/homestead/rtx-20261211-workshop/exhausted.png) ·
+[Запас редактора](screenshots/homestead/rtx-20261211-workshop/decoration-stock.png) ·
+[События](screenshots/homestead/rtx-20261211-workshop/workshop-events.ndjson)
+
 ### Штатный редактор и запрос первой установки мебели
 
 На Global AppGallery 17990 / ASTC 3715 в сцене 87/1
@@ -251,7 +270,7 @@ TCP-контроль на авторском сервере изготовил �
 восстановил GUID 1, одно размещение и остаток 0. TCP отдельно проверил
 доступ гостя только для чтения, закрытие редактора, повтор запроса
 и откат записи. Внешний вид объекта с близкой точки наблюдения,
-штатный вход гостя и выдача мебели из Workshop ещё в приёмке.
+штатный вход гостя ещё в приёмке.
 [После установки](screenshots/homestead/rtx-20261211-fitment/stone-lamp-placed.png) ·
 [После повторного входа](screenshots/homestead/rtx-20261211-fitment/stone-lamp-restored.png) ·
 [События и состояние](screenshots/homestead/rtx-20261211-fitment/stone-lamp-saved.json)

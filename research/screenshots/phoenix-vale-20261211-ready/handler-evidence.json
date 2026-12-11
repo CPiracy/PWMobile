@@ -1,0 +1,33 @@
+{
+  "build": 17990,
+  "resources": 3715,
+  "test_roles": {"1": "APK A", "2": "APK B", "3": "TCP"},
+  "persisted_roles": [[1, 6, null], [2, 6, null], [3, 6, null]],
+  "events": [
+    {"time":"2026-12-11T12:48:17+00:00","event":"game_scene_assigned","role_id":3,"scene":6,"instance":1,"position":[210.23,300.01,139.88]},
+    {"time":"2026-12-11T12:52:04+00:00","event":"game_scene_assigned","role_id":2,"scene":6,"instance":1,"position":[210.23,300.01,139.88]},
+    {"time":"2026-12-11T12:52:04+00:00","event":"game_scene_assigned","role_id":1,"scene":6,"instance":1,"position":[210.23,300.01,139.88]},
+    {"time":"2026-12-11T12:54:14+00:00","event":"phoenix5_wire","message":10426,"direction":"CG","role_id":1,"scene":6,"instance":1,"fields":[[1,43],[2,1]],"payload_hex":"082b1001"},
+    {"time":"2026-12-11T12:54:14+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":1,"fields":[[1,1],[1,2],[1,3],[2,1],[2,0],[2,0],[3,43],[6,1]],"payload_hex":"080108020803100110001000182b3001"},
+    {"time":"2026-12-11T12:54:14+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":2,"fields":[[1,1],[1,2],[1,3],[2,1],[2,0],[2,0],[3,43],[6,1]],"payload_hex":"080108020803100110001000182b3001"},
+    {"time":"2026-12-11T12:54:14+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":3,"fields":[[1,1],[1,2],[1,3],[2,1],[2,0],[2,0],[3,43],[6,1]],"payload_hex":"080108020803100110001000182b3001"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":10137,"direction":"CG","role_id":2,"scene":6,"instance":1,"fields":[[1,43],[2,1]],"payload_hex":"082b1001"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":1,"fields":[[1,1],[1,2],[1,3],[2,1],[2,1],[2,0],[3,43],[6,0]],"payload_hex":"080108020803100110011000182b3000"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":3,"fields":[[1,1],[1,2],[1,3],[2,1],[2,1],[2,0],[3,43],[6,0]],"payload_hex":"080108020803100110011000182b3000"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":2,"fields":[[1,1],[1,2],[1,3],[2,1],[2,1],[2,0],[3,43],[6,0]],"payload_hex":"080108020803100110011000182b3000"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"game_phoenix_readiness_closed","party_id":1,"outcome":"ready"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":10137,"direction":"CG","role_id":3,"scene":6,"instance":1,"fields":[[1,43],[2,1]],"payload_hex":"082b1001"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":1,"fields":[[1,1],[1,2],[1,3],[2,4],[2,4],[2,4],[3,43],[6,0]],"payload_hex":"080108020803100410041004182b3000"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":3,"fields":[[1,1],[1,2],[1,3],[2,4],[2,4],[2,4],[3,43],[6,0]],"payload_hex":"080108020803100410041004182b3000"},
+    {"time":"2026-12-11T12:54:15+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":2,"fields":[[1,1],[1,2],[1,3],[2,4],[2,4],[2,4],[3,43],[6,0]],"payload_hex":"080108020803100410041004182b3000"},
+    {"time":"2026-12-11T12:54:52+00:00","event":"phoenix5_wire","message":10426,"direction":"CG","role_id":1,"scene":6,"instance":1,"fields":[[1,43],[2,1]],"payload_hex":"082b1001"},
+    {"time":"2026-12-11T12:54:52+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":1,"fields":[[1,1],[1,2],[1,3],[2,1],[2,0],[2,0],[3,43],[6,1]],"payload_hex":"080108020803100110001000182b3001"},
+    {"time":"2026-12-11T12:54:52+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":3,"fields":[[1,1],[1,2],[1,3],[2,1],[2,0],[2,0],[3,43],[6,1]],"payload_hex":"080108020803100110001000182b3001"},
+    {"time":"2026-12-11T12:54:52+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":2,"fields":[[1,1],[1,2],[1,3],[2,1],[2,0],[2,0],[3,43],[6,1]],"payload_hex":"080108020803100110001000182b3001"},
+    {"time":"2026-12-11T12:54:53+00:00","event":"game_phoenix_readiness_closed","party_id":1,"outcome":"refused"},
+    {"time":"2026-12-11T12:54:53+00:00","event":"phoenix5_wire","message":10137,"direction":"CG","role_id":2,"scene":6,"instance":1,"fields":[[1,43],[2,2]],"payload_hex":"082b1002"},
+    {"time":"2026-12-11T12:54:53+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":2,"fields":[[1,1],[1,2],[1,3],[2,4],[2,4],[2,4],[3,43],[6,0]],"payload_hex":"080108020803100410041004182b3000"},
+    {"time":"2026-12-11T12:54:53+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":1,"fields":[[1,1],[1,2],[1,3],[2,4],[2,4],[2,4],[3,43],[6,0]],"payload_hex":"080108020803100410041004182b3000"},
+    {"time":"2026-12-11T12:54:53+00:00","event":"phoenix5_wire","message":11354,"direction":"GC","role_id":3,"fields":[[1,1],[1,2],[1,3],[2,4],[2,4],[2,4],[3,43],[6,0]],"payload_hex":"080108020803100410041004182b3000"}
+  ]
+}

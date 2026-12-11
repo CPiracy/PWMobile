@@ -56,12 +56,13 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
         self.assertEqual(status, 200, state)
         return state["guild"]
 
-    def enter(self, client, role):
+    def enter(self, client, role, *, snapshot=None):
         """Confirm the selected role for the ordinary TCP handler.
 
         Args:
             client: Authenticated loopback game client.
             role: Selected role GUID.
+            snapshot: Expected pending-alliance list, when enabled for the actor.
         """
         self.take(client, 10003)
         client.send(11271, integer(1, role))
@@ -70,6 +71,8 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
         self.assertEqual(self.take(client, 10954)[1], SCENE.class_id)
         self.take(client, 12507)
         client.send(10276, integer(1, 1))
+        if snapshot is not None:
+            self.assertEqual(self.take_body(client, 10817), snapshot)
         self.flush_commands(client)
 
     def test_only_the_recipient_leader_can_accept_a_pending_alliance_over_tcp(self):
@@ -160,7 +163,12 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 self.assertNotIn("pacts", self.guild(web, tokens[1]))
 
             clients[0].send(12064, proposal)
-            self.flush_commands(clients[0])
+            outgoing = blob(1, integer(1, recipient) + integer(2, 1))
+            incoming = blob(2, integer(1, source) + integer(2, 1))
+            self.assertEqual(self.take_body(clients[0], 10817), outgoing)
+            self.assertEqual(self.take_body(clients[1], 10817), incoming)
+            for client in clients:
+                self.flush_commands(client)
             pacts = self.guild(web, tokens[0]).get("pacts", [])
             self.assertEqual(len(pacts), 1)
             pending, = pacts
@@ -179,14 +187,26 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
             self.assertNotIn("pacts", self.guild(web, tokens[3]))
             self.assertEqual(self.guild(web, tokens[1])["pacts"], [pending])
 
-        with serve() as (web, game):
-            token, ticket = self.ticket(web, keys[1])
-            self.select_role(web, token, roles[1])
-            self.assertEqual(self.guild(web, token)["pacts"], [pending])
-            with self.connect(game, ticket) as client:
-                self.enter(client, roles[1])
-                client.send(12136, response)
-                self.flush_commands(client)
+        with serve() as (web, game), ExitStack() as stack:
+            leaders = []
+            for key, role, snapshot in zip(keys[:2], roles[:2], (outgoing, incoming)):
+                token, ticket = self.ticket(web, key)
+                self.select_role(web, token, role)
+                self.assertEqual(self.guild(web, token)["pacts"], [pending])
+                client = stack.enter_context(self.connect(game, ticket))
+                self.enter(client, role, snapshot=snapshot)
+                leaders.append(client)
+            leaders[1].send(12136, response)
+            self.assertEqual(self.take_body(leaders[0], 10817), b"")
+            self.assertEqual(self.take_body(leaders[1], 10817), b"")
+            self.flush_commands(leaders[1])
+
+        with serve() as (web, game), ExitStack() as stack:
+            for key, role in zip(keys[:2], roles[:2]):
+                token, ticket = self.ticket(web, key)
+                self.select_role(web, token, role)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.enter(client, role, snapshot=b"")
 
         with serve() as (web, game), closing(game.world.connect()) as database:
             active = pending | {"status": "active"}

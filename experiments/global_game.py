@@ -341,6 +341,7 @@ EXIT_WEDDING = 11428
 CHINESE_WEDDING_TYPE = 300
 GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
+GUILD_ALLIANCE_APPLY_LIST = 10817
 PROPOSE_GUILD_ALLIANCE = 0
 ACCEPT_GUILD_ALLIANCE = 0
 AUTHORED_GUILD_PROPOSAL_DAYS = 1
@@ -2569,6 +2570,8 @@ class GameHandler(BaseRequestHandler):
                     self.server.publish_practice_score(self.scene, listener=self)
                 if self.server.scene_players or self.server.guild_training is not None:
                     self.publish_current_guild()
+                if self.server.guild_alliance_propose and self.server.guild_alliance_accept:
+                    self.publish_pending_alliances(self.role_id)
                 if self.server.scene_players:
                     self.server.refresh_team(self.role_id)
                     self.server.refresh_team_invite(self)
@@ -5988,6 +5991,39 @@ class GameHandler(BaseRequestHandler):
         return (player is not None and self.scene_acknowledged and self.scene_player is player
                 and self.account.game_socket is self.request and self.server.session_valid(self.account, self.token))
 
+    def publish_pending_alliances(self, role_id):
+        """Send the current pending alliance lists to their eligible guild leader.
+
+        Read the list while holding the send lock so concurrent updates for
+        this session cannot publish an older snapshot after a newer one.
+
+        Args:
+            role_id: Exact confirmed role for this update.
+        """
+        with self.send_lock:
+            if (self.role_id != role_id or not self.scene_acknowledged or self.role_selection_pending
+                    or self.account.game_socket is not self.request
+                    or not self.server.session_valid(self.account, self.token)):
+                return
+            with closing(self.server.world.connect()) as database:
+                database.execute("BEGIN")
+                guild = local_guild.membership(database, role_id)
+                if guild is None or guild["leader_id"] != role_id:
+                    return
+                guild_id = guild["id"]
+                rows = database.execute("""
+                SELECT first_guild_id, second_guild_id, proposed_by FROM local_guild_pacts
+                WHERE kind = 'pact' AND status = 'pending'
+                  AND (first_guild_id = ? OR second_guild_id = ?)
+                ORDER BY id
+                """, (guild_id, guild_id)).fetchall()
+            body = b"".join(
+                blob(1 if proposer == guild_id else 2,
+                     integer(1, second if first == guild_id else first) + integer(2, AUTHORED_GUILD_PROPOSAL_DAYS))
+                for first, second, proposer in rows
+            )
+            self.write_reply(GUILD_ALLIANCE_APPLY_LIST, body, expected_player=self.scene_player, guild_id=guild_id)
+
     def publish_current_guild(self):
         """Read and publish the current role's accepted guild, if any."""
         with closing(self.server.world.connect()) as database:
@@ -9077,10 +9113,16 @@ class GlobalGameServer(ThreadingTCPServer):
         target = proposal.get(1, 0)
         if len(apply_fields) != 2 or not 0 < target < 2**63 or proposal.get(2) != AUTHORED_GUILD_PROPOSAL_DAYS:
             return
-        with suppress(RuleError), closing(self.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is not None:
+        try:
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+                    return
                 local_guild.apply(database, role_id, account_id, {"action": "propose_pact", "target": target})
+        except RuleError:
+            return
+        if self.guild_alliance_accept:
+            self.notify_pending_alliances(role_id, target)
 
     def accept_guild_alliance(self, account_id, role_id, payload):
         """Accept a pending authored alliance through the existing guild rules.
@@ -9114,9 +9156,34 @@ class GlobalGameServer(ThreadingTCPServer):
                 WHERE first_guild_id = ? AND second_guild_id = ? AND proposed_by = ?
                     AND kind = 'pact' AND status = 'pending'
             """, (*pair, proposer)).fetchone()
-            if proposal is not None:
-                with suppress(RuleError):
-                    local_guild.apply(database, role_id, account_id, {"action": "accept_pact", "target": proposal["id"]})
+            if proposal is None:
+                return
+            try:
+                local_guild.apply(database, role_id, account_id, {"action": "accept_pact", "target": proposal["id"]})
+            except RuleError:
+                return
+        if self.guild_alliance_propose:
+            self.notify_pending_alliances(role_id, proposer)
+
+    def notify_pending_alliances(self, leader_id, other_guild_id):
+        """Refresh both leaders after a TCP alliance change has been committed.
+
+        An offline leader receives the same saved list on the next entry.
+
+        Args:
+            leader_id: Acting leader whose request changed the pending list.
+            other_guild_id: Guild on the other side of the change.
+        """
+        with closing(self.world.connect()) as database:
+            other = database.execute("SELECT leader_id FROM local_guilds WHERE id = ?", (other_guild_id,)).fetchone()
+        leaders = {leader_id}
+        if other is not None:
+            leaders.add(other[0])
+        with self.connections_lock:
+            peers = [(peer, peer.role_id) for peer in self.connections if peer.role_id in leaders]
+        for peer, role_id in peers:
+            with suppress(OSError):
+                peer.publish_pending_alliances(role_id)
 
     def has_guild_membership(self, role_id, guild_id):
         """Check the recipient's current membership before sending queued chat.

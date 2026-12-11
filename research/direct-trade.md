@@ -48,6 +48,22 @@ TCP-тест двух аккаунтов сверяет появление по�
 [Выбранная цель](screenshots/direct-trade/tellus-selected-peer.png) ·
 [Меню портрета](screenshots/direct-trade/tellus-target-window-menu.png)
 
+### Меню двух ролей 55-го уровня
+
+11 декабря в Global AppGallery 17990 / ASTC 3715 на Windows две роли
+55-го уровня из одной тестовой гильдии подтвердили обычную сцену Tellus
+City `592/1`. TCP-роль LabAuctionC отошла на два метра. APK роли
+LabAuctionB показал её метку, дистанцию и портрет цели. Портрет открыл
+полное контекстное меню. Среди 14 действий были личные сообщения, друзья,
+дуэль, приглашения и Interaction. Вложенное Interaction содержало жесты.
+Кнопка Trade на общем HUD открыла Market с вкладками Market, Auction и Store.
+
+В выбранном профиле оба живых входа в меню игрока и список обработчиков
+`UpdatePopMenuInfo` подтверждают ограничение прямого обмена. При таком
+результате предложение, подтверждение и отмена двусторонней сделки
+неприменимы к этому маршруту. Контроль HTTP в этой заметке проверяет
+отдельную механику локального сервера. [Цель](screenshots/direct-trade/windows-20261211-qualified-pair/target.png) · [Меню цели](screenshots/direct-trade/windows-20261211-qualified-pair/menu.png) · [Interaction](screenshots/direct-trade/windows-20261211-qualified-pair/interaction.png) · [Trade](screenshots/direct-trade/windows-20261211-qualified-pair/trade.png) · [Подтверждения сцен](screenshots/direct-trade/windows-20261211-qualified-pair/trace.ndjson) · [#57](https://github.com/CPiracy/PWMobile/issues/57)
+
 ## Торговые и почтовые действия
 
 | Действие | Потребитель и данные |

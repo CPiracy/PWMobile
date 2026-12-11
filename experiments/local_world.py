@@ -3,7 +3,7 @@
 
 import argparse
 from collections import deque
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, suppress
 from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -1547,7 +1547,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         self.reply(200, {"quest": {"id": campaign.INTRO_QUEST_ID, "complete": True}})
 
     def world_action(self, account, character_id, body):
-        """Apply and acknowledge one action for the owned character.
+        """Commit a world action and publish any backpack changes to its active role.
 
         Args:
             account: Authenticated account that owns the character.
@@ -1560,11 +1560,15 @@ class WorldHandler(BaseHTTPRequestHandler):
         with closing(self.server.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             self.owned_character(database, account, character_id)
-            result = campaign.process(
+            result, bag_slots = campaign.process(
                 database, character_id, int(self.server.clock()), body, story_timing=self.server.story_timing,
                 locale=account.locale,
                 online_roles=self.server.online_role_ids if self.server.party_follow else None,
             )
+        if bag_slots and (game := self.server.game) is not None:
+            if handler := game.active_handler(account, character_id):
+                with suppress(OSError):
+                    handler.publish_bag_slots(bag_slots, recipient_id=character_id)
         self.reply(200, result)
 
     def scene_chat(self, *, publish=False):

@@ -87,7 +87,7 @@ def learn_practice_pet_skill(database, character_id, target):
         target: Authored book key from the HTTP action.
 
     Returns:
-        The pet identity and learned skill saved by this action.
+        The saved pet view and the changed backpack slots.
 
     Raises:
         RuleError: The book, pet, slot, or item stack is not eligible.
@@ -113,14 +113,14 @@ def learn_practice_pet_skill(database, character_id, target):
         WHERE character_id = ? AND item_id = ? ORDER BY slot LIMIT 1
     """, (character_id, book["item_id"])).fetchone()
     require(item is not None, "companion_book_missing")
-    consume_item_stack(database, character_id, item[0], Stack(*item[1:]), 1)
+    bag_slots = consume_item_stack(database, character_id, item[0], Stack(*item[1:]), 1)
     saved = database.execute("""
         UPDATE global_practice_tames SET skill_id = ?, skill_slot = ?
         WHERE character_id = ? AND skill_id IS NULL AND skill_slot IS NULL
     """, (book["skill_id"], book["slot"], character_id))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the practice pet skill")
-    return pet | {"skill": {"id": book["skill_id"], "slot": book["slot"]}}
+    return pet | {"skill": {"id": book["skill_id"], "slot": book["slot"]}}, bag_slots
 
 
 def practice_pet_skill_view(database, character_id):
@@ -2785,7 +2785,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
         online_roles: HTTP presence lookup when explicit party following is enabled.
 
     Returns:
-        The resulting event and campaign view.
+        The action response and any changed Global backpack slots.
 
     Raises:
         RuleError: The request is invalid or conflicts with the character's state.
@@ -2834,9 +2834,10 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     if receipt is not None:
         if changed or expired:
             save(database, character_id, campaign)
-        return response
+        return response, {}
     trade_result = None
     practice_pet = None
+    bag_slots = {}
     if expired and action not in {"trade_cancel", "follow_stop"}:
         event = "instance_timeout"
     else:
@@ -2866,7 +2867,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
             heal_party_member(database, character_id, campaign, target)
         elif (action == "learn_companion_skill" and isinstance(target, str)
               and target in CONTENT.get("practice_pet_skill_books", {})):
-            practice_pet = learn_practice_pet_skill(database, character_id, target)
+            practice_pet, bag_slots = learn_practice_pet_skill(database, character_id, target)
         elif action in trade.ACTIONS:
             trade_result = apply_trade(database, character_id, campaign, action, target)
         elif action in FOLLOW_ACTIONS:
@@ -2904,7 +2905,7 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     """, (character_id, key, command, json.dumps(response)))
     if recorded.rowcount != 1:
         raise IntegrityError("Could not save campaign action receipt")
-    return response
+    return response, bag_slots
 
 
 def _owns_public_parcel(database, account_id, parcel_id):

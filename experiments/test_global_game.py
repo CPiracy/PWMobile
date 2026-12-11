@@ -1288,6 +1288,80 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as owner:
                 self.assertEqual(enter(owner, owner_id), roster)
 
+    def test_authored_pet_skill_learning_publishes_the_committed_backpack_slot(self):
+        """Publish the new book quantity only to the active owner after a committed action."""
+        book, species, npc_id = 930001, 930002, 930003
+        scene = Scene(930004, SPAWN, npcs=(SceneNpc(npc_id, species, SPAWN, 1, 0),), practice_pet={
+            "role_id": 1, "data_id": species, "name": "Sproutfin", "tame_target_id": npc_id,
+        })
+        bag = {"slots": 2, "items": {str(book): {"max_stack": 10, "bound": True}}}
+        profile = {str(book): {"item_id": book, "pet_data_id": species, "skill_id": "sprout-sense",
+                              "slot": "forage"}}
+        factory = partial(GlobalGameServer, scene_players=True)
+        with (patch.dict(local_campaign.CONTENT, {"practice_pet_skill_books": profile}),
+              self.serve(scene, bag=bag, game_factory=factory) as (web, game)):
+            owner_token, owner_ticket = self.ticket(web, TEST_KEY)
+            _, other_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, other_ticket) as other:
+                for client, name in ((owner, "SproutfinKeeper"), (other, "SproutfinVisitor")):
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role, class_id=scene.class_id, config={587: 0, 682: 513, 687: 511})
+                    self.take(client, 12852)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 10870)
+                    self.take(client, 11606)
+                    if client is other:
+                        self.assertEqual(self.take(other, 12507)[4], scene.practice_pet.role_id)
+                        self.assertEqual(self.take(owner, 12507)[4], role)
+                    self.flush_commands(client)
+
+                owner_id = scene.practice_pet.role_id
+                self.assertTrue(game.grant_practice_tame("local", scene.practice_pet))
+                status, state = request(web.server_port, "POST", "/world/enter", owner_token,
+                                        {"character_id": owner_id, "locale": "EN"})
+                self.assertEqual(status, 200, state)
+                route = "/world/action"
+                action = {"character_id": owner_id, "request_id": "learn-book",
+                          "action": "learn_companion_skill", "target": str(book)}
+
+                self.assertEqual(request(web.server_port, "POST", route, owner_token, action),
+                                 (409, {"error": "companion_book_missing"}))
+                self.flush_commands(owner)
+
+                self.assertTrue(game.grant_item("local", owner_id, book, 2))
+                initial = self.take(owner, 10408)
+                stack = dict(scalar_fields(initial[3]))
+                self.assertEqual((stack[1], stack[4]), (book, 2))
+
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_book_receipt BEFORE INSERT ON campaign_requests
+                        WHEN NEW.request_id = 'learn-rollback'
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                rolled_back = action | {"request_id": "learn-rollback"}
+                self.assertEqual(request(web.server_port, "POST", route, owner_token, rolled_back),
+                                 (503, {"error": "storage_unavailable"}))
+                self.flush_commands(owner)
+
+                status, learned = request(web.server_port, "POST", route, owner_token, action)
+                self.assertEqual(status, 200, learned)
+                self.assertEqual(learned["practice_pet"]["skill"], {"id": "sprout-sense", "slot": "forage"})
+                updated = self.take(owner, 10408)
+                self.assertEqual((updated[1], updated[2]), (initial[1], initial[2]))
+                self.assertEqual(dict(scalar_fields(updated[3])), stack | {4: 1})
+                self.flush_commands(other)
+
+                self.assertEqual(request(web.server_port, "POST", route, owner_token, action), (200, learned))
+                self.assertEqual(request(web.server_port, "POST", route, owner_token,
+                                         action | {"request_id": "learn-again"}),
+                                 (409, {"error": "companion_skill_slot_occupied"}))
+                self.flush_commands(owner)
+                self.flush_commands(other)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag").fetchone()[0], 1)
+
     def test_practice_pet_appears_and_is_recalled_on_reusable_scene_sockets(self):
         """Publish the owner's pet only to ready peers sharing the same instance."""
         profile = self.directory / "pet-scene.json"

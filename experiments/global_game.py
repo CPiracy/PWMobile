@@ -1528,6 +1528,7 @@ class GameHandler(BaseRequestHandler):
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.item_combine_sequence = None
+        self.constellation_upgrade_sequence = None
         self.star_shift_draft = None
         self.exchange_day = None
         self.activeness_day = None
@@ -2438,7 +2439,7 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_constellation.UPGRADE_SLOT:
             if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
-                self.upgrade_constellation(transform(body, self.nonce))
+                self.upgrade_constellation(transform(body, self.nonce), sequence)
             return
         if message in (REQUEST_STAR_SHIFT, CONFIRM_STAR_SHIFT):
             if self.server.constellation is not None and self.scene_acknowledged and not self.role_selection_pending:
@@ -2811,8 +2812,8 @@ class GameHandler(BaseRequestHandler):
             if first_ack and role is not None and (constellation := self.server.constellation) is not None:
                 with closing(self.server.world.connect()) as database:
                     database.execute("BEGIN")
-                    upgraded = constellation.upgraded_slots(database, self.role_id)
-                    snapshot = constellation.snapshot(database, role, upgraded)
+                    ranks = constellation.slot_ranks(database, self.role_id)
+                    snapshot = constellation.snapshot(database, role, ranks)
                 self.reply(global_constellation.PLANET_INFO, snapshot)
             self.sync_attributes(role)
             if first_ack and role is not None:
@@ -5307,12 +5308,16 @@ class GameHandler(BaseRequestHandler):
         if self.scene.practice_recovery:
             self.reply(BROADCAST_ATTRIBUTES, integer(1, role["id"]) + integer(6, int(role["hp"] == 0)))
 
-    def upgrade_constellation(self, payload):
-        """Commit a first-rank purchase and publish the resulting Bag and planet.
+    def upgrade_constellation(self, payload, sequence):
+        """Commit a slot upgrade and publish the resulting Bag and planet.
 
         Args:
             payload: Encoded request containing a slot ID and blessing mode.
+            sequence: Client frame sequence used to reject a replay.
         """
+        if (sequence is None or self.constellation_upgrade_sequence is not None
+                and not 0 < (sequence - self.constellation_upgrade_sequence) % (2**32) < 2**31):
+            return
         constellation = self.server.constellation
         slot = global_constellation.upgrade_request(payload)
         if slot not in constellation.slots:
@@ -5328,8 +5333,9 @@ class GameHandler(BaseRequestHandler):
             purchased = None
             record("game_constellation_write_rejected", role_id=self.role_id, slot_id=slot)
         if purchased is not None:
-            changes, snapshot = purchased
-            record("game_constellation_upgraded", role_id=self.role_id, slot_id=slot, rank=1)
+            self.constellation_upgrade_sequence = sequence
+            rank, changes, snapshot = purchased
+            record("game_constellation_upgraded", role_id=self.role_id, slot_id=slot, rank=rank)
             self.publish_bag_slots(changes)
             self.reply(global_constellation.PLANET_INFO, snapshot)
         self.reply(global_constellation.UPGRADE_RESULT, integer(1, int(purchased is not None)) + integer(2, slot))
@@ -5356,15 +5362,15 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
-                upgraded = constellation.upgraded_slots(database, self.role_id)
-                if (not constellation.unlocked(role["level"], slot, upgraded)
+                ranks = constellation.slot_ranks(database, self.role_id)
+                if (not constellation.unlocked(role["level"], slot, ranks)
                         or shift.current(database, self.role_id, constellation.planet_id) == shift.replacement):
                     return
                 if confirm:
                     changes = shift.save(database, self.role_id, constellation.planet_id, self.star_shift_draft[2])
                     if changes is None:
                         return
-                    snapshot = constellation.snapshot(database, role, upgraded)
+                    snapshot = constellation.snapshot(database, role, ranks)
         except sqlite3.IntegrityError:
             record("game_star_shift_write_rejected", role_id=self.role_id, slot_id=slot)
             return
@@ -8614,7 +8620,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.bag is not None:
                 database.execute(BAG_SCHEMA)
                 if self.constellation is not None:
-                    database.execute(global_constellation.SLOT_SCHEMA)
+                    global_constellation.initialize_slots(database)
                     if self.constellation.star_shift is not None:
                         database.execute(STAR_SHIFT_SCHEMA)
                 database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)

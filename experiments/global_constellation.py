@@ -1,4 +1,4 @@
-"""First-rank Constellation upgrades for an authored Global profile."""
+"""Constellation slot upgrades for an authored Global profile."""
 
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
@@ -17,23 +17,39 @@ SLOT_SCHEMA = """
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         planet_id INTEGER NOT NULL,
         slot_id INTEGER NOT NULL,
+        rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0),
         PRIMARY KEY (character_id, planet_id, slot_id)
     )
 """
 
 
+def initialize_slots(database):
+    """Create the rank table or migrate committed first ranks in place.
+
+    Args:
+        database: Connection in the server's schema initialization transaction.
+    """
+    database.execute(SLOT_SCHEMA)
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_constellation_slots)")}
+    if "rank" not in columns:
+        database.execute("ALTER TABLE global_constellation_slots "
+                         "ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank > 0)")
+
+
 @dataclass(frozen=True)
 class Slot:
-    """Define one material price and the preceding slot in the profile."""
+    """Define a per-rank material price, rank cap and preceding slot requirement."""
 
     item_id: int
     quantity: int
     previous_slot: int | None
+    max_rank: int = 1
+    previous_min_rank: int = 1
 
 
 @dataclass(frozen=True)
 class Constellation:
-    """An unlocked planet with a configured sequence of first-rank upgrades."""
+    """An unlocked planet with an ordered sequence of upgradable slots."""
 
     planet_id: int
     minimum_level: int
@@ -62,55 +78,62 @@ class Constellation:
         slots = {}
         previous_slot = None
         for row in config["slots"]:
-            if (not isinstance(row, dict) or row.keys() != {"slot_id", "item_id", "quantity"}
+            if (not isinstance(row, dict)
+                    or row.keys() - {"max_rank", "previous_min_rank"} != {"slot_id", "item_id", "quantity"}
                     or not all(map(positive_item_integer, row.values()))
                     or row["item_id"] not in bag.items or row["slot_id"] in slots):
                 raise ValueError("Constellation slots need distinct IDs and quantities of configured Bag items")
-            slots[row["slot_id"]] = Slot(row["item_id"], row["quantity"], previous_slot)
+            maximum = row.get("max_rank", 1)
+            if maximum not in (1, 2) or (previous_slot is None and "previous_min_rank" in row):
+                raise ValueError("Constellation supports ranks 1 and 2, and a prerequisite only after the first slot")
+            slots[row["slot_id"]] = Slot(row["item_id"], row["quantity"], previous_slot,
+                                         maximum, row.get("previous_min_rank", 1))
             previous_slot = row["slot_id"]
         return cls(config["planet_id"], config["minimum_level"], slots,
                    StarShift.parse(config.get("star_shift"), slots, bag))
 
-    def upgraded_slots(self, database, role_id):
-        """Read the selected role's completed first ranks for this planet.
+    def slot_ranks(self, database, role_id):
+        """Read the selected role's committed ranks for this planet.
 
         Args:
             database: Connection to the character database.
             role_id: Current role whose account ownership has been checked.
         Returns:
-            The set of completed slot IDs.
+            A mapping from upgraded slot IDs to their stored ranks.
         """
-        return {slot_id for slot_id, in database.execute("""
-            SELECT slot_id FROM global_constellation_slots WHERE character_id = ? AND planet_id = ?
-        """, (role_id, self.planet_id))}
+        return dict(database.execute("""
+            SELECT slot_id, rank FROM global_constellation_slots WHERE character_id = ? AND planet_id = ?
+        """, (role_id, self.planet_id)))
 
-    def unlocked(self, level, slot_id, upgraded):
-        """Check the minimum role level and preceding slot's first rank.
+    def unlocked(self, level, slot_id, ranks):
+        """Check the minimum role level and the preceding slot's required rank.
 
         Args:
             level: Current character level.
             slot_id: Profile slot whose access is being checked.
-            upgraded: Set of committed first-rank slots.
+            ranks: Committed ranks by slot ID.
         Returns:
             Whether the slot is available for a new operation.
         """
-        previous = self.slots[slot_id].previous_slot
-        return level >= self.minimum_level and (previous is None or previous in upgraded)
+        slot = self.slots[slot_id]
+        return level >= self.minimum_level and (
+            slot.previous_slot is None or ranks.get(slot.previous_slot, 0) >= slot.previous_min_rank
+        )
 
-    def snapshot(self, database, role, upgraded):
+    def snapshot(self, database, role, ranks):
         """Encode the planet and its ordered slot IDs, ranks and unlock flags.
 
         Args:
             database: Connection containing the role's confirmed replacement properties.
             role: Authenticated character whose state is being encoded.
-            upgraded: Set of committed first-rank slots.
+            ranks: Committed ranks by slot ID.
         Returns:
             Encoded planet-state payload.
         """
         fields = integer(1, self.planet_id) + integer(2, PLANET_UNLOCKED)
         for slot_id in self.slots:
-            rank = int(slot_id in upgraded)
-            unlocked = rank or self.unlocked(role["level"], slot_id, upgraded)
+            rank = ranks.get(slot_id, 0)
+            unlocked = bool(rank) or self.unlocked(role["level"], slot_id, ranks)
             slot = integer(1, slot_id) + integer(2, rank) + integer(3, int(unlocked))
             if unlocked and self.star_shift is not None and slot_id == self.star_shift.slot_id:
                 slot += self.star_shift.current(database, role["id"], self.planet_id).slot_fields()
@@ -118,32 +141,35 @@ class Constellation:
         return blob(1, fields)
 
     def upgrade(self, database, role, slot_id):
-        """Commit the configured first-rank purchase with its Bag cost.
+        """Apply one rank at the configured material price.
 
         Args:
             database: Connection in the caller's write transaction.
             role: Authenticated character read in the current transaction.
             slot_id: Configured slot requested by the client.
         Returns:
-            Changed Bag slots and the new state payload, or None for a refusal.
+            The new rank, changed Bag slots and state payload, or None for a refusal.
         Raises:
             IntegrityError: A rank or material write failed and needs rollback.
         """
         role_id = role["id"]
         slot = self.slots[slot_id]
-        upgraded = self.upgraded_slots(database, role_id)
-        if slot_id in upgraded or not self.unlocked(role["level"], slot_id, upgraded):
+        ranks = self.slot_ranks(database, role_id)
+        rank = ranks.get(slot_id, 0) + 1
+        if rank > slot.max_rank or not self.unlocked(role["level"], slot_id, ranks):
             return None
         changes = spend_material(database, role_id, slot.item_id, slot.quantity)
         if changes is None:
             return None
 
         saved = database.execute("""
-            INSERT INTO global_constellation_slots (character_id, planet_id, slot_id) VALUES (?, ?, ?)
-        """, (role_id, self.planet_id, slot_id))
+            INSERT INTO global_constellation_slots (character_id, planet_id, slot_id, rank) VALUES (?, ?, ?, ?)
+            ON CONFLICT(character_id, planet_id, slot_id) DO UPDATE SET rank = excluded.rank
+        """, (role_id, self.planet_id, slot_id, rank))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the validated Constellation upgrade")
-        return changes, self.snapshot(database, role, upgraded | {slot_id})
+        ranks[slot_id] = rank
+        return rank, changes, self.snapshot(database, role, ranks)
 
 
 def upgrade_request(payload):

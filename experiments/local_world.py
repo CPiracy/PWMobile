@@ -1258,8 +1258,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             body = self.read_body() if update else {}
             if body is None:
                 return
-            receive_only = (self.path == GROUP_SIGNAL_ROUTE and body.keys() == {"receive_only"}
-                            and body["receive_only"] is True)
+            receive_only = body.keys() == {"receive_only"} and body["receive_only"] is True
             enabled = True if receive_only else body.get("enabled")
             samples = body.get("samples")
             if update and not (

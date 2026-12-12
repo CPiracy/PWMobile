@@ -777,14 +777,23 @@ class LocalGuildTest(unittest.TestCase):
                 self.call("POST", path, self.tokens[account], enable, status=403)
                 self.act(account, "accept", guild_id=guild_id)
                 self.assertEqual(self.call("POST", path, self.tokens[account], enable), ready)
+            self.assertEqual(self.call("POST", path, self.tokens["member"], {"receive_only": True}), ready)
             self.assertEqual(self.call("POST", path, self.tokens["leader"], enable), ready)
             self.call("POST", path, self.tokens["leader"], sample, status=201)
             received = ready | {"samples": [sample | {"sender_id": roles["leader"]["id"]}]}
             for account in ("member", "candidate"):
                 self.assertEqual(self.call("GET", path, self.tokens[account]), received)
             self.assertEqual(self.call("GET", path, self.tokens["outsider"]), empty)
+            self.assertEqual(self.call("POST", path, self.tokens["member"], sample, status=409),
+                             {"error": "group_signal_receive_only"})
+            self.assertEqual(self.call("POST", path, self.tokens["member"], enable), received)
+            self.call("POST", path, self.tokens["member"], sample, status=201)
+            self.assertEqual(self.call("GET", path, self.tokens["leader"]),
+                             ready | {"samples": [sample | {"sender_id": roles["member"]["id"]}]})
 
             self.act("member", "leave")
+            self.assertEqual(self.call("GET", path, self.tokens["member"], status=403),
+                             {"error": "guild_membership_required"})
             self.act("leader", "invite", target=roles["member"]["id"])
             self.act("member", "accept", guild_id=guild_id)
             self.assertEqual(self.call("GET", path, self.tokens["member"]), empty)

@@ -271,8 +271,9 @@ class PartyTest(unittest.TestCase):
             neighbor = self.command("east", "travel", "annex-gate")["instance"]
             self.assertNotEqual(neighbor["id"], instance["id"])
             self.assertEqual(self.call("east", "POST", path, {"enabled": True}, status=409), inactive)
-            for player in ("north", "west", "south"):
+            for player in ("north", "south"):
                 self.assertEqual(self.call(player, "POST", path, {"enabled": True}), enabled)
+            self.assertEqual(self.call("west", "POST", path, {"receive_only": True}), enabled)
             self.call("north", "POST", path, sample, status=201)
             received = enabled | {"samples": [sample | {"sender_id": self.roles["north"]}]}
             for player in ("west", "south"):
@@ -283,6 +284,13 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(self.call(player, "POST", group, {"enabled": True}), enabled)
             self.call("north", "POST", group, sample, status=201)
             self.assertEqual(self.call("east", "GET", group), received)
+            self.assertEqual(self.call("west", "GET", group), empty)
+            self.assertEqual(self.call("west", "POST", path, sample, status=409),
+                             {"error": "group_signal_receive_only"})
+            self.assertEqual(self.call("west", "POST", path, {"enabled": True}), received)
+            self.call("west", "POST", path, sample, status=201)
+            self.assertEqual(self.call("north", "GET", path),
+                             enabled | {"samples": [sample | {"sender_id": self.roles["west"]}]})
             self.assertEqual(self.call("west", "GET", group), empty)
 
             self.command("west", "travel", "annex-exit")

@@ -289,7 +289,7 @@ python3 -B -m unittest discover -s experiments -p test_local_party.py -v
 [Проверка воспроизведения в APK](https://github.com/CPiracy/PWMobile/issues/64)
 остаётся открытой.
 
-Чтобы только слушать, отправьте `{"receive_only": true}` в `POST /world/party/signal`. С этого момента роль получает образцы группы, а попытка отправки возвращает `409 group_signal_receive_only`. `{"enabled": true}` возвращает полный обмен, `{"enabled": false}` прекращает приём и отправку. Переключение между приёмом и полным обменом сохраняет текущую подписку и сроки уже принятых образцов. [HTTP-проверка](../experiments/test_local_party.py)
+Чтобы только слушать, отправьте `{"receive_only": true}` через `POST` на `/world/party/signal`, `/world/party/instance/signal` или `/world/guild/signal`. Настройки трёх каналов независимы. С этого момента роль получает образцы выбранного канала, а попытка отправки возвращает `409 group_signal_receive_only`. `{"enabled": true}` возвращает полный обмен, `{"enabled": false}` прекращает приём и отправку. Переключение между приёмом и полным обменом сохраняет текущую подписку и сроки уже принятых образцов. [HTTP-проверка](../experiments/test_local_party.py)
 
 ### Сигнал внутри общего экземпляра
 

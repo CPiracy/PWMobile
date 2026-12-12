@@ -370,6 +370,8 @@ JOIN_WEDDING = 12013
 EXIT_WEDDING = 11428
 CHINESE_WEDDING_TYPE = 300
 FREE_WEDDING_CUSTOM_IDS = (0, 1, 2, 3, 4, 5, 7, 8)
+REQUEST_GUILD_LIST = 12474
+GUILD_LIST = 11883
 GUILD_ALLIANCE_APPLY = 12064
 GUILD_ALLIANCE_RESPONSE = 12136
 GUILD_ALLIANCE_APPLY_LIST = 10817
@@ -2235,6 +2237,11 @@ class GameHandler(BaseRequestHandler):
                 with closing(self.server.world.connect()) as database:
                     suggestions = global_character_names.random_names_packet(database)
                 self.reply(global_character_names.NAME_SUGGESTIONS, suggestions)
+            return
+        if message == REQUEST_GUILD_LIST and self.server.guild_alliance_propose and self.server.guild_alliance_accept:
+            if (not body and self.scene_acknowledged and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.publish_authored_guild_list()
             return
         request_alliance_info = (message == global_guild_training.REQUEST_GUILD_INFO
                                  and self.server.guild_alliance_propose and self.server.guild_alliance_accept)
@@ -6457,6 +6464,33 @@ class GameHandler(BaseRequestHandler):
     def owns_scene_player(self, player):
         return (player is not None and self.scene_acknowledged and self.scene_player is player
                 and self.account.game_socket is self.request and self.server.session_valid(self.account, self.token))
+
+    def publish_authored_guild_list(self):
+        """Send the public directory for the member's authored alliance screen.
+
+        Use only guilds with a Global chief. The authored guild view uses level
+        one. The client matches the remaining parallel arrays by row index.
+        """
+        with closing(self.server.world.connect()) as database:
+            database.execute("BEGIN")
+            membership = local_guild.membership(database, self.role_id)
+            if membership is None:
+                return
+            guilds = database.execute("""
+                SELECT guild.id, guild.name, chief.name, guild.leader_id, role.profession,
+                       (SELECT COUNT(*) FROM local_guild_relationships AS member
+                        WHERE member.guild_id = guild.id AND member.accepted = 1)
+                FROM local_guilds AS guild
+                JOIN characters AS chief ON chief.id = guild.leader_id
+                JOIN global_roles AS role ON role.character_id = guild.leader_id
+                ORDER BY guild.id
+            """).fetchall()
+        body = b"".join(
+            integer(2, guild_id) + blob(3, guild_name.encode()) + blob(4, chief_name.encode())
+            + integer(5, chief_id) + integer(6, profession) + integer(7, 1) + integer(8, members)
+            for guild_id, guild_name, chief_name, chief_id, profession, members in guilds
+        )
+        self.write_reply(GUILD_LIST, body, expected_player=self.scene_player, guild_id=membership["id"])
 
     def publish_pending_alliances(self, role_id):
         """Send the current pending alliance lists to their eligible guild leader.

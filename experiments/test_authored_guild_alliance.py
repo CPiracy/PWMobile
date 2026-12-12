@@ -24,6 +24,50 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
     take = game_tests.GlobalGameTest.take
     flush_commands = game_tests.GlobalGameTest.flush_commands
 
+    def test_authored_guild_list_shows_public_fields_only_to_an_accepted_member(self):
+        """List saved guilds with aligned public fields and current membership."""
+        accounts = game_tests.ACCOUNTS | {"member": MEMBER_KEY, "observer": OBSERVER_KEY}
+        keys = game_tests.TEST_KEY, game_tests.OTHER_KEY, MEMBER_KEY, OBSERVER_KEY
+        names = "MossClerk", "InletChief", "ReedMender", "ClayScout"
+        factory = partial(GlobalGameServer, guild_alliance_accept=True, guild_alliance_propose=True)
+        with self.serve(SCENE, accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            roles = [game.create_role(account_id, name, {2: 0, 3: profession}, ())["id"]
+                     for account_id, name, profession in zip(accounts, names, (1, 2, 1, 1))]
+            identities = [self.ticket(web, key) for key in keys]
+            for (token, _), role in zip(identities, roles):
+                self.select_role(web, token, role)
+            source = self.guild(web, identities[0][0], "create", name="Moss Bank")["id"]
+            recipient = self.guild(web, identities[1][0], "create", name="Reed Inlet")["id"]
+            self.guild(web, identities[0][0], "invite", target=roles[2])
+            self.guild(web, identities[2][0], "accept", guild_id=source)
+            self.guild(web, identities[0][0], "invite", target=roles[3])
+            member, observer = [stack.enter_context(self.connect(game, ticket)) for _, ticket in identities[2:]]
+            self.enter(member, roles[2])
+            self.enter(observer, roles[3])
+
+            observer.send(12474)
+            self.flush_commands(observer)
+            member.send(12474, integer(1, 1))
+            self.flush_commands(member)
+            member.send(12474)
+            fields = self.take(member, 11883, repeated=True)
+            self.assertEqual({tag: [value for field, value in fields if field == tag] for tag, _ in fields}, {
+                2: [source, recipient], 3: [b"Moss Bank", b"Reed Inlet"], 4: [b"MossClerk", b"InletChief"],
+                5: roles[:2], 6: [1, 2], 7: [1, 1], 8: [2, 1],
+            })
+            self.flush_commands(member)
+            self.assertIsNone(self.guild(web, identities[2][0], "leave"))
+            member.send(12474)
+            self.flush_commands(member)
+
+        accept_only = partial(GlobalGameServer, guild_alliance_accept=True)
+        with self.serve(SCENE, accounts=accounts, game_factory=accept_only) as (web, game):
+            _, ticket = self.ticket(web, keys[0])
+            with self.connect(game, ticket) as chief:
+                self.enter(chief, roles[0])
+                chief.send(12474)
+                self.flush_commands(chief)
+
     def select_role(self, web, token, role):
         """Select the guild actor for the existing HTTP API.
 

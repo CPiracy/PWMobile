@@ -25,6 +25,7 @@ CALENDAR_SCHEMA = """
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         starts_at INTEGER NOT NULL,
         day INTEGER NOT NULL,
+        claimed_on_day INTEGER CHECK (claimed_on_day >= day),
         PRIMARY KEY (character_id, starts_at, day)
     )
 """
@@ -38,9 +39,32 @@ class DailySignInReward:
 
 
 @dataclass(frozen=True)
+class LateSignIn:
+    activity_points: int
+    limit: int
+
+
+@dataclass(frozen=True)
 class DailySignIn:
     starts_at: int | None
     rewards: tuple[DailySignInReward, ...]
+    late_sign_in: LateSignIn | None = None
+
+    def create_schema(self, database):
+        """Initialize claims and preserve calendar marks created before Late Sign-in.
+
+        Args:
+            database: SQLite connection in the caller's schema transaction.
+        """
+        if self.starts_at is None:
+            database.execute(DAILY_SIGN_IN_SCHEMA)
+            return
+        database.execute(CALENDAR_SCHEMA)
+        columns = {row[1] for row in database.execute("PRAGMA table_info(global_daily_sign_in_claims)")}
+        if "claimed_on_day" not in columns:
+            database.execute("""
+                ALTER TABLE global_daily_sign_in_claims ADD COLUMN claimed_on_day INTEGER CHECK (claimed_on_day >= day)
+            """)
 
     def day(self, now):
         """Find the active day in the authored calendar.
@@ -64,45 +88,73 @@ class DailySignIn:
             role_id: ID of the character whose calendar is being read.
 
         Returns:
-            A set of one-based days with a recorded grant.
+            A mapping from each awarded day to the calendar day on which it was claimed.
         """
         if self.starts_at is None:
-            rows = database.execute("SELECT 1 FROM global_first_daily_sign_in WHERE character_id = ?", (role_id,))
+            rows = database.execute("SELECT 1, 1 FROM global_first_daily_sign_in WHERE character_id = ?", (role_id,))
         else:
             rows = database.execute("""
-                SELECT day FROM global_daily_sign_in_claims WHERE character_id = ? AND starts_at = ?
+                SELECT day, COALESCE(claimed_on_day, day) FROM global_daily_sign_in_claims
+                WHERE character_id = ? AND starts_at = ?
             """, (role_id, self.starts_at))
-        return {day for day, in rows}
+        return dict(rows)
+
+    def can_claim(self, day, selected, claims, activity_points):
+        """Check whether a calendar claim is available for the selected reward.
+
+        Args:
+            day: Current day, including the values before opening and after closing.
+            selected: One-based day of the selected reward.
+            claims: Awarded days mapped to their actual claim days.
+            activity_points: Activity earned today in the configured Activeness profile.
+
+        Returns:
+            Whether the selected reward can be granted once.
+        """
+        if not FIRST_DAY <= day <= len(self.rewards) or selected in claims:
+            return False
+        if selected == day:
+            return True
+        late = self.late_sign_in
+        if late is None or day not in claims or activity_points < late.activity_points:
+            return False
+        late_days = {claimed_on for reward_day, claimed_on in claims.items() if reward_day < claimed_on}
+        first_missed = next((index for index in range(FIRST_DAY, day) if index not in claims), None)
+        return selected == first_missed and day not in late_days and len(late_days) < late.limit
 
     def packet(self, day, claims):
         """Encode a calendar snapshot with parallel lists of day and item fields.
 
         Args:
             day: Current day, including the values before opening and after closing.
-            claims: Days already claimed in this calendar by the selected character.
+            claims: Awarded days mapped to their actual claim days.
 
         Returns:
             The protobuf payload of the Daily Sign-In snapshot.
         """
+        late = self.late_sign_in
         fields = []
         for index, reward in enumerate(self.rewards, FIRST_DAY):
             fields.extend(((2, index), (3, SIGNED if index in claims else NOT_SIGNED),
                            (5, 0), (6, 0), (7, reward.silver), (9, 0),
                            (10, reward.item_id), (11, reward.quantity),
-                           (12, 0), (13, 0), (14, 100)))
+                           (12, 0), (13, 0), (14, late.activity_points if late else 100)))
         display_day = min(max(day, FIRST_DAY), len(self.rewards))
+        late_days = {claimed_on for reward_day, claimed_on in claims.items() if reward_day < claimed_on}
         fields.extend(((15, display_day), (16, 1), (17, display_day), (18, len(claims)), (19, int(day in claims)),
-                       (20, 0), (21, 0), (22, 1), (23, int(day == display_day)), (24, 0)))
+                       (20, len(late_days)), (21, int(day in late_days)), (22, 1),
+                       (23, int(day == display_day)), (24, late.limit if late else 0)))
         return b"".join(integer(tag, value) for tag, value in fields)
 
-    def grant(self, database, role_id, bag, day, *, starting_silver):
+    def grant(self, database, role_id, bag, day, *, claimed_on, starting_silver):
         """Grant the day's item or silver and write its mark in the same transaction.
 
         Args:
             database: SQLite connection in the caller's write transaction.
             role_id: ID of the character eligible to claim.
             bag: Backpack profile for the character.
-            day: Active, unclaimed day confirmed by the caller.
+            day: Unclaimed reward day confirmed by the caller.
+            claimed_on: Active calendar day on which the reward is granted.
             starting_silver: Initial silver balance for characters without a wallet row.
 
         Returns:
@@ -126,8 +178,9 @@ class DailySignIn:
             mark = database.execute("INSERT INTO global_first_daily_sign_in (character_id) VALUES (?)", (role_id,))
         else:
             mark = database.execute("""
-                INSERT INTO global_daily_sign_in_claims (character_id, starts_at, day) VALUES (?, ?, ?)
-            """, (role_id, self.starts_at, day))
+                INSERT INTO global_daily_sign_in_claims (character_id, starts_at, day, claimed_on_day)
+                VALUES (?, ?, ?, ?)
+            """, (role_id, self.starts_at, day, claimed_on))
         if mark.rowcount != 1:
             raise sqlite3.IntegrityError("Daily sign-in claim marker was not inserted")
         return slots, balance
@@ -152,7 +205,8 @@ def parse_daily_sign_in(config, bag):
         if bag is None or FIRST_REWARD not in bag.items:
             raise ValueError("Daily sign-in requires item 807 in the authored Bag")
         return DailySignIn(None, (DailySignInReward(item_id=FIRST_REWARD, quantity=1),))
-    if not isinstance(config, dict) or config.keys() != {"starts_at", "rewards"}:
+    if (not isinstance(config, dict) or not {"starts_at", "rewards"} <= config.keys()
+            or config.keys() - {"starts_at", "rewards", "late_sign_in"}):
         raise ValueError("A daily sign-in calendar requires an explicit start and rewards")
     start, rewards = config["starts_at"], config["rewards"]
     if type(start) is not int or not 0 <= start < 2**53 or not isinstance(rewards, list) or not 1 <= len(rewards) <= 28:
@@ -167,4 +221,11 @@ def parse_daily_sign_in(config, bag):
             entries.append(DailySignInReward(item_id=reward["item_id"], quantity=reward["quantity"]))
         else:
             raise ValueError("Invalid daily sign-in calendar reward")
-    return DailySignIn(start, tuple(entries))
+    late_sign_in = None
+    if "late_sign_in" in config:
+        settings = config["late_sign_in"]
+        if (not isinstance(settings, dict) or settings.keys() != {"activity_points", "limit"}
+                or not all(positive_item_integer(value) for value in settings.values())):
+            raise ValueError("Invalid Late Sign-in thresholds")
+        late_sign_in = LateSignIn(**settings)
+    return DailySignIn(start, tuple(entries), late_sign_in)

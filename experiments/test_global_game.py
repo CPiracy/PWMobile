@@ -17958,7 +17958,7 @@ class GlobalGameTest(unittest.TestCase):
                              [1, 2])
 
     def test_daily_sign_in_calendar_credits_silver_once_after_claim_commit(self):
-        """Grant a synthetic cash reward and restore both the mark and wallet."""
+        """Grant silver once and restore the old calendar schema's existing mark."""
         start = 1_800_000_123
         factory = partial(GlobalGameServer, daily_sign_in={"starts_at": start, "rewards": [{"silver": 17}]})
         claim = integer(1, 1)
@@ -18019,8 +18019,9 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11934, claim)
                 snapshot(client, signed=1)
                 self.flush_commands(client)
-            with closing(web.connect()) as database:
+            with closing(web.connect()) as database, database:
                 assert_saved(database, [(0, 17)], [(start, 1)])
+                database.execute("ALTER TABLE global_daily_sign_in_claims DROP COLUMN claimed_on_day")
 
         with self.serve(starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
             web.clock = lambda: start
@@ -18031,6 +18032,118 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
             with closing(web.connect()) as database:
                 assert_saved(database, [(0, 17)], [(start, 1)])
+
+    def test_daily_sign_in_recovers_the_first_missed_day_under_activity_limits(self):
+        """Recover missed rewards once per local day up to the calendar cap."""
+        start = 1_800_057_600
+        now = start + 3 * 86400
+        factory = partial(GlobalGameServer, daily_sign_in={
+            "starts_at": start,
+            "rewards": [{"silver": amount} for amount in (11, 13, 17, 19, 23, 29)],
+            "late_sign_in": {"activity_points": 80, "limit": 2},
+        })
+        bag = {"slots": 1, "items": {"802": {"max_stack": 999, "bound": True}}}
+        activity = {
+            "day_start_hour_utc": 0, "minimum_level": 1,
+            "defeat": {"npc_data_id": 1007, "activity_id": 20, "points": 40, "limit": 2},
+            "reward": {"award_index": 0, "required_points": 40, "item_id": 802, "quantity": 1},
+        }
+        scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(10001, 1007, (0, 0, 1), 28, 3),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 42100, "min_level": 1,
+                         "damage": 5, "radius": 4, "cooldown_ms": 1}],
+            "targets": [{"scene_class": 11, "server_id": 10001, "hp": 5}],
+        }
+        serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, activeness=activity,
+                        combat=combat, game_factory=factory)
+
+        def snapshot(client, *, day, marked, late_count, late_today):
+            """Check the native calendar columns and its late sign-in counters."""
+            fields = self.take(client, 11823, repeated=True)
+            self.assertEqual([value for tag, value in fields if tag == 3],
+                             [2 if index in marked else 1 for index in range(1, 7)])
+            self.assertEqual([value for tag, value in fields if tag == 14], [80] * 6)
+            self.assertEqual({tag: value for tag, value in fields if tag in (15, 18, 19, 20, 21, 24)}, {
+                15: day, 18: len(marked), 19: int(day in marked), 20: late_count, 21: late_today, 24: 2,
+            })
+
+        def enter(stack, web, game, role, *, balance, points):
+            """Reconnect the selected role and check the visible wallet and activity."""
+            client = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, config={49: 1, 587: 0})
+            client.send(10276, integer(1, 1))
+            for message in (10870, 11754, 12914, 11606):
+                self.take(client, message)
+            self.assertEqual(self.take(client, 12432), {1: role, 10: balance})
+            self.assertEqual(self.take(client, 12695)[1], points)
+            return client
+
+        def set_activity(web, role, *, defeats):
+            """Prepare committed Activeness in the calendar day's server fixture."""
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    INSERT INTO global_activeness (character_id, day, defeats, claimed) VALUES (?, ?, ?, 0)
+                    ON CONFLICT (character_id, day) DO UPDATE SET defeats = excluded.defeats
+                """, (role, now // 86400, defeats))
+
+        with patch("global_game.time", side_effect=lambda: now):
+            with serve() as (web, game), ExitStack() as stack:
+                game.next_heartbeat = float("inf")
+                web.clock = lambda: now
+                role = game.create_role("local", "LateSignIn", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
+                set_activity(web, role, defeats=1)
+                client = enter(stack, web, game, role, balance=0, points=40)
+                snapshot(client, day=4, marked=set(), late_count=0, late_today=0)
+                self.take(client, 12432)
+                client.send(11934, integer(1, 4))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 19})
+                snapshot(client, day=4, marked={4}, late_count=0, late_today=0)
+                client.send(11934, integer(1, 1))
+                snapshot(client, day=4, marked={4}, late_count=0, late_today=0)
+                set_activity(web, role, defeats=2)
+                client.send(10147)
+                self.assertEqual(self.take(client, 12695)[1], 80)
+                client.send(11934, integer(1, 2))
+                snapshot(client, day=4, marked={4}, late_count=0, late_today=0)
+                client.send(11934, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 30})
+                snapshot(client, day=4, marked={1, 4}, late_count=1, late_today=1)
+                for day in (1, 2):
+                    client.send(11934, integer(1, day))
+                    snapshot(client, day=4, marked={1, 4}, late_count=1, late_today=1)
+
+            with serve() as (web, game), ExitStack() as stack:
+                game.next_heartbeat = float("inf")
+                web.clock = lambda: now
+                client = enter(stack, web, game, role, balance=30, points=80)
+                snapshot(client, day=4, marked={1, 4}, late_count=1, late_today=1)
+                self.take(client, 12432)
+                now += 86400
+                game.next_heartbeat = 0
+                self.assertEqual(self.take(client, 12695)[1], 0)
+                snapshot(client, day=5, marked={1, 4}, late_count=1, late_today=0)
+                game.next_heartbeat = float("inf")
+                client.send(11934, integer(1, 5))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 53})
+                snapshot(client, day=5, marked={1, 4, 5}, late_count=1, late_today=0)
+                client.send(11934, integer(1, 2))
+                snapshot(client, day=5, marked={1, 4, 5}, late_count=1, late_today=0)
+                set_activity(web, role, defeats=2)
+                client.send(11934, integer(1, 2))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 66})
+                snapshot(client, day=5, marked={1, 2, 4, 5}, late_count=2, late_today=1)
+
+                now += 86400
+                set_activity(web, role, defeats=2)
+                client.send(11934, integer(1, 6))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 95})
+                snapshot(client, day=6, marked={1, 2, 4, 5, 6}, late_count=2, late_today=0)
+                client.send(11934, integer(1, 3))
+                snapshot(client, day=6, marked={1, 2, 4, 5, 6}, late_count=2, late_today=0)
+                self.flush_commands(client)
 
     def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):
         activeness = {

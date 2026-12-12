@@ -4015,11 +4015,16 @@ class GameHandler(BaseRequestHandler):
                 return
             day = calendar.day(self.server.world.clock())
             claims = calendar.claims(database, self.role_id)
-            if selected == day and day not in claims:
-                grant = calendar.grant(database, self.role_id, self.server.bag, day,
+            activity_points = 0
+            if selected < day and calendar.late_sign_in:
+                activity = self.server.activeness
+                defeats, _ = activity.progress(database, self.role_id, activity.day(time()))
+                activity_points = defeats * activity.defeat.points
+            if calendar.can_claim(day, selected, claims, activity_points):
+                grant = calendar.grant(database, self.role_id, self.server.bag, selected, claimed_on=day,
                                        starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0))
                 if grant is not None:
-                    claims.add(day)
+                    claims[selected] = day
         if grant is not None:
             slots, balance = grant
             if slots:
@@ -8237,6 +8242,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.currency_exchange = global_currency_exchange.parse_profile(currency_exchange)
         self.token_shop = parse_token_shop(token_shop, self.bag)
         self.activeness = parse_activeness(activeness, self.bag)
+        if self.daily_sign_in and self.daily_sign_in.late_sign_in and self.activeness is None:
+            raise ValueError("Late Sign-in requires an authored Activeness profile")
         self.recharge_catalog = recharge_catalog
         self.vouchers = lab_vouchers.parse_vouchers(vouchers)
         self.test_recharges = lab_test_recharges.parse_test_recharges(test_recharges, self.bag)
@@ -8749,8 +8756,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.exchange is not None:
                 database.execute(EXCHANGE_SCHEMA)
             if self.daily_sign_in:
-                database.execute(global_daily_sign_in.DAILY_SIGN_IN_SCHEMA if self.daily_sign_in.starts_at is None
-                                 else global_daily_sign_in.CALENDAR_SCHEMA)
+                self.daily_sign_in.create_schema(database)
             if achievement_level_records:
                 database.execute(global_achievements.CLAIMS_SCHEMA)
             if self.achievement_point_rewards:

@@ -19,6 +19,7 @@ BLACK_COLOR = 4
 BLACK_DYE_ITEM = 24535
 BLACK_DYE_COST = 8
 CHARMING_YOUTH_BLACK_MAIN = BLACK_COLOR + 100
+FASHION_COLOR_COUNT = 50
 COSTUME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_costumes (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -92,8 +93,11 @@ def costume_entry(fashion_id, color=None):
         Encoded costume ownership entry.
     """
     body = integer(1, fashion_id) + integer(2, -1)
+    if fashion_id == CHARMING_YOUTH or color is not None:
+        selected = -1 if color is None else color % 100
+        body += b"".join(integer(3, index == selected) for index in range(FASHION_COLOR_COUNT))
     if color is not None:
-        body += b"".join(integer(3, index == color % 100) for index in range(50)) + integer(4, color)
+        body += integer(4, color)
     return body
 
 

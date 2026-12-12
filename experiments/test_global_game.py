@@ -11680,7 +11680,9 @@ class GlobalGameTest(unittest.TestCase):
                 stack = dict(scalar_fields(self.take(owner, 10408)[3]))
                 owner.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
                 self.take(owner, 10408)
-                self.take(owner, 13062)
+                added = self.take(owner, 13062)
+                entry = list(scalar_fields(added[1]))
+                self.assertEqual([value for field, value in entry if field == 3], [0] * 50)
                 owner.send(10631, integer(1, costume))
                 self.assertEqual(self.take(owner, 10540), {1: 2, 2: costume})
                 for client in (owner, observer):
@@ -11703,7 +11705,9 @@ class GlobalGameTest(unittest.TestCase):
                 stack = dict(scalar_fields(self.take(observer, 10408)[3]))
                 observer.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
                 self.take(observer, 10408)
-                self.take(observer, 13062)
+                added = self.take(observer, 13062)
+                entry = list(scalar_fields(added[1]))
+                self.assertEqual([value for field, value in entry if field == 3], [0] * 50)
                 observer.send(10631, integer(1, costume))
                 self.assertEqual(self.take(observer, 10540), {1: 2, 2: costume})
                 for client in (owner, observer):
@@ -11735,7 +11739,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(dict(scalar_fields(self.take(owner, 10408)[3]))[4], 9)
                 dyed = self.take(owner, 11727)
                 self.assertEqual(dyed[1], costume)
-                self.assertEqual(dict(scalar_fields(dyed[2]))[4], 104)
+                entry = list(scalar_fields(dyed[2]))
+                self.assertEqual(dict(entry)[4], 104)
+                self.assertEqual([value for field, value in entry if field == 3],
+                                 [int(index == 4) for index in range(50)])
                 for client in (owner, observer):
                     self.assertEqual(self.take(client, 10716), {1: owner_id, 42: visual, 43: 104})
                 owner.send(10640, request)
@@ -11767,9 +11774,11 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4],
                                      9 if client is owner else 17)
                     wardrobe = self.take(client, 10431, repeated=True)
-                    entries = [dict(scalar_fields(value)) for tag, value in wardrobe if tag == 1]
-                    self.assertEqual([entry.get(4) for entry in entries if entry[1] == costume],
-                                     [104 if client is owner else None])
+                    entries = [list(scalar_fields(value)) for tag, value in wardrobe if tag == 1]
+                    entry, = [entry for entry in entries if dict(entry)[1] == costume]
+                    self.assertEqual(dict(entry).get(4), 104 if client is owner else None)
+                    self.assertEqual([value for field, value in entry if field == 3],
+                                     [int(client is owner and index == 4) for index in range(50)])
                 player = self.take(observer, 12507)
                 self.assertEqual((player[4], player[54], player[55]), (owner_id, visual, 104))
 

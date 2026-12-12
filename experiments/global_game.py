@@ -425,6 +425,11 @@ NO_TEAM_BIND_PARENT = -1
 SKILL_SOUL_FIELD = 15
 PHYSICAL_ATTACK_FIELD = 39
 ROLE_VIEW_ATTACK_ATTRIBUTES = ((67, "physical_attack_min"), (68, "physical_attack_max"))
+ROLE_VIEW_METAL_ATTACK = 170
+ROLE_VIEW_EARTH_ATTACK = 178
+ROLE_VIEW_ELEMENT_ATTACK_ATTRIBUTES = (
+    (ROLE_VIEW_METAL_ATTACK, "metal_attack"), (ROLE_VIEW_EARTH_ATTACK, "earth_attack"),
+)
 ROLE_VIEW_CRIT_RATE = (41, "physical_critical_rate")
 ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
@@ -1431,7 +1436,8 @@ def role_property_report(role, attributes, current):
         str(SELF_ROLE_VIEW): {
             "name": view["name"], "will_send": True, "container_tag": 1,
             "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES
-                                          + ROLE_VIEW_ATTACK_ATTRIBUTES + (ROLE_VIEW_CRIT_RATE,), attributes),
+                                          + ROLE_VIEW_ATTACK_ATTRIBUTES + ROLE_VIEW_ELEMENT_ATTACK_ATTRIBUTES
+                                          + (ROLE_VIEW_CRIT_RATE,), attributes),
             "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
         },
         str(SYNC_ATTRIBUTES): {
@@ -11180,6 +11186,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         display = self.role_with_display_stats(self.role_with_effective_luck(role))
         attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
+        attributes.update(self.starplate_element_attack(role))
         crit_field, crit_property = ROLE_VIEW_CRIT_RATE
         if crit_property in display:
             attributes[crit_field] = display[crit_property]
@@ -11191,6 +11198,32 @@ class GlobalGameServer(ThreadingTCPServer):
         elif (limits := self.level_limits) is not None:
             attributes.update({35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level})
         return attributes
+
+    def starplate_element_attack(self, role):
+        """Project the owned Constellation's Earth or Metal ATK and its exact conversion at level 20."""
+        plate = self.starplate
+        planet = self.constellation
+        if (plate is None or plate.item_id != global_starplate.MOON_STARPLATE
+                or planet is None or planet.star_shift is None or role["level"] < planet.minimum_level):
+            return {}
+        role_id = role["id"]
+        shift = planet.star_shift
+        with closing(self.world.connect()) as database:
+            database.execute("BEGIN")
+            if not planet.slot_ranks(database, role_id).get(shift.slot_id):
+                return {}
+            source = shift.current(database, role_id, planet.planet_id)
+            if source.element_id == global_starplate.METAL_ATTACK_PROPERTY:
+                return {ROLE_VIEW_METAL_ATTACK: source.element_value, ROLE_VIEW_EARTH_ATTACK: 0}
+            if source.element_id != global_starplate.EARTH_ATTACK_PROPERTY:
+                return {}
+            converted, remainder = divmod(source.element_value, global_starplate.EARTH_TO_METAL_DIVISOR)
+            metal_star = global_starplate.METAL_STAR
+            if (remainder or not plate.equipped(database, role_id)
+                    or plate.selected(database, role_id) != metal_star
+                    or plate.star_level(database, role_id, metal_star) != global_starplate.EARTH_TO_METAL_LEVEL):
+                converted = 0
+        return {ROLE_VIEW_METAL_ATTACK: converted, ROLE_VIEW_EARTH_ATTACK: source.element_value - converted}
 
     def role_with_effective_luck(self, role):
         """Apply configured title, Practice and Sacred Book luck.

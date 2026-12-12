@@ -929,6 +929,8 @@ class Scene:
     home_workshop: bool = False
     home_grid_origin: tuple[float, float, float] | None = None
     ball_round_id: int | None = None
+    scene_activation: tuple[int, ...] = ()
+    open_dynamic_level: int | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -937,8 +939,17 @@ class Scene:
         Raises:
             ValueError: A scene, actor, or configured rule has invalid data.
         """
-        if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
+        if (type(self.class_id) is not int or not 0 < self.class_id < 2**31
+                or type(self.instance) is not int or not 0 <= self.instance < 2**31):
             raise ValueError("Invalid scene class or instance")
+        if (not isinstance(self.scene_activation, (list, tuple))
+                or any(type(value) is not int or not 0 <= value < 2**31 for value in self.scene_activation)):
+            raise ValueError("Invalid scene activation values")
+        if self.open_dynamic_level is not None and (
+            type(self.open_dynamic_level) is not int or not -1 <= self.open_dynamic_level < 2**31
+        ):
+            raise ValueError("Invalid open dynamic level")
+        object.__setattr__(self, "scene_activation", tuple(self.scene_activation))
         if not valid_position(self.spawn):
             raise ValueError("Invalid scene spawn")
         if self.ball_round_id is not None and (
@@ -1154,9 +1165,23 @@ def login_roles(roles, *, weapon_visuals=None):
 
 
 def scene_message(scene, role):
+    """Encode a scene assignment with the profile's advertised phase.
+
+    Global accepts instance zero in its public world. Publish activation
+    and dynamic level only when the scene profile supplies them.
+
+    Args:
+        scene: Scene being assigned to the role.
+        role: Saved role with the entry coordinates.
+
+    Returns:
+        The encoded GC_ENTER_SCENE payload.
+    """
+    activation = b"".join(integer(4, value) for value in scene.scene_activation)
+    level = b"" if scene.open_dynamic_level is None else integer(11, scene.open_dynamic_level)
     return (
-        integer(1, scene.class_id) + integer(2, scene.instance) + integer(3, 1)
-        + integer(5, role["id"]) + world_position(role, 6)
+        integer(1, scene.class_id) + integer(2, scene.instance) + integer(3, 1) + activation
+        + integer(5, role["id"]) + world_position(role, 6) + level
     )
 
 

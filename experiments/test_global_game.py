@@ -15834,6 +15834,51 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12354)
                 self.assertEqual(self.read_scene(client, role, class_id=12), walked)
 
+    def test_tellus_open_world_phase_is_sent_again_on_reentry(self):
+        """Preserve the observed Tellus phase and configured NPC on role reentry."""
+        spawn = (83.089996, 300.25, 92.870003)
+        profile = self.directory / "tellus-phase.json"
+        profile.write_text(json.dumps({
+            "class_id": 592, "instance": 0, "spawn": spawn,
+            "scene_activation": [0], "open_dynamic_level": -1,
+            "npcs": [{"server_id": 2006667, "data_id": 22964, "position": spawn, "level": 1, "force": 2}],
+        }), encoding="utf-8")
+        scene = load_scene(profile)
+        destination = (84.0, *spawn[1:])
+        role = None
+        for first_entry in (True, False):
+            with self.serve(scene) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    if role is None:
+                        role = self.create(client, "TellusPhase")
+                    else:
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.take(client, 12035)
+                    assignment = self.take(client, 10954)
+                    self.assertEqual(
+                        {tag: assignment[tag] for tag in (1, 2, 4, 5, 11)},
+                        {1: 592, 2: 0, 4: 0, 5: role, 11: 2**64 - 1},
+                    )
+                    entry = spawn if first_entry else destination
+                    self.assertEqual([assignment[tag] for tag in (6, 7, 8)],
+                                     [struct.pack("<f", value) for value in entry])
+                    player = self.take(client, 12507)
+                    self.assertEqual((player[2], player[3], player[4]), (0, 592, role))
+                    client.send(10276, integer(1, 1))
+                    npc = dict(scalar_fields(self.take(client, 10870)[1]))
+                    self.assertEqual((npc[1], npc[2]), (2006667, 22964))
+                    if first_entry:
+                        client.send(13032, position(destination) + integer(4, 1))
+                    self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    saved = database.execute(
+                        "SELECT scene_class, scene_instance FROM global_roles WHERE character_id = ?", (role,)
+                    ).fetchone()
+                    self.assertEqual(tuple(saved), (592, 0))
+
     def test_scene_sends_configured_npc_only_after_first_ack(self):
         profile = self.directory / "with-npc.json"
         npc = {"server_id": 2000001, "data_id": 53, "position": [207, 323.5, 202],

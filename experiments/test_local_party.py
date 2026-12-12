@@ -358,6 +358,39 @@ class PartyTest(unittest.TestCase):
                 self.assertNotEqual(renewed["id"], instance["id"])
                 self.assertEqual(self.call(player, "GET", path), empty)
 
+    def test_restart_clears_unread_signals_and_subscriptions_in_both_rooms(self):
+        """Restart with both rooms active before any unread sample could expire."""
+        routes = ("/world/party/signal", "/world/party/instance/signal")
+        empty = {"enabled": False, "samples": []}
+        listeners = ("west", "south")
+        with patch("local_world.monotonic", return_value=self.now), self.serve():
+            self.reach_annex(*ACCOUNTS)
+            for listener in listeners:
+                self.join_party("north", listener)
+            for player in ACCOUNTS:
+                self.command(player, "party_travel", "annex-gate")
+            for path in routes:
+                self.call("north", "POST", path, {"enabled": True})
+                for listener in listeners:
+                    self.call(listener, "POST", path, {"receive_only": True})
+                self.call("north", "POST", path, {"samples": [112, 144] * 32}, status=201)
+
+        with patch("local_world.monotonic", return_value=self.now), self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+                for path in routes:
+                    self.assertEqual(self.call(player, "GET", path), empty)
+            for index, path in enumerate(routes):
+                self.call("north", "POST", path, {"enabled": True})
+                for listener in listeners:
+                    subscribed = self.call(listener, "POST", path, {"receive_only": True})
+                    self.assertEqual(subscribed, {"enabled": True, "samples": []})
+                clip = {"samples": [96 + index, 160] * 32}
+                self.call("north", "POST", path, clip, status=201)
+                for listener in listeners:
+                    self.assertEqual(self.call(listener, "GET", path)["samples"],
+                                     [clip | {"sender_id": self.roles["north"]}])
+
     def test_instance_signal_survives_leadership_transfer(self):
         """Keep both listeners in the same room while they exchange leadership."""
         path = "/world/party/instance/signal"

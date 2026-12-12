@@ -105,6 +105,20 @@ class SceneFramesTest(unittest.TestCase):
             'courtyard_gate': 'matched', 'courtyard_wall': 'matched', 'courtyard_bed': 'mismatch',
         })
 
+    def test_black_path_preserves_gate_and_wall_across_renderers(self):
+        """Check the same landmarks and surface in both archived black-ground captures."""
+        path = PROFILE.parent / 'abyssal-realm-3505-renderers.json'
+        profile = json.loads(path.read_text(encoding='utf-8'))
+        reference = load_frame(ROOT / profile['reference'])
+        frames = [load_frame(FRAMES / folder / '3505.png') for folder in ('entry', 'swiftshader-repeat')]
+        gate, wall, lighting = compare(reference, frames, profile)
+        self.assertEqual((gate['status'], wall['status']), ('matched', 'matched'))
+        self.assertEqual(lighting['status'], 'mismatch')
+        for sample in lighting['observations']:
+            self.assertEqual(sample['state'], 'local_lighting_change')
+            self.assertEqual(sample['luma'][1], 0)
+            self.assertAlmostEqual(sample['luma'][0], lighting['reference_luma'][0], delta=8)
+
     def test_persistent_local_darkening_is_a_lighting_mismatch(self):
         profile = json.loads((PROFILE.parent / 'cuju-464.json').read_text(encoding='utf-8'))
         reference = load_frame(FRAMES / 'structures/464-entry.png')

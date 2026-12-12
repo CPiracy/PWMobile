@@ -1,0 +1,18 @@
+{
+  "scene_class": 3505,
+  "camera": "Floor 0, 960x540, gate posts at y=65, path below the left flowerbed",
+  "renderer": "Mesa llvmpipe",
+  "reference": "research/screenshots/map-acceptance/mesa/3505.png",
+  "pixel_offset": 8,
+  "regions": [
+    {"label": "gate_posts", "box": [380, 54, 549, 121], "min_score": 0.55},
+    {"label": "left_wall", "box": [217, 51, 383, 126], "min_score": 0.55}
+  ],
+  "lighting": {
+    "max_luma_delta": 8,
+    "regions": [
+      {"label": "wall", "box": [238, 82, 370, 114]},
+      {"label": "path", "box": [92, 242, 306, 281]}
+    ]
+  }
+}

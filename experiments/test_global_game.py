@@ -31110,6 +31110,22 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(list(restarted.receive()), [])
 
     @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
+    def test_bigworld_peer_restart_drops_its_backlog_without_interrupting_a_neighbor(self):
+        """Keep the live peer current while a third endpoint misses messages."""
+        with closing(LocalRelay(self.directory, 1, (2, 3))) as sender, closing(
+            LocalRelay(self.directory, 2, (1,))
+        ) as neighbor:
+            with closing(LocalRelay(self.directory, 3, (1,))):
+                sender.send(b"queued")
+                self.assertEqual(list(neighbor.receive()), [b"queued"])
+            sender.send(b"offline")
+            self.assertEqual(list(neighbor.receive()), [b"offline"])
+            with closing(LocalRelay(self.directory, 3, (1,))) as restarted:
+                sender.send(b"current")
+                self.assertEqual(list(neighbor.receive()), [b"current"])
+                self.assertEqual(list(restarted.receive()), [b"current"])
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
     def test_bigworld_relay_requires_queued_delivery_and_an_eligible_world(self):
         """Prevent cross-process chat from blocking the server's timer thread."""
         profile = {"server_level": 14, "minimum_server_level": 15, "minimum_role_level": 1,

@@ -942,6 +942,66 @@ class PartyTest(unittest.TestCase):
             with closing(sqlite3.connect(self.database)) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 1)
 
+    def test_concurrent_final_ready_and_cancel_settle_once_across_relogin(self):
+        """Settle a final confirmation racing cancellation for the same proposal."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        with self.serve():
+            self.reach_annex("north", "west")
+            self.call("north", "POST", path, join)
+            proposal = self.call("west", "POST", path, join)
+            ready = {"action": "ready", "proposal_id": proposal["proposal_id"]}
+            cancel = {"action": "cancel", "proposal_id": proposal["proposal_id"]}
+            confirmed = self.call("north", "POST", path, ready)
+            self.assertTrue(confirmed["confirmed"])
+
+            cancelled, final_ready = together(
+                lambda: request(self.port, "POST", path, self.tokens["north"], cancel),
+                lambda: request(self.port, "POST", path, self.tokens["west"], ready),
+            )
+
+            if cancelled == (200, {"status": "idle"}):
+                self.assertEqual(final_ready, (409, {"error": "match_proposal_unavailable"}))
+                expected_status = {"status": "idle"}
+                expected_party = None
+            else:
+                self.assertEqual(cancelled, (409, {"error": "match_proposal_unavailable"}))
+                self.assertEqual(final_ready[0], 200)
+                self.assertEqual(final_ready[1]["status"], "grouped")
+                expected_status = final_ready[1]
+                expected_party = final_ready[1]["party"]
+
+            for player in ("north", "west"):
+                status, session = request(self.port, "POST", "/session", ACCOUNTS[player])
+                self.assertEqual(status, 201, session)
+                self.tokens[player] = session["token"]
+                self.enter(player)
+                self.assertEqual(self.call(player, "GET", path), expected_status)
+                self.assertEqual(self.party(player)["party"], expected_party)
+                self.call(player, "POST", path, ready, status=409)
+                self.call(player, "POST", path, cancel, status=409)
+
+            with closing(sqlite3.connect(self.database)) as database:
+                party_rows = database.execute("SELECT id FROM parties").fetchall()
+                if expected_party is None:
+                    self.assertEqual(party_rows, [])
+                else:
+                    self.assertEqual(party_rows, [(expected_party["id"],)])
+                    instances = database.execute("""
+                        SELECT id FROM party_instances WHERE party_id = ? AND status = 'active'
+                    """, (expected_party["id"],)).fetchall()
+                    self.assertEqual(instances, [])
+
+            if expected_party is not None:
+                opened = self.command("north", "party_travel", "annex-gate")["instance"]
+                joined = self.command("west", "party_travel", "annex-gate")["instance"]
+                self.assertEqual(joined, opened)
+                with closing(sqlite3.connect(self.database)) as database:
+                    instances = database.execute(
+                        "SELECT id FROM party_instances WHERE party_id = ?", (expected_party["id"],),
+                    ).fetchall()
+                    self.assertEqual(instances, [(opened["id"],)])
+
     def test_legacy_matchmaking_table_is_discarded_on_upgrade(self):
         """Drop the old persistent queue while allowing roles to submit fresh requests."""
         path = "/world/matchmaking"

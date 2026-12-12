@@ -1,7 +1,10 @@
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from contextlib import closing, contextmanager
+import os
 from pathlib import Path
+from shutil import which
 from sqlite3 import connect
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -221,6 +224,41 @@ class LocalFriendsTest(unittest.TestCase):
             self.act("recipient", "block", sender["id"])
             self.assertEqual(self.call("GET", path, self.tokens["recipient"]), {"messages": []})
             self.call("POST", path, self.tokens["sender"], clip | {"request_id": "again"}, status=403)
+
+    @unittest.skipUnless(which("arecord") and which("aplay"), "requires ALSA utilities")
+    def test_inbox_records_and_plays_a_clip_on_virtual_devices(self):
+        """Route two tones through file-only ALSA devices and a restarted inbox."""
+        path = "/world/friends/inbox"
+        root = self.database.parent
+        config = root / "audio.conf"
+        config.write_text(
+            'pcm.silence { type null }\n'
+            'pcm.source { type file slave.pcm "silence" file "/dev/null" infile "tone.raw" format "raw" }\n'
+            'pcm.sink { type file slave.pcm "silence" file "played.raw" format "raw" }\n',
+            encoding="ascii",
+        )
+        expected = bytes([112] * 8 + [144] * 8) * 250 + bytes([112] * 4 + [144] * 4) * 500
+        (root / "tone.raw").write_bytes(expected)
+        options = {"env": dict(os.environ, ALSA_CONFIG_PATH=str(config)), "cwd": root, "check": True, "timeout": 5}
+        fmt = ["-q", "-t", "raw", "-c", "1", "-f", "U8", "-r", "8000"]
+        clip = subprocess.run(["arecord", "-D", "source", *fmt, "-d", "1"], capture_output=True, **options)
+        self.assertEqual(clip.stdout, expected)
+        with self.serve():
+            sender, recipient = self.enter("sender"), self.enter("recipient")
+            self.act("sender", "invite", recipient["id"])
+            self.act("recipient", "accept", sender["id"])
+            self.call("POST", path, self.tokens["sender"], {
+                "request_id": "record", "recipient_id": recipient["id"], "pcm_u8": b64encode(clip.stdout).decode(),
+            })
+        with self.serve():
+            self.enter("recipient", recipient)
+            message, = self.call("GET", path, self.tokens["recipient"])["messages"]
+            pcm = b64decode(message["audio"]["pcm_u8"], validate=True)
+            self.assertEqual(message["audio"]["sample_rate_hz"], 8000)
+            subprocess.run(["aplay", "-D", "sink", *fmt], input=pcm, **options)
+        played = (root / "played.raw").read_bytes()
+        self.assertEqual(played[:len(expected)], expected)
+        self.assertLessEqual(set(played[len(expected):]), {128})
 
     def test_friend_message_retry_recovers_only_the_senders_receipt_after_block(self):
         """Recover a committed receipt without delivering a new blocked message."""

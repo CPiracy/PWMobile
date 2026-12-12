@@ -4947,11 +4947,23 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-                if role is None or (update := self.server.artifacts.upgrade_sync(database, role, *request)) is None:
+                if role is None:
+                    return
+                xiu_zhen = self.server.practice_xiu_zhen
+                level = xiu_zhen[1] if xiu_zhen is not None and xiu_zhen[0] == self.role_id else 0
+                upgrade = self.server.artifacts.upgrade_sync(
+                    database, role, *request, xiu_zhen=level, default_silver=self.server.wallet_defaults.get(SILVER_COIN, 0)
+                )
+                if upgrade is None:
                     return
         except sqlite3.IntegrityError:
             record("game_artifact_sync_rejected", role_id=self.role_id, data_id=request[0])
             return
+        changes, balance, update = upgrade
+        if changes:
+            self.publish_bag_slots(changes)
+        if balance is not None:
+            self.publish_wallet({SILVER_COIN: balance})
         self.reply(ARTIFACT_SYNC_DATA, update)
 
     def send_role_view(self, role):
@@ -8385,6 +8397,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(book.upgrade and book.upgrade.silver_cost for book in self.sacred_books.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.constellation is not None and any(slot.silver_cost for slot in self.constellation.slots.values()):
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
+        if self.artifacts is not None and any(artifact.sync_cost for artifact in self.artifacts.artifacts.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.world_chat_cooldown = world_chat_cooldown
         self.guild_horn = guild_horn or guild_horn_item_id is not None

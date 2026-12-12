@@ -6,7 +6,9 @@ import unittest
 
 from global_game import GlobalGameServer
 from global_wire import integer, scalar_fields
+from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 import test_global_artifacts as equipment
+import test_global_practice as practice_fixture
 
 
 UNOWNED = 871303
@@ -31,6 +33,74 @@ class GlobalArtifactSyncTest(unittest.TestCase):
     create = fixture.create
     read_scene = fixture.read_scene
     flush_commands = fixture.flush_commands
+
+    def test_war_drum_sync_spends_scroll_and_silver_once(self):
+        """Check the selected War Drum price and persist one charged Sync step."""
+        profile = {"capacity": 4, "artifacts": {"13": {
+            "minimum_level": 119, "quality": 0, "color": 3, "base_level": 2, "initial_sync_level": 2,
+            "sync_cost": {"item_id": 130021, "quantity": 1, "silver_cost": 5000, "minimum_xiu_zhen": 100},
+        }}}
+        practice = {"xiu_zhen": {"role_id": 1, "level": 100}, "nodes": None}
+        bag = {"slots": 4, "items": {"130021": {"max_stack": 99, "bound": True}}}
+        factory = partial(GlobalGameServer, artifacts=profile, practice=practice)
+        request = integer(1, 13) + integer(2, 3)
+        with (self.serve(bag=bag, starting_stats=equipment.fixture.LAB_STARTING_STATS,
+                         game_factory=factory) as (web, game), closing(web.connect()) as database):
+            role = game.create_role("local", "WarDrumSync", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.prepare_artifact("local", role, 0, 13))
+            self.assertTrue(game.grant_item("local", role, 130021, 1))
+            with database:
+                database.execute("UPDATE global_role_stats SET level = 119 WHERE character_id = ?", (role,))
+                save_wallet_balance(database, role, SILVER_COIN, 4999)
+            for reentry in (False, True):
+                with self.connect(game, self.ticket(web, equipment.fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.read_scene(client, role, level=119, config=equipment.SYNC_CONFIG)
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11127, repeated=True)
+                    snapshot = self.take(client, 12789)
+                    self.assertEqual(dict(scalar_fields(snapshot[1])), {1: 13, 2: 1, 3: 3 if reentry else 2})
+                    practice_fixture.GlobalPracticeTest.replies(self, client)
+                    if reentry:
+                        self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 0)
+                        break
+                    before = tuple(database.iterdump())
+                    client.send(11520, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), before)
+                    with database:
+                        save_wallet_balance(database, role, SILVER_COIN, 5000)
+                    game.practice_xiu_zhen = (role, 99)
+                    before = tuple(database.iterdump())
+                    client.send(11520, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), before)
+                    game.practice_xiu_zhen = (role, 100)
+                    with database:
+                        database.execute("""
+                            CREATE TRIGGER reject_paid_sync BEFORE INSERT ON global_artifact_sync_levels
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    before = tuple(database.iterdump())
+                    client.send(11520, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), before)
+                    with database:
+                        database.execute("DROP TRIGGER reject_paid_sync")
+                    client.send(11520, request)
+                    self.take(client, 10408)
+                    self.assertEqual(self.take(client, 12432)[10], 0)
+                    updated = self.take(client, 12789)
+                    self.assertEqual(dict(scalar_fields(updated[1])), {1: 13, 2: 1, 3: 3})
+                    self.assertEqual(updated[2], 1)
+                    self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 0)
+                    self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
+                    before = tuple(database.iterdump())
+                    client.send(11520, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), before)
 
     def test_artifact_sync_refuses_invalid_requests_and_persists_upgrade(self):
         """Check Sync data by BaseId on entry, refusal, upgrade and re-entry."""

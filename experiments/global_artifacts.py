@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
-from global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
+from global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer, spend_material
+from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import blob, integer, scalar_fields
 
 
@@ -63,6 +64,16 @@ class UpgradeMaterial:
 
 
 @dataclass(frozen=True)
+class SyncCost:
+    """Define the item, silver, and Cultivation requirement of an authored Sync step."""
+
+    item_id: int
+    quantity: int
+    silver_cost: int
+    minimum_xiu_zhen: int
+
+
+@dataclass(frozen=True)
 class Artifact:
     """Define the equip threshold and visible metadata for one authored artifact."""
 
@@ -72,6 +83,7 @@ class Artifact:
     base_level: int
     upgrade_material: UpgradeMaterial | None
     initial_sync_level: int | None
+    sync_cost: SyncCost | None
 
     def pack_entry(self, data_id, position, base_level):
         """Encode one position and its visible artifact properties.
@@ -123,7 +135,7 @@ class ArtifactPack:
                     or not positive_item_integer(int(key))):
                 raise ValueError("Invalid artifact data ID")
             if (not isinstance(row, dict)
-                    or row.keys() - {"upgrade_material", "initial_sync_level", "acquisition_material"}
+                    or row.keys() - {"upgrade_material", "initial_sync_level", "acquisition_material", "sync_cost"}
                     != {"minimum_level", "quality", "color", "base_level"}
                     or not positive_item_integer(row["minimum_level"])
                     or any(type(row[field]) is not int or not 0 <= row[field] <= MAX_ITEM_INTEGER
@@ -138,6 +150,14 @@ class ArtifactPack:
             sync_level = row.get("initial_sync_level")
             if sync_level is not None and (type(sync_level) is not int or not 0 <= sync_level < MAX_ITEM_INTEGER):
                 raise ValueError("Artifact Sync requires an initial level with room for one increase")
+            sync_cost = row.get("sync_cost")
+            if sync_cost is not None:
+                if (sync_level is None or bag is None or not isinstance(sync_cost, dict)
+                        or sync_cost.keys() != {"item_id", "quantity", "silver_cost", "minimum_xiu_zhen"}
+                        or not all(map(positive_item_integer, sync_cost.values()))
+                        or sync_cost["item_id"] not in bag.items):
+                    raise ValueError("Artifact Sync cost requires a Sync level, Bag item, price and Cultivation level")
+                sync_cost = SyncCost(**sync_cost)
             properties = dict(row)
             acquisition = properties.pop("acquisition_material", None)
             if acquisition is not None:
@@ -152,7 +172,7 @@ class ArtifactPack:
                     raise ValueError("Artifact acquisition items must be unique")
                 acquisitions[acquisition["item_id"]] = (int(key), acquisition["position"])
             artifacts[int(key)] = Artifact(**(properties | {
-                "upgrade_material": material, "initial_sync_level": sync_level,
+                "upgrade_material": material, "initial_sync_level": sync_level, "sync_cost": sync_cost,
             }))
         return cls(config["capacity"], artifacts, acquisitions)
 
@@ -298,7 +318,7 @@ class ArtifactPack:
                 entries.extend(sync_entry(data_id, level))
         return bytes(entries) + integer(2, SYNC_ALL) if entries else None
 
-    def upgrade_sync(self, database, role, data_id, target_level):
+    def upgrade_sync(self, database, role, data_id, target_level, *, xiu_zhen=0, default_silver=0):
         """Persist the configured artifact's one authored Sync step.
 
         Args:
@@ -306,8 +326,10 @@ class ArtifactPack:
             role: Authenticated character read in the current transaction.
             data_id: Requested artifact base ID.
             target_level: Explicit target Sync level.
+            xiu_zhen: Current Cultivation level advertised to this role.
+            default_silver: Balance before the first wallet write.
         Returns:
-            A one-record Sync payload or None on refusal.
+            Changed Bag slots, any new silver balance and the Sync payload, or None on refusal.
         Raises:
             IntegrityError: A checked write failed and needs rollback.
         """
@@ -324,12 +346,21 @@ class ArtifactPack:
             SELECT 1 FROM global_artifact_sync_levels WHERE character_id = ? AND data_id = ?
         """, (role_id, data_id)).fetchone():
             return None
+        changes, balance = {}, None
+        if (cost := artifact.sync_cost) is not None:
+            current_silver = wallet_balance(database, role_id, SILVER_COIN, default_silver)
+            if xiu_zhen < cost.minimum_xiu_zhen or current_silver < cost.silver_cost:
+                return None
+            if (changes := spend_material(database, role_id, cost.item_id, cost.quantity)) is None:
+                return None
+            balance = current_silver - cost.silver_cost
+            save_wallet_balance(database, role_id, SILVER_COIN, balance)
         saved = database.execute("""
             INSERT INTO global_artifact_sync_levels (character_id, data_id, sync_level) VALUES (?, ?, ?)
         """, (role_id, data_id, target_level))
         if saved.rowcount != 1:
             raise IntegrityError("Could not save the checked artifact Sync level")
-        return sync_entry(data_id, target_level) + integer(2, UPDATE_ONE)
+        return changes, balance, sync_entry(data_id, target_level) + integer(2, UPDATE_ONE)
 
 
 def sync_entry(data_id, level):

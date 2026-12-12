@@ -8584,6 +8584,8 @@ class GlobalGameServer(ThreadingTCPServer):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
             if self.currency_exchange.allow_silver_ingots:
                 self.wallet_defaults.setdefault(SILVER_INGOTS, 0)
+            if self.currency_exchange.allow_gold_ingots:
+                self.wallet_defaults.setdefault(YUANBAO, 0)
         if (self.mail is not None or any(quest.silver for quest in self.missions.values())
                 or any(entry.silver for entry in achievement_level_records)
                 or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):

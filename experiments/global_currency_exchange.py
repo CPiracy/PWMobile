@@ -2,13 +2,14 @@
 
 from dataclasses import dataclass
 
-from global_shop import GOLD_COIN, MAX_BALANCE, SILVER_COIN, SILVER_INGOTS, save_wallet_balance, wallet_balance
+from global_shop import GOLD_COIN, MAX_BALANCE, SILVER_COIN, SILVER_INGOTS, YUANBAO, save_wallet_balance, wallet_balance
 from global_wire import scalar_fields
 
 
 REQUEST = 12878
 RESULT = 11952
 SILVER_INGOT_RATE = 600
+GOLD_INGOT_RATE = 6000
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,7 @@ class CoinExchange:
     rate: int
     fee: int
     allow_silver_ingots: bool = False
+    allow_gold_ingots: bool = False
 
     def settle(self, database, role_id, defaults, source, amount):
         """Convert a supported source to Silver Coin within a write transaction.
@@ -39,6 +41,8 @@ class CoinExchange:
             credit = amount * self.rate - self.fee
         elif source == SILVER_INGOTS and self.allow_silver_ingots:
             credit = amount * SILVER_INGOT_RATE
+        elif source == YUANBAO and self.allow_gold_ingots:
+            credit = amount * GOLD_INGOT_RATE
         else:
             return None
         remaining = wallet_balance(database, role_id, source, defaults[source]) - amount
@@ -54,7 +58,7 @@ def parse_profile(config):
     """Validate the authored conversion rate and flat silver fee.
 
     Args:
-        config: JSON object with rate, fee and optional allow_silver_ingots,
+        config: JSON object with rate, fee and optional ingot flags,
             or None to disable settlement.
 
     Returns:
@@ -65,7 +69,7 @@ def parse_profile(config):
     """
     if config is None:
         return None
-    if not isinstance(config, dict) or config.keys() - {"allow_silver_ingots"} != {"rate", "fee"}:
+    if not isinstance(config, dict) or config.keys() - {"allow_silver_ingots", "allow_gold_ingots"} != {"rate", "fee"}:
         raise ValueError("Currency exchange requires a rate and fee")
     rate, fee = config["rate"], config["fee"]
     if type(rate) is not int or type(fee) is not int or not 0 <= fee < rate <= MAX_BALANCE:
@@ -73,7 +77,10 @@ def parse_profile(config):
     allow_silver_ingots = config.get("allow_silver_ingots", False)
     if type(allow_silver_ingots) is not bool:
         raise ValueError("Currency exchange allow_silver_ingots must be a boolean")
-    return CoinExchange(rate, fee, allow_silver_ingots)
+    allow_gold_ingots = config.get("allow_gold_ingots", False)
+    if type(allow_gold_ingots) is not bool:
+        raise ValueError("Currency exchange allow_gold_ingots must be a boolean")
+    return CoinExchange(rate, fee, allow_silver_ingots, allow_gold_ingots)
 
 
 def request_fields(payload):

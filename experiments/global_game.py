@@ -247,6 +247,9 @@ PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
 PRACTICE_ADMISSION_REQUEST = 11449
 GUILD_LEAGUE_SCENE = 147
+CUJU_SCENE = 464
+CUJU_SCORE = 13041
+CUJU_RESULT = 10068
 PRACTICE_BATTLE_START = 11155
 PRACTICE_BATTLE_SCORE = 13057
 PRACTICE_BATTLE_RESULT = 10943
@@ -1583,6 +1586,7 @@ class GameHandler(BaseRequestHandler):
         self.equipment_slots = set()
         self.mail_expirations = {}
         self.attack_sequence = None
+        self.cuju_score_snapshot = None
         self.loudspeaker_sequence = None
         self.guild_horn_sequence = None
         self.refine_sequence = None
@@ -1955,6 +1959,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_practice_counter_buff(int(effect_time * 1000))
                 if self.practice_result_due(effect_time):
                     self.server.publish_practice_score(self.scene, listener=self)
+                    if self.scene.ball_round_id is not None:
+                        self.sync_cuju_score(self.scene.ball_round_id)
                 if self.next_mount_skin_deadline is not None and effect_time >= self.next_mount_skin_deadline:
                     self.sync_mount_wardrobe(int(effect_time))
                 self.expire_mail(wall_time)
@@ -2958,6 +2964,8 @@ class GameHandler(BaseRequestHandler):
                     visual = self.server.weapon_visual(self.role_id)
                     self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
                     self.server.publish_practice_score(self.scene, listener=self)
+                    if self.scene.ball_round_id is not None:
+                        self.sync_cuju_score(self.scene.ball_round_id)
                 if self.server.scene_players or self.server.guild_training is not None:
                     self.publish_current_guild()
                 if self.server.guild_alliance_propose and self.server.guild_alliance_accept:
@@ -3472,6 +3480,48 @@ class GameHandler(BaseRequestHandler):
             timer.start()
         elif result is not None:
             self.publish_attack(skill_id, target_id, result)
+
+    def sync_cuju_score(self, round_id):
+        """Publish the saved board and result for this confirmed Cuju scene entry."""
+        with self.send_lock:
+            player = self.scene_player
+            if (self.scene.class_id != CUJU_SCENE or self.scene.ball_round_id != round_id
+                    or not self.owns_scene_player(player)):
+                return
+            previous = self.cuju_score_snapshot
+            if previous is not None and previous[0] is not player:
+                previous = None
+            try:
+                with closing(self.server.world.connect()) as database:
+                    database.execute("BEGIN")
+                    row = local_round.owned_round(database, self.role_id, round_id)
+                    if row["ball_version"] is None or row["deadline"] is None:
+                        return
+                    _, red, blue = local_round.ball_scores(row)
+                    scores = red, blue
+                    finished = bool(row["finished"] and row["left_by"] is None)
+                    if previous is not None and previous[1:] == (scores, finished):
+                        return
+                    ids = row["first_id"], row["second_id"]
+                    roles = {role["id"]: role for role in database.execute("""
+                        SELECT c.id, c.name, g.sex, g.profession
+                        FROM characters AS c JOIN global_roles AS g ON g.character_id = c.id
+                        WHERE c.id IN (?, ?)
+                    """, ids)}
+            except (RuleError, sqlite3.Error):
+                return
+            if len(roles) != 2:
+                return
+            for index, role_id in enumerate(ids):
+                if previous is None or scores[index] != previous[1][index]:
+                    role = roles[role_id]
+                    packet = (integer(1, role_id) + integer(2, role["profession"]) + blob(3, role["name"].encode())
+                              + integer(4, scores[index]) + integer(5, index + 1)
+                              + integer(6, red) + integer(7, blue) + integer(8, role["sex"]))
+                    self.write_reply(CUJU_SCORE, packet, expected_player=player)
+            if finished and (previous is None or not previous[2]):
+                self.write_reply(CUJU_RESULT, b"", expected_player=player)
+            self.cuju_score_snapshot = player, scores, finished
 
     def use_ball_skill(self, action):
         """Apply one native scene cast to the selected role's authored round.
@@ -9106,6 +9156,15 @@ class GlobalGameServer(ThreadingTCPServer):
                         or self.card_formation.rank_material_guid is not None):
                     database.execute(global_card_formation.RANK_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
+
+    def publish_cuju_score(self, round_id):
+        """Refresh authorized scene entries after the local ball action commits."""
+        with self.connections_lock:
+            peers = tuple(peer for peer in self.connections if peer.scene is not None
+                          and peer.scene.class_id == CUJU_SCENE and peer.scene.ball_round_id == round_id)
+        for peer in peers:
+            with suppress(OSError):
+                peer.sync_cuju_score(round_id)
 
     def broadcast_gather_removed(self, scene, source):
         with self.connections_lock:

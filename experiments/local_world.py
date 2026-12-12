@@ -1461,6 +1461,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
+            if update and self.server.game is not None and "ball" in result.get("round", {}):
+                self.server.game.publish_cuju_score(result["round"]["id"])
             self.reply(status, result)
 
     def party_state(self, account, body=None):

@@ -173,14 +173,26 @@ class CardFormation:
         return None
 
     def requested_active_array(self, payload):
-        """Decode a native open or close operation for a configured array."""
+        """Decode a native open or close operation for a configured array.
+
+        The client can write an explicit zero card GUID because an array
+        operation selects a formation without acting on an individual card.
+
+        Args:
+            payload: Encoded operation and formation index.
+
+        Returns:
+            The operation and index, or None for a different request.
+        """
         try:
-            fields = list(scalar_fields(payload, wire_types={1: 0, 4: 0}))
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
         except (IndexError, ValueError):
             return None
         values = dict(fields)
-        if (len(fields) == 2 and len(values) == 2 and set(values) == {1, 4}
-                and values[1] in (OPEN_ARRAY, CLOSE_ARRAY) and values[4] in range(self.array_count)):
+        if len(fields) != len(values) or values.pop(2, 0) != 0:
+            return None
+        if (values.keys() == {1, 4} and values[1] in (OPEN_ARRAY, CLOSE_ARRAY)
+                and values[4] in range(self.array_count)):
             return values[1], values[4]
         return None
 

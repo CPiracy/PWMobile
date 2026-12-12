@@ -28369,7 +28369,9 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?", (role,),
                     ).fetchone()
                     self.assertEqual(active[0], 0)
-                client.send(10498, integer(1, 7) + integer(4, 1))
+                client.send(10498, integer(1, 7) + integer(2, guid) + integer(4, 1))
+                self.flush_commands(client)
+                client.send(10498, integer(1, 7) + integer(2, 0) + integer(4, 1))
                 verify(client, 1, 6, [0, None])
                 client.send(10498, integer(1, 0) + integer(2, guid) + integer(4, 1) + integer(4, 2))
                 verify(client, 1, 4, [0, 2])

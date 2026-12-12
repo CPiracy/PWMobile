@@ -298,6 +298,85 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 self.select_role(web, token, role)
                 self.assertEqual(self.guild(web, token)["pacts"], [active])
 
+    def test_only_a_current_leader_can_dissolve_an_active_alliance(self):
+        """Dissolve either side's active pact and preserve the result across entry."""
+        accounts = game_tests.ACCOUNTS | {"member": MEMBER_KEY}
+        keys = game_tests.TEST_KEY, game_tests.OTHER_KEY, MEMBER_KEY
+        factory = partial(GlobalGameServer, guild_alliance_accept=True, guild_alliance_propose=True)
+        with self.serve(SCENE, accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            tokens, clients, roles = [], [], []
+            for account, key, name in zip(accounts, keys, ("CedarHarbor", "OakCove", "TansyGrove")):
+                role = game.create_role(account, name, {2: 0, 3: 1}, ())["id"]
+                token, ticket = self.ticket(web, key)
+                self.select_role(web, token, role)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.enter(client, role)
+                tokens.append(token)
+                clients.append(client)
+                roles.append(role)
+            source_client, recipient_client, member = clients
+            source = self.guild(web, tokens[0], "create", name="Cedar Harbor")["id"]
+            recipient = self.guild(web, tokens[1], "create", name="Oak Cove")["id"]
+            self.guild(web, tokens[0], "invite", target=roles[2])
+            self.guild(web, tokens[2], "accept", guild_id=source)
+
+            for leader, other, leader_guild, other_guild in (
+                (source_client, recipient_client, source, recipient),
+                (recipient_client, source_client, recipient, source),
+            ):
+                source_client.send(12064, blob(1, integer(1, recipient) + integer(2, 1)) + integer(2, 0))
+                for chief in (source_client, recipient_client):
+                    self.take(chief, 10817)
+                    self.flush_commands(chief)
+
+                dissolve = integer(1, other_guild) + integer(2, 2)
+                leader.send(12136, dissolve)
+                self.flush_commands(leader)
+                self.assertEqual(self.guild(web, tokens[0])["pacts"][0]["status"], "pending")
+                recipient_client.send(12136, integer(1, source) + integer(2, 0))
+                for chief in (source_client, recipient_client):
+                    self.take(chief, 10817)
+                    self.flush_commands(chief)
+
+                for client, body in ((member, integer(1, recipient) + integer(2, 2)),
+                                     (leader, integer(1, leader_guild) + integer(2, 2)),
+                                     (leader, dissolve + integer(2, 2))):
+                    client.send(12136, body)
+                    self.flush_commands(client)
+                self.assertEqual(self.guild(web, tokens[0])["pacts"][0]["status"], "active")
+                for client, ally in ((leader, other_guild), (other, leader_guild)):
+                    client.send(11369)
+                    self.assertEqual(self.take(client, 11279)[44], ally)
+
+                leader.send(12136, dissolve)
+                leader.send(12136, dissolve)
+                self.flush_commands(leader)
+                for client, own in ((source_client, source), (recipient_client, recipient), (member, source)):
+                    client.send(11369)
+                    self.assertEqual(self.take(client, 11279), {1: own})
+                for token in tokens:
+                    self.assertNotIn("pacts", self.guild(web, token))
+
+            recipient_token, ticket = self.ticket(web, keys[1])
+            with self.connect(game, ticket) as rejoined:
+                self.enter(rejoined, roles[1], snapshot=b"")
+                rejoined.send(11369)
+                self.assertEqual(self.take(rejoined, 11279), {1: recipient})
+
+            proposal = self.guild(web, tokens[0], "propose_pact", target=recipient)["pacts"][0]
+            self.select_role(web, recipient_token, roles[1])
+            self.guild(web, recipient_token, "accept_pact", target=proposal["id"])
+
+        accept_only = partial(GlobalGameServer, guild_alliance_accept=True)
+        with self.serve(SCENE, accounts=accounts, game_factory=accept_only) as (web, game):
+            token, ticket = self.ticket(web, keys[1])
+            self.select_role(web, token, roles[1])
+            with self.connect(game, ticket) as chief:
+                self.enter(chief, roles[1])
+                chief.send(12136, integer(1, source) + integer(2, 2))
+                self.flush_commands(chief)
+                self.assertEqual(self.guild(web, token)["pacts"][0]["status"], "active")
+
     def test_guild_info_reports_only_one_active_alliance_to_its_members(self):
         """Refresh a single confirmed alliance and omit ambiguous or unowned data."""
         accounts = game_tests.ACCOUNTS | {"member": MEMBER_KEY, "observer": OBSERVER_KEY}

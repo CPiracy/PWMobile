@@ -381,6 +381,7 @@ GUILD_ALLIANCE_APPLY_LIST = 10817
 PROPOSE_GUILD_ALLIANCE = 0
 ACCEPT_GUILD_ALLIANCE = 0
 DECLINE_GUILD_ALLIANCE = 1
+DISSOLVE_GUILD_ALLIANCE = 2
 AUTHORED_GUILD_PROPOSAL_DAYS = 1
 NO_GUILD = 2**64 - 1
 NEARBY_CHAT_CHANNEL = 0
@@ -10089,25 +10090,29 @@ class GlobalGameServer(ThreadingTCPServer):
             self.notify_pending_alliances(role_id, target)
 
     def respond_to_guild_alliance(self, account_id, role_id, payload):
-        """Accept or decline an incoming alliance proposal through the existing guild rules.
+        """Accept, decline, or dissolve an alliance through the existing guild rules.
 
-        The TCP request names the proposing guild. Resolve its current pending
-        relation while holding the same write transaction as the response.
+        Resolve the named guild's matching relation in the write transaction.
+        Only a pending proposal from that guild can be accepted or declined.
+        Dissolution requires an active alliance and both authored options.
 
         Args:
             account_id: Account expected to own the selected role.
-            role_id: Current role responding to the proposal.
-            payload: Protobuf body with the proposer GUID and operation.
+            role_id: Current role performing the operation.
+            payload: Protobuf body with the other guild's GUID and operation.
         """
         try:
             fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
         except (IndexError, ValueError):
             return
         values = dict(fields)
-        proposer = values.get(1, 0)
+        other_guild = values.get(1, 0)
         operation = values.get(2)
-        if (len(fields) != 2 or not 0 < proposer < 2**63
-                or operation not in (ACCEPT_GUILD_ALLIANCE, DECLINE_GUILD_ALLIANCE)):
+        if (len(fields) != 2 or not 0 < other_guild < 2**63
+                or operation not in (ACCEPT_GUILD_ALLIANCE, DECLINE_GUILD_ALLIANCE, DISSOLVE_GUILD_ALLIANCE)):
+            return
+        dissolve = operation == DISSOLVE_GUILD_ALLIANCE
+        if dissolve and not self.guild_alliance_propose:
             return
         action = "accept_pact" if operation == ACCEPT_GUILD_ALLIANCE else "end_pact"
         with closing(self.world.connect()) as database, database:
@@ -10115,22 +10120,21 @@ class GlobalGameServer(ThreadingTCPServer):
             if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
                 return
             current = local_guild.membership(database, role_id)
-            if current is None or current["id"] == proposer:
+            if current is None or current["id"] == other_guild:
                 return
-            pair = sorted((current["id"], proposer))
-            proposal = database.execute("""
-                SELECT id FROM local_guild_pacts
-                WHERE first_guild_id = ? AND second_guild_id = ? AND proposed_by = ?
-                    AND kind = 'pact' AND status = 'pending'
-            """, (*pair, proposer)).fetchone()
-            if proposal is None:
+            pair = sorted((current["id"], other_guild))
+            relation = database.execute("""
+                SELECT id, proposed_by FROM local_guild_pacts
+                WHERE first_guild_id = ? AND second_guild_id = ? AND kind = 'pact' AND status = ?
+            """, (*pair, "active" if dissolve else "pending")).fetchone()
+            if relation is None or (not dissolve and relation["proposed_by"] != other_guild):
                 return
             try:
-                local_guild.apply(database, role_id, account_id, {"action": action, "target": proposal["id"]})
+                local_guild.apply(database, role_id, account_id, {"action": action, "target": relation["id"]})
             except RuleError:
                 return
-        if self.guild_alliance_propose:
-            self.notify_pending_alliances(role_id, proposer)
+        if not dissolve and self.guild_alliance_propose:
+            self.notify_pending_alliances(role_id, other_guild)
 
     def notify_pending_alliances(self, leader_id, other_guild_id):
         """Refresh both leaders after a TCP alliance change has been committed.

@@ -20241,6 +20241,14 @@ class GlobalGameTest(unittest.TestCase):
             use_skill(two, one, second, 0)
             for client in (one, two):
                 progress(client, 2)
+                self.assertEqual(self.take(client, 11977), {1: 1, 2: scene_id, 11: 85_000})
+            self.flush_commands(one)
+            self.flush_commands(two)
+            self.flush_commands(visitor)
+            for client in (one, two, visitor):
+                client.socket.settimeout(0.1)
+                with self.assertRaises((socket.timeout, TimeoutError)):
+                    client.receive()
             for token, role in zip(tokens[1:], roles):
                 self.assertEqual(result(web, token, role), (200, expected | {"status": "cleared", "cleared": 2}))
 
@@ -20255,6 +20263,11 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: roles[1]})
                 self.read_scene(client, roles[1], class_id=scene_id)
                 acknowledge(client, 5, 5, 2)
+                self.assertEqual(self.take(client, 11977), {1: 1, 2: scene_id, 11: 0})
+                self.flush_commands(client)
+                client.socket.settimeout(0.1)
+                with self.assertRaises((socket.timeout, TimeoutError)):
+                    client.receive()
                 self.assertEqual(result(web, token, roles[1]), (200, expected | {"status": "cleared", "cleared": 2}))
 
         self.database = self.directory / "expired-copy.sqlite3"

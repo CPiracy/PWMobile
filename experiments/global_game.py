@@ -2925,6 +2925,11 @@ class GameHandler(BaseRequestHandler):
                 body = (integer(1, cleared) + integer(2, len(targets)) + integer(3, self.scene.class_id)
                         + integer(4, self.scene.copy_deadline) + integer(5, 0))
                 self.write_reply(COPY_SCENE_PROGRESS, body, expected_player=player)
+                if targets and cleared == len(targets):
+                    remaining_ms = self.scene.copy_deadline * 1000 - int(self.server.world.clock() * 1000)
+                    remaining_ms = min(global_party.INT32_MAX, max(0, remaining_ms))
+                    result = integer(1, 1) + integer(2, self.scene.class_id) + integer(11, remaining_ms)
+                    self.write_reply(COPY_SCENE_RESULT, result, expected_player=player)
 
     def sync_party_drops_locked(self):
         """Reconcile shared ground objects for the current entry and membership."""

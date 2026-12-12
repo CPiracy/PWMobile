@@ -6549,6 +6549,81 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10941, order)
             self.flush_commands(client)
 
+    def test_limit_shop_recovers_committed_purchase_after_bag_reply_loss(self):
+        """Restore one committed limited-shop purchase after its first reply is lost."""
+        bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}
+        profile = {"version": 6, "starting_bound_ingots": 300, "offers": {"37": {
+            "item_id": 4950, "stack": 1, "price": 170, "discount": 98, "limit": 1,
+            "expires_at": 200000, "show_sort": 41, "shop_type": 0,
+        }}}
+        now = 86399
+
+        def game_factory(world, *args, **kwargs):
+            """Use a fixed day and expiry for both server sessions."""
+            world.clock = lambda: now
+            return GlobalGameServer(world, *args, limit_shop=profile, **kwargs)
+
+        serve = partial(self.serve, bag=bag, game_factory=game_factory)
+        order = integer(1, 6) + integer(2, 37) + integer(3, 1) + integer(4, 0)
+
+        def purchase_state(web, role):
+            """Summarize committed item count, wallet and quota."""
+            with closing(web.connect()) as db:
+                item = db.execute("SELECT COUNT(*), MIN(guid), MIN(item_id), MIN(bound), SUM(quantity) "
+                                  "FROM global_bag WHERE character_id = ?", (role,)).fetchone()
+                balance = db.execute("SELECT balance FROM global_wallet "
+                                     "WHERE character_id = ? AND currency_type = 4", (role,)).fetchone()[0]
+                quota = db.execute("SELECT COUNT(*), MIN(goods_index), MIN(day), SUM(quantity) "
+                                   "FROM global_limit_shop_purchases WHERE character_id = ?", (role,)).fetchone()
+            return tuple(item), balance, tuple(quota)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "LimitShopReplyLost")
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 300})
+                fields = self.take(client, 10158, repeated=True)
+                self.assertEqual(fields[0], (1, 6))
+                self.assertEqual([value for tag, value in fields if tag == 7], [1])
+                self.assertEqual([value for tag, value in fields if tag == 13], [0])
+                self.flush_commands(client)
+                with patch("global_game.GameHandler.publish_bag_slots", side_effect=BrokenPipeError) as publish:
+                    client.send(10941, order)
+                    self.assertIsNone(client.receive())
+                publish.assert_called_once()
+
+            committed = purchase_state(web, role)
+            guid = committed[0][1]
+            self.assertEqual(committed, ((1, guid, 4950, 1, 1), 202, (1, 37, 0, 1)))
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                item = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((item[1], item[2], item[3], item[4]), (4950, guid, 1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 51: 202})
+                fields = self.take(client, 10158, repeated=True)
+                self.assertEqual([value for tag, value in fields if tag == 7], [0])
+                self.assertEqual([value for tag, value in fields if tag == 13], [0])
+
+                client.send(10941, order)
+                self.flush_commands(client)
+                client.send(12396)
+                catalogue = self.take(client, 10158, repeated=True)
+                self.assertEqual([value for tag, value in catalogue if tag == 7], [0])
+                self.assertEqual([value for tag, value in catalogue if tag == 13], [0])
+                self.assertEqual(purchase_state(web, role), ((1, guid, 4950, 1, 1), 202, (1, 37, 0, 1)))
+
     def test_daily_limit_shop_enforces_each_offers_maximum_role_level(self):
         """Keep older offers unchanged when a newer offer has a lower cap."""
         bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}

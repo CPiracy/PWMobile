@@ -82,7 +82,7 @@ Star Devour** показал пять True Stars. Два кормления True
 
 Через **Select Trait → Enable** владелец выбрал **Earth>Metal**.
 После нового входа экран сохранил активный эффект и его описание.
-Серверный пересчёт боевых параметров от эффекта остаётся в приёмке.
+[Пересчёт характеристик](#earthmetal-в-характеристиках-и-сравнение-с-классическим-pw)
 
 При заполненных записях пяти Heavenly Stars вкладка **Stargaze**
 показала их имена и уровни. У Life отсутствовал требуемый Water Lv.2,
@@ -93,6 +93,30 @@ Metal и Wood. Один `10309 {1:6,2:1,3:0}` повысил Balance с 1 до 2
 остались прежними. Повторный запуск с повышенным Balance проверен
 по TCP. Недельный предел 2 и подготовленные уровни принадлежат
 авторскому профилю. [TCP-сценарии](../experiments/test_global_game.py) · [#84](https://github.com/CPiracy/PWMobile/issues/84)
+
+### Earth>Metal в характеристиках и сравнение с классическим PW
+
+12 декабря в штатном Global 17990 / ASTC 3715 роль с Moon Starplate
+`37799` и True Star Metal уровня 20 открыла **Stats → Details**.
+Исходный слот Constellation давал Earth ATK 290 при Metal ATK 0.
+**Starplate → Select Trait → Earth>Metal → Enable → Confirm** отправил
+`10309 {1:1,2:2,3:0}`. `11980[4]=1` подтвердил выбор. Следующий
+`12356 → 10333` показал те же числа, что экран **Base Stats**.
+Earth ATK изменился с 290 на 261, Metal ATK с 0 на 29. После перезапуска
+сервера и повторного входа **Details** показал 261 и 29. Кнопка
+**Disable** восстановила Earth ATK 290 и Metal ATK 0. Указанные 10%
+взяты из `LevelValue[1200]` для уровня 20. Отказы без экипировки и
+для звезды ниже порога проверены по TCP. Остальные ранги и округление
+дробной доли требуют отдельных данных.
+[Тест эффекта](../experiments/test_global_starplate_element.py)
+
+В классическом PW 1.7.6 астролябия хранит дополнения в экземпляре
+предмета. `OnActivate` применяет их через `addon_manager`,
+`OnDeactivate` снимает. Коэффициент `GetAddonRatio` использует уровень
+астролябии и aptitude соответствующей позиции. В наблюдаемом Mobile
+экипировка открывает выбор одной Wuxing Trait, а сервер вычисляет её
+из надетой пластины и сохранённой характеристики Constellation.
+[Активация в классическом PW](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/item/item_astrolabe.cpp#L181-L206) · [Коэффициент](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/item/item_astrolabe.cpp#L240-L259)
 
 ### Расход серебра при повышении Sacred Book
 

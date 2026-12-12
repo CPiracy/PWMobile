@@ -27982,11 +27982,19 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual((saved["scene_class"], saved["scene_instance"]), (11, source.instance))
 
     def test_authored_phoenix_admission_is_atomic_and_restores_the_roster(self):
-        """Assign only an approved roster to the configured copy and restore it after reconnect."""
+        """Restore the admitted roster and publish one shared victory to its members."""
         accounts = ACCOUNTS | {"third": "phoenix-third-lab-admission-account",
                                "outsider": "phoenix-outsider-lab-admission-account"}
         source = Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=(1, 2, 3))
-        copy = Scene(43, SPAWN, instance=37, exit_to=6)
+        target, skill, deadline = 8577121, 8577123, 1100
+        copy = Scene(43, SPAWN, instance=37, exit_to=6, copy_deadline=deadline, copy_progress=True,
+                     npcs=(SceneNpc(target, 8577131, SPAWN, 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 3, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 43, "server_id": target, "hp": 5,
+                         "shared_corpse_ms": 1000, "shared_respawn_ms": 1000}],
+        }
         factory = partial(GlobalGameServer, scene_players=True)
         request = integer(1, 43) + integer(2, 1)
 
@@ -28001,11 +28009,11 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(2)
             self.fail(f"Disconnected while waiting for {expected}")
 
-        def barrier(clients):
-            """Verify no scene assignment before each connection's heartbeat response."""
+        def barrier(clients, *, forbid=(10954,)):
+            """Verify that selected packets do not precede the heartbeat response."""
             for client in clients:
                 client.send(1)
-                self.assertEqual(until(client, 2, forbid=(10954,)), b"")
+                self.assertEqual(until(client, 2, forbid=forbid), b"")
 
         def assigned(client, role, scene):
             """Verify the assigned copy identity and acknowledge it as this role."""
@@ -28016,7 +28024,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(dict(scalar_fields(until(client, 12432)))[1], role)
 
         with self.serve(source, extra_scenes=(copy,), game_factory=factory, accounts=accounts,
-                        starting_stats=LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+                        starting_stats=LAB_STARTING_STATS, combat=combat) as (web, game), ExitStack() as stack:
             now = [1000]
             web.clock = lambda: now[0]
             roles = [game.create_role(account_id, name, {2: 0, 3: 1}, ())["id"]
@@ -28093,6 +28101,26 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(saved_rooms(), [(43, 37)] * 3 + [(6, None)])
 
             replacement = select(1, copy)
+            admitted = (leader, replacement, third)
+            expected_progress = {1: 0, 2: 1, 3: 43, 4: deadline, 5: 0}
+            for client in admitted:
+                initial_progress = dict(scalar_fields(until(client, 11038, forbid=(11977,))))
+                self.assertEqual(initial_progress, expected_progress)
+
+            attack = integer(1, skill) + integer(2, target)
+            leader.send(12890, attack)
+            for client in admitted:
+                self.assertEqual(dict(scalar_fields(until(client, 10672, forbid=(11977,)))),
+                                 {1: target, 2: 2})
+
+            replacement.send(12890, attack)
+            for client in admitted:
+                progress = dict(scalar_fields(until(client, 11038, forbid=(11977,))))
+                self.assertEqual(progress, expected_progress | {1: 1})
+                result = dict(scalar_fields(until(client, 11977)))
+                self.assertEqual(result, {1: 1, 2: 43, 11: (deadline - now[0]) * 1000})
+            barrier((*admitted, outsider), forbid=(10954, 11977))
+
             replacement.send(10449, b"")
             assigned(replacement, roles[1], source)
             barrier((leader, third, outsider))

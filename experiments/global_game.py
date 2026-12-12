@@ -385,6 +385,8 @@ SELF_ROLE_VIEW = 10333
 SYNC_ATTRIBUTES = 12432
 RECHARGE_CATALOG_REQUEST = 10792
 RECHARGE_CATALOG_VISIBILITY = 10289
+RECHARGE_REQUEST = 12151
+CENTRE_NOTICE = 10006
 SYNC_RECHARGE_DATA = 12229
 MANUAL_LEVEL_UP = 10381
 BROADCAST_ATTRIBUTES = 10716
@@ -2586,6 +2588,11 @@ class GameHandler(BaseRequestHandler):
         if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
             if not transform(body, self.nonce):
                 self.reply(RECHARGE_CATALOG_VISIBILITY, integer(1, int(self.server.recharge_catalog)))
+            return
+        if message == RECHARGE_REQUEST:
+            if (self.server.recharge_catalog and self.scene_acknowledged and not self.role_selection_pending
+                    and lab_test_recharges.is_ordinary_recharge_request(transform(body, self.nonce))):
+                self.reply(CENTRE_NOTICE, blob(1, b"#{154533}"))
             return
         if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
             self.update_mailbox(transform(body, self.nonce))

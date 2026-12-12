@@ -6463,6 +6463,50 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12151, integer(1, 1) + integer(2, 1) + integer(3, 1))
                     self.flush_commands(client)
 
+    def test_native_recharge_selection_notifies_without_opening_checkout(self):
+        """Reject the observed Global offer in the lab without changing the wallet."""
+        offer = bytes.fromhex("08 00 10 08 18 01")
+        notice = {1: b"#{154533}"}
+        for enabled in (False, True):
+            factory = partial(GlobalGameServer, recharge_catalog=enabled, test_recharges={"test-pack": 17})
+            name = "TrialOfferOpen" if enabled else "TrialOfferClosed"
+            code = "LAB-OPEN-25" if enabled else "LAB-CLOSED-25"
+            with self.subTest(enabled=enabled), self.serve(
+                game_factory=factory, vouchers={code: 25},
+            ) as (web, game):
+                token, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, name)
+                    self.read_scene(client, role)
+                    client.send(12151, offer)
+                    self.flush_commands(client)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12432), {1: role, 51: 0})
+                    if enabled:
+                        self.take(client, 12229)
+                    self.flush_commands(client)
+                    path = f"/characters/{role}/wallet/vouchers"
+                    self.assertEqual(request(web.server_port, "POST", path, token, {"code": code})[0], 200)
+                    self.assertEqual(self.take(client, 12432), {1: role, 51: 25})
+
+                    for invalid in (b"", offer + b"\x10\x09", b"\x08\x00\x10", bytes.fromhex("08 01 10 08 18 01")):
+                        client.send(12151, invalid)
+                        self.flush_commands(client)
+                    for _ in range(2):
+                        client.send(12151, offer)
+                        client.send(1)
+                        if enabled:
+                            self.assertEqual(self.take(client, 10006), notice)
+                        self.assertEqual(self.take(client, 2), {})
+
+                    with closing(web.connect()) as database:
+                        wallet = database.execute(
+                            "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 4", (role,),
+                        )
+                        self.assertEqual(wallet.fetchone()[0], 25)
+                        self.assertIsNone(database.execute("SELECT 1 FROM lab_test_recharges").fetchone())
+
     def test_limit_shop_uses_its_catalogue_version_and_renews_a_daily_allowance(self):
         """Check dynamic price, one bound-wallet purchase and daily renewal."""
         bag = {"slots": 2, "items": {"4950": {"max_stack": 10, "bound": True}}}

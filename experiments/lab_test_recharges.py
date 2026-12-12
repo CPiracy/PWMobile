@@ -6,7 +6,7 @@ from sqlite3 import IntegrityError
 
 from global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
 from global_shop import BOUND_INGOTS, MAX_BALANCE, save_wallet_balance, wallet_balance
-from global_wire import integer
+from global_wire import integer, scalar_fields
 from local_rules import require
 
 
@@ -58,6 +58,24 @@ class TestRechargeCatalog:
     products: dict[str, int]
     first_bonus: int = 0
     weekly_bonus: WeeklyBonus | None = None
+
+
+def is_ordinary_recharge_request(payload):
+    """Recognize a well-formed ordinary Recharge catalog selection.
+
+    Args:
+        payload: Protobuf fields for the product type, ID, count and optional parameter.
+
+    Returns:
+        Whether the selection names a positive product and count of type zero.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
+    except (IndexError, ValueError):
+        return False
+    values = dict(fields)
+    return (len(values) == len(fields) and values.get(1) == 0
+            and positive_item_integer(values.get(2)) and positive_item_integer(values.get(3)))
 
 
 def create_test_recharge_schema(database):

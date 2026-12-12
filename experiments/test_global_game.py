@@ -11740,7 +11740,8 @@ class GlobalGameTest(unittest.TestCase):
         bag = self.mount_skin_items_from_tables(mount_profile={
             "colors": [22, 7, 1], "mount_id": 14, "charm_value": 10, "color_charm_values": [4, 8, 4],
         })
-        options = dict(bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS, extra_scenes=(destination,),
+        third_key = "mount-third-account-test-key-0001"
+        options = dict(accounts=ACCOUNTS | {"third": third_key}, bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS, extra_scenes=(destination,),
                        progression=EARLY_CONQUEST_PROGRESSION,
                        game_factory=partial(GlobalGameServer, scene_players=True))
         config = {587: 0, 801: 1}
@@ -11761,7 +11762,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as owner:
                 self.take(owner, 10003)
                 role = self.create(owner, "GaleRider", profession=9)
-                self.read_scene(owner, role, config=config)
+                self.read_scene(owner, role, config=config, expect_grounded_aircraft=True)
                 acknowledge(owner)
                 owner.send(12826, request)
                 self.flush_commands(owner)
@@ -11797,22 +11798,39 @@ class GlobalGameTest(unittest.TestCase):
                 with self.connect(game, observer_ticket) as observer:
                     self.take(observer, 10003)
                     other = self.create(observer, "NearbyMountViewer", profession=4)
-                    self.read_scene(observer, other, config=config)
+                    self.read_scene(observer, other, config=config, expect_grounded_aircraft=True)
                     acknowledge(observer)
-                    self.assertEqual(self.take(observer, 12507)[4], role)
-                    self.assertEqual(self.take(owner, 12507)[4], other)
+                    for client, visible_role in ((observer, role), (owner, other)):
+                        peer = self.take(client, 12507)
+                        self.assertEqual(peer[4], visible_role)
+                        self.assertNotIn(47, peer)
                     with closing(web.connect()) as database, database:
                         database.execute("UPDATE global_role_stats SET level = 3 WHERE character_id = ?", (other,))
                     observer.send(12826, request)
                     self.flush_commands(observer)
 
-                    riding = {1: role, 2: 14, 3: 91, 4: 100000022}
-                    for message, expected in ((12826, riding), (11064, {1: role, 2: no_mount}), (12826, riding)):
-                        owner.send(message, request)
-                        self.assertEqual(self.take(owner, 12299), expected)
-                        self.assertEqual(self.take(observer, 12299), expected)
-                    owner.send(12826, request)
-                    self.flush_commands(owner)
+                    _, third_ticket = self.ticket(web, third_key)
+                    with self.connect(game, third_ticket) as third:
+                        self.take(third, 10003)
+                        third_role = self.create(third, "ThirdMountViewer", profession=4)
+                        self.read_scene(third, third_role, config=config, expect_grounded_aircraft=True)
+                        acknowledge(third)
+                        peers = [self.take(third, 12507) for _ in range(2)]
+                        self.assertEqual({peer[4] for peer in peers}, {role, other})
+                        for peer in peers:
+                            self.assertNotIn(47, peer)
+                        for client in (owner, observer):
+                            peer = self.take(client, 12507)
+                            self.assertEqual(peer[4], third_role)
+                            self.assertNotIn(47, peer)
+
+                        riding = {1: role, 2: 14, 3: 91, 4: 100000022}
+                        for message, expected in ((12826, riding), (11064, {1: role, 2: no_mount}), (12826, riding)):
+                            owner.send(message, request)
+                            for client in (owner, observer, third):
+                                self.assertEqual(self.take(client, 12299), expected)
+                        owner.send(12826, request)
+                        self.flush_commands(owner)
 
         with self.serve(scene, **options) as (web, game):
             for mounted in (True, False):
@@ -11826,6 +11844,7 @@ class GlobalGameTest(unittest.TestCase):
                     player = self.take(owner, 12507)
                     self.assertEqual((player[4], player.get(7), player[58], player[59]),
                                      (role, 14 if mounted else None, 91, 100000022))
+                    self.assertEqual(player[47], no_mount)
                     self.assertEqual(dict(scalar_fields(player[1]))[11], 3)
                     acknowledge(owner, current=14 if mounted else no_mount, auto=14)
                     if mounted:
@@ -11836,7 +11855,9 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(owner, 12299), riding)
                         self.assertTrue(game.transfer_role("local", role, destination.class_id))
                         self.assertEqual(self.take(owner, 10954)[1], destination.class_id)
-                        self.assertNotIn(7, self.take(owner, 12507))
+                        player = self.take(owner, 12507)
+                        self.assertNotIn(7, player)
+                        self.assertNotIn(47, player)
                         acknowledge(owner, auto=14)
                         owner.send(12826, request)
                         self.flush_commands(owner)

@@ -7706,7 +7706,7 @@ class GameHandler(BaseRequestHandler):
         if airbus_ride is not None:
             player += integer(AIRBUS_LINE_FIELD, airbus_ride.line_id) + integer(AIRBUS_INDEX_FIELD, airbus_ride.next_index)
         elif aircraft is None and (
-            scene.jump_landing is not None
+            scene.jump_landing is not None or scene.mount_min_level is not None
             or ((profile := scene.practice_flight) is not None and role["profession"] == profile.profession)
         ):
             player += integer(CREATE_PLAYER_AIRCRAFT_FIELD, -1)

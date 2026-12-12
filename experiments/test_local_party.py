@@ -2129,6 +2129,31 @@ class PartyTest(unittest.TestCase):
             for player in before:
                 self.assertEqual(self.enter(player)["campaign"]["instance"], opened["instance"])
 
+    def test_returning_member_must_enter_the_replacement_instance_after_timeout(self):
+        """Keep old returns separate from a leader's new admission after restart."""
+        with self.serve():
+            self.reach_annex("north", "west", "south")
+            self.join_party("north", "west")
+            old = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"], old)
+            private = self.command("south", "travel", "annex-gate")["instance"]
+            self.assertNotEqual(private["id"], old["id"])
+            self.call("west", "DELETE", "/session")
+            self.now = old["deadline"]
+            self.assertIsNone(self.world("north")["instance"])
+            new = self.command("north", "party_travel", "annex-gate")["instance"]
+            self.assertNotEqual(old["id"], new["id"])
+
+        with self.serve():
+            self.assertEqual(self.enter("north")["campaign"]["instance"], new)
+            for name, previous in (("west", old), ("south", private)):
+                returned = self.enter(name)["campaign"]
+                self.assertIsNone(returned["instance"])
+                self.assertEqual(returned["last_instance"], {"id": previous["id"], "status": "timeout"})
+                self.assertEqual(returned["position"], [0, 0, 5])
+            self.assertEqual(self.command("west", "party_travel", "annex-gate")["instance"], new)
+            self.assertEqual(self.world("north")["instance"], new)
+
     def test_party_timeout_moves_each_role_back_without_reusing_the_instance(self):
         with self.serve():
             self.reach_annex("north", "west")

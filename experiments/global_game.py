@@ -305,6 +305,7 @@ OPEN_PARTNERSHIP_SHARE = 667
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
 OPEN_TIANSHU = 1461
+OPEN_PLANET = 1463
 OPEN_FASHION = 801
 OPEN_KITPACK = 921
 OPEN_KITBAG = 1946
@@ -7518,6 +7519,8 @@ class GameHandler(BaseRequestHandler):
             config = integer(OPEN_ZHIBO, 0)
             if self.server.sacred_books:
                 config += integer(OPEN_TIANSHU, 1)
+            if self.server.constellation is not None:
+                config += integer(OPEN_PLANET, 1)
             if self.server.daily_sign_in:
                 config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
             if self.server.weekly_recharge is not None:

@@ -65,7 +65,7 @@ class GlobalConstellationTest(unittest.TestCase):
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
                 role = self.create(client, "LanternOrbit")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1463: 1})
                 self.assertTrue(game.grant_item("local", role, DUST, 4))
                 self.assertTrue(game.grant_item("local", role, CHIP, 1))
                 client.send(12411, first_request)
@@ -129,7 +129,7 @@ class GlobalConstellationTest(unittest.TestCase):
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 1})
                 other = self.create(client, "OtherOrbit")
-                self.read_scene(client, other)
+                self.read_scene(client, other, config={587: 0, 1463: 1})
                 with database:
                     database.execute("UPDATE global_role_stats SET level = 5 WHERE character_id = ?", (other,))
                 client.send(10276, integer(1, 1))
@@ -148,7 +148,7 @@ class GlobalConstellationTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role, level=5)
+                self.read_scene(client, role, level=5, config={587: 0, 1463: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), stacks[1] | {4: 1})

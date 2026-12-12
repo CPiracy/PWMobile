@@ -77,7 +77,20 @@ class GlobalStarShiftTest(unittest.TestCase):
         """
         client.send(11271, integer(1, role))
         self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-        self.read_scene(client, role)
+        self.read_scene(client, role, config={587: 0, 1463: 1})
+
+    def test_game_config_advertises_planet_only_with_constellation_profile(self):
+        """Advertise the planet switch only when the server has a profile."""
+        for profile, name, expected in ((None, "NoPlanet", []), (PROFILE, "LanternConfig", [(1463, 1)])):
+            with self.subTest(configured=profile is not None):
+                factory = partial(GlobalGameServer, constellation=profile)
+                with self.serve(bag=constellation.BAG, game_factory=factory) as (web, game):
+                    _, ticket = self.ticket(web, constellation.fixture.TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        self.create(client, name)
+                        config = self.take(client, 12035, repeated=True)
+                        self.assertEqual([(field, value) for field, value in config if field == 1463], expected)
 
     def test_only_confirmed_star_shift_changes_current_properties_and_survives_restart(self):
         """Check preview, role isolation, retries, atomic writes and restoration over TCP."""
@@ -89,7 +102,7 @@ class GlobalStarShiftTest(unittest.TestCase):
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
                 role = self.create(client, "LanternShift")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1463: 1})
                 self.assertTrue(game.grant_item("local", role, constellation.DUST, 4))
                 self.assertTrue(game.grant_item("local", role, constellation.CHIP, 1))
                 client.send(12493, FIRST_SLOT)
@@ -138,7 +151,7 @@ class GlobalStarShiftTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 1})
                 other = self.create(client, "OtherShift")
                 self.assertNotEqual(other, role)
-                self.read_scene(client, other)
+                self.read_scene(client, other, config={587: 0, 1463: 1})
                 self.acknowledge(client, 0, ORIGINAL, (0, 0))
                 client.send(12905, FIRST_SLOT)
                 self.flush_commands(client)
@@ -195,7 +208,7 @@ class GlobalStarShiftTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "CostedShift")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1463: 1})
                 self.acknowledge(client, 0, ORIGINAL, (0, 0))
                 client.send(12493, FIRST_SLOT)
                 self.assertEqual(self.take(client, 10621), PREVIEW)
@@ -257,7 +270,7 @@ class GlobalStarShiftTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "LostShift")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1463: 1})
                 self.acknowledge(client, 0, ORIGINAL, (0, 0))
                 client.send(12493, FIRST_SLOT)
                 self.assertEqual(self.take(client, 10621), PREVIEW)

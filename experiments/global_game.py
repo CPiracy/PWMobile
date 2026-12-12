@@ -6660,6 +6660,8 @@ class GameHandler(BaseRequestHandler):
             message += integer(9, style)
         if channel == WORLD_CHAT_CHANNEL:
             self.world_chat_author = (role["id"], role["level"])
+        if channel == global_bigworld_chat.CHANNEL and self.server.chat_relay:
+            self.server.chat_relay.send(message)
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
@@ -8506,6 +8508,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.level_limits = self.level_gate or self.automatic_progression
         self.bigworld_chat = global_bigworld_chat.BigWorldChat.parse(bigworld_chat, world_id=world_id)
+        if self.bigworld_chat and self.bigworld_chat.relay_directory and not scene_players:
+            raise ValueError("BigWorld relay requires scene players for queued delivery")
         if (self.bigworld_chat is not None and self.level_limits is not None
                 and self.bigworld_chat.server_level != self.level_limits.server_level):
             raise ValueError("BigWorld chat and progression must use the same server level")
@@ -9197,7 +9201,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (self.card_formation.upgrade_material_id is not None
                         or self.card_formation.rank_material_guid is not None):
                     database.execute(global_card_formation.RANK_SCHEMA)
+        self.chat_relay = None
         super().__init__(("127.0.0.1", port), GameHandler)
+        profile = self.bigworld_chat
+        if profile and profile.relay_directory and profile.server_level >= profile.minimum_server_level:
+            try:
+                self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
+            except (OSError, ValueError):
+                self.server_close()
+                raise
 
     def publish_cuju_score(self, round_id):
         """Refresh authorized scene entries after the local ball action commits."""
@@ -10403,6 +10415,9 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Check readiness, mission, combat and scored match deadlines between heartbeats.
         """
+        if self.chat_relay:
+            for message in self.chat_relay.receive():
+                self.broadcast_public_chat(message)
         with self.connections_lock:
             if self.duels.pairs:
                 self.advance_duels_locked(self.world.clock())
@@ -10607,6 +10622,8 @@ class GlobalGameServer(ThreadingTCPServer):
         for handler in connections:
             handler.stop_scene_updates()
         super().server_close()
+        if self.chat_relay:
+            self.chat_relay.close()
 
     @staticmethod
     def session_valid(account, token):

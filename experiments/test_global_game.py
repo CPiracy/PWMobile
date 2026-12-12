@@ -20,6 +20,7 @@ import local_campaign
 import local_friends
 import local_guild
 import local_party
+from global_bigworld_chat import LocalRelay
 from global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
 from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_inventory import add_items
@@ -31056,6 +31057,88 @@ class GlobalGameTest(unittest.TestCase):
                 for client in (sender, recipient):
                     message = self.take(client, 12560)
                     self.assertEqual((message[1], message[2]), (b"World still open", 1))
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
+    def test_bigworld_relays_only_public_cross_world_text_between_independent_servers(self):
+        """Exchange text once across worlds while keeping ordinary messages local."""
+        profile = {"server_level": 15, "minimum_server_level": 15, "minimum_role_level": 1,
+                   "cooldown_seconds": 0, "relay_directory": str(self.directory),
+                   "worlds": [{"id": 1, "name": "Lake"}, {"id": 2, "name": "Hill"},
+                              {"id": 3, "name": "Offline"}]}
+        with ExitStack() as stack:
+            players = []
+            for world_id, name in ((1, "LakeWriter"), (2, "HillReader")):
+                self.database = self.directory / f"world-{world_id}.sqlite3"
+                factory = partial(GlobalGameServer, world_id=world_id, scene_players=True, bigworld_chat=profile)
+                web, game = stack.enter_context(self.serve(world_chat_cooldown=0, game_factory=factory))
+                _, ticket = self.ticket(web, TEST_KEY)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.take(client, 12035)
+                self.take(client, 12508)
+                self.read_scene(client, role, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                players.append(client)
+
+            first, second = players
+            first.send(10879, text(1, "Local only") + integer(2, 1))
+            self.assertEqual(self.take(first, 12560)[1], b"Local only")
+            for sender, name, message in ((first, b"LakeWriter", "Across"), (second, b"HillReader", "Back")):
+                sender.send(10879, text(1, message) + integer(2, 22) + integer(9, 41))
+                for client in players:
+                    result = self.take(client, 12560)
+                    self.assertEqual((result[1], result[2], result[9]), (message.encode(), 22, 41))
+                    self.assertEqual(dict(scalar_fields(result[5]))[2], name)
+            for client in players:
+                self.flush_commands(client)
+        self.assertFalse(list(self.directory.glob("*.sock")))
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
+    def test_bigworld_relay_requires_mutual_membership_and_an_exclusive_endpoint(self):
+        """Keep unrelated worlds and duplicate listeners out of the conversation."""
+        with closing(LocalRelay(self.directory, 1, (2,))) as reader:
+            with closing(LocalRelay(self.directory, 3, (1,))) as other:
+                other.send(b"unlisted")
+            with self.assertRaises(OSError):
+                LocalRelay(self.directory, 1, (2,))
+            with closing(LocalRelay(self.directory, 2, (1,))) as peer:
+                peer.send(b"listed")
+            self.assertEqual(list(reader.receive()), [b"listed"])
+        with closing(LocalRelay(self.directory, 1, (2,))) as restarted:
+            self.assertEqual(list(restarted.receive()), [])
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
+    def test_bigworld_relay_requires_queued_delivery_and_an_eligible_world(self):
+        """Prevent cross-process chat from blocking the server's timer thread."""
+        profile = {"server_level": 14, "minimum_server_level": 15, "minimum_role_level": 1,
+                   "cooldown_seconds": 0, "relay_directory": str(self.directory),
+                   "worlds": [{"id": 9999, "name": "Lake"}, {"id": 2, "name": "Hill"}]}
+        with self.serve(game_factory=partial(GlobalGameServer, scene_players=True, bigworld_chat=profile)):
+            self.assertFalse(list(self.directory.glob("*.sock")))
+        profile["server_level"] = 15
+        factory = partial(GlobalGameServer, bigworld_chat=profile)
+        with self.assertRaisesRegex(Exception, "scene players"), self.serve(game_factory=factory):
+            pass
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "Local relay needs Unix sockets")
+    def test_bigworld_rejects_an_ambiguous_or_shared_relay_directory(self):
+        """Keep invalid relay profiles from binding a chat endpoint."""
+        profile = {"server_level": 15, "minimum_server_level": 15, "minimum_role_level": 1,
+                   "cooldown_seconds": 0, "relay_directory": str(self.directory)}
+        local = {"id": 9999, "name": "Lake"}
+        peer = {"id": 2, "name": "Hill"}
+        shared = self.directory / "shared"
+        shared.mkdir()
+        shared.chmod(0o755)
+        for settings in ({}, {"worlds": [local]}, {"worlds": [local, peer], "relay_directory": ""},
+                         {"worlds": [local, peer], "relay_directory": str(shared)}):
+            with self.subTest(settings=settings):
+                factory = partial(GlobalGameServer, scene_players=True, bigworld_chat=profile | settings)
+                with self.assertRaisesRegex(Exception, "BigWorld relay"), self.serve(game_factory=factory):
+                    pass
+        self.assertFalse(list(self.directory.rglob("*.sock")))
 
     def test_bigworld_chat_rejects_an_underlevel_world(self):
         """Keep the advertised channel closed until the configured server level is reached."""

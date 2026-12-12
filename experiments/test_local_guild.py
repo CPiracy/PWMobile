@@ -593,6 +593,34 @@ class LocalGuildTest(unittest.TestCase):
             })
             self.assertEqual(self.call("GET", "/world/state", token)["campaign"]["items"], {})
 
+    def test_withdrawal_during_revocation_keeps_exactly_one_copy_after_restart(self):
+        """Allow either commit order while preserving stock and the final permission."""
+        with self.serve():
+            leader, member = self.enter("leader"), self.enter("member")
+            guild_id = self.act("leader", "create", name="Workshop")["guild"]["id"]
+            self.act("leader", "invite", target=member["id"])
+            self.act("member", "accept", guild_id=guild_id)
+            self.storage_action("leader", leader, "guild_deposit", "deposit")
+            self.act("leader", "set_withdraw_permission", target=member["id"], allowed=True)
+            _, (status, reply) = together(
+                lambda: self.act("leader", "set_withdraw_permission", target=member["id"], allowed=False),
+                lambda: request(self.port, "POST", "/world/action", self.tokens["member"], {
+                    "character_id": member["id"], "action": "guild_withdraw", "target": "tonic", "request_id": "take",
+                }),
+            )
+            self.assertIn(status, (200, 403))
+            if status == 403:
+                self.assertEqual(reply, {"error": "guild_leader_required"})
+
+        with self.serve():
+            self.enter("member", member)
+            self.assertFalse(self.storage("member")["can_withdraw"])
+            self.storage_action("member", member, "guild_withdraw", "take", status=403)
+            withdrawn = int(status == 200)
+            self.assertEqual(self.storage("member")["quantity"], 1 - withdrawn)
+            state = self.call("GET", "/world/state", self.tokens["member"])
+            self.assertEqual(state["campaign"]["items"], {"tonic": 1 + withdrawn})
+
     def test_leader_can_grant_and_revoke_withdrawal(self):
         """Authorize withdrawals by role and reject a replay after revocation."""
         with self.serve():

@@ -13,6 +13,7 @@ from global_game import GlobalGameServer, Scene, SceneNpc
 from global_inventory import add_items
 from local_campaign import CONTENT
 from local_world import LocalWorldServer
+from test_local_accounts import together
 from test_local_world import TEST_KEY, request
 
 
@@ -222,6 +223,37 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.enter(hiker), skipped)
             self.assertEqual(self.command("story_respond", answer, key="skip-story"), skipped)
             self.assertEqual(self.command("story_respond", answer, status=400), {"error": "unknown_action"})
+
+    def test_skip_and_response_settle_one_story_attempt_across_restart(self):
+        """Keep exactly the winning branch when Skip coincides with completion."""
+        profile = {"command": "signal-ready", "duration_seconds": 9, "skip_command": "skip-intro"}
+        with self.serve(story_timing=profile):
+            hiker = self.create("Story Hiker")
+            self.enter(hiker)
+            self.open_note_dialogue()
+            prompt = self.command("dialogue_choose", "take-note")["story_prompt"]
+            self.now = prompt["deadline"] - 1
+            targets = [{"attempt_id": prompt["attempt_id"], "command": command}
+                       for command in ("signal-ready", "skip-intro")]
+            replies = together(*(
+                lambda target=target: request(self.port, "POST", "/world/action", self.token, {
+                    "character_id": hiker, "action": "story_respond",
+                    "target": target, "request_id": target["command"],
+                }) for target in targets
+            ))
+            self.assertCountEqual([status for status, _ in replies], [200, 409])
+            winner = 0 if replies[0][0] == 200 else 1
+            state = replies[winner][1]["campaign"]
+            self.assertEqual(state["items"].get("trail-note", 0), int(winner == 0))
+            self.assertNotIn("story_prompt", state)
+
+        self.now = prompt["deadline"] + 1
+        with self.serve(story_timing=profile):
+            self.assertEqual(self.enter(hiker), state)
+            answer = targets[winner]
+            self.assertEqual(self.command("story_respond", answer, key=answer["command"]), state)
+            self.command("story_respond", targets[1 - winner], status=409)
+            self.assertEqual(self.enter(hiker), state)
 
     def test_story_prompt_expires_at_deadline_and_rejects_the_previous_attempt(self):
         """An expired command cannot affect the next attempt or its reward."""

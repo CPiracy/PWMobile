@@ -320,6 +320,30 @@ class PartyTest(unittest.TestCase):
                 self.assertNotEqual(renewed["id"], instance["id"])
                 self.assertEqual(self.call(player, "GET", path), empty)
 
+    def test_instance_signal_survives_leadership_transfer(self):
+        """Keep both listeners in the same room while they exchange leadership."""
+        path = "/world/party/instance/signal"
+        before, after = {"samples": list(range(64))}, {"samples": list(range(255, 191, -1))}
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+            self.reach_annex(*ACCOUNTS)
+            party_id = self.join_party("north", "west")
+            for player in ("north", "west"):
+                self.command(player, "party_travel", "annex-gate")
+                self.call(player, "POST", path, {"enabled": True})
+            self.call("north", "POST", path, before, status=201)
+            first = {"enabled": True, "samples": [before | {"sender_id": self.roles["north"]}]}
+            self.assertEqual(self.call("west", "GET", path), first)
+
+            transferred = self.act("north", "transfer_leadership", self.roles["west"],
+                                   membership_id=self.party("north")["membership_id"])
+            self.assertEqual(transferred["party"]["leader_id"], self.roles["west"])
+            self.assertEqual(transferred["party"]["id"], party_id)
+            self.call("west", "POST", path, after, status=201)
+            second = {"enabled": True, "samples": [after | {"sender_id": self.roles["west"]}]}
+            self.assertEqual(self.call("north", "GET", path), second)
+            self.assertEqual(self.call("west", "GET", path), first)
+            self.assertEqual(self.call("south", "GET", path, status=403), {"error": "party_membership_required"})
+
     def test_group_signal_keeps_independent_buffers_for_two_parties_in_one_zone(self):
         """Keep a listener's recent frame while another party fills its own buffer."""
         path = "/world/party/signal"

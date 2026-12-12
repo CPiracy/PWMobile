@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, closing
 from functools import partial
+from itertools import product
 import unittest
 
 from global_game import GlobalGameServer, Scene
@@ -388,7 +389,8 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 self.take(leader, 10003)
                 leader.send(11271, integer(1, roles[0]))
                 self.assertEqual(self.take(leader, 12354), {1: 0, 2: roles[0]})
-                self.take(leader, 12035)
+                config = self.take(leader, 12035, repeated=True)
+                self.assertEqual([field for field in config if field[0] == 40], [(40, 1)])
                 self.take(leader, 10954)
                 self.take(leader, 12507)
                 leader.send(10276, integer(1, 1))
@@ -404,17 +406,26 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 self.assertEqual([field for field in latest if field[0] not in (44, 45, 46)], initial)
                 self.flush_commands(leader)
 
-    def test_login_advertises_guild_alliance_only_when_both_operations_are_enabled(self):
-        """Advertise the native alliance switch only for the complete authored flow."""
-        for propose, accept in ((False, False), (True, False), (False, True), (True, True)):
-            factory = partial(GlobalGameServer, guild_alliance_propose=propose, guild_alliance_accept=accept)
-            with self.subTest(propose=propose, accept=accept), self.serve(SCENE, game_factory=factory) as (web, game):
-                name = f"UnionConfig{int(propose)}{int(accept)}"
-                role = game.create_role("local", name, {2: 0, 3: 1}, ())["id"]
+    def test_login_advertises_guild_menu_for_training_or_complete_alliance(self):
+        """Open the parent menu once and preserve each independently enabled feature."""
+        from test_authored_guild_training import PROFILE
+
+        with self.serve(SCENE) as (_, game):
+            role = game.create_role("local", "UnionConfig", {2: 0, 3: 1}, ())["id"]
+        for propose, accept, training in product((False, True), repeat=3):
+            factory = partial(GlobalGameServer, guild_alliance_propose=propose, guild_alliance_accept=accept,
+                              guild_training=PROFILE if training else None)
+            with self.subTest(propose=propose, accept=accept, training=training), self.serve(
+                SCENE, game_factory=factory,
+            ) as (web, game):
                 _, ticket = self.ticket(web, game_tests.TEST_KEY)
                 with self.connect(game, ticket) as client:
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                    config = self.take(client, 12035)
-                    self.assertEqual(config.get(930), 1 if propose and accept else None)
+                    config = self.take(client, 12035, repeated=True)
+                    effective = sorted(field for field in config if field[0] in (40, 319, 930))
+                    alliance = propose and accept
+                    expected = [(tag, 1) for tag, enabled in ((40, training or alliance), (319, training),
+                                                              (930, alliance)) if enabled]
+                    self.assertEqual(effective, expected)

@@ -100,7 +100,8 @@ def encode_roster(roles, tag):
 class GuildAuthorityHandler(GameHandler):
     def reply(self, message, body):
         """Enable the native guild menu only for an opted-in author profile."""
-        if message == GAME_CONFIG and self.server.guild_menu and self.server.guild_training is None:
+        if (message == GAME_CONFIG and self.server.guild_menu
+                and all(field != OPEN_GUILD for field, _ in scalar_fields(body))):
             body += integer(OPEN_GUILD, 1)
         return super().reply(message, body)
 

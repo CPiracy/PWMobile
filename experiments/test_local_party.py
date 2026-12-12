@@ -409,7 +409,7 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(self.call(listener, "GET", path)["samples"], [])
 
     def test_group_signal_evicts_old_samples_and_expires_recent_samples(self):
-        """Keep only recent short samples within the local buffer limit."""
+        """Resume at the oldest retained frame after eviction and expire it on time."""
         path = "/world/party/signal"
         with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
             for player in ("north", "west"):
@@ -417,11 +417,19 @@ class PartyTest(unittest.TestCase):
             self.join_party("north", "west")
             for player in ("north", "west"):
                 self.call(player, "POST", path, {"enabled": True})
-            for index in range(34):
-                self.call("north", "POST", path, {"samples": [128 + index] * 64}, status=201)
+            self.call("north", "POST", path, {"samples": [128] * 64}, status=201)
+            first = self.call("west", "POST", path, {"after": ""})
+            for index in range(129, 162):
+                self.call("north", "POST", path, {"samples": [index] * 64}, status=201)
             self.now += 2
             received = self.call("west", "GET", path)["samples"]
             self.assertEqual([frame["samples"][0] for frame in received], list(range(130, 162)))
+            stale = {"after": first["cursor"]}
+            resumed = self.call("west", "POST", path, stale)
+            self.assertEqual(resumed["samples"], received)
+            self.assertEqual(self.call("west", "POST", path, stale), resumed)
+            current = {"after": resumed["cursor"]}
+            self.assertEqual(self.call("west", "POST", path, current), resumed | {"samples": []})
             self.now += 1
             self.assertEqual(self.call("west", "GET", path), {"enabled": True, "samples": []})
 

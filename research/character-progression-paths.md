@@ -240,6 +240,12 @@ Physical Critical (тип 17) или Magical Critical (тип 18). Stats
 Рукопись R1 была заранее подготовлена.
 Получение рукописи штатным действием остаётся в приёмке.
 
+| Состояние | Кадр Global |
+|---|---|
+| Узел 5 без связи и после активации узла 1 | [Нет связи](screenshots/meridian-87/b-node-needs-link.png) · [Не хватает порошка](screenshots/meridian-87/b-node-one-and-shortage.png) |
+| Узлы 1 и 5 после добавления одной единицы в контрольную копию | [Активированы](screenshots/meridian-87/b-node-five-activated.png) |
+| PCrit при неизменном PATK 100 | [До — 0](screenshots/meridian-87/b-pcrit-baseline.png) · [После — 59](screenshots/meridian-87/b-pcrit-after.png) · [Повторный вход — 59](screenshots/meridian-87/b-pcrit-reentry-confirmed.png) |
+
 #### Предусловия Mobile и классического PW
 
 PW 1.7.6 передаёт исторический максимум уровня в `CheckMeridianCondition`.

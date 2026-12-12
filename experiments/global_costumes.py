@@ -16,11 +16,15 @@ BROADCAST_BODY_FASHION_COLOR = 43
 CHARMING_YOUTH = 4
 CHARMING_YOUTH_VISUAL = 131
 BLACK_COLOR = 4
+WHITE_COLOR = 0
 BLACK_DYE_ITEM = 24535
-BLACK_DYE_COST = 8
+WHITE_DYE_ITEM = 24500
+CHARMING_YOUTH_DYE_COST = 8
 CHARMING_YOUTH_BLACK_MAIN = BLACK_COLOR + 100
+CHARMING_YOUTH_BLACK_WHITE = BLACK_COLOR + 100 * WHITE_COLOR
 CHARMING_YOUTH_CHARM = 80
 BLACK_DYE_CHARM = 4
+WHITE_DYE_CHARM = 8
 FASHION_COLOR_COUNT = 50
 COSTUME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_costumes (
@@ -68,20 +72,24 @@ def costume_argument(payload):
     return fashion_id if 0 < fashion_id < 2**31 else None
 
 
-def wants_charming_youth_black(payload):
-    """Match the native request to dye only Charming Youth's first color Black.
+def charming_youth_dye(payload):
+    """Read one supported native Fixed Dye request for Charming Youth.
 
     Args:
         payload: Protobuf body carrying the costume, color and part flags.
 
     Returns:
-        Whether it matches the supported fixed dye request.
+        The saved composite color and required items, or None for other requests.
     """
     try:
         fields = sorted(scalar_fields(payload, wire_types=dict.fromkeys(range(1, 5), 0)))
     except (IndexError, ValueError):
-        return False
-    return fields == [(1, CHARMING_YOUTH), (2, BLACK_COLOR), (3, 1), (4, 0)]
+        return None
+    if fields == [(1, CHARMING_YOUTH), (2, BLACK_COLOR), (3, 1), (4, 0)]:
+        return CHARMING_YOUTH_BLACK_MAIN, (BLACK_DYE_ITEM,)
+    if fields == [(1, CHARMING_YOUTH), (2, CHARMING_YOUTH_BLACK_WHITE), (3, 1), (4, 1)]:
+        return CHARMING_YOUTH_BLACK_WHITE, (BLACK_DYE_ITEM, WHITE_DYE_ITEM)
+    return None
 
 
 def costume_entry(fashion_id, color=None):
@@ -96,8 +104,10 @@ def costume_entry(fashion_id, color=None):
     """
     body = integer(1, fashion_id) + integer(2, -1)
     if fashion_id == CHARMING_YOUTH or color is not None:
-        selected = -1 if color is None else color % 100
-        body += b"".join(integer(3, index == selected) for index in range(FASHION_COLOR_COUNT))
+        selected = set() if color is None else {color % 100}
+        if fashion_id == CHARMING_YOUTH and color == CHARMING_YOUTH_BLACK_WHITE:
+            selected.add(WHITE_COLOR)
+        body += b"".join(integer(3, index in selected) for index in range(FASHION_COLOR_COUNT))
     if color is not None:
         body += integer(4, color)
     return body
@@ -180,7 +190,10 @@ def charming_youth_charm(database, role_id):
     """, (role_id, CHARMING_YOUTH)).fetchone()
     if row is None:
         return 0
-    return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM * (row[0] == CHARMING_YOUTH_BLACK_MAIN)
+    color = row[0]
+    if color == CHARMING_YOUTH_BLACK_WHITE:
+        return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM + WHITE_DYE_CHARM
+    return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM * (color == CHARMING_YOUTH_BLACK_MAIN)
 
 
 def toggle_costume(database, role_id):

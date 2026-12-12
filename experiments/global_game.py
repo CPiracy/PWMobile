@@ -5814,21 +5814,22 @@ class GameHandler(BaseRequestHandler):
         self.publish_body_costume(visual if shown else None, color)
 
     def dye_body_costume(self, payload):
-        """Apply the authored Black C1 dye to an equipped male Blademaster outfit.
+        """Apply a supported dye to an equipped male Blademaster outfit.
 
         Consume and save the color together before refreshing the wardrobe and
-        players in the room. Keep Charming Youth's default second color.
+        players in the room.
 
         Args:
             payload: Encoded Fixed Dye request from the wardrobe.
         """
         fashion = global_costumes.CHARMING_YOUTH
         visual = self.server.costume_visuals.get(fashion)
-        reagent = global_costumes.BLACK_DYE_ITEM
-        if (not self.show_costume_visuals or visual != global_costumes.CHARMING_YOUTH_VISUAL
-                or reagent not in self.server.bag.items or not global_costumes.wants_charming_youth_black(payload)):
+        dye = global_costumes.charming_youth_dye(payload)
+        if not self.show_costume_visuals or visual != global_costumes.CHARMING_YOUTH_VISUAL or dye is None:
             return
-        color = global_costumes.CHARMING_YOUTH_BLACK_MAIN
+        color, reagents = dye
+        if not self.server.bag.items.keys() >= set(reagents):
+            return
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
@@ -5838,9 +5839,13 @@ class GameHandler(BaseRequestHandler):
                 """, (self.role_id, fashion)).fetchone()
                 if selected is None or global_costumes.costume_color(database, self.role_id, fashion) is not None:
                     return
-                slots = spend_material(database, self.role_id, reagent, global_costumes.BLACK_DYE_COST)
-                if slots is None:
-                    return
+                slots = {}
+                for reagent in reagents:
+                    spent = spend_material(database, self.role_id, reagent, global_costumes.CHARMING_YOUTH_DYE_COST)
+                    if spent is None:
+                        database.rollback()
+                        return
+                    slots.update(spent)
                 write = database.execute("INSERT INTO global_costume_dye VALUES (?, ?, ?)",
                                          (self.role_id, fashion, color))
                 if write.rowcount != 1:

@@ -17,6 +17,10 @@ BOARD_SETUP = 10076
 COMPOSE_BOOK = 12069
 COMPOSE_RESULT = 11374
 COMPOSE_MIN_LEVEL = 55
+RESOLVE_ID = 1
+RESOLVE_ITEM = 8000
+BLADEMASTER = 4
+RESOLVE_EQUIP_BONUSES = {1: (7, 53), 2: (14, 107)}
 BOOK_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_sacred_books (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -65,6 +69,8 @@ class SacredBook:
     compose: BookCompose | None = None
     max_hp_bonus: int | None = None
 
+    equip_physical_bonus: bool = False
+
     def luck_at(self, rank):
         """Return the authored total Luck for a saved rank.
 
@@ -108,10 +114,14 @@ def parse_sacred_books(config, bag):
                 or not positive_item_integer(int(key))):
             raise ValueError("Invalid Sacred Book ID")
         if (not isinstance(row, dict)
-                or row.keys() - {"upgrade", "compose", "max_hp_bonus"} != {"item_id", "luck_bonus"}
+                or row.keys() - {"upgrade", "compose", "max_hp_bonus", "equip_physical_bonus"} != {"item_id", "luck_bonus"}
                 or not all(positive_item_integer(row[field]) for field in ("item_id", "luck_bonus"))
                 or row["item_id"] not in bag.items):
             raise ValueError("A Sacred Book requires a configured backpack item and a positive luck bonus")
+        if "equip_physical_bonus" in row and (
+                type(row["equip_physical_bonus"]) is not bool
+                or row["equip_physical_bonus"] and (int(key) != RESOLVE_ID or row["item_id"] != RESOLVE_ITEM)):
+            raise ValueError("The Physical Equip bonus is only supported for Resolve")
         max_hp_bonus = row.get("max_hp_bonus")
         if "max_hp_bonus" in row and not positive_item_integer(max_hp_bonus):
             raise ValueError("Sacred Book Master HP must be a positive int32")
@@ -277,6 +287,18 @@ def set_first_slot(database, role_id, book_id):
         SELECT character_id, book_id FROM global_sacred_books WHERE character_id = ? AND book_id = ?
         ON CONFLICT (character_id) DO UPDATE SET book_id = excluded.book_id
     """, (role_id, book_id)).rowcount == 1
+
+
+def resolve_equip_bonuses(database, role_id):
+    """Read the installed Resolve rank for the confirmed physical profession."""
+    saved = database.execute("""
+        SELECT book.rank
+        FROM global_sacred_book_first_slot AS slot
+        JOIN global_sacred_books AS book USING (character_id, book_id)
+        JOIN global_roles AS role USING (character_id)
+        WHERE slot.character_id = ? AND slot.book_id = ? AND role.profession = ?
+    """, (role_id, RESOLVE_ID, BLADEMASTER)).fetchone()
+    return RESOLVE_EQUIP_BONUSES[saved[0]] if saved is not None else (0, 0)
 
 
 def first_slot_snapshot(database, role_id, books):

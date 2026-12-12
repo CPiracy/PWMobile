@@ -1,10 +1,12 @@
 """Verify an authored Sacred Book rank increase through the Global listener."""
 
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 import unittest
 
 from global_game import GlobalGameServer
+from global_inventory import parse_bag
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 import test_global_game as fixture
@@ -201,3 +203,90 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
                 self.assertEqual(actual, stacks[:2] + [added | {4: 1}])
                 self.assertEqual(self.take(client, 12638, repeated=True), upgraded)
                 self.assertEqual(self.take(client, 12432)[55], 43)
+
+    def test_resolve_first_slot_projects_rank_stats_without_mutating_base(self):
+        bag = replace(parse_bag({"slots": 4,
+               "items": {"8000": {"max_stack": 1, "bound": True},
+                         "8108": {"max_stack": 99, "bound": True}}}), physical_attack_base=(100, 100))
+        profile = {"1": {"item_id": 8000, "luck_bonus": 13, "max_hp_bonus": 37,
+                         "equip_physical_bonus": True,
+                         "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 13,
+                                     "max_hp_bonus": 75, "silver_cost": 1000}}}
+        factory = partial(GlobalGameServer, sacred_books=profile, sacred_book_first_slot_level=55)
+        serve = partial(self.serve, bag=bag, starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS, game_factory=factory)
+        install = bytes.fromhex("08 00 10 01 18 00 20 01")
+        remove = bytes.fromhex("08 00 10 00 18 00 20 00")
+
+        def stats(client):
+            client.send(12356)
+            fields = dict(scalar_fields(self.take(client, 10333)[1]))
+            return tuple(fields[tag] for tag in (7, 13, 67, 68, 104))
+
+        def board(client, payload, expected, attack):
+            client.send(12597, payload)
+            self.assertEqual(self.take(client, 10076, repeated=True), expected)
+            self.assertEqual(self.take(client, 12432)[39], attack)
+
+        installed = [(1, 0), (2, 1), (3, 0)]
+        with serve() as (web, game):
+            role = game.create_role("local", "ResolveGear", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31},
+                                    (42, 131))["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 55 WHERE character_id = ?", (role,))
+                save_wallet_balance(database, role, SILVER_COIN, 1000)
+            for item, amount in ((8000, 1), (8108, 2)):
+                self.assertTrue(game.grant_item("local", role, item, amount))
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=55, config={587: 0, 1461: 1, 489: 55})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                for _ in range(2):
+                    self.take(client, 10408)
+                self.take(client, 12638)
+                self.take(client, 10076)
+                self.take(client, 12432)
+                self.take(client, 12432)
+                client.send(11657, integer(1, 1))
+                self.assertEqual(self.take(client, 12638), {1: 1, 2: 1})
+                self.take(client, 12432)
+                hp, strength, low, high, luck = stats(client)
+                for _ in range(2):
+                    board(client, install, installed, low + 53)
+                    self.assertEqual(stats(client), (hp, strength + 7, low + 53, high + 53, luck))
+
+                with closing(web.connect()) as database, database:
+                    database.execute("""CREATE TRIGGER reject_resolve_rank BEFORE UPDATE OF rank
+                                      ON global_sacred_books BEGIN SELECT RAISE(FAIL, 'test'); END""")
+                client.send(12604, integer(1, 1))
+                self.flush_commands(client)
+                self.assertEqual(stats(client), (hp, strength + 7, low + 53, high + 53, luck))
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 1000)
+                    database.execute("DROP TRIGGER reject_resolve_rank")
+                client.send(12604, integer(1, 1))
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12638), {1: 1, 2: 2})
+                self.take(client, 12432)
+                self.assertEqual(self.take(client, 12432)[39], low + 107)
+                self.assertEqual(stats(client), (hp + 38, strength + 14, low + 107, high + 107, luck))
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=55, config={587: 0, 1461: 1, 489: 55})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10408)
+                self.take(client, 12638)
+                self.assertEqual(self.take(client, 10076, repeated=True), installed)
+                self.take(client, 12432)
+                self.assertEqual(self.take(client, 12432)[39], low + 107)
+                self.assertEqual(stats(client), (hp + 38, strength + 14, low + 107, high + 107, luck))
+                for _ in range(2):
+                    board(client, remove, [], low)
+                    self.assertEqual(stats(client), (hp + 38, strength, low, high, luck))

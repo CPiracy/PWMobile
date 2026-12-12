@@ -5782,6 +5782,8 @@ class GameHandler(BaseRequestHandler):
             record("game_sacred_book_slot_write_rejected", role_id=self.role_id)
             return
         self.reply(global_sacred_books.BOARD_SETUP, snapshot)
+        if self.server.resolve_equip_bonus and role["profession"] == global_sacred_books.BLADEMASTER:
+            self.sync_attributes(role)
 
     def pickup_item(self, payload):
         """Claim a ground item for the selected role if pickup is available.
@@ -8559,6 +8561,10 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("The first Sacred Book slot needs a book profile and a positive level")
         self.sacred_book_first_slot_level = sacred_book_first_slot_level
+        resolve = self.sacred_books.get(global_sacred_books.RESOLVE_ID)
+        self.resolve_equip_bonus = resolve is not None and resolve.equip_physical_bonus
+        if self.resolve_equip_bonus and (sacred_book_first_slot_level is None or attack_base is None):
+            raise ValueError("Resolve Equip bonuses require the first slot and a physical attack base")
         self.kitbag_items = kitbag_items
         if kitbag_items is not None and (self.bag is None or not (
             DEFAULT_BACKPACK_SLOTS <= self.bag.slots <= MAX_BACKPACK_SLOTS_WITH_KITBAG
@@ -11216,6 +11222,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     effective[0] + sum(bonus.get("physical_attack_min", 0) for bonus in bonuses),
                     effective[1] + sum(bonus.get("physical_attack_max", 0) for bonus in bonuses),
                 )
+            if self.resolve_equip_bonus:
+                _, attack_bonus = global_sacred_books.resolve_equip_bonuses(database, role_id)
+                if attack_bonus:
+                    effective = tuple(min(MAX_STAT, value + attack_bonus) for value in effective)
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
     def role_live_attributes(self, role, *, attack=None):
@@ -11352,18 +11362,21 @@ class GlobalGameServer(ThreadingTCPServer):
         if role["strength"] is None or self.bag is None:
             return display
         set_rule = self.bag.equipment_set
-        if (set_rule is None and self.gem_socket is None
+        resolve_enabled = self.resolve_equip_bonus and role["profession"] == global_sacred_books.BLADEMASTER
+        if (not resolve_enabled and set_rule is None and self.gem_socket is None
                 and not any(rule.strength_bonus for rule in self.bag.equipment.values())):
             return display
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN")
             equipment = load_equipment(database, role["id"])
             strength_bonus = 0
+            if resolve_enabled:
+                strength_bonus, _ = global_sacred_books.resolve_equip_bonuses(database, role["id"])
             if self.gem_socket is not None and lab_gem_socket.has_worn_gem(
                 database, role["id"], self.gem_socket,
                 equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
             ):
-                strength_bonus = self.gem_socket.strength_bonus
+                strength_bonus += self.gem_socket.strength_bonus
         weapon = equipment.get(WEAPON_SLOT)
         if weapon is not None and (rule := self.bag.equipment.get(weapon.item_id)) is not None:
             strength_bonus += rule.strength_bonus

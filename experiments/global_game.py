@@ -5708,7 +5708,7 @@ class GameHandler(BaseRequestHandler):
                 database.execute("BEGIN IMMEDIATE")
                 selected = database.execute("""
                     SELECT 1 FROM global_costume_selection JOIN global_roles USING (character_id)
-                    WHERE character_id = ? AND fashion_id = ? AND sex = 0 AND profession = 1
+                    WHERE character_id = ? AND fashion_id = ? AND sex = 0 AND profession = 4
                 """, (self.role_id, fashion)).fetchone()
                 if selected is None or global_costumes.costume_color(database, self.role_id, fashion) is not None:
                     return

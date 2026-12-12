@@ -11453,7 +11453,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_fixed_body_dye_spends_material_and_restores_color_for_two_players(self):
         """Dye Charming Youth in the supported laboratory profile and restore its color."""
-        unlock_item, dye_item, costume, visual = 940001, 24535, 4, 131
+        unlock_item, dye_item, costume, visual = 22014, 24535, 4, 131
         bag = {"slots": 2, "items": {
             str(unlock_item): {"max_stack": 1, "bound": True, "costume": costume, "costume_visual": visual},
             str(dye_item): {"max_stack": 99, "bound": True},
@@ -11468,7 +11468,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer:
                 self.take(owner, 10003)
                 self.take(observer, 10003)
-                owner_id = self.create(owner, "BlackDyeOwner")
+                owner_id = self.create(owner, "BlackDyeOwner", profession=4)
                 observer_id = self.create(observer, "BlackDyeObserver")
                 for client, role in ((owner, owner_id), (observer, observer_id)):
                     self.read_scene(client, role, config=config)
@@ -11501,7 +11501,26 @@ class GlobalGameTest(unittest.TestCase):
                 observer.send(10640, request)
                 self.flush_commands(observer)
 
+                self.assertTrue(game.grant_item("second", observer_id, unlock_item, 1))
+                stack = dict(scalar_fields(self.take(observer, 10408)[3]))
+                observer.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                self.take(observer, 10408)
+                self.take(observer, 13062)
+                observer.send(10631, integer(1, costume))
+                self.assertEqual(self.take(observer, 10540), {1: 2, 2: costume})
+                for client in (owner, observer):
+                    self.assertEqual(self.take(client, 10716), {1: observer_id, 42: visual})
+                self.assertTrue(game.grant_item("second", observer_id, dye_item, 17))
+                self.assertEqual(dict(scalar_fields(self.take(observer, 10408)[3]))[4], 17)
+                observer.send(10640, request)
+                self.flush_commands(observer)
+                self.flush_commands(owner)
+
                 with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE character_id = ?",
+                                                      (observer_id,)).fetchone()[0], 17)
+                    self.assertIsNone(database.execute("SELECT 1 FROM global_costume_dye WHERE character_id = ?",
+                                                       (observer_id,)).fetchone())
                     database.execute("""
                         CREATE TRIGGER skip_costume_dye BEFORE INSERT ON global_costume_dye
                         BEGIN SELECT RAISE(IGNORE); END
@@ -11547,12 +11566,12 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual((player[4], player[54], player[55]), (owner_id, visual, 104))
                     client.send(10276, enter)
                     self.take(client, 11606)
-                    if client is owner:
-                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 9)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4],
+                                     9 if client is owner else 17)
                     wardrobe = self.take(client, 10431, repeated=True)
-                    if client is owner:
-                        entries = [dict(scalar_fields(value)) for tag, value in wardrobe if tag == 1]
-                        self.assertEqual([entry[4] for entry in entries if entry[1] == costume], [104])
+                    entries = [dict(scalar_fields(value)) for tag, value in wardrobe if tag == 1]
+                    self.assertEqual([entry.get(4) for entry in entries if entry[1] == costume],
+                                     [104 if client is owner else None])
                 player = self.take(observer, 12507)
                 self.assertEqual((player[4], player[54], player[55]), (owner_id, visual, 104))
 

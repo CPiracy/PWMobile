@@ -26358,6 +26358,7 @@ class GlobalGameTest(unittest.TestCase):
 
         for restart in (False, True):
             with self.serve(accounts=accounts, game_factory=factory, world_chat_cooldown=0) as (web, game):
+                game.next_heartbeat = float("inf")
                 (token_a, ticket_a), (token_b, ticket_b), (token_c, ticket_c) = (
                     self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY, third_key)
                 )
@@ -26389,11 +26390,15 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual({self.take(client, 12507)[4] for _ in range(index)}, set(roles[:index]))
                         self.flush_commands(client)
                         for previous in (a, b, c)[:index]:
-                            self.assertEqual(self.take(previous, 12507)[4], roles[index])
                             if restart and index == 1:
-                                update = self.take(previous, 10889)
+                                frames = dict(previous.receive() for _ in range(2))
+                                self.assertEqual(set(frames), {10889, 12507})
+                                self.assertEqual(dict(scalar_fields(frames[12507]))[4], roles[index])
+                                update = dict(scalar_fields(frames[10889]))
                                 arrived = dict(scalar_fields(update[2]))
                                 self.assertEqual((update[1], arrived[1], arrived[6]), (0, roles[index], 1))
+                            else:
+                                self.assertEqual(self.take(previous, 12507)[4], roles[index])
 
                     role_a, role_b, role_c = roles
                     owner, contact = {"id": role_a, "name": names[0]}, {"id": role_b, "name": names[1]}

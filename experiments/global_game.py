@@ -116,13 +116,14 @@ from global_homestead import (
 )
 from global_inventory import (
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
-    EQUIPPED_CONTAINER_SLOT, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
-    MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
+    EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
+    MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
     UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
     add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
     item_message, item_use_arguments,
     load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
-    reserve_bag_guids, resize_message, sort_bag, spend_material, split_stack, stack_request_guid,
+    reserve_bag_guids, resize_message, reward_box_exchange_arguments, sort_bag, spend_material, split_stack,
+    stack_request_guid,
 )
 from global_item_combine import ITEM_COMBINE, combine_items, item_combine_request, parse_item_combine
 from global_mail import (
@@ -2669,7 +2670,7 @@ class GameHandler(BaseRequestHandler):
             MARRIAGE_PROCESS, ASK_WEDDING_LIST, CREATE_WEDDING, JOIN_WEDDING, EXIT_WEDDING, ENTER_MAZE,
             MOVE, MANUAL_LEVEL_UP,
             MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
-            SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
+            SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, EXCHANGE_REWARD_BOX, PICKUP_ITEM,
             EQUIP_ITEM, UNEQUIP_ITEM, START_KIT_PACK, PUT_KIT_PACK, TAKE_KIT_PACK,
             lab_refinement.REFINE_EQUIPMENT, lab_refinement.INHERIT_REFINEMENT,
             lab_gem_socket.OPERATE_GEM,
@@ -2902,6 +2903,9 @@ class GameHandler(BaseRequestHandler):
             self.discard_bag_item(payload)
         elif message == USE_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.use_bag_item(payload)
+        elif (message == EXCHANGE_REWARD_BOX and self.scene_acknowledged
+              and self.server.bag is not None and self.server.bag.reward_box is not None):
+            self.exchange_reward_box(payload)
         elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
             self.pickup_item(payload)
         elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
@@ -5619,6 +5623,17 @@ class GameHandler(BaseRequestHandler):
                                              expected_player=receiver, visible_player=player)
         self.reply(BROADCAST_ATTRIBUTES, announcement)
 
+    def exchange_reward_box(self, payload):
+        """Publish the updated bag after exchanging a single reward box.
+
+        Args:
+            payload: Encoded box GUID, exchange count and selected index.
+        """
+        if (arguments := reward_box_exchange_arguments(payload)) is not None:
+            changes = self.server.exchange_reward_box(self.account.id, self.role_id, *arguments)
+            if changes is not None:
+                self.publish_bag_slots(changes)
+
     def use_bag_item(self, payload):
         """Publish the backpack and effect updates after a committed use.
 
@@ -5632,6 +5647,9 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         role, slots, item, balances = result
+        if "reward_box_guid" in role.keys():
+            self.reply(OPEN_REWARD_BOX, integer(1, role["reward_box_guid"]))
+            return
         if "acquired_artifact" in role.keys():
             record("game_artifact_acquired", role_id=self.role_id, data_id=role["acquired_artifact"])
             self.publish_bag_slots(slots)
@@ -12091,6 +12109,41 @@ class GlobalGameServer(ThreadingTCPServer):
                 return False
             return global_guild_training.save_guild_addition(database, role_id, guild_id, opened, profile)
 
+    def exchange_reward_box(self, account_id, role_id, guid, choice):
+        """Consume an owned reward box and grant the chosen item atomically.
+
+        Args:
+            account_id: Account expected to own the current role.
+            role_id: Current role exchanging the box.
+            guid: GUID of a non-stackable box in the current bag.
+            choice: One index in the authored reward list.
+
+        Returns:
+            The committed bag slot updates, or None if the exchange fails.
+        """
+        profile = self.bag
+        box = profile.reward_box
+        try:
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                if role is None or (role["hp"] is not None and role["hp"] <= 0):
+                    return None
+                selected = item_for_use(database, role, profile, guid, 1, additional_item_ids=(box.item_id,))
+                if selected is None:
+                    return None
+                slot, stack, _ = selected
+                if stack.item_id != box.item_id or stack.quantity != 1:
+                    return None
+                consumed = consume_item_stack(database, role_id, slot, stack, 1)
+                rewards = add_items(database, role_id, profile, box.choices[choice], 1)
+                if rewards is None:
+                    database.rollback()
+                    return None
+                return consumed | rewards
+        except sqlite3.Error:
+            return None
+
     def use_inventory_item(self, account_id, role_id, guid, count=1):
         """Commit a consumable's effect, stack and any cooldown together.
 
@@ -12114,11 +12167,18 @@ class GlobalGameServer(ThreadingTCPServer):
             acquisitions = self.artifacts.acquisitions if self.artifacts is not None else {}
             flight = self.flight_activations.get(role["scene_class"] or self.scene.class_id)
             reward_item = flight.tutorial_reward.item_id if flight is not None else None
-            additional_items = acquisitions.keys() | {reward_item} if flight is not None else acquisitions
+            additional_items = acquisitions.keys() | {reward_item} if flight is not None else acquisitions.keys()
+            box = self.bag.reward_box
+            if box is not None:
+                additional_items = additional_items | {box.item_id}
             prepared = item_for_use(database, role, self.bag, guid, count, additional_item_ids=additional_items)
             if prepared is None:
                 return None
             slot, stack, item = prepared
+            if box is not None and stack.item_id == box.item_id:
+                if stack.quantity == 1:
+                    return dict(role, reward_box_guid=guid), {}, item, {}
+                return None
             if stack.item_id == reward_item:
                 if (not role["hp"] or role["profession"] != flight.profession
                         or not flight_tutorial_claimed(database, role_id)):

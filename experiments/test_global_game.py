@@ -14509,6 +14509,79 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[2], 30)
             self.assertEqual(request(web.server_port, "GET", path, owner), (200, consumed))
 
+    def test_reward_box_exchanges_one_owned_box_for_the_selected_item(self):
+        """Check both choices, refusal, rollback, replay and reentry over TCP.
+
+        Confirm the second role's choice without sending a separate open request.
+        """
+        box_id, first_reward, second_reward = 980001, 980002, 980003
+        bag = {
+            "slots": 2,
+            "items": {
+                str(box_id): {"max_stack": 1, "bound": True},
+                str(first_reward): {"max_stack": 9, "bound": True},
+                str(second_reward): {"max_stack": 9, "bound": True},
+            },
+            "reward_box": {"item_id": box_id, "choices": [first_reward, second_reward]},
+        }
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        role_fields = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+        with serve() as (web, game):
+            roles = [game.create_role("local", name, role_fields, [42, 131])["id"]
+                     for name in ("ChoiceFirst", "ChoiceSecond")]
+            for role in roles:
+                self.assertTrue(game.grant_item("local", role, box_id, 1))
+            with closing(web.connect()) as database:
+                box_guids = dict(database.execute("SELECT character_id, guid FROM global_bag"))
+
+            rewards = []
+            for index, (role, reward_id) in enumerate(zip(roles, (first_reward, second_reward))):
+                guid = box_guids[role]
+                use = integer(1, 0) + integer(2, guid) + integer(3, 1)
+                confirm = integer(1, guid) + integer(2, 1) + integer(3, index)
+                with self.gem_socket_client(web, game, role) as (token, client, slots):
+                    endpoint = f"/characters/{role}/inventory"
+                    self.assertEqual(slots[0, 0], {1: box_id, 2: guid, 3: 1, 4: 1})
+                    before = request(web.server_port, "GET", endpoint, token)
+                    if index == 0:
+                        client.send(10894, use)
+                        self.assertEqual(self.take(client, 10598), {1: guid})
+                        self.assertEqual(request(web.server_port, "GET", endpoint, token), before)
+                        for rejected in (integer(1, guid) + integer(2, 1) + integer(3, 2),
+                                         integer(1, box_guids[roles[1]]) + integer(2, 1) + integer(3, 0),
+                                         integer(1, guid) + integer(2, 2) + integer(3, 0),
+                                         confirm + integer(3, 1)):
+                            client.send(10215, rejected)
+                            self.flush_commands(client)
+                            self.assertEqual(request(web.server_port, "GET", endpoint, token), before)
+                        with closing(web.connect()) as database, database:
+                            database.execute(f"""
+                                CREATE TRIGGER skip_reward_box_grant BEFORE INSERT ON global_bag
+                                WHEN NEW.item_id = {first_reward}
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        client.send(10215, confirm)
+                        self.flush_commands(client)
+                        self.assertEqual(request(web.server_port, "GET", endpoint, token), before)
+                        with closing(web.connect()) as database, database:
+                            database.execute("DROP TRIGGER skip_reward_box_grant")
+                    client.send(10215, confirm)
+                    update = self.take(client, 10408)
+                    self.assertEqual((update[1], update[2]), (0, 0))
+                    reward = dict(scalar_fields(update[3]))
+                    self.assertEqual(reward, {1: reward_id, 2: reward[2], 3: 1, 4: 1})
+                    self.assertNotEqual(reward[2], guid)
+                    rewards.append(reward)
+                    after = request(web.server_port, "GET", endpoint, token)
+                    client.send(10215, confirm)
+                    self.flush_commands(client)
+                    self.assertEqual(request(web.server_port, "GET", endpoint, token), after)
+
+        with serve() as (web, game):
+            for role, reward in zip(roles, rewards):
+                with self.gem_socket_client(web, game, role) as (_, _, slots):
+                    self.assertEqual(slots, {(0, 0): reward})
+
     def test_bag_consumable_restores_committed_use_when_reply_is_lost(self):
         def lose_update(connection, message, body):
             if message == 10408:

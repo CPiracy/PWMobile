@@ -16,6 +16,8 @@ RESIZE_BAG = 11606
 SORT_BAG = 10562
 MERGE_ITEM = 12172
 USE_ITEM = 10894
+OPEN_REWARD_BOX = 10598
+EXCHANGE_REWARD_BOX = 10215
 DISCARD_ITEM = 10310
 UPDATE_COOLDOWN = 10241
 BACKPACK = 0
@@ -145,6 +147,14 @@ class GemSocketRule:
 
 
 @dataclass(frozen=True)
+class RewardBox:
+    """Define two ordered choices for a single-use backpack item."""
+
+    item_id: int
+    choices: tuple[int, int]
+
+
+@dataclass(frozen=True)
 class BagProfile:
     slots: int
     items: dict[int, BagItem]
@@ -157,6 +167,7 @@ class BagProfile:
     container: EquippedContainer | None = None
     gem_socket: GemSocketRule | None = None
     physical_attack_base: tuple[int, int] | None = None
+    reward_box: RewardBox | None = None
 
 
 @dataclass(frozen=True)
@@ -192,7 +203,7 @@ def parse_bag(config):
     """
     if config is None or isinstance(config, BagProfile):
         return config
-    optional = {"refinement", "chat_frame", "container", "gem_socket"}
+    optional = {"refinement", "chat_frame", "container", "gem_socket", "reward_box"}
     if not isinstance(config, dict) or config.keys() - optional != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
@@ -282,9 +293,35 @@ def parse_bag(config):
             raise ValueError("The equipped container native Sack slot flag must be boolean")
         container = EquippedContainer(**rule)
         equipment[container.item_id] = EquipmentRule(EQUIPPED_CONTAINER_SLOT, 0, MAX_ITEM_INTEGER, -1)
+    reward_box = parse_reward_box(config["reward_box"], items) if "reward_box" in config else None
     return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,
                       mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container,
-                      gem_socket=gem_socket)
+                      gem_socket=gem_socket, reward_box=reward_box)
+
+
+def parse_reward_box(config, items):
+    """Validate the authored box and its two ordered reward choices.
+
+    Args:
+        config: Box item ID and choice item IDs in client table order.
+        items: Parsed item catalogue for the bag.
+
+    Returns:
+        A single-use reward box rule.
+
+    Raises:
+        ValueError: The box is stackable or the reward items are invalid.
+    """
+    if not isinstance(config, dict) or config.keys() != {"item_id", "choices"}:
+        raise ValueError("A reward box requires an item ID and two choices")
+    item_id, choices = config["item_id"], config["choices"]
+    if not positive_item_integer(item_id) or items.get(item_id) not in (BagItem(1, False), BagItem(1, True)):
+        raise ValueError("A reward box needs a non-stackable item without another use effect")
+    if (not isinstance(choices, list) or len(choices) != 2
+            or not all(positive_item_integer(choice) and choice != item_id and choice in items for choice in choices)
+            or choices[0] == choices[1]):
+        raise ValueError("A reward box needs two distinct configured reward items")
+    return RewardBox(item_id, (choices[0], choices[1]))
 
 
 def parse_refinement_rule(config, items):
@@ -552,6 +589,25 @@ def item_use_arguments(payload):
             and positive_item_integer(count) and values.get(4, 0) == 0):
         return guid, count
     return None
+
+
+def reward_box_exchange_arguments(payload):
+    """Decode the single-box exchange and its one selected option.
+
+    Args:
+        payload: Encoded box GUID, exchange count and selected index.
+
+    Returns:
+        Box GUID and choice index, or None for an unsupported request.
+    """
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    guid, choice = values.get(1, 0), values.get(3)
+    if len(fields) == 3 and 0 < guid <= MAX_BAG_GUID and values.get(2) == 1 and choice in (0, 1):
+        return guid, choice
 
 
 def cooldown_message(cooldown_id, milliseconds):

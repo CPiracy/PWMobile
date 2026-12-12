@@ -2288,6 +2288,8 @@ class GameHandler(BaseRequestHandler):
                 active_change = formation.requested_active_array(payload)
                 if active_change is not None:
                     self.sync_card_formation(active_change=active_change)
+                elif formation.requests_rank_up(payload):
+                    self.rank_up_rune()
                 else:
                     change = formation.requested_change(payload)
                     if change is not None:
@@ -4988,6 +4990,17 @@ class GameHandler(BaseRequestHandler):
 
     def send_role_view(self, role):
         self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
+
+    def rank_up_rune(self):
+        """Commit and publish one prepared native Rune rank step."""
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                snapshot = self.server.card_formation.snapshot(database, rank_up=True)
+        except sqlite3.IntegrityError:
+            return
+        if snapshot is not None:
+            self.reply(global_card_formation.SYNC_CARD, snapshot)
 
     def sync_card_formation(self, *, change=None, active_change=None):
         """Send the committed card placement to the role that owns it.
@@ -8957,7 +8970,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_fate_presets.SCHEMA)
             if self.card_formation is not None:
                 global_card_formation.initialize(database)
-                if self.card_formation.upgrade_material_id is not None:
+                if (self.card_formation.upgrade_material_id is not None
+                        or self.card_formation.rank_material_guid is not None):
                     database.execute(global_card_formation.RANK_SCHEMA)
         super().__init__(("127.0.0.1", port), GameHandler)
 
@@ -11911,11 +11925,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if spend_material(database, role_id, formation.upgrade_material_id,
                                   formation.upgrade_material_quantity) is None:
                     raise RuleError("card_upgrade_material_unavailable", 409)
-                saved = database.execute("""
-                    INSERT INTO global_card_formation_rank (character_id, card_guid, rank) VALUES (?, ?, 1)
-                """, (role_id, formation.guid))
-                if saved.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not save the card rank")
+                formation.save_rank(database)
                 rank = 1
             active_idx = formation.active_index(database)
             slot = None if active_idx < 0 else database.execute("""

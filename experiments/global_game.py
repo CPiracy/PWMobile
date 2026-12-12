@@ -5654,6 +5654,9 @@ class GameHandler(BaseRequestHandler):
                     if upgrade is None:
                         return
                     changes, silver = upgrade
+                rank = 1 if activating else 2
+                if global_sacred_books.apply_master_health(database, self.role_id, book_id, book, rank):
+                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
         except sqlite3.IntegrityError:
             record("game_sacred_book_write_rejected", role_id=self.role_id, book_id=book_id)
@@ -8870,7 +8873,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.chat_frame:
                 database.execute(global_chat_frames.CHAT_FRAME_SCHEMA)
             if self.sacred_books:
-                global_sacred_books.initialize_books(database, first_slot=self.sacred_book_first_slot_level is not None)
+                global_sacred_books.initialize_books(
+                    database, self.sacred_books, first_slot=self.sacred_book_first_slot_level is not None,
+                )
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)

@@ -22,6 +22,7 @@ BOOK_SCHEMA = """
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         book_id INTEGER NOT NULL CHECK (book_id BETWEEN 1 AND 2147483647),
         rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2)),
+        applied_max_hp INTEGER NOT NULL DEFAULT 0 CHECK (applied_max_hp BETWEEN 0 AND 2147483647),
         PRIMARY KEY (character_id, book_id)
     )
 """
@@ -43,6 +44,7 @@ class BookUpgrade:
     quantity: int
     luck_bonus: int
     silver_cost: int = 0
+    max_hp_bonus: int | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ class SacredBook:
     luck_bonus: int
     upgrade: BookUpgrade | None = None
     compose: BookCompose | None = None
+    max_hp_bonus: int | None = None
 
     def luck_at(self, rank):
         """Return the authored total Luck for a saved rank.
@@ -71,6 +74,13 @@ class SacredBook:
             The configured rank bonus, with the original bonus as fallback.
         """
         return self.upgrade.luck_bonus if rank == 2 and self.upgrade is not None else self.luck_bonus
+
+
+    def max_hp_at(self, rank):
+        """Return the rank's configured Master HP, or None when disabled."""
+        if rank == 2 and self.upgrade is not None and self.upgrade.max_hp_bonus is not None:
+            return self.upgrade.max_hp_bonus
+        return self.max_hp_bonus
 
 
 def parse_sacred_books(config, bag):
@@ -97,18 +107,24 @@ def parse_sacred_books(config, bag):
                 or not key.isascii() or not key.isdecimal() or key.startswith("0")
                 or not positive_item_integer(int(key))):
             raise ValueError("Invalid Sacred Book ID")
-        if (not isinstance(row, dict) or row.keys() - {"upgrade", "compose"} != {"item_id", "luck_bonus"}
+        if (not isinstance(row, dict)
+                or row.keys() - {"upgrade", "compose", "max_hp_bonus"} != {"item_id", "luck_bonus"}
                 or not all(positive_item_integer(row[field]) for field in ("item_id", "luck_bonus"))
                 or row["item_id"] not in bag.items):
             raise ValueError("A Sacred Book requires a configured backpack item and a positive luck bonus")
+        max_hp_bonus = row.get("max_hp_bonus")
+        if "max_hp_bonus" in row and not positive_item_integer(max_hp_bonus):
+            raise ValueError("Sacred Book Master HP must be a positive int32")
         if (upgrade := row.get("upgrade")) is not None:
-            if (not isinstance(upgrade, dict) or upgrade.keys() - {"silver_cost"} != {"item_id", "quantity", "luck_bonus"}
+            if (not isinstance(upgrade, dict) or upgrade.keys() - {"silver_cost", "max_hp_bonus"} != {"item_id", "quantity", "luck_bonus"}
                     or not all(positive_item_integer(upgrade[field]) for field in ("item_id", "quantity", "luck_bonus"))
                     or upgrade["item_id"] not in bag.items):
                 raise ValueError("Sacred Book upgrade requires a configured Bag item, quantity and luck bonus")
             silver_cost = upgrade.get("silver_cost", 0)
             if type(silver_cost) is not int or not 0 <= silver_cost < 2**31:
                 raise ValueError("Sacred Book upgrade silver cost must be a nonnegative int32")
+            if "max_hp_bonus" in upgrade and not positive_item_integer(upgrade["max_hp_bonus"]):
+                raise ValueError("Sacred Book upgrade Master HP must be a positive int32")
             upgrade = BookUpgrade(**upgrade)
         compose = None
         if "compose" in row:
@@ -123,20 +139,77 @@ def parse_sacred_books(config, bag):
     return books
 
 
-def initialize_books(database, *, first_slot=False):
+def initialize_books(database, books, *, first_slot=False):
     """Create the rank-aware table and preserve earlier activations as rank one.
 
     Args:
         database: Connection used to initialize the role's feature schemas.
+        books: Configured book definitions used to apply pending Master HP.
         first_slot: Whether the authored Unformed first slot is enabled.
     """
     database.execute(BOOK_SCHEMA)
-    if "rank" not in {row[1] for row in database.execute("PRAGMA table_info(global_sacred_books)")}:
+    columns = {row[1] for row in database.execute("PRAGMA table_info(global_sacred_books)")}
+    if "rank" not in columns:
         database.execute("""
             ALTER TABLE global_sacred_books ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2))
         """)
     if first_slot:
         database.execute(FIRST_SLOT_SCHEMA)
+
+    if "applied_max_hp" not in columns:
+        database.execute("""
+            ALTER TABLE global_sacred_books ADD COLUMN applied_max_hp
+            INTEGER NOT NULL DEFAULT 0 CHECK (applied_max_hp BETWEEN 0 AND 2147483647)
+        """)
+    for book_id, book in books.items():
+        if book.max_hp_at(1) is None and book.max_hp_at(2) is None:
+            continue
+        roles = database.execute("""
+            SELECT book.character_id, book.rank FROM global_sacred_books AS book
+            JOIN global_role_stats AS stats ON stats.character_id = book.character_id
+            WHERE book.book_id = ?
+        """, (book_id,)).fetchall()
+        for role_id, rank in roles:
+            apply_master_health(database, role_id, book_id, book, rank)
+
+
+def apply_master_health(database, role_id, book_id, book, rank):
+    """Apply the uncredited portion of Master HP without restoring health.
+
+    Args:
+        database: Connection in the transaction changing the book.
+        role_id: Role whose combat health is stored.
+        book_id: Activated book identifier.
+        book: Authored definition supplying the Master HP for this rank.
+        rank: Current persisted book rank.
+
+    Returns:
+        True if the authoritative health row changed.
+
+    Raises:
+        IntegrityError: A health or book write did not apply.
+    """
+    bonus = book.max_hp_at(rank)
+    if bonus is None:
+        return False
+    applied, = database.execute("""
+        SELECT applied_max_hp FROM global_sacred_books WHERE character_id = ? AND book_id = ?
+    """, (role_id, book_id)).fetchone()
+    delta = bonus - applied
+    if not delta:
+        return False
+    updated = database.execute("""
+        UPDATE global_role_stats SET max_hp = max_hp + ?, hp = MIN(hp, max_hp + ?)
+        WHERE character_id = ? AND max_hp + ? BETWEEN 1 AND 2147483647
+    """, (delta, delta, role_id, delta))
+    if updated.rowcount != 1:
+        raise IntegrityError("Could not save Sacred Book maximum health")
+    saved = database.execute("""
+        UPDATE global_sacred_books SET applied_max_hp = ? WHERE character_id = ? AND book_id = ?
+    """, (bonus, role_id, book_id))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save applied Sacred Book maximum health")
+    return True
 
 
 def book_request(payload):

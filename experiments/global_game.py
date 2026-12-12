@@ -2853,8 +2853,10 @@ class GameHandler(BaseRequestHandler):
                                 selected = self.selected_mount_skin
                                 current = selected.auto_mount_id if selected is not None and selected.riding else NO_MOUNT
                                 self.reply(MOUNT_COLLECTED_FLAG, mount_collected(auto_mount, current))
-                            if auto_mount:
-                                self.reply(SYNC_CHARM, charm_sync(sum(skin.charm_value for skin in skins)))
+                            mount_charm = sum(skin.charm_value for skin in skins)
+                            charm = self.server.wardrobe_charm(self.role_id, mount_charm=mount_charm)
+                            if auto_mount or charm != mount_charm:
+                                self.reply(SYNC_CHARM, charm_sync(charm))
                     if self.server.sacred_books and role is not None:
                         first_slot_level = self.server.sacred_book_first_slot_level
                         board = b""
@@ -5838,6 +5840,7 @@ class GameHandler(BaseRequestHandler):
             return
         self.publish_bag_slots(slots)
         self.reply(FASHION_COLOR, integer(1, fashion) + blob(2, global_costumes.costume_entry(fashion, color)))
+        self.reply(SYNC_CHARM, charm_sync(self.server.wardrobe_charm(self.role_id)))
         if shown:
             self.publish_body_costume(visual, color)
 
@@ -5943,6 +5946,9 @@ class GameHandler(BaseRequestHandler):
         if item.costume is not None:
             self.publish_bag_slots(slots)
             self.reply(FASHION_ADD, blob(1, global_costumes.costume_entry(item.costume)))
+            if (item.costume == global_costumes.CHARMING_YOUTH and self.server.has_charming_youth
+                    and role["profession"] == 4 and role["sex"] == 0):
+                self.reply(SYNC_CHARM, charm_sync(self.server.wardrobe_charm(self.role_id)))
             return
         if (skin := item.mount_skin) is not None:
             record("game_mount_skin_collected", role_id=self.role_id, fashion_id=skin.fashion_id,
@@ -5957,7 +5963,8 @@ class GameHandler(BaseRequestHandler):
                 self.reply(MOUNT_DATA, mount_data(self.role_id, skin, default_color=True))
                 self.reply(MOUNT_COLLECTED_FLAG, mount_collected(skin.auto_mount_id))
                 self.reply(FASHION_ADD, blob(1, skin.packet()))
-                self.reply(SYNC_CHARM, charm_sync(role["mount_charm_value"]))
+                charm = self.server.wardrobe_charm(self.role_id, mount_charm=role["mount_charm_value"])
+                self.reply(SYNC_CHARM, charm_sync(charm))
                 self.publish_bag_slots(slots)
             else:
                 self.publish_bag_slots(slots)
@@ -8437,6 +8444,9 @@ class GlobalGameServer(ThreadingTCPServer):
             item.costume for item in self.bag.items.values() if item.costume is not None
         }:
             raise ValueError("An authored costume profile requires a visual ID for every costume")
+        self.has_charming_youth = (
+            self.costume_visuals.get(global_costumes.CHARMING_YOUTH) == global_costumes.CHARMING_YOUTH_VISUAL
+        )
         self.wardrobe_enabled = self.costumes_enabled or (self.bag is not None and self.bag.mount_skins_enabled)
         self.starplate = global_starplate.Starplate.parse(starplate, self.bag)
         self.daily_sign_in = global_daily_sign_in.parse_daily_sign_in(daily_sign_in, self.bag)
@@ -11234,7 +11244,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The private display values derived from the committed equipment.
         """
-        display = self.role_with_mount_charm(role)
+        display = self.role_with_wardrobe_charm(role)
         if role["strength"] is None or self.bag is None:
             return display
         set_rule = self.bag.equipment_set
@@ -11266,7 +11276,7 @@ class GlobalGameServer(ThreadingTCPServer):
         display["strength"] = min(MAX_STAT, role["strength"] + strength_bonus)
         return display
 
-    def role_with_mount_charm(self, role):
+    def role_with_wardrobe_charm(self, role):
         """Return the role's attributes with permanent wardrobe charm.
 
         Args:
@@ -11275,13 +11285,30 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             Character attributes enriched with the wardrobe charm value.
         """
-        value = None
-        if self.bag is not None and self.bag.mount_skins_enabled:
-            with closing(self.world.connect()) as database:
-                skins = [skin for skin in load_mount_skins(database, role["id"]) if not skin.expires_at]
-            if skins:
-                value = sum(skin.charm_value for skin in skins)
-        return dict(role, mount_charm_value=value)
+        return dict(role, mount_charm_value=self.wardrobe_charm(role["id"]))
+
+    def wardrobe_charm(self, role_id, *, mount_charm=None):
+        """Add the supported costume charm to the current permanent mount value.
+
+        Args:
+            role_id: Owner of the wardrobe.
+            mount_charm: Optional value from the caller's existing mount snapshot.
+
+        Returns:
+            Total charm, or None when no wardrobe value is present.
+        """
+        load_mount_charm = mount_charm is None and self.bag is not None and self.bag.mount_skins_enabled
+        if not load_mount_charm and not self.has_charming_youth:
+            return mount_charm
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
+            if load_mount_charm:
+                skins = [skin for skin in load_mount_skins(database, role_id) if not skin.expires_at]
+                if skins:
+                    mount_charm = sum(skin.charm_value for skin in skins)
+            if self.has_charming_youth and (costume := global_costumes.charming_youth_charm(database, role_id)):
+                return min(MAX_STAT, (mount_charm or 0) + costume)
+        return mount_charm
 
     def active_handler(self, account, role_id=None):
         """Find the account's confirmed game connection, optionally for an exact role.

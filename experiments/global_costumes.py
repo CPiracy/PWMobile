@@ -19,6 +19,8 @@ BLACK_COLOR = 4
 BLACK_DYE_ITEM = 24535
 BLACK_DYE_COST = 8
 CHARMING_YOUTH_BLACK_MAIN = BLACK_COLOR + 100
+CHARMING_YOUTH_CHARM = 80
+BLACK_DYE_CHARM = 4
 FASHION_COLOR_COUNT = 50
 COSTUME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_costumes (
@@ -167,6 +169,18 @@ def costume_color(database, role_id, fashion_id):
     row = database.execute("SELECT color_index FROM global_costume_dye WHERE character_id = ? AND fashion_id = ?",
                            (role_id, fashion_id)).fetchone()
     return row[0] if row is not None else None
+
+
+def charming_youth_charm(database, role_id):
+    """Read the permanent Charming Youth and Black dye charm for male Blademasters."""
+    row = database.execute("""
+        SELECT dye.color_index FROM global_costumes AS costume JOIN global_roles AS role USING (character_id)
+        LEFT JOIN global_costume_dye AS dye USING (character_id, fashion_id)
+        WHERE costume.character_id = ? AND costume.fashion_id = ? AND role.profession = 4 AND role.sex = 0
+    """, (role_id, CHARMING_YOUTH)).fetchone()
+    if row is None:
+        return 0
+    return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM * (row[0] == CHARMING_YOUTH_BLACK_MAIN)
 
 
 def toggle_costume(database, role_id):

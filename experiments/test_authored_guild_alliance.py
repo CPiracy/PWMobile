@@ -359,3 +359,18 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 self.assertEqual(alliance, [(44, recipient), (46, b"Pine Landing")])
                 self.assertEqual([field for field in latest if field[0] not in (44, 45, 46)], initial)
                 self.flush_commands(leader)
+
+    def test_login_advertises_guild_alliance_only_when_both_operations_are_enabled(self):
+        """Advertise the native alliance switch only for the complete authored flow."""
+        for propose, accept in ((False, False), (True, False), (False, True), (True, True)):
+            factory = partial(GlobalGameServer, guild_alliance_propose=propose, guild_alliance_accept=accept)
+            with self.subTest(propose=propose, accept=accept), self.serve(SCENE, game_factory=factory) as (web, game):
+                name = f"UnionConfig{int(propose)}{int(accept)}"
+                role = game.create_role("local", name, {2: 0, 3: 1}, ())["id"]
+                _, ticket = self.ticket(web, game_tests.TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    config = self.take(client, 12035)
+                    self.assertEqual(config.get(930), 1 if propose and accept else None)

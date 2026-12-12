@@ -5,8 +5,10 @@ from functools import partial
 import unittest
 
 from global_game import GlobalGameServer
+from global_shop import MAX_BALANCE
 from global_wire import integer
 import test_global_game as fixture
+from test_local_world import request
 
 
 class GoldIngotExchangeTest(unittest.TestCase):
@@ -29,6 +31,55 @@ class GoldIngotExchangeTest(unittest.TestCase):
             self.read_scene(client, role, config={228: 1, 229: 1, 587: 0})
             client.send(10276, integer(1, 1))
             yield client
+
+    def test_three_sources_share_the_silver_limit_without_spending_bound_ingots(self):
+        """Keep the synthetic refund separate from three exchanges sharing the silver limit."""
+        profile = {"rate": 7, "fee": 2, "allow_silver_ingots": True, "allow_gold_ingots": True}
+        factory = partial(GlobalGameServer, currency_exchange=profile, test_recharges={"trial": 17})
+        limit = MAX_BALANCE
+        initial = {0: limit - 6619, 1: 5, 2: 2, 3: 4}
+        with self.serve(game_factory=factory) as (web, game):
+            role = game.create_role("local", "MixedExchange", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                    (42, 131))["id"]
+            with closing(web.connect()) as database, database:
+                database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
+                                     ((role, currency, amount) for currency, amount in initial.items()))
+            path = f"/characters/{role}/wallet/test-recharges"
+            order = {"order_id": "mixed"}
+            token, _ = self.ticket(web, fixture.TEST_KEY)
+            for action in ({"action": "start", "product": "trial"}, {"action": "confirm"}):
+                status, receipt = request(web.server_port, "POST", path, token, order | action)
+                self.assertEqual(status, 200)
+            self.assertEqual(receipt["balance_after"], 17)
+            with self.enter(web, game, role) as client:
+                self.assertEqual(self.take(client, 12432),
+                                 {1: role, 10: limit - 6619, 11: 5, 12: 2, 13: 4, 51: 17})
+                steps = (
+                    (1, 3, {10: limit - 6600, 11: 2}),
+                    (3, 1, {10: limit - 6000, 13: 3}),
+                    (2, 2, None),
+                    (2, 1, {10: limit, 12: 1}),
+                    (3, 1, None),
+                    (1, 1, None),
+                )
+                for index, (source, amount, changes) in enumerate(steps, 1):
+                    with self.subTest(source=source, amount=amount, index=index):
+                        client.send(12878, integer(1, source) + integer(2, 0) + integer(3, amount) + integer(4, index))
+                        if changes:
+                            self.assertEqual(self.take(client, 12432), {1: role} | changes)
+                        self.assertEqual(self.take(client, 11952), {1: int(changes is not None), 2: index})
+                self.flush_commands(client)
+
+        with self.serve(game_factory=factory) as (web, game):
+            token, _ = self.ticket(web, fixture.TEST_KEY)
+            refund = order | {"action": "refund"}
+            result = request(web.server_port, "POST", path, token, refund)
+            self.assertEqual(result, (200, receipt | {"state": "refunded", "balance_after_refund": 0}))
+            self.assertEqual(request(web.server_port, "POST", path, token, refund), result)
+
+        with self.serve(game_factory=factory) as (web, game), self.enter(web, game, role) as client:
+            self.assertEqual(self.take(client, 12432), {1: role, 10: limit, 11: 2, 12: 1, 13: 3, 51: 0})
+            self.flush_commands(client)
 
     def test_gold_ingot_opt_in_preserves_both_balances_and_the_other_wallet(self):
         config = {"rate": 7, "fee": 2}

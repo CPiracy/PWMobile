@@ -813,6 +813,92 @@ class AuthoredHomeTest(unittest.TestCase):
                     {"kind": "waypost", "cell": [2, 1], "level": 1},
                 ])
 
+    def test_owner_moves_owned_furniture_with_native_fractional_ground_height(self):
+        """Accept the native editor's small Y drift and notify the active visitor."""
+        decoration = Scene(HOME.class_id, HOME_WORLD_POSITION, exit_to=START.class_id,
+                           home_grid_origin=HOME_GRID_ORIGIN, home_furniture_id=247)
+        factory = partial(GlobalGameServer, home_scene=decoration)
+        serve = partial(self.serve, START, game_factory=factory, starting_stats=game_tests.LAB_STARTING_STATS)
+
+        with serve() as (web, game):
+            owner_token, owner_ticket = self.ticket(web, game_tests.TEST_KEY)
+            with self.connect(game, owner_ticket) as client:
+                self.take(client, 10003)
+                owner = self.create(client, "LampOwner")
+                self.assertEqual(self.take(client, 12035), {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
+                home = self.assigned_home(client, owner)
+                self.expect_scene(client, owner, START)
+                self.acknowledge(client)
+                client.send(11866, integer(1, home))
+                self.expect_scene(client, owner, decoration, instance=owner)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12510, repeated=True)
+                self.take(client, 12432)
+                self.flush_commands(client)
+            _, guest_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, guest_ticket) as visitor:
+                self.take(visitor, 10003)
+                guest = self.create(visitor, "LampGuest")
+                self.assertEqual(self.take(visitor, 12035), {587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
+                self.assigned_home(visitor, guest)
+                self.expect_scene(visitor, guest, START)
+                self.acknowledge(visitor)
+            with closing(game.world.connect()) as database:
+                campaign = local_campaign.load(database, owner, 0)
+                campaign.data["plot"] = {"objects": [{"kind": "furniture", "furniture_id": 247,
+                                                        "cell": [0, 0], "level": 1, "guid": 1}]}
+                local_campaign.save(database, owner, campaign)
+            self.set_guest_access(web, owner_token, owner, guest, allowed=True)
+            _, owner_ticket = self.ticket(web, game_tests.TEST_KEY)
+            _, guest_ticket = self.ticket(web, game_tests.OTHER_KEY)
+            with self.connect(game, owner_ticket) as client, self.connect(game, guest_ticket) as visitor:
+                self.select(client, owner, config={587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
+                self.assertEqual(self.assigned_home(client, owner), home)
+                self.expect_scene(client, owner, decoration, instance=owner)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12510, repeated=True)
+                self.take(client, 12432)
+                self.flush_commands(client)
+                self.select(visitor, guest, config={587: 0, 824: 1, 825: 1, 1698: 1, 1765: 8})
+                self.assigned_home(visitor, guest)
+                self.expect_scene(visitor, guest, START)
+                self.acknowledge(visitor)
+                visitor.send(11866, integer(1, home))
+                self.expect_scene(visitor, guest, decoration, instance=owner)
+                visitor.send(10276, integer(1, 1))
+                layout = self.take(visitor, 12510, repeated=True)
+                elements = [dict(scalar_fields(value, wire_types={1: 0, 2: 0, 3: 0,
+                                                                   4: 5, 5: 5, 6: 5}))
+                            for tag, value in layout if tag == 20]
+                self.assertEqual([(element[1], element[2], element[3]) for element in elements], [(1, 247, 0)])
+                self.assertEqual([tuple(unpack("<f", element[tag])[0] for tag in (4, 5, 6))
+                                  for element in elements], [(240.0, 300.0, 224.0)])
+                self.assertEqual(self.take(visitor, 12432)[1], guest)
+                self.flush_commands(visitor)
+
+                def move(x=241.0, y=299.993713, z=224.0, *, guid=1, item_id=247):
+                    """Encode a native Move for the existing placed lamp."""
+                    item = (integer(1, guid) + integer(2, item_id) + integer(3, 2) + integer(4, 0)
+                            + real(5, x) + real(6, y) + real(7, z))
+                    return integer(1, home) + integer(2, owner) + integer(3, 2) + blob(4, item)
+
+                for refused in (move(item_id=248), move(y=299.98), move(x=241.02), move(x=float("nan"))):
+                    client.send(12712, refused)
+                    self.flush_commands(client)
+                    self.flush_commands(visitor)
+
+                request = move()
+                client.send(12712, request)
+                building = dict(scalar_fields(request))[4]
+                expected_update = [(2, home), (3, 2), (4, building)]
+                self.assertEqual(self.take(client, 10971, repeated=True), expected_update)
+                self.assertEqual(self.take(visitor, 10971, repeated=True), expected_update)
+
+            with closing(game.world.connect()) as database:
+                saved = local_campaign.load(database, owner, 0).data["plot"]["objects"]
+                self.assertEqual(saved, [{"kind": "furniture", "furniture_id": 247,
+                                          "cell": [1, 0], "level": 1, "guid": 1}])
+
     def expect_home_layout(self, client, home, role, *, acknowledge=False, owner_name=None):
         """Decode the native scene home synchronization and its placed elements.
 

@@ -451,6 +451,27 @@ def requested_home_building(payload, home_guid, owner_id):
     return item, position, request[4]
 
 
+def _snap_furniture_position(position):
+    """Return the nearest furniture grid point within the editor tolerance.
+
+    Native placement and movement both send positions sampled from the scene.
+    Use the same tolerance so both actions resolve to the same saved cell.
+
+    Args:
+        position: Floating-point coordinates from the native editor.
+
+    Returns:
+        The rounded coordinates, or None for a nonfinite or off-grid point.
+    """
+    if not all(isfinite(value) for value in position):
+        return None
+    snapped = tuple(map(round, position))
+    if any(abs(value - cell) > FURNITURE_POSITION_TOLERANCE
+           for value, cell in zip(position, snapped, strict=True)):
+        return None
+    return snapped
+
+
 def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, owned):
     """Place one available decoration on the authored home grid.
 
@@ -473,10 +494,10 @@ def place_home_furniture(payload, home_guid, owner_id, campaign, grid_origin, ow
         return False
     item, position, _ = decoded
     furniture_id = item[2]
-    if item[1] != 0 or furniture_id not in owned or not all(isfinite(value) for value in position):
+    if item[1] != 0 or furniture_id not in owned:
         return False
-    snapped = tuple(map(round, position))
-    if any(abs(value - cell) > FURNITURE_POSITION_TOLERANCE for value, cell in zip(position, snapped, strict=True)):
+    snapped = _snap_furniture_position(position)
+    if snapped is None:
         return False
     base_x, base_y, base_z = map(floor, grid_origin)
     x, y, z = snapped
@@ -506,12 +527,23 @@ def move_home_building(payload, home_guid, owner_id, campaign, grid_origin):
         return None
     item, (x, y, z), element = decoded
     base_x, base_y, base_z = map(floor, grid_origin)
-    if y != base_y or not x.is_integer() or not z.is_integer():
-        return None
     current = next((entry for entry in campaign.plot_objects() if entry["guid"] == item[1]), None)
-    if current is None or CONTENT["plot"]["objects"].get(current["kind"], {}).get("wire_id") != item[2]:
+    if current is None:
         return None
-    destination = [int(x) - base_x, int(z) - base_z]
+    furniture_id = current.get("furniture_id")
+    current_wire_id = (furniture_id or
+                       CONTENT["plot"]["objects"].get(current["kind"], {}).get("wire_id"))
+    if current_wire_id != item[2]:
+        return None
+    if furniture_id is None:
+        if y != base_y or not x.is_integer() or not z.is_integer():
+            return None
+        snapped = (int(x), base_y, int(z))
+    else:
+        snapped = _snap_furniture_position((x, y, z))
+        if snapped is None or snapped[1] != base_y:
+            return None
+    destination = [snapped[0] - base_x, snapped[2] - base_z]
     if destination == current["cell"]:
         return None
     campaign.plot_move((current["cell"], destination))

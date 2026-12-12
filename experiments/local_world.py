@@ -1266,8 +1266,10 @@ class WorldHandler(BaseHTTPRequestHandler):
             receive_only = body.keys() == {"receive_only"} and body["receive_only"] is True
             enabled = True if receive_only else body.get("enabled")
             samples = body.get("samples")
+            after = body.get("after")
             if update and not (
-                receive_only or body.keys() == {"enabled"} and type(enabled) is bool
+                body.keys() == {"after"} and isinstance(after, str) and re.fullmatch(r"(?:[0-9a-f]{32})?", after)
+                or receive_only or body.keys() == {"enabled"} and type(enabled) is bool
                 or body.keys() == {"samples"} and isinstance(samples, list)
                 and len(samples) == GROUP_SIGNAL_LENGTH and all(type(value) is int and 0 <= value <= 255
                                                                 for value in samples)
@@ -1286,7 +1288,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                         membership = party.party_for(database, account.character_id)
                         campaign.require(membership is not None, "party_membership_required", 403)
                     result = self.server.exchange_group_signal(database, account, membership, self.path,
-                                                               enabled, samples, receive_only=receive_only)
+                                                               enabled, samples, receive_only=receive_only,
+                                                               after=after)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1833,13 +1836,15 @@ class LocalWorldServer(ThreadingHTTPServer):
         campaign.require(character_id in admitted, "active_party_instance_required")
         return admitted
 
-    def exchange_group_signal(self, database, account, membership, route, enabled, samples, *, receive_only):
+    def exchange_group_signal(self, database, account, membership, route, enabled, samples, *, receive_only, after):
         """Scope a temporary signal to the current members and opt-in sessions.
 
         Recheck the recorded audience on read. A changed membership or opt-in
         has a different identity even when the same character returns.
         Each group has a separate buffer so another group's traffic cannot
         evict a recent sample. Drop idle buffers when any group next polls.
+        Frames expire in order, so a missing cursor precedes every retained
+        frame. Equal PCM payloads still represent distinct points in time.
 
         Args:
             database: Connection holding the current membership transaction.
@@ -1849,6 +1854,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             enabled: New opt-in state, or None to leave it unchanged.
             samples: Validated PCM samples to publish, or None to read.
             receive_only: When enabling, subscribe without permission to send.
+            after: Last played frame ID, empty to start, or None for the legacy snapshot.
 
         Returns:
             The send acknowledgement or the caller's opt-in and buffered signals.
@@ -1895,12 +1901,21 @@ class LocalWorldServer(ThreadingHTTPServer):
                 campaign.require(not selection["receive_only"], "group_signal_receive_only")
                 message = {"sender_id": account.character_id, "samples": samples}
                 history = self.signal_histories.setdefault(group, deque(maxlen=GROUP_SIGNAL_LIMIT))
-                history.append((now + GROUP_SIGNAL_SECONDS, token, active - {token}, message))
+                history.append((now + GROUP_SIGNAL_SECONDS, token, active - {token}, message, secrets.token_hex(16)))
                 return {"status": "sent"}
-            return {"enabled": selection is not None, "samples": [
-                message for _, source, audience, message in self.signal_histories.get(group, ())
-                if token in audience and source in active
-            ]}
+            frames = []
+            cursor = after
+            for _, source, audience, message, frame_id in self.signal_histories.get(group, ()):
+                if frame_id == after:
+                    frames.clear()
+                    cursor = after
+                elif token in audience and source in active:
+                    frames.append(message)
+                    cursor = frame_id
+            result = {"enabled": selection is not None, "samples": frames}
+            if after is not None:
+                result["cursor"] = cursor
+            return result
 
     def online_role_ids(self):
         """Snapshot selected roles with unexpired sessions without locking accounts."""

@@ -251,6 +251,44 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.call("west", "GET", path), empty)
             self.assertEqual(self.call("west", "POST", path, receive_only), ready)
 
+    def test_signal_poll_distinguishes_identical_frames_and_retries_for_each_listener(self):
+        """Play consecutive equal frames once even if a listener retries a lost reply."""
+        path = "/world/party/signal"
+        frame = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
+        start = {"after": ""}
+        listen = {"receive_only": True}
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+            for player in ("north", "west", "south"):
+                self.enter(player)
+            message = frame | {"sender_id": self.roles["north"]}
+            for player in ("west", "south"):
+                self.join_party("north", player)
+                self.call(player, "POST", path, listen)
+            self.call("north", "POST", path, {"enabled": True})
+            for invalid in (None, False, 0, [], "bad"):
+                self.call("west", "POST", path, {"after": invalid}, status=400)
+            self.call("west", "POST", path, start | listen, status=400)
+            self.call("north", "POST", path, frame, status=201)
+            first = self.call("west", "POST", path, start)
+            self.assertEqual(first["samples"], [message])
+            self.assertEqual(self.call("west", "POST", path, start), first)
+            after = {"after": first["cursor"]}
+            self.assertEqual(self.call("west", "POST", path, after), first | {"samples": []})
+            self.call("north", "POST", path, frame, status=201)
+            second = self.call("west", "POST", path, after)
+            self.assertEqual(second["samples"], [message])
+            self.assertNotEqual(second["cursor"], first["cursor"])
+            self.assertEqual(self.call("south", "POST", path, start)["samples"], [message, message])
+            self.assertEqual(self.call("west", "GET", path), {"enabled": True, "samples": [message, message]})
+
+            self.call("west", "POST", path, {"enabled": False})
+            self.call("north", "POST", path, frame, status=201)
+            self.call("west", "POST", path, listen)
+            self.assertEqual(self.call("west", "POST", path, after)["samples"], [])
+            self.now += 3
+            self.call("north", "POST", path, frame, status=201)
+            self.assertEqual(self.call("west", "POST", path, after)["samples"], [message])
+
     def test_instance_signal_requires_current_admission_and_fresh_entry(self):
         """Keep synthetic signals inside an active shared copy, including after reentry."""
         path, group = "/world/party/instance/signal", "/world/party/signal"

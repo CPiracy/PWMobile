@@ -5,11 +5,20 @@ from global_wire import integer, scalar_fields
 
 EQUIP_COSTUME = 10631
 COSTUME_EQUIPPED = 10540
+DYE_COSTUME = 10640
 TOGGLE_COSTUME_VISIBILITY = 11614
 COSTUME_VISIBILITY = 13027
 BODY_FASHION_PART = 2
 CREATE_BODY_FASHION_VISUAL = 54
+CREATE_BODY_FASHION_COLOR = 55
 BROADCAST_BODY_FASHION_VISUAL = 42
+BROADCAST_BODY_FASHION_COLOR = 43
+CHARMING_YOUTH = 4
+CHARMING_YOUTH_VISUAL = 131
+BLACK_COLOR = 4
+BLACK_DYE_ITEM = 24535
+BLACK_DYE_COST = 8
+CHARMING_YOUTH_BLACK_MAIN = BLACK_COLOR + 100
 COSTUME_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_costumes (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -27,6 +36,15 @@ COSTUME_SELECTION_SCHEMA = """
 COSTUME_HIDDEN_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_costume_hidden (
         character_id INTEGER PRIMARY KEY REFERENCES global_costume_selection (character_id) ON DELETE CASCADE
+    )
+"""
+COSTUME_DYE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_costume_dye (
+        character_id INTEGER NOT NULL,
+        fashion_id INTEGER NOT NULL,
+        color_index INTEGER NOT NULL,
+        PRIMARY KEY (character_id, fashion_id),
+        FOREIGN KEY (character_id, fashion_id) REFERENCES global_costumes (character_id, fashion_id) ON DELETE CASCADE
     )
 """
 
@@ -47,16 +65,36 @@ def costume_argument(payload):
     return fashion_id if 0 < fashion_id < 2**31 else None
 
 
-def costume_entry(fashion_id):
-    """Encode a permanent wardrobe entry with its default appearance.
+def wants_charming_youth_black(payload):
+    """Match the native request to dye only Charming Youth's first color Black.
+
+    Args:
+        payload: Protobuf body carrying the costume, color and part flags.
+
+    Returns:
+        Whether it matches the supported fixed dye request.
+    """
+    try:
+        fields = sorted(scalar_fields(payload, wire_types=dict.fromkeys(range(1, 5), 0)))
+    except (IndexError, ValueError):
+        return False
+    return fields == [(1, CHARMING_YOUTH), (2, BLACK_COLOR), (3, 1), (4, 0)]
+
+
+def costume_entry(fashion_id, color=None):
+    """Encode a permanent wardrobe entry and any authored fixed dye.
 
     Args:
         fashion_id: Authored body costume ID.
+        color: Saved composite color index, or None for the default appearance.
 
     Returns:
         Encoded costume ownership entry.
     """
-    return integer(1, fashion_id) + integer(2, -1)
+    body = integer(1, fashion_id) + integer(2, -1)
+    if color is not None:
+        body += b"".join(integer(3, index == color % 100) for index in range(50)) + integer(4, color)
+    return body
 
 
 def unlock_costume(database, role_id, fashion_id):
@@ -111,6 +149,22 @@ def costume_shown(database, role_id):
                             (role_id,)).fetchone() is None
 
 
+def costume_color(database, role_id, fashion_id):
+    """Read the selected color for an owned costume.
+
+    Args:
+        database: Connection holding the wardrobe snapshot.
+        role_id: Owner of the costume.
+        fashion_id: Wardrobe ID of the costume.
+
+    Returns:
+        The saved color index, or None for the default appearance.
+    """
+    row = database.execute("SELECT color_index FROM global_costume_dye WHERE character_id = ? AND fashion_id = ?",
+                           (role_id, fashion_id)).fetchone()
+    return row[0] if row is not None else None
+
+
 def toggle_costume(database, role_id):
     """Flip visibility while keeping the equipped costume and its ownership.
 
@@ -141,13 +195,16 @@ def load_costumes(database, role_id):
         role_id: Role whose wardrobe is being synchronized.
 
     Returns:
-        The owned IDs, selected ID (-1 when unequipped), and selection visibility.
+        Owned IDs with their saved colors, selected ID (-1 when unequipped), and selection visibility.
     """
     rows = database.execute("""
-        SELECT costume.fashion_id, selection.fashion_id = costume.fashion_id, hidden.character_id IS NULL
+        SELECT costume.fashion_id, selection.fashion_id = costume.fashion_id,
+               hidden.character_id IS NULL, dye.color_index
         FROM global_costumes AS costume LEFT JOIN global_costume_selection AS selection USING (character_id)
         LEFT JOIN global_costume_hidden AS hidden USING (character_id)
+        LEFT JOIN global_costume_dye AS dye ON dye.character_id = costume.character_id
+            AND dye.fashion_id = costume.fashion_id
         WHERE costume.character_id = ? ORDER BY costume.fashion_id
     """, (role_id,)).fetchall()
-    selected, shown = next(((fashion_id, bool(visible)) for fashion_id, worn, visible in rows if worn), (-1, False))
-    return [fashion_id for fashion_id, _, _ in rows], selected, shown
+    selected, shown = next(((fashion_id, bool(visible)) for fashion_id, worn, visible, _ in rows if worn), (-1, False))
+    return {fashion_id: color for fashion_id, _, _, color in rows}, selected, shown

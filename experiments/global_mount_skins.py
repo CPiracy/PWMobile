@@ -1,5 +1,6 @@
 """Mount appearances in the local wardrobe."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from sqlite3 import IntegrityError
 from time import time
@@ -86,7 +87,7 @@ def fashion_sync(owned_skins, *, transient_fashion=None, costumes=(), equipped_c
     Args:
         owned_skins: Permanent and timed mount appearances.
         transient_fashion: Encoded session-only mount appearance, if any.
-        costumes: Owned body costume IDs.
+        costumes: Owned body costume IDs, or a mapping of IDs to saved colors.
         equipped_costume: Selected body costume ID, or -1 when unequipped.
         costume_shown: Whether the selected costume is visible.
         aircraft_fashions: Owned aircraft FashionBase IDs using their default appearance.
@@ -97,7 +98,11 @@ def fashion_sync(owned_skins, *, transient_fashion=None, costumes=(), equipped_c
     collection = b"".join(blob(1, skin.packet()) for skin in owned_skins)
     if transient_fashion is not None:
         collection += blob(1, transient_fashion)
-    collection += b"".join(blob(1, costume_entry(fashion_id)) for fashion_id in (*costumes, *aircraft_fashions))
+    body_costumes = costumes.items() if isinstance(costumes, Mapping) else (
+        (fashion_id, None) for fashion_id in (costumes or ())
+    )
+    collection += b"".join(blob(1, costume_entry(fashion_id, color)) for fashion_id, color in body_costumes)
+    collection += b"".join(blob(1, costume_entry(fashion_id)) for fashion_id in aircraft_fashions)
     selected = [(-1, False)] * FASHION_PART_COUNT
     selected[BODY_FASHION_PART] = (equipped_costume, costume_shown)
     return collection + b"".join(integer(2, entry) for entry, _ in selected) + b"".join(

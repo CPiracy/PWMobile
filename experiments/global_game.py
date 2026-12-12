@@ -1263,7 +1263,7 @@ def blocked_friend_roles(database, role_id, target_id=None):
 
 
 def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None,
-                   costume_visual=None):
+                   costume_visual=None, costume_color=None):
     """Encode a role's initial scene object.
 
     An explicit team-follow sentinel lets the client apply movement updates
@@ -1277,6 +1277,7 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         membership: Current party membership, if any.
         mount_skin: Current visible mount skin, if any.
         costume_visual: Authored visual ID of the equipped body costume, if any.
+        costume_color: Saved color index of the visible costume, if dyed.
 
     Returns:
         The encoded GC_CREATE_PLAYER payload.
@@ -1305,6 +1306,7 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         + b"".join(integer(44, value) for value in appearance_values(role))
         + mount_appearance(mount_skin)
         + (integer(global_costumes.CREATE_BODY_FASHION_VISUAL, costume_visual) if costume_visual is not None else b"")
+        + (integer(global_costumes.CREATE_BODY_FASHION_COLOR, costume_color) if costume_color is not None else b"")
     )
 
 
@@ -1318,7 +1320,8 @@ class ScenePlayer:
     def room(self):
         return self.scene.class_id, self.scene.instance
 
-    def packet(self, position, level, world_id, membership, mount_skin=None, *, costume_visual=None):
+    def packet(self, position, level, world_id, membership, mount_skin=None, *, costume_visual=None,
+               costume_color=None):
         """Encode a visible player's current position, level and appearance.
 
         Args:
@@ -1328,13 +1331,15 @@ class ScenePlayer:
             membership: Current party membership, if any.
             mount_skin: Current visible mount skin, if any.
             costume_visual: Current body costume visual ID, if authored.
+            costume_color: Saved color index of the visible costume, if dyed.
 
         Returns:
             Encoded player creation payload.
         """
         role = self.role | dict(zip("xyz", position), level=level)
         return (player_message(self.scene, role, weapon_visual=self.weapon_visual,
-                               membership=membership, mount_skin=mount_skin, costume_visual=costume_visual)
+                               membership=membership, mount_skin=mount_skin, costume_visual=costume_visual,
+                               costume_color=costume_color)
                 + integer(43, world_id))
 
 
@@ -1525,6 +1530,7 @@ class GameHandler(BaseRequestHandler):
         self.visible_practice_pet = None
         self.selected_mount_skin = None
         self.costume_visual = None
+        self.costume_color = None
         self.show_costume_visuals = False
         self.next_mount_skin_deadline = None
         self.scene_move_serial = 0
@@ -1742,6 +1748,7 @@ class GameHandler(BaseRequestHandler):
                         self.write_reply(CREATE_PLAYER, player.packet(
                             peer.position, levels.get(role_id, 1), self.server.world_id, memberships[role_id],
                             peer.selected_mount_skin, costume_visual=peer.costume_visual,
+                            costume_color=peer.costume_color,
                         ))
                         if (aircraft := peer.practice_aircraft) is not None:
                             self.write_reply(
@@ -2507,11 +2514,14 @@ class GameHandler(BaseRequestHandler):
                 else:
                     self.upgrade_artifact_sync(payload)
             return
-        if message in (global_costumes.EQUIP_COSTUME, global_costumes.TOGGLE_COSTUME_VISIBILITY):
+        if message in (global_costumes.EQUIP_COSTUME, global_costumes.DYE_COSTUME,
+                       global_costumes.TOGGLE_COSTUME_VISIBILITY):
             if self.server.costumes_enabled and self.scene_acknowledged and not self.role_selection_pending:
                 payload = transform(body, self.nonce)
                 if message == global_costumes.EQUIP_COSTUME:
                     self.change_body_costume(payload)
+                elif message == global_costumes.DYE_COSTUME:
+                    self.dye_body_costume(payload)
                 else:
                     self.toggle_body_costume(payload)
             return
@@ -5630,7 +5640,7 @@ class GameHandler(BaseRequestHandler):
         Returns:
             Active mount entries used to publish the selected mount.
         """
-        skins, costumes, worn, shown, aircraft_fashions = [], (), -1, False, ()
+        skins, costumes, worn, shown, aircraft_fashions = [], {}, -1, False, ()
         with closing(self.server.world.connect()) as database:
             if self.server.bag.mount_skins_enabled:
                 skins = load_mount_skins(database, self.role_id, now=now)
@@ -5667,9 +5677,51 @@ class GameHandler(BaseRequestHandler):
         with closing(self.server.world.connect()) as database, database:
             if (shown := global_costumes.equip_costume(database, self.role_id, fashion_id)) is None:
                 return
+            color = global_costumes.costume_color(database, self.role_id, fashion_id) if shown and visual else None
         self.reply(global_costumes.COSTUME_EQUIPPED,
                    integer(1, global_costumes.BODY_FASHION_PART) + integer(2, fashion_id))
-        self.publish_body_costume(visual if shown else None)
+        self.publish_body_costume(visual if shown else None, color)
+
+    def dye_body_costume(self, payload):
+        """Apply the authored Black C1 dye to an equipped male Blademaster outfit.
+
+        Consume and save the color together before refreshing the wardrobe and
+        players in the room. Keep Charming Youth's default second color.
+
+        Args:
+            payload: Encoded Fixed Dye request from the wardrobe.
+        """
+        fashion = global_costumes.CHARMING_YOUTH
+        visual = self.server.costume_visuals.get(fashion)
+        reagent = global_costumes.BLACK_DYE_ITEM
+        if (not self.show_costume_visuals or visual != global_costumes.CHARMING_YOUTH_VISUAL
+                or reagent not in self.server.bag.items or not global_costumes.wants_charming_youth_black(payload)):
+            return
+        color = global_costumes.CHARMING_YOUTH_BLACK_MAIN
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                selected = database.execute("""
+                    SELECT 1 FROM global_costume_selection JOIN global_roles USING (character_id)
+                    WHERE character_id = ? AND fashion_id = ? AND sex = 0 AND profession = 1
+                """, (self.role_id, fashion)).fetchone()
+                if selected is None or global_costumes.costume_color(database, self.role_id, fashion) is not None:
+                    return
+                slots = spend_material(database, self.role_id, reagent, global_costumes.BLACK_DYE_COST)
+                if slots is None:
+                    return
+                write = database.execute("INSERT INTO global_costume_dye VALUES (?, ?, ?)",
+                                         (self.role_id, fashion, color))
+                if write.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save the selected costume color")
+                shown = global_costumes.costume_shown(database, self.role_id)
+        except sqlite3.Error as error:
+            record("game_costume_dye_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        self.publish_bag_slots(slots)
+        self.reply(FASHION_COLOR, integer(1, fashion) + blob(2, global_costumes.costume_entry(fashion, color)))
+        if shown:
+            self.publish_body_costume(visual, color)
 
     def toggle_body_costume(self, payload):
         """Store and confirm visibility for the selected body costume.
@@ -5682,27 +5734,32 @@ class GameHandler(BaseRequestHandler):
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             result = global_costumes.toggle_costume(database, self.role_id)
-        if result is None:
-            return
-        fashion_id, shown = result
+            if result is None:
+                return
+            fashion_id, shown = result
+            visual = self.server.costume_visuals.get(fashion_id) if shown and self.show_costume_visuals else None
+            color = global_costumes.costume_color(database, self.role_id, fashion_id) if visual else None
         self.reply(global_costumes.COSTUME_VISIBILITY,
                    integer(1, global_costumes.BODY_FASHION_PART) + integer(2, shown))
-        visual = self.server.costume_visuals.get(fashion_id) if shown and self.show_costume_visuals else None
-        self.publish_body_costume(visual)
+        self.publish_body_costume(visual, color)
 
-    def publish_body_costume(self, visual):
+    def publish_body_costume(self, visual, color=None):
         """Update the model for the owner and players seeing it in the scene.
 
         Args:
             visual: Costume visual ID, or None to restore the normal model.
+            color: Saved color index, or None for the outfit's default color.
         """
         announcement = integer(1, self.role_id) + integer(
             global_costumes.BROADCAST_BODY_FASHION_VISUAL, -1 if visual is None else visual,
         )
         with self.server.connections_lock:
-            if visual == self.costume_visual:
+            if (visual, color) == (self.costume_visual, self.costume_color):
                 return
+            if color is not None or self.costume_color is not None:
+                announcement += integer(global_costumes.BROADCAST_BODY_FASHION_COLOR, -1 if color is None else color)
             self.costume_visual = visual
+            self.costume_color = color
             if (player := self.scene_player) is not None:
                 for peer in self.server.connections:
                     receiver = peer.scene_player
@@ -7018,6 +7075,7 @@ class GameHandler(BaseRequestHandler):
             self.world_chat_author = None
             self.selected_mount_skin = None
             self.costume_visual = None
+            self.costume_color = None
             self.show_costume_visuals = False
             self.next_mount_skin_deadline = None
             self.next_practice_counter_buff_deadline = None
@@ -7628,6 +7686,7 @@ class GameHandler(BaseRequestHandler):
         practice_state = b""
         breakthrough_state = b""
         self.costume_visual = None
+        self.costume_color = None
         self.show_costume_visuals = False
         with closing(self.server.world.connect()) as database:
             if self.server.costume_visuals:
@@ -7635,6 +7694,7 @@ class GameHandler(BaseRequestHandler):
                 self.show_costume_visuals = self.server.costume_visuals.keys() >= set(costumes)
                 if self.show_costume_visuals and shown:
                     self.costume_visual = self.server.costume_visuals.get(worn)
+                    self.costume_color = costumes.get(worn)
             titles = load_titles(database, role["id"])
             title_id = selected_title(database, role["id"], titles)
             membership = local_party.party_for(database, role["id"])
@@ -7758,7 +7818,7 @@ class GameHandler(BaseRequestHandler):
         visual = self.server.weapon_visual(role["id"])
         player = player_message(
             scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
-            mount_skin=self.selected_mount_skin, costume_visual=self.costume_visual,
+            mount_skin=self.selected_mount_skin, costume_visual=self.costume_visual, costume_color=self.costume_color,
         )
         if airbus_ride is not None:
             player += integer(AIRBUS_LINE_FIELD, airbus_ride.line_id) + integer(AIRBUS_INDEX_FIELD, airbus_ride.next_index)
@@ -8784,6 +8844,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.execute(global_costumes.COSTUME_SCHEMA)
                     database.execute(global_costumes.COSTUME_SELECTION_SCHEMA)
                     database.execute(global_costumes.COSTUME_HIDDEN_SCHEMA)
+                    database.execute(global_costumes.COSTUME_DYE_SCHEMA)
             if self.starplate is not None:
                 database.execute(global_starplate.STARPLATE_SCHEMA)
                 global_starplate.create_experience_schema(database)

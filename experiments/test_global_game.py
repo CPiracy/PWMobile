@@ -11451,6 +11451,111 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(self.take(owner, 10540), {1: 2, 2: fashion})
                         self.flush_commands(owner)
 
+    def test_native_fixed_body_dye_spends_material_and_restores_color_for_two_players(self):
+        """Dye Charming Youth in the supported laboratory profile and restore its color."""
+        unlock_item, dye_item, costume, visual = 940001, 24535, 4, 131
+        bag = {"slots": 2, "items": {
+            str(unlock_item): {"max_stack": 1, "bound": True, "costume": costume, "costume_visual": visual},
+            str(dye_item): {"max_stack": 99, "bound": True},
+        }}
+        factory = partial(GlobalGameServer, scene_players=True)
+        config = {587: 0, 801: 1}
+        enter = integer(1, 1)
+        request = bytes.fromhex("08 04 10 04 18 01 20 00")
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer:
+                self.take(owner, 10003)
+                self.take(observer, 10003)
+                owner_id = self.create(owner, "BlackDyeOwner")
+                observer_id = self.create(observer, "BlackDyeObserver")
+                for client, role in ((owner, owner_id), (observer, observer_id)):
+                    self.read_scene(client, role, config=config)
+                    client.send(10276, enter)
+                    self.take(client, 11606)
+                    self.take(client, 10431)
+                self.assertEqual(self.take(observer, 12507)[4], owner_id)
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+
+                self.assertTrue(game.grant_item("local", owner_id, unlock_item, 1))
+                stack = dict(scalar_fields(self.take(owner, 10408)[3]))
+                owner.send(10894, integer(1, 0) + integer(2, stack[2]) + integer(3, 1))
+                self.take(owner, 10408)
+                self.take(owner, 13062)
+                owner.send(10631, integer(1, costume))
+                self.assertEqual(self.take(owner, 10540), {1: 2, 2: costume})
+                for client in (owner, observer):
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: visual})
+
+                self.assertTrue(game.grant_item("local", owner_id, dye_item, 7))
+                self.assertEqual(dict(scalar_fields(self.take(owner, 10408)[3]))[4], 7)
+                owner.send(10640, request)
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+
+                self.assertTrue(game.grant_item("local", owner_id, dye_item, 10))
+                self.assertEqual(dict(scalar_fields(self.take(owner, 10408)[3]))[4], 17)
+                owner.send(10640, request + integer(5, 1))
+                self.flush_commands(owner)
+                observer.send(10640, request)
+                self.flush_commands(observer)
+
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_costume_dye BEFORE INSERT ON global_costume_dye
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                owner.send(10640, request)
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+                with closing(web.connect()) as database, database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_bag WHERE character_id = ?",
+                                                      (owner_id,)).fetchone()[0], 17)
+                    database.execute("DROP TRIGGER skip_costume_dye")
+
+                owner.send(10640, request)
+                self.assertEqual(dict(scalar_fields(self.take(owner, 10408)[3]))[4], 9)
+                dyed = self.take(owner, 11727)
+                self.assertEqual(dyed[1], costume)
+                self.assertEqual(dict(scalar_fields(dyed[2]))[4], 104)
+                for client in (owner, observer):
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: visual, 43: 104})
+                owner.send(10640, request)
+                self.flush_commands(owner)
+                self.flush_commands(observer)
+                for shown, expected_visual, expected_color in ((False, -1, -1), (True, visual, 104)):
+                    owner.send(11614, integer(1, 2))
+                    self.assertEqual(self.take(owner, 13027), {1: 2, 2: shown})
+                    for client in (owner, observer):
+                        self.assertEqual(self.take(client, 10716), {
+                            1: owner_id, 42: expected_visual & (2**64 - 1), 43: expected_color & (2**64 - 1),
+                        })
+
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            _, owner_ticket = self.ticket(web, TEST_KEY)
+            _, observer_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, owner_ticket) as owner, self.connect(game, observer_ticket) as observer:
+                for client, role in ((owner, owner_id), (observer, observer_id)):
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.assertEqual(self.take(client, 12035), config)
+                    self.take(client, 10954)
+                    player = self.take(client, 12507)
+                    if client is owner:
+                        self.assertEqual((player[4], player[54], player[55]), (owner_id, visual, 104))
+                    client.send(10276, enter)
+                    self.take(client, 11606)
+                    if client is owner:
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 9)
+                    wardrobe = self.take(client, 10431, repeated=True)
+                    if client is owner:
+                        entries = [dict(scalar_fields(value)) for tag, value in wardrobe if tag == 1]
+                        self.assertEqual([entry[4] for entry in entries if entry[1] == costume], [104])
+                player = self.take(observer, 12507)
+                self.assertEqual((player[4], player[54], player[55]), (owner_id, visual, 104))
+
     def test_native_body_costume_visibility_persists_without_losing_selection(self):
         """Hide a selected costume, change it while hidden, then show it after a restart."""
         bag = {"slots": 2, "items": {

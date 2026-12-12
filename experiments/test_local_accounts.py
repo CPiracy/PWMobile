@@ -316,6 +316,32 @@ class LocalAccountTest(unittest.TestCase):
             self.assertEqual(denied, {"error": "dialogue_choice_unavailable"})
             self.assertEqual(self.call("GET", "/world/state", first)["campaign"], reopened)
 
+    def test_move_with_lost_reply_does_not_rewind_the_role_after_reentry(self):
+        """Recover the last committed position even after a delayed movement retry."""
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            role = self.create(token, "Walker")
+            self.enter(token, role)
+            with patch("local_world.WorldHandler.reply") as dropped:
+                with self.assertRaises(Exception):
+                    self.action(token, role, "first", "move", [1, 0, 0])
+                dropped.assert_called_once()
+                status, original = dropped.call_args.args
+                self.assertEqual(status, 200)
+
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            self.assertEqual(self.call("GET", "/characters", token), {"characters": [role]})
+            self.assertEqual(self.enter(token, role)["campaign"]["position"], [1, 0, 0])
+            self.action(token, role, "second", "move", [2, 0, 0])
+            replay = self.action(token, role, "first", "move", [1, 0, 0])
+            self.assertEqual(replay, original)
+            self.assertEqual(self.call("GET", "/world/state", token)["campaign"]["position"], [2, 0, 0])
+
+        with self.serve():
+            token = self.login(TEST_KEY, "local")
+            self.assertEqual(self.enter(token, role)["campaign"]["position"], [2, 0, 0])
+
     def test_registered_accounts_can_create_roles_and_return_after_restart(self):
         first = {"account_id": "explorer", "password": "winter-at-the-harbor"}
         second = {"account_id": "cartographer", "password": "winter-at-the-harbor"}

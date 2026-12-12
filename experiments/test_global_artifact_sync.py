@@ -42,7 +42,7 @@ class GlobalArtifactSyncTest(unittest.TestCase):
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
                 role = self.create(client, "LanternSync")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=equipment.SYNC_CONFIG)
                 self.assertTrue(game.prepare_artifact("local", role, 0, equipment.FIRST))
                 self.assertTrue(game.prepare_artifact("local", role, 2, equipment.SECOND))
                 client.send(11520, request)
@@ -91,7 +91,7 @@ class GlobalArtifactSyncTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=equipment.SYNC_CONFIG)
                 client.send(10276, integer(1, 1))
                 self.take(client, 11127, repeated=True)
                 restored = self.take(client, 12789)

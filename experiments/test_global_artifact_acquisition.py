@@ -53,7 +53,7 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "AcquiredArtifact")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=fixture.SYNC_CONFIG)
             self.assertTrue(game.prepare_artifact("local", role, 0, fixture.FIRST))
 
             _, ticket = self.ticket(web, fixture.fixture.TEST_KEY)
@@ -61,7 +61,7 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=fixture.SYNC_CONFIG)
                 client.send(10276, integer(1, 1))
                 self.take(client, ARTIFACT_PACK, repeated=True)
                 self.take(client, 11606)
@@ -123,7 +123,7 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=fixture.SYNC_CONFIG)
                 client.send(10276, integer(1, 1))
                 pack = self.take(client, ARTIFACT_PACK, repeated=True)
                 self.assertEqual([dict(scalar_fields(entry))[1] for tag, entry in pack if tag == 1],

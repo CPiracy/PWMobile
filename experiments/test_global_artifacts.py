@@ -10,6 +10,8 @@ import test_global_game as fixture
 
 
 FIRST, SECOND = 871301, 871302
+PACK_CONFIG = {587: 0, 942: 1}
+SYNC_CONFIG = PACK_CONFIG | {957: 1}
 PROFILE = {
     "capacity": 4,
     "artifacts": {
@@ -59,7 +61,7 @@ class GlobalArtifactTest(unittest.TestCase):
             with self.connect(game, ticket) as client, closing(web.connect()) as database:
                 self.take(client, 10003)
                 role = self.create(client, "LanternRelic")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config=PACK_CONFIG)
                 self.assertFalse(game.prepare_artifact("second", role, 0, FIRST))
                 self.assertFalse(game.prepare_artifact("local", role, 4, FIRST))
                 self.assertFalse(game.prepare_artifact("local", role, 0, 871399))
@@ -107,7 +109,7 @@ class GlobalArtifactTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354), {1: 1})
                 other = self.create(client, "OtherRelic")
                 self.assertNotEqual(other, role)
-                self.read_scene(client, other)
+                self.read_scene(client, other, config=PACK_CONFIG)
                 self.acknowledge(client, [], -1)
                 before = tuple(database.iterdump())
                 client.send(12688, integer(1, 0))
@@ -120,5 +122,5 @@ class GlobalArtifactTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role, level=5)
+                self.read_scene(client, role, level=5, config=PACK_CONFIG)
                 self.acknowledge(client, PACK, 2)

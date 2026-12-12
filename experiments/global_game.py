@@ -308,6 +308,8 @@ OPEN_ZHIBO = 587
 OPEN_TIANSHU = 1461
 OPEN_PLANET = 1463
 OPEN_FASHION = 801
+OPEN_GOD_WEAPON = 942
+OPEN_GOD_WEAPON_SYNC = 957
 OPEN_KITPACK = 921
 OPEN_KITBAG = 1946
 OPEN_WORLD_CHAT = 223
@@ -7593,6 +7595,10 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_ACHIEVEMENT, 1)
             if self.server.wardrobe_enabled:
                 config += integer(OPEN_FASHION, 1)
+            if (artifacts := self.server.artifacts) is not None:
+                config += integer(OPEN_GOD_WEAPON, 1)
+                if any(artifact.initial_sync_level is not None for artifact in artifacts.artifacts.values()):
+                    config += integer(OPEN_GOD_WEAPON_SYNC, 1)
             if self.server.kitbag_items is not None:
                 config += integer(OPEN_KITBAG, 1)
             if ((bag := self.server.bag) is not None and bag.container is not None

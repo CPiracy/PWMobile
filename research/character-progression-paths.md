@@ -41,6 +41,17 @@ True Stars, а 6–10 — Heavenly Stars. У пяти True Stars порог на
 Star Devour и Stargaze постоянного экрана. Отдельное событие Atlas имеет
 свои строки EN 22320 и 42354 и собственный лимит.
 
+### Допуск к Artifacts и Sync
+
+В Global 17990 `12035` передаёт `IsOpenGodWeapon` полем 942 и
+`IsOpenGodWeaponCoord` полем 957. Клиент дополнительно проверяет
+`UnlockNewFunction[124]` на уровне 79 и `[183]` на уровне 119.
+Сервер объявляет Artifacts для настроенного Pack, Sync при наличии
+артефакта с настроенным `initial_sync_level`. TCP сравнивает обычный
+вход, профиль Pack и Pack с Sync, включая повторный вход.
+Показ вкладок, цену и изменение характеристик нужно сверить в APK.
+[TCP-проверка](../experiments/test_global_artifact_sync.py) · [#88](https://github.com/CPiracy/PWMobile/issues/88)
+
 ## Вход в испытание XiuZhen
 
 В Global AppGallery 17990 запрос `12692 CG_XIUZHEN_INCREASE` содержит одно поле `1 int32 nXiuZhenLevel`. ARM64-сериализатор пишет ключ `08` на `0x45F70C0`. `OnClickGoToIncreaseXiuZhenCopyScene` берёт ID следующей ступени на `0x583C7E0`, записывает его на `0x583C7F4` и отправляет пакет на `0x583C808`. Перед отправкой `OnXiuZhenIncreaseLevel` проверяет текущую сцену и допуск. `CanIncreaseXiuZhenLevel_2` может показать уведомление через `CentreNotice` на `0x583BF40`.

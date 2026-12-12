@@ -7,6 +7,7 @@ import unittest
 from global_constellation import Constellation
 from global_game import GlobalGameServer
 from global_inventory import parse_bag
+from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 import test_global_game as fixture
 
@@ -243,3 +244,117 @@ class GlobalConstellationTest(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 Constellation.parse(PROFILE | {"slots": [PROFILE["slots"][0], PROFILE["slots"][1] | {key: value}]},
                                     parse_bag(BAG))
+
+    def test_paid_shimmer_spends_silver_and_material_with_the_rank(self):
+        """Reject insufficient silver and roll back all writes on a rank failure."""
+        slot = {"slot_id": FIRST, "item_id": DUST, "quantity": 1, "max_rank": 2, "silver_cost": 2000}
+        profile = PROFILE | {"slots": [slot]}
+        factory = partial(GlobalGameServer, constellation=profile)
+        payload = integer(1, FIRST) + integer(2, 0)
+        with self.serve(bag=BAG, starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            role = game.create_role("local", "PaidOrbit", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, DUST, 2))
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, ticket) as client, closing(web.connect()) as database:
+                with database:
+                    database.execute("UPDATE global_role_stats SET level = 5 WHERE character_id = ?", (role,))
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, level=5, config={587: 0, 1463: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                initial_stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.assertEqual(self.slots(client), [{1: FIRST, 2: 0, 3: 1}])
+                self.take(client, 12432)
+
+                before = tuple(database.iterdump())
+                client.send(12411, payload)
+                self.assertEqual(self.take(client, 10444), {1: 0, 2: FIRST})
+                self.flush_commands(client)
+                self.assertEqual(tuple(database.iterdump()), before)
+                with database:
+                    save_wallet_balance(database, role, SILVER_COIN, 4000)
+
+                client.send(12411, payload)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), initial_stack | {4: 1})
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 2000})
+                self.assertEqual(self.slots(client), [{1: FIRST, 2: 1, 3: 1}])
+                self.assertEqual(self.take(client, 10444), {1: 1, 2: FIRST})
+                self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 2000)
+
+                with database:
+                    database.execute("""
+                        CREATE TRIGGER reject_paid_rank BEFORE UPDATE ON global_constellation_slots
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                before = tuple(database.iterdump())
+                client.send(12411, payload)
+                self.assertEqual(self.take(client, 10444), {1: 0, 2: FIRST})
+                self.flush_commands(client)
+                self.assertEqual(tuple(database.iterdump()), before)
+                with database:
+                    database.execute("DROP TRIGGER reject_paid_rank")
+
+                client.send(12411, payload)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 0)
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                self.assertEqual(self.slots(client), [{1: FIRST, 2: 2, 3: 1}])
+                self.assertEqual(self.take(client, 10444), {1: 1, 2: FIRST})
+                self.assertEqual(wallet_balance(database, role, SILVER_COIN, None), 0)
+
+    def test_paid_hn2_requires_saved_hn1_rank_six(self):
+        """Keep HN2 closed at HN1 +5 and persist its paid first rank at +6."""
+        profile = PROFILE | {"slots": [
+            PROFILE["slots"][0],
+            {"slot_id": SECOND, "item_id": CHIP, "quantity": 1, "previous_min_rank": 6, "silver_cost": 2000},
+        ]}
+        serve = partial(self.serve, bag=BAG, starting_stats=fixture.LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, constellation=profile))
+        cases = {}
+        for reentry in (False, True):
+            with serve() as (web, game):
+                if not reentry:
+                    for previous_rank, name in ((5, "OrbitFive"), (6, "OrbitSix")):
+                        role = game.create_role("local", name, {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                        cases[previous_rank] = role
+                        self.assertTrue(game.grant_item("local", role, CHIP, 1))
+                        with closing(web.connect()) as database, database:
+                            database.execute("UPDATE global_role_stats SET level = 5 WHERE character_id = ?", (role,))
+                            database.execute("INSERT INTO global_constellation_slots VALUES (?, ?, ?, ?)",
+                                             (role, PLANET_ID, FIRST, previous_rank))
+                            save_wallet_balance(database, role, SILVER_COIN, 2000)
+
+                for previous_rank, role in cases.items():
+                    with self.subTest(previous_rank=previous_rank, reentry=reentry):
+                        unlocked = int(previous_rank == 6)
+                        bought = reentry and unlocked
+                        _, ticket = self.ticket(web, fixture.TEST_KEY)
+                        with self.connect(game, ticket) as client, closing(web.connect()) as database:
+                            self.take(client, 10003)
+                            client.send(11271, integer(1, role))
+                            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                            self.read_scene(client, role, level=5, config={587: 0, 1463: 1})
+                            client.send(10276, integer(1, 1))
+                            self.take(client, 11606)
+                            if not bought:
+                                stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                                self.assertEqual((stack[1], stack[4]), (CHIP, 1))
+                            self.assertEqual(self.take(client, 12432), {1: role, 10: 0 if bought else 2000})
+                            expected = [{1: FIRST, 2: previous_rank, 3: 1}, {1: SECOND, 2: int(bought), 3: unlocked}]
+                            self.assertEqual(self.slots(client), expected)
+                            self.take(client, 12432)
+                            if reentry:
+                                continue
+                            before = tuple(database.iterdump())
+                            client.send(12411, integer(1, SECOND) + integer(2, 0))
+                            if unlocked:
+                                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 0)
+                                self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                                expected[1][2] = 1
+                                self.assertEqual(self.slots(client), expected)
+                            self.assertEqual(self.take(client, 10444), {1: unlocked, 2: SECOND})
+                            self.flush_commands(client)
+                            if not unlocked:
+                                self.assertEqual(tuple(database.iterdump()), before)

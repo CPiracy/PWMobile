@@ -5328,15 +5328,18 @@ class GameHandler(BaseRequestHandler):
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is not None:
-                    purchased = constellation.upgrade(database, role, slot)
+                    purchased = constellation.upgrade(database, role, slot,
+                                                      starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0))
         except sqlite3.IntegrityError:
             purchased = None
             record("game_constellation_write_rejected", role_id=self.role_id, slot_id=slot)
         if purchased is not None:
             self.constellation_upgrade_sequence = sequence
-            rank, changes, snapshot = purchased
+            rank, changes, snapshot, silver = purchased
             record("game_constellation_upgraded", role_id=self.role_id, slot_id=slot, rank=rank)
             self.publish_bag_slots(changes)
+            if silver is not None:
+                self.publish_wallet({SILVER_COIN: silver})
             self.reply(global_constellation.PLANET_INFO, snapshot)
         self.reply(global_constellation.UPGRADE_RESULT, integer(1, int(purchased is not None)) + integer(2, slot))
 
@@ -8259,6 +8262,8 @@ class GlobalGameServer(ThreadingTCPServer):
         for item in bag_items.values():
             if item.wallet_credit is not None:
                 self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
+        if self.constellation is not None and any(slot.silver_cost for slot in self.constellation.slots.values()):
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.world_chat_cooldown = world_chat_cooldown
         self.guild_horn = guild_horn or guild_horn_item_id is not None
         self.guild_horn_item_id = guild_horn_item_id

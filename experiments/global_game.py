@@ -7592,6 +7592,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_TIANSHU, 1)
             if self.server.constellation is not None:
                 config += integer(OPEN_PLANET, 1)
+            if (formation := self.server.card_formation) is not None:
+                config += integer(global_card_formation.OPEN_CARD_FIELD, role["id"] == formation.role_id)
             if (starplate := self.server.starplate) is not None:
                 config += integer(OPEN_STARPLATE, 1)
                 if (feed := starplate.experience_feed) is not None and feed.weekly_limit is not None:
@@ -11739,11 +11741,9 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE" if upgrade else "BEGIN")
             if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
                 raise RuleError("character_not_found", 404)
-            rank = database.execute("""
-                SELECT rank FROM global_card_formation_rank WHERE character_id = ? AND card_guid = ?
-            """, (role_id, formation.guid)).fetchone()
+            rank = formation.card_rank(database)
             if upgrade:
-                if rank is not None:
+                if rank:
                     raise RuleError("card_upgrade_max_rank", 409)
                 if spend_material(database, role_id, formation.upgrade_material_id,
                                   formation.upgrade_material_quantity) is None:
@@ -11753,12 +11753,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 """, (role_id, formation.guid))
                 if saved.rowcount != 1:
                     raise sqlite3.IntegrityError("Could not save the card rank")
+                rank = 1
             active_idx = formation.active_index(database)
             slot = None if active_idx < 0 else database.execute("""
                 SELECT slot FROM global_card_formation_slot
                 WHERE character_id = ? AND array_idx = ? AND card_guid = ?
             """, (role_id, active_idx, formation.guid)).fetchone()
-        return {"guid": formation.guid, "card_id": formation.card_id, "rank": int(upgrade or rank is not None),
+        return {"guid": formation.guid, "card_id": formation.card_id, "rank": rank,
                 "equipped_slot": slot[0] if slot else None}
 
     def inventory_snapshot(self, account_id, role_id, restore):

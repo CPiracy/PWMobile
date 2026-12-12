@@ -8,6 +8,7 @@ from global_wire import blob, integer, scalar_fields
 
 CARD_OPERATION = 10498
 SYNC_CARD = 11656
+OPEN_CARD_FIELD = 1306
 INITIAL = 0
 EQUIP = 0
 UNEQUIP = 1
@@ -189,6 +190,21 @@ class CardFormation:
         active_idx = row[0] if row is not None else 0
         return active_idx if active_idx == -1 or active_idx in range(self.array_count) else 0
 
+    def card_rank(self, database):
+        """Return the rank of the prepared card.
+
+        Args:
+            database: World database in the caller's transaction.
+        Returns:
+            The saved rank or zero with an upgrade configured, otherwise the prepared rank of one.
+        """
+        if self.upgrade_material_id is None:
+            return 1
+        row = database.execute("""
+            SELECT rank FROM global_card_formation_rank WHERE character_id = ? AND card_guid = ?
+        """, (self.role_id, self.guid)).fetchone()
+        return row[0] if row is not None else 0
+
     def snapshot(self, database, *, change=None, active_change=None):
         """Encode the current formation after committing any requested change.
 
@@ -243,7 +259,8 @@ class CardFormation:
             WHERE character_id = ? AND card_guid = ?
         """, (self.role_id, self.guid)).fetchall()
         selected_slots = {array_idx: slot for array_idx, slot in rows if slot in self.slots}
-        card = integer(1, self.guid) + integer(2, self.card_id) + integer(3, 1) + integer(4, 1) + integer(6, 1)
+        card = (integer(1, self.guid) + integer(2, self.card_id) + integer(3, self.card_rank(database))
+                + integer(4, 1) + integer(6, 1))
         arrays = b"".join(
             blob(2, b"".join(integer(1, self.guid if index == selected_slots.get(array_idx) else 0)
                               for index in range(SLOT_COUNT)))

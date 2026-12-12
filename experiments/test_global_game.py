@@ -27682,7 +27682,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 owner = self.create(client, "CardOwner")
-                self.read_scene(client, owner)
+                self.read_scene(client, owner, config={587: 0, 1306: 1})
                 client.send(10498, equip())
                 self.flush_commands(client)
                 client.send(10276, integer(1, 1))
@@ -27699,7 +27699,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
                 self.take(client, 10003)
                 outsider = self.create(client, "NoCard")
-                self.read_scene(client, outsider)
+                self.read_scene(client, outsider, config={587: 0, 1306: 0})
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
                 client.send(10498, equip())
@@ -27710,7 +27710,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, owner))
                 self.take(client, 12354)
-                self.read_scene(client, owner)
+                self.read_scene(client, owner, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
                 expect_formation(client, 0, 0)
@@ -27738,7 +27738,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, owner))
                 self.take(client, 12354)
-                self.read_scene(client, owner)
+                self.read_scene(client, owner, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
                 expect_formation(client, 0)
@@ -27759,7 +27759,7 @@ class GlobalGameTest(unittest.TestCase):
             fields = list(scalar_fields(self.take_body(client, 11656)))
             values = dict(fields)
             self.assertEqual((values[3], values[5]), (active_index & (2**64 - 1), sync_type))
-            self.assertEqual(dict(scalar_fields(values[1])), {1: guid, 2: card_id, 3: 1, 4: 1, 6: 1})
+            self.assertEqual(dict(scalar_fields(values[1])), {1: guid, 2: card_id, 3: 0, 4: 1, 6: 1})
             arrays = [list(scalar_fields(value)) for tag, value in fields if tag == 2]
             expected = [[(1, guid if index == slot else 0) for index in range(6)] if slot is not None
                         else [(1, 0)] * 6 for slot in slots]
@@ -27770,7 +27770,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "CardArrays")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 12432)
@@ -27803,7 +27803,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 12432)
@@ -27826,7 +27826,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 12432)
@@ -27845,7 +27845,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 12432)
@@ -27859,7 +27859,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 12432)
@@ -27878,7 +27878,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 12432)
@@ -27904,7 +27904,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "CardBattleArray")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
                 verify(client, 0, 0)
@@ -27953,7 +27953,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
                 verify(client, -1, 0, first_slot=guid)
@@ -27974,13 +27974,15 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role_id = self.create(client, "RankCard")
-                self.read_scene(client, role_id)
+                self.read_scene(client, role_id, config={587: 0, 1306: 1})
                 client.send(10276, integer(1, 1))
                 self.take(client, 11606)
                 self.take(client, 12432)
-                self.take(client, 11656)
+                self.assertEqual(dict(scalar_fields(self.take(client, 11656)[1]))[3], 0)
                 client.send(10498, integer(1, 0) + integer(2, card_guid) + integer(4, 0) * 2)
-                self.assertEqual(self.take(client, 11656)[5], 4)
+                equipped = self.take(client, 11656)
+                self.assertEqual(equipped[5], 4)
+                self.assertEqual(dict(scalar_fields(equipped[1]))[3], 0)
             self.assertTrue(game.grant_item("local", role_id, material_id, 1))
             path = f"/characters/{role_id}/card-formation"
             self.assertEqual(request(web.server_port, "GET", path, token), (200, initial))
@@ -28015,12 +28017,21 @@ class GlobalGameTest(unittest.TestCase):
                                                    (role_id,)).fetchone()[0], 1)
 
         with serve() as (web, game):
-            status, session = request(web.server_port, "POST", "/session", TEST_KEY)
-            self.assertEqual(status, 201)
-            self.assertEqual(request(web.server_port, "GET", path, session["token"]), (200, upgraded))
+            token, ticket = self.ticket(web, TEST_KEY)
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, upgraded))
             with closing(web.connect()) as database:
                 self.assertEqual(database.execute("SELECT sum(quantity) FROM global_bag WHERE character_id = ?",
                                                    (role_id,)).fetchone()[0], 1)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role_id))
+                self.take(client, 12354)
+                self.read_scene(client, role_id, config={587: 0, 1306: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10408)
+                self.take(client, 12432)
+                self.assertEqual(dict(scalar_fields(self.take(client, 11656)[1]))[3], 1)
 
     def test_fate_preset_switches_only_the_selected_roles_saved_preset(self):
         """Use the client preset selector and restore the saved choice after a restart."""

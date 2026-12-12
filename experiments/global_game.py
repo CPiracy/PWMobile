@@ -3485,7 +3485,16 @@ class GameHandler(BaseRequestHandler):
             self.publish_attack(skill_id, target_id, result)
 
     def cuju_deadline_due(self, now):
-        """Check whether the current Cuju entry needs its saved round settled."""
+        """Check whether a confirmed Cuju arena entry needs to settle its round.
+
+        Args:
+            now: World time in seconds used by the local round deadline.
+
+        Returns:
+            Whether the saved round is due in this scene entry.
+        """
+        if self.scene is None or self.scene.class_id != CUJU_SCENE or self.scene.ball_round_id is None:
+            return False
         snapshot = self.cuju_score_snapshot
         return (snapshot is not None and snapshot[0] is self.scene_player and self.scene_acknowledged
                 and snapshot[3] is not None and now >= snapshot[3])

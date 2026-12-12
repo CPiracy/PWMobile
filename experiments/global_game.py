@@ -335,6 +335,7 @@ LOUDSPEAKER_CHANNEL = 6
 TEAM_CHAT_CHANNEL = 2
 GUILD_CHAT_CHANNEL = 3
 GUILD_HORN_CHANNEL = 17
+GUILD_HORN_CHANNEL_PARAMETER = 1
 GUILD_INFO = 11279
 GUILD_INFO_ALLY_GUID = 44
 GUILD_INFO_ALLY_NAME = 46
@@ -463,8 +464,24 @@ class ManualLevelGate:
                 116: self.unlock_time, 117: self.required_mission or 0, 118: self.is_mission_complete(database, role_id)}
 
 
-def plain_chat_request(payload, channel):
+def plain_chat_request(payload, channel, *, channel_parameter=None):
+    """Read plain chat text and the optional frame style for one channel.
+
+    Native Guild Horn text includes a channel parameter. The paid profile
+    accepts the observed value while continuing to choose recipients from the
+    sender's membership.
+
+    Args:
+        payload: Encoded client chat fields.
+        channel: Channel that this handler accepts.
+        channel_parameter: Accepted explicit channel parameter, if supported.
+
+    Returns:
+        Text bytes and optional frame style, or None for an unsupported request.
+    """
     wire_types = TEAM_CHAT_WIRE_TYPES if channel == TEAM_CHAT_CHANNEL else WORLD_CHAT_WIRE_TYPES
+    if channel_parameter is not None:
+        wire_types = wire_types | {7: 0}
     try:
         fields = list(scalar_fields(payload, wire_types=wire_types))
         values = dict(fields)
@@ -475,6 +492,8 @@ def plain_chat_request(payload, channel):
     except (IndexError, ValueError):
         return None
     if not decoded.isprintable() or not decoded.strip():
+        return None
+    if channel_parameter is not None and values.get(7, channel_parameter) != channel_parameter:
         return None
     if any(MAX_STAT < values.get(field, 0) < 2**64 - 2**31 for field in (7, 9)):
         return None
@@ -1417,6 +1436,16 @@ class PreparedLoudspeakerChat:
 
 
 @dataclass(frozen=True)
+class PreparedGuildHornChat:
+    """Defer a committed Guild Horn charge and member-only delivery."""
+
+    payload: bytes
+    bag_slots: dict
+    guild_id: int
+    recipient_ids: frozenset
+
+
+@dataclass(frozen=True)
 class PreparedItemLinkChat:
     content: bytes
     author: bytes
@@ -1489,6 +1518,7 @@ class GameHandler(BaseRequestHandler):
         self.mail_expirations = {}
         self.attack_sequence = None
         self.loudspeaker_sequence = None
+        self.guild_horn_sequence = None
         self.pending_cast = None
         self.practice_score_snapshot = None
         self.practice_result_player = None
@@ -2130,6 +2160,16 @@ class GameHandler(BaseRequestHandler):
                     for role_id, (peer, player) in self.server.team_peers().items():
                         if role_id not in deferred.blocked_role_ids:
                             peer.write_reply(RECEIVE_WORLD_CHAT, deferred.payload, expected_player=player)
+            elif isinstance(deferred, PreparedGuildHornChat):
+                try:
+                    self.publish_bag_slots(deferred.bag_slots)
+                finally:
+                    peers = self.server.team_peers()
+                    for role_id in deferred.recipient_ids:
+                        if role_id in peers:
+                            peer, player = peers[role_id]
+                            peer.write_reply(RECEIVE_WORLD_CHAT, deferred.payload, expected_player=player,
+                                             guild_id=deferred.guild_id)
             elif isinstance(deferred, PreparedItemLinkChat):
                 self.server.broadcast_item_link_chat(deferred)
             elif deferred is not None:
@@ -2326,7 +2366,19 @@ class GameHandler(BaseRequestHandler):
                 self.server.send_team_chat(self, team_chat[0])
             elif self.server.scene_players and (guild_chat := plain_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None:
                 self.server.send_guild_chat(self, guild_chat[0])
-            elif self.server.guild_horn and (horn := plain_chat_request(payload, GUILD_HORN_CHANNEL)) is not None:
+            elif self.server.guild_horn and (horn := plain_chat_request(
+                payload, GUILD_HORN_CHANNEL,
+                channel_parameter=GUILD_HORN_CHANNEL_PARAMETER if self.server.guild_horn_item_id is not None else None,
+            )) is not None:
+                if self.server.guild_horn_item_id is not None:
+                    if (sequence is None or self.guild_horn_sequence is not None
+                            and not 0 < (sequence - self.guild_horn_sequence) % (2**32) < 2**31):
+                        return
+                    self.guild_horn_sequence = sequence
+                    return self.server.send_guild_chat(
+                        self, horn[0], channel=GUILD_HORN_CHANNEL,
+                        material_item_id=self.server.guild_horn_item_id,
+                    )
                 self.server.send_guild_chat(self, horn[0], channel=GUILD_HORN_CHANNEL)
             elif (self.server.nearby_chat_radius is not None
                   and (nearby_chat := plain_chat_request(payload, NEARBY_CHAT_CHANNEL)) is not None):
@@ -7861,7 +7913,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  test_guild_auction=False, test_guild_auction_membership_24h=False,
                  starplate=None, practice=None, sacred_books=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
-                 guild_horn=False, loudspeaker_item_id=None, guild_alliance_accept=False, currency_exchange=None,
+                 guild_horn=False, guild_horn_item_id=None, loudspeaker_item_id=None,
+                 guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, partnership_share=False, fate_presets=False,
                  guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
@@ -7918,6 +7971,7 @@ class GlobalGameServer(ThreadingTCPServer):
             guild_training: Optional authored rank costs and caps for personal guild training.
             starplate: Optional equipment-gated trait selection profile.
             guild_horn: Enable authored plain Guild Horn messages for accepted members.
+            guild_horn_item_id: Backpack item charged for each accepted Guild Horn message.
             loudspeaker_item_id: Backpack item charged for authored normal Horn messages.
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             partnership_share: Send snapshots and enable the client certificate export menu.
@@ -7952,6 +8006,10 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Nearby chat requires scene players and a positive finite radius")
         if guild_horn and not scene_players:
             raise ValueError("Guild Horn requires scene players")
+        if guild_horn_item_id is not None and (
+            not positive_item_integer(guild_horn_item_id) or not scene_players or bag is None
+        ):
+            raise ValueError("Paid Guild Horn requires scene players and a configured backpack item")
         if loudspeaker_item_id is not None and (
             not positive_item_integer(loudspeaker_item_id) or loudspeaker_item_id > MAX_ITEM_INTEGER
             or not scene_players or world_chat_cooldown is None
@@ -8002,6 +8060,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 and self.bigworld_chat.server_level != self.level_limits.server_level):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        if guild_horn_item_id is not None and (
+            self.bag is None or guild_horn_item_id not in self.bag.items
+        ):
+            raise ValueError("Paid Guild Horn item is missing from the backpack catalogue")
         if loudspeaker_item_id is not None and (self.bag is None or loudspeaker_item_id not in self.bag.items):
             raise ValueError("Loudspeaker item is missing from the backpack catalogue")
         self.loudspeaker_item_id = loudspeaker_item_id
@@ -8171,7 +8233,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if item.wallet_credit is not None:
                 self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
         self.world_chat_cooldown = world_chat_cooldown
-        self.guild_horn = guild_horn
+        self.guild_horn = guild_horn or guild_horn_item_id is not None
+        self.guild_horn_item_id = guild_horn_item_id
         self.homestead_map = homestead_map
         profiles = (scene, *extra_scenes)
         if any(profile.party_ground_loot for profile in profiles) and (self.bag is None or not scene_players):
@@ -9647,7 +9710,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return membership is not None and membership["id"] == guild_id
         return False
 
-    def send_guild_chat(self, handler, content, *, channel=GUILD_CHAT_CHANNEL):
+    def send_guild_chat(self, handler, content, *, channel=GUILD_CHAT_CHANNEL, material_item_id=None):
         """Queue Guild text for ready roles in the sender's accepted guild.
 
         Resolve the author, roster and recipient block list together. A client
@@ -9657,6 +9720,10 @@ class GlobalGameServer(ThreadingTCPServer):
             handler: The ready game connection of the sender.
             content: The validated UTF-8 bytes from the chat request.
             channel: The Guild or authored Guild Horn packet channel.
+            material_item_id: Optional backpack item charged for this message.
+
+        Returns:
+            A deferred paid delivery, or None for a free message or rejection.
         """
         role_id = handler.role_id
         peers = self.team_peers()
@@ -9664,7 +9731,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         try:
             with closing(self.world.connect()) as database, database:
-                database.execute("BEGIN")
+                database.execute("BEGIN IMMEDIATE" if material_item_id is not None else "BEGIN")
                 membership = local_guild.membership(database, role_id)
                 if membership is None:
                     return
@@ -9672,11 +9739,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 members = {member["id"] for member in local_guild.members(database, guild_id)}
                 blocked = local_friends.blocked_chat_recipient_ids(database, role_id)
                 author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (handler.account.id, role_id)).fetchone()
+                if author is None:
+                    return
+                slots = (spend_material(database, role_id, material_item_id, 1)
+                         if material_item_id is not None else None)
+                if material_item_id is not None and slots is None:
+                    return
         except sqlite3.Error:
             return
-        if author is None:
-            return
         body = blob(1, content) + integer(2, channel) + blob(5, chat_actor(author))
+        if material_item_id is not None:
+            return PreparedGuildHornChat(body, slots, guild_id, frozenset(members - blocked))
         for recipient in peers.keys() & (members - blocked):
             peer, player = peers[recipient]
             peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)

@@ -2030,6 +2030,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-artifacts", type=Path, help="JSON catalog for the authored artifact pack")
     parser.add_argument("--game-guild-horn", action="store_true",
                         help="enable free authored Guild Horn text (requires --game-scene-players)")
+    parser.add_argument("--game-guild-horn-item-id", type=int,
+                        help="charge one configured backpack item per accepted Guild Horn message")
     parser.add_argument("--game-loudspeaker-item-id", type=int,
                         help="charge this backpack item for authored local channel 6 (requires bag, scene players and World cooldown)")
     args = parser.parse_args(argv)
@@ -2057,6 +2059,10 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-loudspeaker-item-id requires --game-world-chat-cooldown")
     if args.game_loudspeaker_item_id is not None and not args.game_scene_players:
         parser.error("--game-loudspeaker-item-id requires --game-scene-players")
+    if args.game_guild_horn_item_id is not None and args.game_bag is None:
+        parser.error("--game-guild-horn-item-id requires --game-bag with the configured item")
+    if args.game_guild_horn_item_id is not None and not args.game_scene_players:
+        parser.error("--game-guild-horn-item-id requires --game-scene-players")
     if args.game_mount_skins is not None and args.game_bag_data is None:
         parser.error("--game-mount-skins requires --game-bag-data for item eligibility")
     if args.game_knapsack_catalog is not None and args.game_bag is None:
@@ -2086,6 +2092,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_guild_alliance_accept or args.game_guild_alliance_propose or args.game_fate_presets
             or args.game_card_formations is not None
             or args.game_nearby_chat_radius is not None or args.game_guild_horn
+            or args.game_guild_horn_item_id is not None
             or args.game_loudspeaker_item_id is not None
             or any(option is not None for option in game_options)) and None in game_options:
         parser.error("--game-port, --game-scene and --game-send-mask-file are required together")
@@ -2332,7 +2339,9 @@ def main(argv=None, *, game_factory=None):
                     **({"cultivation": cultivation} if cultivation is not None else {}),
                     **({"nearby_chat_radius": args.game_nearby_chat_radius}
                        if args.game_nearby_chat_radius is not None else {}),
-                    **({"guild_horn": True} if args.game_guild_horn else {}),
+                    **({"guild_horn": True} if args.game_guild_horn or args.game_guild_horn_item_id is not None else {}),
+                    **({"guild_horn_item_id": args.game_guild_horn_item_id}
+                       if args.game_guild_horn_item_id is not None else {}),
                     **({"loudspeaker_item_id": args.game_loudspeaker_item_id}
                        if args.game_loudspeaker_item_id is not None else {}),
                     **({"item_combine": item_combine} if item_combine is not None else {}),

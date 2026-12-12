@@ -29246,17 +29246,28 @@ class GlobalGameTest(unittest.TestCase):
         """Deliver an opted-in Guild Horn on its own channel to accepted members."""
         self.guild_chat_membership_scenario(17, guild_horn=True)
 
-    def guild_chat_membership_scenario(self, channel_id, *, guild_horn=False):
+    def test_paid_guild_horn_spends_once_for_a_new_member_message(self):
+        """Spend one Guild Speaker only for a new message from a current member."""
+        self.guild_chat_membership_scenario(17, guild_horn_item_id=35053)
+
+    def guild_chat_membership_scenario(self, channel_id, *, guild_horn=False, guild_horn_item_id=None):
         """Check delivery and queued membership changes for a Guild channel.
 
         Args:
             channel_id: Expected wire channel on send and receive.
             guild_horn: Whether the authored Horn profile is enabled.
+            guild_horn_item_id: Optional backpack item charged for Guild Horn messages.
         """
         third_key = "third-account-key-for-native-guild-chat"
         accounts = ACCOUNTS | {"third": third_key}
-        factory = partial(GlobalGameServer, scene_players=True, **({"guild_horn": True} if guild_horn else {}))
+        bag = ({"slots": 4, "items": {str(guild_horn_item_id): {"max_stack": 10, "bound": True}}}
+               if guild_horn_item_id is not None else None)
+        factory = partial(GlobalGameServer, scene_players=True,
+                          **({"guild_horn": True} if guild_horn or guild_horn_item_id is not None else {}),
+                          **({"guild_horn_item_id": guild_horn_item_id}
+                             if guild_horn_item_id is not None else {}))
         channel = integer(2, channel_id)
+        speaker_parameter = integer(7, 1) if guild_horn_item_id is not None else b""
 
         def guild_action(web, token, action, **fields):
             status, state = request(web.server_port, "POST", "/world/guild", token, {"action": action} | fields)
@@ -29264,16 +29275,21 @@ class GlobalGameTest(unittest.TestCase):
             return state
 
         def exchange(client, content, actor, recipients):
-            client.send(10879, text(1, content) + channel + integer(9, 41))
+            """Send one message and return its sequence for a replay test."""
+            sequence = client.sequence
+            client.send(10879, text(1, content) + channel + speaker_parameter + integer(9, 41))
             client.send(1)
+            if guild_horn_item_id is not None:
+                self.take(client, 10408)
             for recipient in recipients:
                 received = self.take(recipient, 12560)
                 self.assertEqual(set(received), {1, 2, 5})
                 self.assertEqual((received[1], received[2]), (content.encode(), channel_id))
                 self.assertEqual(dict(scalar_fields(received[5])), actor)
             self.take(client, 2)
+            return sequence
 
-        with self.serve(accounts=accounts, game_factory=factory) as (web, game):
+        with self.serve(accounts=accounts, game_factory=factory, bag=bag) as (web, game):
             (owner, ticket_a), (member, ticket_b), (other, ticket_c) = (
                 self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY, third_key)
             )
@@ -29293,6 +29309,8 @@ class GlobalGameTest(unittest.TestCase):
                         guild_id = guild_action(web, owner, "create", name="Guild Chat")["guild"]["id"]
                         self.flush_commands(a)
                     client.send(10276, integer(1, 1))
+                    if guild_horn_item_id is not None:
+                        self.take(client, 11606)
                     if client is a:
                         self.assertEqual(self.take(a, 11279), {1: guild_id})
                     for peer, peer_id in zip(peers[:index], roles):
@@ -29305,18 +29323,70 @@ class GlobalGameTest(unittest.TestCase):
                 member_actor = {1: member_id, 2: b"GuildMember", 3: 4, 4: 0, 5: 1}
 
                 guild_action(web, owner, "invite", target=member_id)
+                if guild_horn_item_id is not None:
+                    for account_id, role, client, quantity in (
+                            ("local", owner_id, a, 10), ("second", member_id, b, 2)):
+                        self.assertTrue(game.grant_item(account_id, role, guild_horn_item_id, quantity))
+                        self.take(client, 10408)
                 b.send(10879, text(1, "Pending invitation") + channel)
                 self.flush_commands(b)
                 self.flush_commands(a)
+                if guild_horn_item_id is not None:
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute(
+                            "SELECT sum(quantity) FROM global_bag WHERE character_id=? AND item_id=?",
+                            (member_id, guild_horn_item_id),
+                        ).fetchone()[0], 2)
                 guild_action(web, member, "accept", guild_id=guild_id)
                 self.assertEqual(self.take(b, 11279), {1: guild_id})
 
-                if not guild_horn:
+                if not guild_horn and guild_horn_item_id is None:
                     a.send(10879, text(1, "Horn is disabled in this profile") + integer(2, 17))
                     self.flush_commands(a)
                     self.flush_commands(b)
                 exchange(a, "Привет гильдии", owner_actor, (a, b))
-                exchange(b, "Reply to guild", member_actor, (b, a))
+                reply_sequence = exchange(b, "Reply to guild", member_actor, (b, a))
+                if guild_horn_item_id is not None:
+                    next_sequence = b.sequence
+                    b.sequence = reply_sequence
+                    b.send(10879, text(1, "Reply to guild") + channel + speaker_parameter + integer(9, 41))
+                    b.sequence = next_sequence
+                    for client in peers:
+                        self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute(
+                            "SELECT coalesce(sum(quantity), 0) FROM global_bag WHERE character_id=? AND item_id=?",
+                            (member_id, guild_horn_item_id),
+                        ).fetchone()[0], 1)
+                    exchange(b, "Reply to guild", member_actor, (b, a))
+                    b.send(10879, text(1, "No Guild Speaker") + channel + speaker_parameter + integer(9, 41))
+                    b.send(1)
+                    self.flush_commands(b)
+                    self.flush_commands(a)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute(
+                            "SELECT coalesce(sum(quantity), 0) FROM global_bag WHERE character_id=? AND item_id=?",
+                            (member_id, guild_horn_item_id),
+                        ).fetchone()[0], 0)
+                    a.send(10879, text(1, "Unsupported speaker parameter") + channel + integer(7, 2))
+                    for client in peers:
+                        self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        database.execute(f"""
+                            CREATE TRIGGER reject_guild_horn_charge BEFORE UPDATE ON global_bag
+                            WHEN OLD.character_id = {owner_id}
+                            BEGIN SELECT RAISE(ABORT, 'test rejection'); END
+                        """)
+                    a.send(10879, text(1, "Rejected by storage") + channel + speaker_parameter + integer(9, 41))
+                    a.send(1)
+                    self.flush_commands(a)
+                    self.flush_commands(b)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(database.execute(
+                            "SELECT quantity FROM global_bag WHERE character_id=? AND item_id=?",
+                            (owner_id, guild_horn_item_id),
+                        ).fetchone()[0], 9)
+                    return
                 status, state = request(web.server_port, "POST", "/world/friends", member,
                                         {"action": "block", "target": owner_id})
                 self.assertEqual(status, 200, state)

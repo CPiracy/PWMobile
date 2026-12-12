@@ -42,6 +42,19 @@ SECONDS_PER_WEEK = 7 * 86_400
 EPOCH_WEEK_START = -3 * 86_400
 
 
+def week_started_at(now):
+    """Return the UTC Monday boundary for a Unix timestamp.
+
+    The Unix epoch was a Thursday, so its week began three days earlier.
+
+    Args:
+        now: World clock in Unix seconds.
+    Returns:
+        The Unix timestamp of Monday at 00:00 UTC.
+    """
+    return now - (now - EPOCH_WEEK_START) % SECONDS_PER_WEEK
+
+
 def create_experience_schema(database):
     """Prepare Starplate experience storage and keep earlier experience rows.
 
@@ -201,9 +214,6 @@ class Starplate:
     def add_experience(self, database, role_id, star, *, now, gain_level=False):
         """Spend one authored material and persist experience and quota together.
 
-        Derive the optional quota window from UTC Mondays. The Unix epoch
-        was a Thursday, so its containing week began three days earlier.
-
         Args:
             database: SQLite connection in the caller's write transaction.
             role_id: ID of the authenticated and selected character.
@@ -220,13 +230,9 @@ class Starplate:
         feed = self.experience_feed
         if feed is None or feed.star_id != star or not self.equipped(database, role_id):
             return None
-        week_start = now - (now - EPOCH_WEEK_START) % SECONDS_PER_WEEK
-        if feed.weekly_limit is not None:
-            quota = database.execute("""
-                SELECT week_start, used FROM global_starplate_weekly_feeds WHERE character_id = ?
-            """, (role_id,)).fetchone()
-            if quota is not None and quota[0] == week_start and quota[1] >= feed.weekly_limit:
-                return None
+        week_start = week_started_at(now)
+        if feed.weekly_limit is not None and self.weekly_feeds_used(database, role_id, week_start) >= feed.weekly_limit:
+            return None
         row = database.execute("""
             SELECT experience, level FROM global_starplate_experience WHERE character_id = ? AND star_id = ?
         """, (role_id, star)).fetchone()
@@ -262,13 +268,29 @@ class Starplate:
                 raise IntegrityError("Could not save Starplate weekly feed quota")
         return slots
 
-    def packet(self, database, role_id, profession, *, sync_type=0):
-        """Serialize the current configuration and selection for its owner.
+    def weekly_feeds_used(self, database, role_id, week_start):
+        """Read the recorded usage for the current quota period.
+
+        Args:
+            database: SQLite connection for the selected character's state.
+            role_id: ID of the authenticated and selected character.
+            week_start: UTC Monday boundary in Unix seconds.
+        Returns:
+            The number of successful feeds this week or zero for an earlier window.
+        """
+        row = database.execute("""
+            SELECT used FROM global_starplate_weekly_feeds WHERE character_id = ? AND week_start = ?
+        """, (role_id, week_start)).fetchone()
+        return row[0] if row is not None else 0
+
+    def packet(self, database, role_id, profession, *, now, sync_type=0):
+        """Serialize the current stars, selection, and weekly usage for their owner.
 
         Args:
             database: SQLite connection for the selected character's state.
             role_id: ID of the authenticated and selected character.
             profession: Class of the role receiving the snapshot.
+            now: World clock in Unix seconds.
             sync_type: Initial snapshot, a trait selection update or an experience update.
         Returns:
             The encoded Starplate snapshot.
@@ -285,5 +307,8 @@ class Starplate:
                 points, level = progress.get(star, (0, None))
                 stars.append(blob(1, integer(1, star) + integer(2, max(initial, level or 0))
                                   + integer(3, points) + integer(4, 0)))
-        return (b"".join(stars) + integer(2, int(opened)) + integer(3, 0) + integer(4, active)
+        feed = self.experience_feed
+        used = 0 if feed is None or feed.weekly_limit is None else self.weekly_feeds_used(
+            database, role_id, week_started_at(now))
+        return (b"".join(stars) + integer(2, int(opened)) + integer(3, used) + integer(4, active)
                 + integer(5, sync_type) + integer(6, profession) + integer(7, 0))

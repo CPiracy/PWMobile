@@ -12330,13 +12330,13 @@ class GlobalGameTest(unittest.TestCase):
         feed = integer(1, star) + integer(2, 0) + integer(3, 0)
 
         def act(client):
-            """Spend one material and return the new experience.
+            """Spend one material and return new experience and weekly usage.
 
             Args:
                 client: Authenticated test client wearing the configured item.
 
             Returns:
-                The persisted experience visible in the reply.
+                The persisted experience and current usage visible in the reply.
             """
             client.send(10309, feed)
             consumed = False
@@ -12349,7 +12349,8 @@ class GlobalGameTest(unittest.TestCase):
                 elif message == 10408:
                     consumed = True
                 elif message == 11980 and consumed:
-                    return dict(scalar_fields(dict(scalar_fields(body))[1]))[3]
+                    snapshot = dict(scalar_fields(body))
+                    return dict(scalar_fields(snapshot[1]))[3], snapshot[3]
 
         def finish_equip(client):
             """Drain the two inventory updates and trait snapshot after equipping.
@@ -12377,8 +12378,8 @@ class GlobalGameTest(unittest.TestCase):
             with self.gem_socket_client(web, game, role) as (_, client, slots):
                 client.send(11816, integer(1, slots[0, 0][2]))
                 finish_equip(client)
-                self.assertEqual(act(client), 1)
-                self.assertEqual(act(client), 2)
+                self.assertEqual(act(client), (1, 1))
+                self.assertEqual(act(client), (2, 2))
                 client.send(10309, feed)
                 self.flush_commands(client)
                 with closing(web.connect()) as database:
@@ -12395,7 +12396,7 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game):
             web.clock = lambda: now
             with self.gem_socket_client(web, game, role) as (_, client, _):
-                self.take(client, 11980)
+                self.assertEqual(self.take(client, 11980)[3], 2)
                 client.send(10309, feed)
                 self.flush_commands(client)
                 now += 7 * 86_400
@@ -12411,7 +12412,7 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = ?", (role, food),
                     ).fetchone()[0], 2)
                     database.execute("DROP TRIGGER skip_weekly_feed")
-                self.assertEqual(act(client), 3)
+                self.assertEqual(act(client), (3, 1))
             with closing(web.connect()) as database:
                 self.assertEqual(tuple(database.execute(
                     "SELECT experience FROM global_starplate_experience WHERE character_id = ?", (role,),
@@ -12419,6 +12420,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(tuple(database.execute(
                     "SELECT week_start, used FROM global_starplate_weekly_feeds WHERE character_id = ?", (role,),
                 ).fetchone()), (now, 1))
+            now += 7 * 86_400
+            with self.gem_socket_client(web, game, role) as (_, client, _):
+                self.assertEqual(self.take(client, 11980)[3], 0)
 
     def test_authored_starplate_one_level_feed_extends_legacy_experience(self):
         """Keep the old experience, the neighbor's trait, and exactly one promoted level."""

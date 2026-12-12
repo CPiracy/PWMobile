@@ -3285,7 +3285,7 @@ class GameHandler(BaseRequestHandler):
         profile = self.server.starplate
         with closing(self.server.world.connect()) as database:
             database.execute("BEGIN")
-            packet = profile.packet(database, role["id"], role["profession"])
+            packet = profile.packet(database, role["id"], role["profession"], now=int(self.server.world.clock()))
         self.reply(global_starplate.SYNC_STARPLATE, packet)
 
     def apply_starplate_action(self, payload):
@@ -3305,17 +3305,18 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
+                now = int(self.server.world.clock())
                 slots = {}
                 sync_type = global_starplate.TRAIT_CHANGED
                 if operation in (global_starplate.FEED_EXPERIENCE, global_starplate.FEED_ONE_LEVEL):
-                    slots = profile.add_experience(database, self.role_id, star, now=int(self.server.world.clock()),
+                    slots = profile.add_experience(database, self.role_id, star, now=now,
                                                    gain_level=operation == global_starplate.FEED_ONE_LEVEL)
                     if slots is None:
                         return
                     sync_type = global_starplate.EXPERIENCE_CHANGED
                 elif profile.change_selection(database, self.role_id, star, operation) is None:
                     return
-                packet = profile.packet(database, self.role_id, role["profession"], sync_type=sync_type)
+                packet = profile.packet(database, self.role_id, role["profession"], now=now, sync_type=sync_type)
         except sqlite3.IntegrityError:
             return
         if slots:

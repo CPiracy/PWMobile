@@ -985,9 +985,22 @@ class LocalRoundTest(unittest.TestCase):
             with closing(sqlite3.connect(self.database)) as database:
                 self.assertEqual(database.execute("SELECT finished FROM local_rounds").fetchone(), (0,))
                 database.execute("DROP TRIGGER skip_season_receipt")
-            self.assertEqual(self.act("first", "claim_season_reward", **claim, status=201),
-                             {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}})
-            self.assertEqual(self.rounds("first")[0]["result"], {"winner_id": first["id"], "draw": False})
+            receipt = self.act("first", "claim_season_reward", **claim, status=201)
+            self.assertEqual(receipt, {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}})
+            finished, = self.rounds("first")
+            self.assertEqual(finished["result"], {"winner_id": first["id"], "draw": False})
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
+
+        with self.serve(round_seasons=[window | {"reward": "tonic"}]):
+            self.enter("first", first)
+            self.enter("second", second)
+            self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
+            for account, wins, losses in (("first", 1, 0), ("second", 0, 1)):
+                view = self.call("GET", ROUTE, self.tokens[account])
+                self.assertEqual(view["rounds"], [finished])
+                self.assertEqual(view["season"], {"current": None, "last_finished": {
+                    **window, "id": claim["season_id"], "wins": wins, "losses": losses, "draws": 0,
+                }})
             self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
 
     def test_unrewarded_season_keeps_its_existing_response(self):

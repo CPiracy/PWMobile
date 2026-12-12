@@ -9,6 +9,7 @@ from global_wire import blob, integer, scalar_fields
 
 ACTIVATE = 12272
 MANUAL_OPERATION = 12836
+MANUAL_OPERATION_RESULT = 11963
 LEARN = 1
 UPGRADE = 2
 SYNC = 10236

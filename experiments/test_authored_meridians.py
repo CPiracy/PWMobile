@@ -9,9 +9,9 @@ from global_wire import integer, scalar_fields
 import test_global_game as game_tests
 
 
-MANUAL = 731087
-MATERIAL = 731088
-LEARN_MATERIAL = 731090
+MANUAL = 1
+MATERIAL = 9531
+LEARN_MATERIAL = 9550
 ROOT = 4
 CHILD = 9
 MIN_LEVEL = 7
@@ -127,7 +127,7 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assertEqual(self.replies(client), [])
                 client.send(10276, integer(1, 1))
                 self.assert_snapshot(self.replies(client))
-                for payload in (self.request(CHILD), self.request(13), self.request(ROOT, manual=1),
+                for payload in (self.request(CHILD), self.request(13), self.request(ROOT, manual=MANUAL + 1),
                                 self.request(ROOT, paid=1), self.request(ROOT, batch=1),
                                 self.request(ROOT, recommended=2), self.request(ROOT) + integer(2, ROOT),
                                 self.request(ROOT)[:-1]):
@@ -216,8 +216,9 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assertEqual(self.balance(game, role), 5)
                 client.send(12836, upgrade)
                 changed = self.replies(client)
-                self.assertIn(10408, [message for message, _ in changed])
+                self.assertEqual([message for message, _ in changed], [10408, 10408, 10236, 11963])
                 self.assert_snapshot(changed, ROOT, sync_type=2, manual_level=3)
+                self.assertEqual(changed[-1][1], integer(1, 2))
                 self.assertEqual(self.balance(game, role), 1)
                 client.send(12836, upgrade)
                 self.assertEqual(self.replies(client), [])
@@ -282,6 +283,7 @@ class AuthoredMeridianTest(unittest.TestCase):
                 client.send(1)
                 self.take(client, 10408)
                 self.assert_snapshot([(10236, self.take_body(client, 10236))], sync_type=2, manual_level=1)
+                self.assertEqual(self.take(client, 11963), {1: 1})
                 self.assertEqual(self.take(client, 2), {})
                 client.send(12836, learn)
                 self.assertEqual(self.replies(client), [])

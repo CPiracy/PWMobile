@@ -2318,9 +2318,11 @@ class GameHandler(BaseRequestHandler):
                     self.account.id, self.role_id, message, transform(body, self.nonce),
                 )
                 if result is not None:
-                    slots, snapshot = result
+                    slots, snapshot, operation = result
                     self.publish_bag_slots(slots)
                     self.reply(global_meridians.SYNC, snapshot)
+                    if operation is not None:
+                        self.reply(global_meridians.MANUAL_OPERATION_RESULT, integer(1, operation))
             return
         if message == PET_SELECT_REQUEST and self.server.has_practice_tames:
             self.select_practice_pet(transform(body, self.nonce))
@@ -12109,7 +12111,8 @@ class GlobalGameServer(ThreadingTCPServer):
             payload: Body of the requested node or manual action.
 
         Returns:
-            Changed backpack slots and the manual update, or None if rejected.
+            Changed backpack slots, the manual update, and the optional manual operation.
+            Returns None if rejected.
         """
         profile = self.meridians
         operation = None
@@ -12125,10 +12128,12 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None or role["level"] < profile.min_role_level:
                 return None
             if operation == global_meridians.LEARN:
-                return global_meridians.learn_manual(database, role_id, profile)
-            if operation == global_meridians.UPGRADE:
-                return global_meridians.upgrade_manual(database, role_id, profile)
-            return global_meridians.activate_node(database, role_id, profile, slot)
+                result = global_meridians.learn_manual(database, role_id, profile)
+            elif operation == global_meridians.UPGRADE:
+                result = global_meridians.upgrade_manual(database, role_id, profile)
+            else:
+                result = global_meridians.activate_node(database, role_id, profile, slot)
+        return (*result, operation) if result is not None else None
 
     def train_guild_rank(self, account_id, role_id, payload):
         """Apply one validated training request for the current role.

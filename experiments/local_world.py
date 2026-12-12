@@ -1973,6 +1973,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-item-combine", type=Path, help="JSON profile for bound-material Item Combine")
     parser.add_argument("--game-meridians", type=Path, help="JSON profile for meridian node activation and manual upgrades")
     parser.add_argument("--game-sacred-books", type=Path, help="JSON profile for authored Sacred Book activations")
+    parser.add_argument("--game-sacred-book-first-slot-level", type=int,
+                        help="authored player level for the first Unformed Sacred Book slot")
     parser.add_argument("--game-mount-skins", type=Path, help="Global export of mount skin color arrays by FashionBase ID")
     parser.add_argument("--game-knapsack-catalog", type=Path,
                         help="APK row-identifiers.tsv.gz for displaying prepared personal Knapsack stacks")
@@ -2347,6 +2349,8 @@ def main(argv=None, *, game_factory=None):
                     **({"item_combine": item_combine} if item_combine is not None else {}),
                     **({"meridians": meridians} if meridians is not None else {}),
                     **({"sacred_books": sacred_books} if sacred_books is not None else {}),
+                    **({"sacred_book_first_slot_level": args.game_sacred_book_first_slot_level}
+                       if args.game_sacred_book_first_slot_level is not None else {}),
                     **({"shop": shop} if shop is not None else {}),
                     **({"level_gate": level_gate} if level_gate is not None else {}),
                     **({"combat": combat} if combat is not None else {}),

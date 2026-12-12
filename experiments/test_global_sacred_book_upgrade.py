@@ -36,6 +36,18 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     flush_commands = fixture.GlobalGameTest.flush_commands
 
+    def test_configured_first_sacred_book_slot_level_is_published_on_login(self):
+        """Publish the first slot threshold only in the opted-in Sacred Book profile."""
+        for threshold, config in ((None, {587: 0, 1461: 1}), (55, {587: 0, 1461: 1, 489: 55})):
+            with self.subTest(threshold=threshold):
+                options = {"sacred_book_first_slot_level": threshold} if threshold is not None else {}
+                factory = partial(GlobalGameServer, sacred_books=BOOKS, **options)
+                with (self.serve(bag=BAG, game_factory=factory) as (web, game),
+                      self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                    self.take(client, 10003)
+                    role = self.create(client, f"SacredSlot{threshold or 0}")
+                    self.read_scene(client, role, config=config)
+
     def test_resolve_upgrade_spends_the_configured_silver_and_material_together(self):
         """Keep both costs on refusal and restore the successful upgrade on re-entry."""
         books = {"1": {"item_id": 8000, "luck_bonus": 1,

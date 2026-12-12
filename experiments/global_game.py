@@ -308,6 +308,7 @@ OPEN_PARTNERSHIP_SHARE = 667
 SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
 OPEN_TIANSHU = 1461
+TIANSHU_FIRST_SLOT_LEVEL = 489
 OPEN_PLANET = 1463
 OPEN_STARPLATE = 1281
 STARPLATE_WEEKLY_FEED_LIMIT = 1280
@@ -7603,6 +7604,8 @@ class GameHandler(BaseRequestHandler):
             config = integer(OPEN_ZHIBO, 0)
             if self.server.sacred_books:
                 config += integer(OPEN_TIANSHU, 1)
+                if self.server.sacred_book_first_slot_level is not None:
+                    config += integer(TIANSHU_FIRST_SLOT_LEVEL, self.server.sacred_book_first_slot_level)
             if self.server.constellation is not None:
                 config += integer(OPEN_PLANET, 1)
             if (formation := self.server.card_formation) is not None:
@@ -8014,7 +8017,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  test_guild_auction=False, test_guild_auction_membership_24h=False,
-                 starplate=None, practice=None, sacred_books=None, meridians=None,
+                 starplate=None, practice=None, sacred_books=None, sacred_book_first_slot_level=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
                  guild_horn=False, guild_horn_item_id=None, loudspeaker_item_id=None,
                  guild_alliance_accept=False, currency_exchange=None,
@@ -8087,6 +8090,7 @@ class GlobalGameServer(ThreadingTCPServer):
             practice: Optional authored Practice node and rank purchase rules.
             cultivation: Optional authored stage ID and mission copy route.
             sacred_books: Authored first-rank activations and optional upgrades by book ID.
+            sacred_book_first_slot_level: Optional player level for the first Unformed slot.
             meridians: Optional authored manual and material-only meridian rules.
             home_scene: Private scene template reserved for authored personal homes.
             home_min_level: Optional minimum level for the first personal home assignment.
@@ -8240,6 +8244,11 @@ class GlobalGameServer(ThreadingTCPServer):
         self.account_storage_slots = account_storage_slots
         self.item_combine = parse_item_combine(item_combine, self.bag)
         self.sacred_books = global_sacred_books.parse_sacred_books(sacred_books, self.bag)
+        if sacred_book_first_slot_level is not None and (
+            not self.sacred_books or not positive_item_integer(sacred_book_first_slot_level)
+        ):
+            raise ValueError("The first Sacred Book slot needs a book profile and a positive level")
+        self.sacred_book_first_slot_level = sacred_book_first_slot_level
         self.kitbag_items = kitbag_items
         if kitbag_items is not None and (self.bag is None or not (
             DEFAULT_BACKPACK_SLOTS <= self.bag.slots <= MAX_BACKPACK_SLOTS_WITH_KITBAG

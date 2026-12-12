@@ -175,6 +175,11 @@ class WorldHandler(BaseHTTPRequestHandler):
             return int(lengths[0])
         return None
 
+    @property
+    def body_limit(self):
+        """Allow room for a one-second Base64 voice clip only in the inbox."""
+        return 12_288 if self.path == "/world/friends/inbox" else BODY_LIMIT
+
     def discard_denied_body(self):
         """Consume a bounded JSON POST before closing with an authorization denial.
 
@@ -187,7 +192,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 or self.headers.get_content_type() != "application/json"):
             return
         size = self.declared_body_size()
-        if size is not None and 0 < size <= BODY_LIMIT:
+        if size is not None and 0 < size <= self.body_limit:
             try:
                 self.rfile.read(size)
             except TimeoutError:
@@ -203,7 +208,7 @@ class WorldHandler(BaseHTTPRequestHandler):
         if size is None:
             self.reply(400, {"error": "invalid_length"})
             return None
-        if size > BODY_LIMIT:
+        if size > self.body_limit:
             self.reply(413, {"error": "request_too_large"})
             return None
         if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":

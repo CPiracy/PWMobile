@@ -94,6 +94,7 @@ class LocalWorldTest(unittest.TestCase):
             with self.subTest(headers=headers):
                 handler = object.__new__(WorldHandler)
                 handler.command = "POST"
+                handler.path = "/characters"
                 handler.headers = Message()
                 handler.headers["Content-Type"] = "application/json"
                 for name, value in headers:
@@ -220,6 +221,7 @@ class LocalWorldTest(unittest.TestCase):
 
     def test_parser_rejects_incomplete_body(self):
         handler = object.__new__(WorldHandler)
+        handler.path = "/characters"
         handler.headers = Message()
         handler.headers["Content-Type"] = "application/json"
         handler.headers["Content-Length"] = "3"

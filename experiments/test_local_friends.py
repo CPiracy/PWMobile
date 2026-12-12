@@ -1,3 +1,4 @@
+from base64 import b64encode
 from contextlib import closing, contextmanager
 from pathlib import Path
 from sqlite3 import connect
@@ -184,6 +185,42 @@ class LocalFriendsTest(unittest.TestCase):
             self.assertEqual(self.call("POST", path, self.tokens["sender"], sample), sent)
             self.assertEqual(self.call("POST", path, self.tokens["sender"], sample | {"request_id": "blocked"},
                                        status=403), {"error": "friend_message_unavailable"})
+
+    def test_inbox_delivers_a_bounded_pcm_clip_once_to_its_recipient(self):
+        """Recover one second of synthetic audio after a restart without duplicating it."""
+        path = "/world/friends/inbox"
+        pcm = bytes([112] * 8 + [144] * 8) * 500
+        encoded = b64encode(pcm).decode("ascii")
+        with self.serve():
+            sender, recipient, outsider = (self.enter(account) for account in ACCOUNTS)
+            self.act("sender", "invite", recipient["id"])
+            self.act("recipient", "accept", sender["id"])
+            token = self.tokens["sender"]
+            clip = {"recipient_id": recipient["id"], "request_id": "clip", "pcm_u8": encoded}
+            for invalid in (None, [], "", "?", "AB==", "AA==\n", b64encode(pcm + b"x").decode("ascii")):
+                with self.subTest(length=len(str(invalid))):
+                    self.assertEqual(self.call("POST", path, token, clip | {"pcm_u8": invalid}, status=400),
+                                     {"error": "invalid_friend_message"})
+            self.call("POST", path, token, clip | {"text": "mixed"}, status=400)
+            self.call("POST", path, token, clip | {"samples": [1]}, status=400)
+            self.call("POST", path, token, clip | {"pcm_u8": "A" * 12288}, status=413)
+            self.call("POST", path, token, clip | {"recipient_id": outsider["id"]}, status=403)
+            receipt = self.call("POST", path, token, clip)
+            for changed in (clip | {"pcm_u8": "AA=="}, clip | {"pcm_u8": encoded[4:]},
+                            {"recipient_id": recipient["id"], "request_id": "clip", "sample_id": "low-tone"}):
+                self.call("POST", path, token, changed, status=409)
+
+        with self.serve():
+            for account, role in zip(ACCOUNTS, (sender, recipient, outsider), strict=True):
+                self.enter(account, role)
+            self.assertEqual(self.call("POST", path, self.tokens["sender"], clip), receipt)
+            self.assertEqual(self.call("GET", path, self.tokens["outsider"]), {"messages": []})
+            message, = self.call("GET", path, self.tokens["recipient"])["messages"]
+            audio = {"sample_rate_hz": 8_000, "pcm_u8": encoded}
+            self.assertEqual(message, receipt | {"author": sender, "audio": audio})
+            self.act("recipient", "block", sender["id"])
+            self.assertEqual(self.call("GET", path, self.tokens["recipient"]), {"messages": []})
+            self.call("POST", path, self.tokens["sender"], clip | {"request_id": "again"}, status=403)
 
     def test_friend_message_retry_recovers_only_the_senders_receipt_after_block(self):
         """Recover a committed receipt without delivering a new blocked message."""

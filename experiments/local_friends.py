@@ -1,5 +1,6 @@
 """Persist friendships, private chat blocks, and local inbox messages."""
 
+from base64 import b64decode, b64encode
 import json
 import re
 from sqlite3 import IntegrityError
@@ -163,7 +164,7 @@ def send_message(database, character_id, body):
     Args:
         database: SQLite connection in the caller's write transaction.
         character_id: Authenticated sender's selected character.
-        body: JSON object with the recipient ID, text or a sample ID, and request ID.
+        body: Recipient and request IDs with text, a sample ID, or a PCM clip.
 
     Returns:
         The stored message identifier.
@@ -178,7 +179,15 @@ def send_message(database, character_id, body):
     valid_text = body.keys() == {"recipient_id", "text", "request_id"} and 1 <= len(text) <= 256 and text.isprintable()
     valid_sample = (body.keys() == {"recipient_id", "sample_id", "request_id"}
                     and isinstance(sample_id, str) and sample_id in SYNTHETIC_TONES)
-    require((valid_text or valid_sample)
+    clip = body.get("pcm_u8")
+    valid_clip = body.keys() == {"recipient_id", "request_id", "pcm_u8"} and isinstance(clip, str)
+    if valid_clip:
+        try:
+            pcm = b64decode(clip, validate=True)
+        except ValueError:
+            pcm = b""
+        valid_clip = 0 < len(pcm) <= 8_000 and b64encode(pcm).decode("ascii") == clip
+    require((valid_text or valid_sample or valid_clip)
             and type(recipient_id) is int and 0 < recipient_id < 2**63 and recipient_id != character_id
             and isinstance(request_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request_id),
             "invalid_friend_message", 400)
@@ -186,8 +195,9 @@ def send_message(database, character_id, body):
         SELECT id, recipient_id, text, audio FROM local_friend_messages WHERE sender_id = ? AND request_id = ?
     """, (character_id, request_id)).fetchone()
     if previous is not None:
-        previous_sample = json.loads(previous["audio"])["sample_id"] if previous["audio"] is not None else None
-        require((previous["recipient_id"], previous["text"], previous_sample) == (recipient_id, text, sample_id),
+        stored = json.loads(previous["audio"]) if previous["audio"] is not None else {}
+        require((previous["recipient_id"], previous["text"], stored.get("sample_id"), stored.get("pcm_u8"))
+                == (recipient_id, text, sample_id, clip),
                 "request_id_reused")
         return {"id": previous["id"]}
     first, second = sorted((character_id, recipient_id))
@@ -196,8 +206,11 @@ def send_message(database, character_id, body):
     """, (first, second)).fetchone()
     require(confirmed is not None and not blocks_private_chat(database, recipient_id, character_id),
             "friend_message_unavailable", 403)
-    audio = (json.dumps({"sample_id": sample_id, "sample_rate_hz": 8_000, "samples": SYNTHETIC_TONES[sample_id]})
-             if valid_sample else None)
+    audio = None
+    if valid_sample:
+        audio = json.dumps({"sample_id": sample_id, "sample_rate_hz": 8_000, "samples": SYNTHETIC_TONES[sample_id]})
+    elif valid_clip:
+        audio = json.dumps({"pcm_u8": clip, "sample_rate_hz": 8_000})
     saved = database.execute("""
         INSERT INTO local_friend_messages (sender_id, recipient_id, request_id, text, audio) VALUES (?, ?, ?, ?, ?)
     """, (character_id, recipient_id, request_id, text, audio))

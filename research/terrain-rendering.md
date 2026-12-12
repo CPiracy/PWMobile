@@ -46,6 +46,37 @@
 
 В кадрах 960×540 до ввода с джойстика область Phoenix Vale `x=320…639, y=330…419` содержит 26 638 чёрных RGB-пикселей из 28 800 на SwiftShader и ноль на llvmpipe. В этой среде запуск AVD с `-gpu host` дал работающий Mesa llvmpipe, подтверждённый GLES. При низкой скорости рендеринга APK может предложить открыть настройки. [Графические режимы](https://developer.android.com/studio/run/emulator-acceleration)
 
+### Сверка повторных кадров у входа
+
+В [#15](https://github.com/CPiracy/PWMobile/issues/15) сопоставлены 27 числовых
+имён PNG, общих для каталогов `entry`, `swiftshader-repeat` и `mesa` в
+`research/screenshots/map-acceptance`. Во всех 81 кадрах 960×540 посчитаны
+пиксели RGB (0, 0, 0) в той же области 320×90 под персонажем.
+В каждом кадре Mesa счётчик равен нулю.
+
+| Где в этой области есть чёрные пиксели на SwiftShader | Классы |
+|---|---|
+| В обоих кадрах (16) | 4, 44, 127, 147, 190, 398, 402, 454, 463, 577, 668, 694, 698, 1331, 3505, 3509 |
+| Только в одном (7) | 18, 214, 351, 357, 1259, 2300, 2301 |
+| Ни в одном (4) | 85, 735, 800, 3553 |
+
+У Phantom Beast Island (3509) чёрных пикселей
+[27 261](screenshots/map-acceptance/entry/3509.png),
+[27 249](screenshots/map-acceptance/swiftshader-repeat/3509.png)
+и [0](screenshots/map-acceptance/mesa/3509.png). На Mesa видна тропа.
+Точное совмещение камеры и фазы для этой тройки не установлено.
+
+Нулевой счётчик сам по себе не подтверждает загрузку поверхности.
+В повторных кадрах [214](screenshots/map-acceptance/swiftshader-repeat/214.png),
+[800](screenshots/map-acceptance/swiftshader-repeat/800.png),
+[2300](screenshots/map-acceptance/swiftshader-repeat/2300.png) и
+[2301](screenshots/map-acceptance/swiftshader-repeat/2301.png) участок
+закрывает справка. На [357](screenshots/map-acceptance/swiftshader-repeat/357.png)
+и [1259](screenshots/map-acceptance/swiftshader-repeat/1259.png) видна
+фиолетовая поверхность. Для 214 и 800 файлы `<класс>-cleared.png`
+совпадают с `entry/<класс>.png` по всем RGB-пикселям. Это те же наблюдения.
+Для вывода о причине нужны отдельные прогоны с контролем высоты, фазы и времени загрузки.
+
 ## Etherblade у Guide
 
 5 декабря 2026 года LabCycle подтвердил класс 11 и экземпляр 1 в двух сессиях локального сервера с копиями одного профиля. Абсолютный XYZ `121.65559 / 299.48001 / 72.69311` совпал. В ячейке оригинального POLE `243 / 145` одна поверхность на `Y=299.48`. Штатная проверка положения приняла эту точку и отклонила контрольные высоты на 20 м ниже и выше. SHA-256 `base.apk`, трёх индексов кэша ASTC 3715 и файла `Zc_jianxiancheng.poles` совпали на обоих устройствах.

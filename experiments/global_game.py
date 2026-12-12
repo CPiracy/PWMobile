@@ -312,6 +312,8 @@ OPEN_KITPACK = 921
 OPEN_KITBAG = 1946
 OPEN_WORLD_CHAT = 223
 OPEN_NEARBY_CHAT = 225
+OPEN_CURRENCY_EXCHANGE = 228
+OPEN_SILVER_COIN_EXCHANGE = 229
 WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
 SEND_WORLD_CHAT = 10879
@@ -7570,6 +7572,8 @@ class GameHandler(BaseRequestHandler):
                 config += bigworld.config_packet()
             if self.server.nearby_chat_radius is not None:
                 config += integer(OPEN_NEARBY_CHAT, 1)
+            if self.server.currency_exchange is not None:
+                config += integer(OPEN_CURRENCY_EXCHANGE, 1) + integer(OPEN_SILVER_COIN_EXCHANGE, 1)
             if self.server.chat_frame:
                 config += integer(global_chat_frames.OPEN_CHAT_FRAME, 1)
             if (gate := self.server.level_gate) is not None:

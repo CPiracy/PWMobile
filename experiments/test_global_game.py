@@ -7637,7 +7637,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_currency_exchange_disabled_refuses_without_wallet_changes(self):
-        """Return a correlated refusal for a valid request without an exchange profile."""
+        """Omit exchange flags and return a correlated refusal without an exchange profile."""
         with self.serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -7659,7 +7659,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "ExchangeSaved")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={228: 1, 229: 1, 587: 0})
                 with closing(web.connect()) as database:
                     database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
                                          ((role, 0, 100), (role, 1, 9)))
@@ -7680,7 +7680,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={228: 1, 229: 1, 587: 0})
                 client.send(10276, integer(1, 1))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 119, 11: 6})
                 self.flush_commands(client)
@@ -7693,7 +7693,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "ExchangeRefused")
-                self.read_scene(client, role)
+                self.read_scene(client, role, config={228: 1, 229: 1, 587: 0})
                 with closing(web.connect()) as database:
                     database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
                                          ((role, 0, 100), (role, 1, 9)))

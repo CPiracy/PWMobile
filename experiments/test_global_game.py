@@ -13946,6 +13946,52 @@ class GlobalGameTest(unittest.TestCase):
                 marks = database.execute("SELECT guid FROM lab_item_refinements").fetchall()
                 self.assertEqual([tuple(row) for row in marks], [(weapon_guid,)])
 
+    def test_native_refinement_replay_does_not_spend_the_next_ranks_material(self):
+        weapon, stone, yasen = 96514, 2000, 11558
+        bag = {
+            "slots": 4,
+            "items": {str(weapon): {"max_stack": 1, "bound": True},
+                      str(stone): {"max_stack": 5, "bound": True}},
+            "refinement": {"item_id": weapon, "material_id": stone, "material_quantity": 1, "min_level": 7,
+                           "npc_data_id": 5825, "npc_radius": 2,
+                           "ladder": [{"material_quantity": 1, "min_level": 7}]},
+        }
+        scene = Scene(11, SPAWN, npcs=(SceneNpc(yasen, 5825, SPAWN, 7, 0),))
+        with self.serve(scene, bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS) as (web, game):
+            role = game.create_role("local", "RefineReplay", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 7 WHERE character_id = ?", (role,))
+            self.assertTrue(game.grant_item("local", role, weapon, 1))
+            self.assertTrue(game.grant_item("local", role, stone, 3))
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=7)
+                client.send(10276, integer(1, 1))
+                self.take(client, 10870)
+                self.take(client, 11606)
+                items = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(2)]
+                guid = {item[1]: item[2] for item in items}
+                self.take(client, 12432)
+                body = integer(1, 0) + integer(2, guid[weapon]) + integer(3, guid[stone]) + integer(7, yasen)
+                original_sequence = client.sequence
+                client.send(10180, body)
+                self.assertEqual(self.take(client, 10171), {1: 1, 2: 1})
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[14], 1)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 2)
+                next_sequence = client.sequence
+                client.sequence = original_sequence
+                client.send(10180, body)
+                client.sequence = next_sequence
+                self.flush_commands(client)
+
+                client.send(10180, body)
+                self.assertEqual(self.take(client, 10171), {1: 1, 2: 2})
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[14], 2)
+                self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 1)
+
     def test_authored_refinement_ladder_preserves_rank_and_material_on_refusal(self):
         """Keep the item, material and effective attack consistent across two ranks."""
         from dataclasses import replace

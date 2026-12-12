@@ -1566,6 +1566,7 @@ class GameHandler(BaseRequestHandler):
         self.attack_sequence = None
         self.loudspeaker_sequence = None
         self.guild_horn_sequence = None
+        self.refine_sequence = None
         self.pending_cast = None
         self.practice_score_snapshot = None
         self.practice_result_player = None
@@ -2976,7 +2977,7 @@ class GameHandler(BaseRequestHandler):
               and self.scene_acknowledged and self.server.bag is not None):
             self.handle_kit_pack(message, payload)
         elif message == lab_refinement.REFINE_EQUIPMENT and self.scene_acknowledged and self.server.bag is not None:
-            self.refine_equipment(payload)
+            self.refine_equipment(payload, sequence)
         elif message == lab_refinement.INHERIT_REFINEMENT and self.scene_acknowledged and self.server.bag is not None:
             self.inherit_refinement(payload)
         elif message == lab_gem_socket.OPERATE_GEM and self.scene_acknowledged and self.server.native_role_socket:
@@ -4825,7 +4826,7 @@ class GameHandler(BaseRequestHandler):
             if (role := self.server.role(self.account.id, self.role_id)) is not None:
                 self.sync_starplate(role)
 
-    def refine_equipment(self, payload):
+    def refine_equipment(self, payload, sequence):
         """Handle an authored refinement step at its configured NPC.
 
         Require the selected refiner or one unambiguous nearby refiner for
@@ -4833,6 +4834,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             payload: Encoded request containing the NPC and item identifiers.
+            sequence: Client frame sequence used to reject repeated operations.
         """
         rule = self.server.bag.refinement
         if rule is None or rule.npc_data_id is None or (request := lab_refinement.refine_request(payload)) is None:
@@ -4843,8 +4845,11 @@ class GameHandler(BaseRequestHandler):
             and request.npc_id in (None, npc.server_id)
             and math.dist(self.position, npc.position) <= rule.npc_radius
         ]
-        if len(refiners) != 1:
+        if len(refiners) != 1 or sequence is None or (
+            self.refine_sequence is not None and not 0 < (sequence - self.refine_sequence) % (2**32) < 2**31
+        ):
             return
+        self.refine_sequence = sequence
         with suppress(RuleError):
             self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)
 

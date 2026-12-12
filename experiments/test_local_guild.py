@@ -644,23 +644,46 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(self.guild("outsider"), EMPTY)
 
     def test_withdrawal_permission_is_lost_on_leaving(self):
-        """Require a new grant when the same character rejoins the same guild."""
+        """Recheck current membership before a fresh or repeated withdrawal after restart."""
         with self.serve():
-            self.enter("leader")
+            leader = self.enter("leader")
             member = self.enter("member")
             guild_id = self.act("leader", "create", name="Workshop")["guild"]["id"]
             self.act("leader", "invite", target=member["id"])
             self.act("member", "accept", guild_id=guild_id)
             self.act("leader", "set_withdraw_permission", target=member["id"], allowed=True)
-            self.assertTrue(self.storage("member")["can_withdraw"])
+            self.storage_action("leader", leader, "guild_deposit", "leader-stock")
+            self.storage_action("member", member, "guild_deposit", "member-stock")
+            receipt = self.storage_action("member", member, "guild_withdraw", "original")
+            self.assertEqual(receipt["guild_storage"]["quantity"], 1)
+            self.assertEqual(receipt["campaign"]["items"], {"tonic": 1})
             self.act("member", "leave")
             self.assertEqual(self.storage_action("member", member, "guild_withdraw", "left", status=403),
                              {"error": "guild_membership_required"})
-            self.act("leader", "invite", target=member["id"])
-            self.act("member", "accept", guild_id=guild_id)
-            self.assertFalse(self.storage("member")["can_withdraw"])
-            self.assertEqual(self.storage_action("member", member, "guild_withdraw", "rejoined", status=403),
-                             {"error": "guild_leader_required"})
+
+        with self.serve():
+            self.enter("leader", leader)
+            self.enter("member", member)
+            self.assertEqual(self.storage("member", status=403), {"error": "guild_membership_required"})
+            for joined, error in ((False, "guild_membership_required"), (True, "guild_leader_required")):
+                if joined:
+                    self.act("leader", "invite", target=member["id"])
+                    self.act("member", "accept", guild_id=guild_id)
+                    self.assertFalse(self.storage("member")["can_withdraw"])
+                for key in ("original", "fresh"):
+                    with self.subTest(joined=joined, key=key):
+                        result = self.storage_action("member", member, "guild_withdraw", key, status=403)
+                        self.assertEqual(result, {"error": error})
+                self.assertEqual(self.storage("leader")["quantity"], 1)
+                state = self.call("GET", "/world/state", self.tokens["member"])
+                self.assertEqual(state["campaign"]["items"], {"tonic": 1})
+
+            self.act("leader", "set_withdraw_permission", target=member["id"], allowed=True)
+            self.assertEqual(self.storage_action("member", member, "guild_withdraw", "original"), receipt)
+            self.assertEqual(self.storage("leader")["quantity"], 1)
+            result = self.storage_action("member", member, "guild_withdraw", "fresh")
+            self.assertEqual(result["campaign"]["items"], {"tonic": 2})
+            self.assertEqual(self.storage("leader")["quantity"], 0)
 
     def test_existing_guild_membership_defaults_to_no_withdrawal_permission(self):
         """Keep old members and invitation rights when adding withdrawal permissions."""

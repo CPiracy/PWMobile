@@ -3493,18 +3493,19 @@ class GameHandler(BaseRequestHandler):
         Returns:
             Whether the saved round is due in this scene entry.
         """
-        if self.scene is None or self.scene.class_id != CUJU_SCENE or self.scene.ball_round_id is None:
+        if (not self.scene_acknowledged or self.scene.class_id != CUJU_SCENE
+                or self.scene.ball_round_id is None):
             return False
         snapshot = self.cuju_score_snapshot
-        return (snapshot is not None and snapshot[0] is self.scene_player and self.scene_acknowledged
+        return (snapshot is not None and snapshot[0] is self.scene_player
                 and snapshot[3] is not None and now >= snapshot[3])
 
     def sync_cuju_score(self, round_id):
         """Publish the saved board and result for this confirmed Cuju scene entry."""
         with self.send_lock:
             player = self.scene_player
-            if (self.scene.class_id != CUJU_SCENE or self.scene.ball_round_id != round_id
-                    or not self.owns_scene_player(player)):
+            if (not self.owns_scene_player(player) or self.scene.class_id != CUJU_SCENE
+                    or self.scene.ball_round_id != round_id):
                 return
             previous = self.cuju_score_snapshot
             if previous is not None and previous[0] is not player:
@@ -9195,8 +9196,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def publish_cuju_score(self, round_id):
         """Refresh authorized scene entries after the local ball action commits."""
         with self.connections_lock:
-            peers = tuple(peer for peer in self.connections if peer.scene is not None
-                          and peer.scene.class_id == CUJU_SCENE and peer.scene.ball_round_id == round_id)
+            peers = tuple(peer for peer in self.connections if peer.scene_acknowledged)
         for peer in peers:
             with suppress(OSError):
                 peer.sync_cuju_score(round_id)
@@ -10427,7 +10427,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if not heartbeat_due and not (
                 handler.mission_timer_due(wall_time) or handler.practice_counter_buff_due(wall_time)
                 or handler.practice_result_due(wall_time) or handler.copy_victory_due(wall_time)
-                or handler.cuju_deadline_due(wall_time)
+                or (self.has_cuju_round and handler.cuju_deadline_due(wall_time))
             ):
                 continue
             if self.scene_players:

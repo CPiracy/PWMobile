@@ -53,12 +53,20 @@ class CujuBoardTest(TestCase):
             self.assertEqual(request(web.server_port, "POST", route, blue_token,
                                      {"action": "accept", "round_id": 1})[0], 200)
             with self.connect(game, red_ticket) as a, self.connect(game, blue_ticket) as b:
-                for client, role in ((a, red), (b, blue)):
-                    self.take(client, 10003)
-                    client.send(11271, integer(1, role))
-                    collect(client)
-                    client.send(10276, integer(1, 1))
-                    self.assertEqual(len(collect(client)[13041]), 2)
+                self.take(a, 10003)
+                self.take(b, 10003)
+                a.send(11271, integer(1, red))
+                collect(a)
+                a.send(10276, integer(1, 1))
+                self.assertEqual(len(collect(a)[13041]), 2)
+                collect(b)
+                game.service_actions()
+                game.publish_cuju_score(1)
+                self.assertNotIn(13041, collect(b))
+                b.send(11271, integer(1, blue))
+                collect(b)
+                b.send(10276, integer(1, 1))
+                self.assertEqual(len(collect(b)[13041]), 2)
                 now += ROUND_SECONDS - 1
                 for client in (a, b):
                     self.assertNotIn(10068, collect(client))

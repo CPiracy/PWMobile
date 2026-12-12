@@ -2023,6 +2023,67 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
             self.assertEqual(self.read_scene(client, role, expect_grounded_aircraft=True), landing)
 
+    def test_authored_ground_jump_and_flight_share_a_standalone_scene(self):
+        """Suppress jump reports during flight, including contact before landing commits."""
+        from inspect_poles import PoleGrid
+
+        start = (0.25, 2.5, 0.25)
+        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        hole = struct.pack("<IBB", 0, 0, 0)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 0.0, 3, 1)
+                          + floor * 2 + hole)
+        settings = {"ground": ground, "require_ground_contact": True, "practice_jump": True,
+                    "practice_flight": {"aircraft_id": 53, "profession": 4}}
+        scene = Scene(6, start, **settings)
+        for excluded in ({"instance": 2}, {"exit_to": 11}, {"require_ground_contact": False}):
+            with self.subTest(**excluded), self.assertRaisesRegex(ValueError, "Practice jump"):
+                Scene(6, start, **(settings | excluded))
+
+        ground_step = (0.75, 2.5, 0.25)
+        over_hole = (1.25, 3.5, 0.25)
+        jump = (integer(1, 1) + position((0.75, 3.5, 0.25), 2) + position((27.0,), 5)
+                + integer(6, 1) + position((1.0, 0.0, 0.0, 0.125), 7))
+        invalid_jump = (integer(1, 1) + position(over_hole, 2) + position((28.0,), 5)
+                        + integer(6, 1) + position((1.0, 0.0, 0.0, 0.125), 7))
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(scene, game_factory=factory, starting_stats=EARLY_CONQUEST_STARTING_STATS) as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "JumpAndFly", profession=4)
+                self.assertEqual(self.read_scene(client, role, class_id=scene.class_id), start)
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                self.flush_commands(client)
+
+                client.send(12027, jump)
+                self.take(client, 11101)
+                client.send(12027, invalid_jump)
+                self.flush_commands(client)
+                client.send(13032, position(ground_step))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), ground_step)
+
+                flight_position = position(ground_step) + integer(4, 53)
+                client.send(10285, flight_position)
+                self.assertEqual(self.take(client, 10721)[2], 1)
+                client.send(12027, jump)
+                self.flush_commands(client)
+                client.send(13032, position(ground_step))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), ground_step)
+                client.send(12027, jump)
+                self.flush_commands(client)
+
+                client.send(10944, flight_position)
+                self.assertEqual(self.take(client, 10721)[2], 0)
+                client.send(12027, jump)
+                self.take(client, 11101)
+                client.send(13032, position(start))
+                self.flush_commands(client)
+                self.assertEqual(tuple(game.role("local", role)[axis] for axis in "xyz"), start)
+
+
     def test_authored_jump_requires_a_standalone_ground_checked_scene(self):
         """Reject accidental activation outside the supported scene profile."""
         for attributes in ({"practice_jump": True}, {"practice_jump": 1}):

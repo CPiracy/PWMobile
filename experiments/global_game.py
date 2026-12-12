@@ -1035,7 +1035,7 @@ class Scene:
         if type(self.practice_jump) is not bool or (
             self.practice_jump and (not self.require_ground_contact or self.instance != 1
                                     or self.exit_to is not None or self.environment_id is not None
-                                    or self.practice_flight is not None or self.mount_min_level is not None)
+                                    or self.mount_min_level is not None)
         ):
             raise ValueError("Practice jump requires a standalone ground-checked scene")
         if type(self.practice_recovery) is not bool or (
@@ -1045,7 +1045,8 @@ class Scene:
             raise ValueError("Practice recovery requires a standalone scene")
         if self.practice_flight is not None:
             if (not self.require_ground_contact or self.instance != 1 or self.exit_to is not None
-                    or self.environment_id is not None or self.mount_min_level is not None or self.practice_recovery):
+                    or self.environment_id is not None or self.mount_min_level is not None or self.practice_recovery
+                    or self.jump_landing is not None):
                 raise ValueError("Practice flight requires a standalone ground-checked scene")
             if not isinstance(self.practice_flight, PracticeFlight):
                 object.__setattr__(self, "practice_flight", PracticeFlight.parse(self.practice_flight))
@@ -2000,7 +2001,8 @@ class GameHandler(BaseRequestHandler):
         """
         player = self.scene_player
         if (not self.owns_scene_player(player) or self.role_selection_pending
-                or not player.scene.practice_jump or self.airbus_ride is not None):
+                or not player.scene.practice_jump or self.airbus_ride is not None
+                or self.practice_aircraft is not None):
             return
         role_id = player.role["id"]
         report = global_jump.decode_report(payload)

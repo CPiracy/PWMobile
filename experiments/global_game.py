@@ -1629,12 +1629,18 @@ class GameHandler(BaseRequestHandler):
                 if departing_player is not None:
                     self.server.refresh_team(departing_player.role["id"])
 
-    def reply(self, message, body, *, expected_player=None, on_sent=None):
-        """Send a message, gating World chat on the selected role's scene.
+    def reply(self, message, body, *, expected_player=None, guild_id=None, on_sent=None):
+        """Send a native response to the selected role.
+
+        Chat requires an active scene entry. Guild deliveries also keep their
+        membership condition through the outgoing queue.
 
         Args:
             message: Native server packet ID.
             body: Protobuf payload bytes.
+            expected_player: Scene entry that must still own the response.
+            guild_id: Optional accepted guild membership required at delivery.
+            on_sent: Callback invoked after a successful send.
         """
         with self.send_lock:
             if expected_player is not None and self.scene_player is not expected_player:
@@ -1645,7 +1651,8 @@ class GameHandler(BaseRequestHandler):
                 or not self.server.session_valid(self.account, self.token)
             ):
                 return
-            self.write_reply(message, body, expected_player=expected_player, on_sent=on_sent)
+            self.write_reply(message, body, expected_player=expected_player, guild_id=guild_id,
+                             on_sent=on_sent)
 
     def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None,
                     expected_present_role=None, duel_health=None, on_sent=None):
@@ -2422,6 +2429,9 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None
                                            or self.server.bigworld_chat is not None):
             payload = transform(body, self.nonce)
+            if (self.server.scene_players
+                    and (linked_chat := item_link_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None):
+                return self.prepare_item_link_chat(linked_chat, GUILD_CHAT_CHANNEL)
             if (self.server.scene_players and self.server.nearby_chat_radius is not None
                     and (linked_chat := item_link_chat_request(payload, NEARBY_CHAT_CHANNEL)) is not None):
                 return self.prepare_item_link_chat(linked_chat, NEARBY_CHAT_CHANNEL)
@@ -6548,11 +6558,11 @@ class GameHandler(BaseRequestHandler):
         return message
 
     def prepare_item_link_chat(self, chat, channel):
-        """Prepare one owned item link for Nearby or World chat.
+        """Prepare one owned item link for Nearby, Guild or World chat.
 
         Args:
             chat: Validated text, frame style, item ID and bag GUID.
-            channel: Nearby or World chat channel.
+            channel: Nearby, Guild or World chat channel.
 
         Returns:
             The prepared link, or None when the role or item is invalid.
@@ -10063,6 +10073,16 @@ class GlobalGameServer(ThreadingTCPServer):
             return membership is not None and membership["id"] == guild_id
         return False
 
+    def guild_chat_audience(self, database, role_id):
+        """Read the sender's accepted guild and its unblocked members."""
+        membership = local_guild.membership(database, role_id)
+        if membership is None:
+            return None
+        guild_id = membership["id"]
+        members = {member["id"] for member in local_guild.members(database, guild_id)}
+        blocked = local_friends.blocked_chat_recipient_ids(database, role_id)
+        return guild_id, members - blocked
+
     def send_guild_chat(self, handler, content, *, channel=GUILD_CHAT_CHANNEL, material_item_id=None):
         """Queue Guild text for ready roles in the sender's accepted guild.
 
@@ -10085,12 +10105,10 @@ class GlobalGameServer(ThreadingTCPServer):
         try:
             with closing(self.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE" if material_item_id is not None else "BEGIN")
-                membership = local_guild.membership(database, role_id)
-                if membership is None:
+                audience = self.guild_chat_audience(database, role_id)
+                if audience is None:
                     return
-                guild_id = membership["id"]
-                members = {member["id"] for member in local_guild.members(database, guild_id)}
-                blocked = local_friends.blocked_chat_recipient_ids(database, role_id)
+                guild_id, members = audience
                 author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (handler.account.id, role_id)).fetchone()
                 if author is None:
                     return
@@ -10102,8 +10120,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         body = blob(1, content) + integer(2, channel) + blob(5, chat_actor(author))
         if material_item_id is not None:
-            return PreparedGuildHornChat(body, slots, guild_id, frozenset(members - blocked))
-        for recipient in peers.keys() & (members - blocked):
+            return PreparedGuildHornChat(body, slots, guild_id, frozenset(members))
+        for recipient in peers.keys() & members:
             peer, player = peers[recipient]
             peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
 
@@ -10135,7 +10153,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.next_world_chat_link_index += 2
             return pair
 
-    def remember_world_chat_link(self, pair, sender, item_id, item_guid, recipient):
+    def remember_world_chat_link(self, pair, sender, item_id, item_guid, recipient, *, guild_id=None):
         now = monotonic()
         with self.world_chat_links_lock:
             self.world_chat_links = {key: value for key, value in self.world_chat_links.items()
@@ -10144,7 +10162,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 oldest = min(self.world_chat_links, key=lambda key: self.world_chat_links[key][6])
                 del self.world_chat_links[oldest]
             self.world_chat_links[pair] = (sender, sender.role_id, item_id, item_guid, recipient,
-                                           recipient.role_id, now + WORLD_CHAT_LINK_TTL)
+                                           recipient.role_id, now + WORLD_CHAT_LINK_TTL, guild_id)
 
     def clear_world_chat_links_for_handler(self, handler):
         with self.world_chat_links_lock:
@@ -10156,13 +10174,18 @@ class GlobalGameServer(ThreadingTCPServer):
             entry = self.world_chat_links.get(pair)
             if entry is None or entry[4] is not recipient or entry[6] <= monotonic():
                 return None
-            sender, sender_role_id, item_id, item_guid = entry[:4]
+            sender, sender_role_id, item_id, item_guid, _, recipient_role_id, _, guild_id = entry
         if (sender.role_id != sender_role_id or sender.account.game_socket is not sender.request
                 or self.active_handler(sender.account, sender_role_id) is not sender):
             with self.world_chat_links_lock:
                 self.world_chat_links.pop(pair, None)
             return None
-        with closing(self.world.connect()) as database:
+        with closing(self.world.connect()) as database, database:
+            if guild_id is not None:
+                database.execute("BEGIN")
+                audience = self.guild_chat_audience(database, sender_role_id)
+                if audience is None or audience[0] != guild_id or recipient_role_id not in audience[1]:
+                    return None
             stack = owned_bag_stack(database, sender_role_id, item_guid)
         if stack is None or stack[1].item_id != item_id:
             with self.world_chat_links_lock:
@@ -10174,12 +10197,28 @@ class GlobalGameServer(ThreadingTCPServer):
         """Send an owned item link to its eligible public chat audience.
 
         Args:
-            chat: Prepared Nearby or World item link.
+            chat: Prepared Nearby, Guild or World item link.
 
-        Nearby keeps the sender lock only while taking the audience snapshot;
-        release it before fanout to avoid nesting it with recipient session locks.
+        Keep the sender lock only while taking the narrow audience snapshot.
+        Release it before fanout to avoid nesting it with recipient session locks.
         """
-        if chat.channel == NEARBY_CHAT_CHANNEL:
+        guild_id = None
+        if chat.channel == GUILD_CHAT_CHANNEL:
+            sender = chat.sender
+            with sender.account.lock:
+                if (sender.role_id != chat.sender_role_id or sender.role_selection_pending
+                        or not sender.scene_acknowledged
+                        or self.active_handler(sender.account, chat.sender_role_id) is not sender):
+                    return
+                peers = self.team_peers()
+                with closing(self.world.connect()) as database, database:
+                    database.execute("BEGIN")
+                    audience = self.guild_chat_audience(database, chat.sender_role_id)
+                if audience is None:
+                    return
+                guild_id, members = audience
+            recipients = [(role_id, *peers[role_id]) for role_id in peers.keys() & members]
+        elif chat.channel == NEARBY_CHAT_CHANNEL:
             sender = chat.sender
             with sender.account.lock:
                 if (sender.role_id != chat.sender_role_id or sender.role_selection_pending
@@ -10219,9 +10258,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if chat.style is not None:
                 body += integer(9, chat.style)
             handler.reply(
-                RECEIVE_WORLD_CHAT, body, expected_player=player,
+                RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id,
                 on_sent=lambda h=handler, r=role_id, p=pair:
-                self.remember_world_chat_link(p, chat.sender, chat.item_id, chat.item_guid, h)
+                self.remember_world_chat_link(p, chat.sender, chat.item_id, chat.item_guid, h, guild_id=guild_id)
                 if h.role_id == r and h.scene_acknowledged and not h.role_selection_pending
                 and self.active_handler(h.account, r) is h
                 and self.active_handler(chat.sender.account, chat.sender_role_id) is chat.sender else None,

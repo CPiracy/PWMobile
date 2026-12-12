@@ -8663,6 +8663,101 @@ class GlobalGameTest(unittest.TestCase):
                     "SELECT luck FROM global_role_stats WHERE character_id = ?", (role,),
                 ).fetchone()[0], 3)
 
+    def test_sacred_book_first_slot_persists_without_changing_mastery_or_luck(self):
+        """Install and remove a mastered Resolve through the opted-in first slot."""
+        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True}}}
+        profile = {"1": {"item_id": 8000, "luck_bonus": 13}}
+        factory = partial(GlobalGameServer, sacred_books=profile)
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
+        install = bytes.fromhex("08 00 10 01 18 00 20 01")
+        remove = bytes.fromhex("08 00 10 00 18 00 20 00")
+        installed = [(1, 0), (2, 1), (3, 0)]
+        mastered = {1: 1, 2: 1}
+        threshold = 55
+
+        def enter(client, role, level, *, first_slot=False, has_book=False, board=()):
+            """Load the selected role and check the books independently of the board."""
+            config = {587: 0, 1461: 1}
+            if first_slot:
+                config[489] = threshold
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, level=level, config=config)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 10408)
+            self.assertEqual(self.take(client, 12638), mastered if has_book else {})
+            if first_slot:
+                self.assertEqual(self.take(client, 10076, repeated=True), list(board))
+            self.assertEqual(self.take(client, 12432).get(55), 13 if has_book else None)
+
+        with serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            role = game.create_role("local", "ResolveRen", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (threshold, role))
+            self.assertTrue(game.grant_item("local", role, 8000, 1))
+            with self.connect(game, ticket) as client:
+                enter(client, role, threshold)
+                client.send(11657, integer(1, 1))
+                self.assertEqual(self.take(client, 12638), mastered)
+                self.assertEqual(self.take(client, 12432)[55], 13)
+                client.send(12597, install)
+                self.flush_commands(client)
+
+        board_server = partial(serve, game_factory=partial(factory, sacred_book_first_slot_level=threshold))
+        with board_server() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            _, other_ticket = self.ticket(web, OTHER_KEY)
+            other = game.create_role("second", "UnmasteredRen", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                     (42, 131))["id"]
+            self.assertTrue(game.grant_item("second", other, 8000, 1))
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (threshold, other))
+            with self.connect(game, other_ticket) as client:
+                enter(client, other, threshold, first_slot=True)
+                client.send(12597, install)
+                self.flush_commands(client)
+            with self.connect(game, ticket) as client:
+                enter(client, role, threshold, first_slot=True, has_book=True)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?",
+                                     (threshold - 1, role))
+                client.send(12597, install)
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?",
+                                     (threshold, role))
+                for invalid in (
+                    b"", install[:-2], install + integer(1, 0), install + integer(5, 1),
+                    bytes.fromhex("08 01 10 01 18 00 20 01"), bytes.fromhex("08 00 10 01 18 01 20 01"),
+                    bytes.fromhex("08 00 10 02 18 00 20 01"), bytes.fromhex("08 00 10 01 18 00 20 00"),
+                ):
+                    with self.subTest(payload=invalid.hex()):
+                        client.send(12597, invalid)
+                        self.flush_commands(client)
+                for _ in range(2):
+                    client.send(12597, install)
+                    self.assertEqual(self.take(client, 10076, repeated=True), installed)
+                self.flush_commands(client)
+            with closing(web.connect()) as database:
+                rows = database.execute("SELECT character_id, book_id FROM global_sacred_book_first_slot")
+                self.assertEqual([tuple(row) for row in rows], [(role, 1)])
+
+        with board_server() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                enter(client, role, threshold, first_slot=True, has_book=True, board=installed)
+                for _ in range(2):
+                    client.send(12597, remove)
+                    self.assertEqual(self.take_body(client, 10076), b"")
+                self.flush_commands(client)
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                enter(client, role, threshold, first_slot=True, has_book=True)
+                self.flush_commands(client)
+
     def test_sacred_book_luck_combines_with_practice_and_title_on_the_same_role(self):
         """Check each source, title visibility, re-entry and roles without starting stats."""
         node, book, item, title = 70123, 870601, 870501, 870701

@@ -11,12 +11,22 @@ from global_wire import integer, scalar_fields
 ACTIVATE_BOOK = 11657
 UPGRADE_BOOK = 12604
 BOOK_MASTER_INFO = 12638
+SET_BOARD_SLOT = 12597
+BOARD_SETUP = 10076
 BOOK_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_sacred_books (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
         book_id INTEGER NOT NULL CHECK (book_id BETWEEN 1 AND 2147483647),
         rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2)),
         PRIMARY KEY (character_id, book_id)
+    )
+"""
+FIRST_SLOT_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_sacred_book_first_slot (
+        character_id INTEGER PRIMARY KEY,
+        book_id INTEGER NOT NULL,
+        FOREIGN KEY (character_id, book_id)
+            REFERENCES global_sacred_books (character_id, book_id) ON DELETE CASCADE
     )
 """
 
@@ -91,17 +101,20 @@ def parse_sacred_books(config, bag):
     return books
 
 
-def initialize_books(database):
+def initialize_books(database, *, first_slot=False):
     """Create the rank-aware table and preserve earlier activations as rank one.
 
     Args:
         database: Connection used to initialize the role's feature schemas.
+        first_slot: Whether the authored Unformed first slot is enabled.
     """
     database.execute(BOOK_SCHEMA)
     if "rank" not in {row[1] for row in database.execute("PRAGMA table_info(global_sacred_books)")}:
         database.execute("""
             ALTER TABLE global_sacred_books ADD COLUMN rank INTEGER NOT NULL DEFAULT 1 CHECK (rank IN (1, 2))
         """)
+    if first_slot:
+        database.execute(FIRST_SLOT_SCHEMA)
 
 
 def book_request(payload):
@@ -117,6 +130,42 @@ def book_request(payload):
     except (IndexError, ValueError):
         return None
     return book_id if positive_item_integer(book_id) else None
+
+
+def first_slot_request(payload):
+    """Return a requested unbound book ID, zero for removal or None for invalid input."""
+    try:
+        fields = sorted(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
+        (slot, (tag, book_id), bound, action) = fields
+    except (IndexError, ValueError):
+        return None
+    if slot != (1, 0) or tag != 2 or bound != (3, 0):
+        return None
+    if action == (4, 1) and positive_item_integer(book_id):
+        return book_id
+    return 0 if action == (4, 0) and book_id == 0 else None
+
+
+def set_first_slot(database, role_id, book_id):
+    """Assign a mastered book or clear the first slot in the caller's write transaction."""
+    if not book_id:
+        database.execute("DELETE FROM global_sacred_book_first_slot WHERE character_id = ?", (role_id,))
+        return True
+    return database.execute("""
+        INSERT INTO global_sacred_book_first_slot (character_id, book_id)
+        SELECT character_id, book_id FROM global_sacred_books WHERE character_id = ? AND book_id = ?
+        ON CONFLICT (character_id) DO UPDATE SET book_id = excluded.book_id
+    """, (role_id, book_id)).rowcount == 1
+
+
+def first_slot_snapshot(database, role_id, books):
+    """Encode the saved unbound slot without adding formation or combat fields."""
+    saved = database.execute("""
+        SELECT book_id FROM global_sacred_book_first_slot WHERE character_id = ?
+    """, (role_id,)).fetchone()
+    if saved is not None and saved[0] in books:
+        return integer(1, 0) + integer(2, saved[0]) + integer(3, 0)
+    return b""
 
 
 def activate_book(database, role_id, book_id, book):

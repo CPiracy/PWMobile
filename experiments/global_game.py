@@ -2586,6 +2586,11 @@ class GameHandler(BaseRequestHandler):
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
                 self.change_sacred_book(message, transform(body, self.nonce))
             return
+        if message == global_sacred_books.SET_BOARD_SLOT:
+            if (self.server.sacred_book_first_slot_level is not None and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self):
+                self.change_sacred_book_first_slot(transform(body, self.nonce))
+            return
         if message == global_achievements.CLAIM_ACHIEVEMENT_RECORD_REWARD:
             if self.server.achievement_reward_requests and self.scene_acknowledged and not self.role_selection_pending:
                 self.claim_achievement_reward(transform(body, self.nonce))
@@ -2824,9 +2829,17 @@ class GameHandler(BaseRequestHandler):
                             if auto_mount:
                                 self.reply(SYNC_CHARM, charm_sync(sum(skin.charm_value for skin in skins)))
                     if self.server.sacred_books and role is not None:
+                        first_slot_level = self.server.sacred_book_first_slot_level
+                        board = b""
                         with closing(self.server.world.connect()) as database:
                             books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
+                            if first_slot_level is not None and role["level"] >= first_slot_level:
+                                board = global_sacred_books.first_slot_snapshot(
+                                    database, self.role_id, self.server.sacred_books,
+                                )
                         self.reply(global_sacred_books.BOOK_MASTER_INFO, global_sacred_books.book_master_info(books))
+                        if first_slot_level is not None:
+                            self.reply(global_sacred_books.BOARD_SETUP, board)
                     if self.server.meridians is not None and role is not None:
                         profile = self.server.meridians
                         snapshot = global_meridians.sync_payload()
@@ -5619,6 +5632,25 @@ class GameHandler(BaseRequestHandler):
         if silver is not None:
             self.publish_wallet({SILVER_COIN: silver})
         self.sync_attributes(role)
+
+    def change_sacred_book_first_slot(self, payload):
+        """Commit a first-slot update and return the persisted Unformed board."""
+        book_id = global_sacred_books.first_slot_request(payload)
+        if book_id is None or (book_id and book_id not in self.server.sacred_books):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or role["level"] < self.server.sacred_book_first_slot_level:
+                    return
+                if not global_sacred_books.set_first_slot(database, self.role_id, book_id):
+                    return
+                snapshot = global_sacred_books.first_slot_snapshot(database, self.role_id, self.server.sacred_books)
+        except sqlite3.IntegrityError:
+            record("game_sacred_book_slot_write_rejected", role_id=self.role_id)
+            return
+        self.reply(global_sacred_books.BOARD_SETUP, snapshot)
 
     def pickup_item(self, payload):
         """Claim a ground item for the selected role if pickup is available.
@@ -8804,7 +8836,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.chat_frame:
                 database.execute(global_chat_frames.CHAT_FRAME_SCHEMA)
             if self.sacred_books:
-                global_sacred_books.initialize_books(database)
+                global_sacred_books.initialize_books(database, first_slot=self.sacred_book_first_slot_level is not None)
             if self.attacks:
                 database.execute(COMBAT_TARGET_SCHEMA)
                 database.execute(COMBAT_COOLDOWN_SCHEMA)

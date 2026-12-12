@@ -57,7 +57,7 @@ def item_combine_request(payload):
     return None
 
 
-def combine_items(database, role_id, bag, recipe, *, non_bound_only):
+def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound=False):
     """Spend the eligible materials and grant one product.
 
     Ordinary Combine spends bound stacks first. The stable sort preserves
@@ -69,6 +69,7 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only):
         bag: Profile defining the backpack capacity and its configured items.
         recipe: Material, amount and product for one Combine cycle.
         non_bound_only: Whether to spend only unbound stacks.
+        force_bound: Whether the product is always bound.
 
     Returns:
         Changed backpack slots, or None if materials are insufficient or the
@@ -86,7 +87,7 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only):
     if sum(stack.quantity for _, stack in materials) < needed:
         return None
     changes = {}
-    bound = False
+    bound = force_bound
     for slot, stack in materials:
         consumed = min(stack.quantity, needed)
         changes.update(consume_item_stack(database, role_id, slot, stack, consumed))

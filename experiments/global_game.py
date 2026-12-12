@@ -1574,6 +1574,7 @@ class GameHandler(BaseRequestHandler):
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.item_combine_sequence = None
+        self.sacred_book_compose_sequence = None
         self.constellation_upgrade_sequence = None
         self.star_shift_draft = None
         self.exchange_day = None
@@ -2581,6 +2582,10 @@ class GameHandler(BaseRequestHandler):
             return
         if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
             self.combine_bag_items(transform(body, self.nonce), sequence)
+            return
+        if message == global_sacred_books.COMPOSE_BOOK:
+            if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
+                self.compose_sacred_book(transform(body, self.nonce), sequence)
             return
         if message in (global_sacred_books.ACTIVATE_BOOK, global_sacred_books.UPGRADE_BOOK):
             if self.server.sacred_books and self.scene_acknowledged and not self.role_selection_pending:
@@ -5591,6 +5596,35 @@ class GameHandler(BaseRequestHandler):
         record("game_bag_combined", role_id=self.role_id, recipe_id=recipe_id, product_id=recipe.product)
         self.publish_bag_slots(changes)
 
+    def compose_sacred_book(self, payload, sequence):
+        """Exchange configured materials and silver for one bound Sacred Book."""
+        previous = self.sacred_book_compose_sequence
+        if sequence is None or previous is not None and not 0 < (sequence - previous) % (2**32) < 2**31:
+            return
+        book_id = global_sacred_books.compose_request(payload)
+        book = self.server.sacred_books.get(book_id)
+        if book is None or book.compose is None:
+            return
+        self.sacred_book_compose_sequence = sequence
+        result = None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is not None and role["level"] >= global_sacred_books.COMPOSE_MIN_LEVEL:
+                    result = global_sacred_books.compose_book(
+                        database, self.role_id, self.server.bag, book.compose, self.server.wallet_defaults[SILVER_COIN],
+                    )
+                if result is None:
+                    database.rollback()
+        except sqlite3.IntegrityError:
+            result = None
+        if result is not None:
+            changes, silver = result
+            self.publish_bag_slots(changes)
+            self.publish_wallet({SILVER_COIN: silver})
+        self.reply(global_sacred_books.COMPOSE_RESULT, integer(1, int(result is not None)))
+
     def change_sacred_book(self, message, payload):
         """Commit a Sacred Book activation or upgrade and publish its effect.
 
@@ -8513,7 +8547,7 @@ class GlobalGameServer(ThreadingTCPServer):
         for item in bag_items.values():
             if item.wallet_credit is not None:
                 self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
-        if any(book.upgrade and book.upgrade.silver_cost for book in self.sacred_books.values()):
+        if any(book.compose or book.upgrade and book.upgrade.silver_cost for book in self.sacred_books.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.constellation is not None and any(slot.silver_cost for slot in self.constellation.slots.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)

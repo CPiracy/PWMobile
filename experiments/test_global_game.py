@@ -8530,6 +8530,65 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(cleared[3])), {1: 2**64 - 1, 2: 0, 3: 0, 4: 0})
                 self.flush_commands(client)
 
+    def test_sacred_book_compose_spends_pages_and_silver_atomically(self):
+        page, book, filler = 8060, 8000, 8108
+        bag = {"slots": 2, "items": {str(item): {"max_stack": limit, "bound": True}
+                                     for item, limit in ((page, 99), (book, 1), (filler, 1))}}
+        profile = {"1": {"item_id": book, "luck_bonus": 1,
+                         "compose": {"item_id": page, "quantity": 6, "silver_cost": 1000}}}
+        factory = partial(GlobalGameServer, sacred_books=profile)
+        with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ResolveCrafter")
+                self.read_scene(client, role, config={587: 0, 1461: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 12638)
+                self.take(client, 12432)
+                self.take(client, 12432)
+                request = integer(1, 1) + integer(2, 0)
+
+                def snapshot():
+                    with closing(web.connect()) as db:
+                        bag_rows = db.execute("SELECT item_id, bound, quantity FROM global_bag ORDER BY slot")
+                        wallet = db.execute("SELECT balance FROM global_wallet").fetchone()
+                        return tuple(map(tuple, bag_rows)), wallet[0]
+
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE global_role_stats SET level = 55 WHERE character_id = ?", (role,))
+                    db.execute("INSERT INTO global_wallet VALUES (?, 0, 999)", (role,))
+                    slots = game.bag
+                    self.assertIsNotNone(add_items(db, role, slots, page, 7))
+                client.send(12069, request)
+                self.assertEqual(self.take(client, 11374), {1: 0})
+                self.assertEqual(snapshot(), (((page, 1, 7),), 999))
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE global_wallet SET balance = 1000")
+                    self.assertIsNotNone(add_items(db, role, game.bag, filler, 1))
+                client.send(12069, request)
+                self.assertEqual(self.take(client, 11374), {1: 0})
+                self.assertEqual(snapshot(), (((page, 1, 7), (filler, 1, 1)), 1000))
+                with closing(web.connect()) as db, db:
+                    db.execute("DELETE FROM global_bag WHERE item_id = ?", (filler,))
+                sequence = client.sequence
+                client.send(12069, request)
+                self.take(client, 10408)
+                stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((stack[1], stack[3], stack[4]), (book, 1, 1))
+                self.assertEqual(self.take(client, 12432)[10], 0)
+                self.assertEqual(self.take(client, 11374), {1: 1})
+                self.assertEqual(snapshot(), (((page, 1, 1), (book, 1, 1)), 0))
+                client.sequence = sequence
+                client.send(12069, request)
+                self.flush_commands(client)
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE global_wallet SET balance = 1000")
+                client.send(12069, request)
+                self.assertEqual(self.take(client, 11374), {1: 0})
+                self.assertEqual(snapshot(), (((page, 1, 1), (book, 1, 1)), 1000))
+
     def test_sacred_book_fixture_reaches_bag_without_enabling_the_feature(self):
         """Check that the authored test item is delivered in one real Bag slot."""
         item = 870501

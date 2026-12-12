@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from global_inventory import consume_item_stack, load_bag, positive_item_integer
+from global_item_combine import CombineRecipe, combine_items
 from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 
@@ -13,6 +14,9 @@ UPGRADE_BOOK = 12604
 BOOK_MASTER_INFO = 12638
 SET_BOARD_SLOT = 12597
 BOARD_SETUP = 10076
+COMPOSE_BOOK = 12069
+COMPOSE_RESULT = 11374
+COMPOSE_MIN_LEVEL = 55
 BOOK_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_sacred_books (
         character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
@@ -42,12 +46,21 @@ class BookUpgrade:
 
 
 @dataclass(frozen=True)
+class BookCompose:
+    """Define an opt-in bound book recipe and its silver cost."""
+
+    recipe: CombineRecipe
+    silver_cost: int
+
+
+@dataclass(frozen=True)
 class SacredBook:
     """Map a profile's book identifier to a Bag item and an authored effect."""
 
     item_id: int
     luck_bonus: int
     upgrade: BookUpgrade | None = None
+    compose: BookCompose | None = None
 
     def luck_at(self, rank):
         """Return the authored total Luck for a saved rank.
@@ -84,7 +97,7 @@ def parse_sacred_books(config, bag):
                 or not key.isascii() or not key.isdecimal() or key.startswith("0")
                 or not positive_item_integer(int(key))):
             raise ValueError("Invalid Sacred Book ID")
-        if (not isinstance(row, dict) or row.keys() - {"upgrade"} != {"item_id", "luck_bonus"}
+        if (not isinstance(row, dict) or row.keys() - {"upgrade", "compose"} != {"item_id", "luck_bonus"}
                 or not all(positive_item_integer(row[field]) for field in ("item_id", "luck_bonus"))
                 or row["item_id"] not in bag.items):
             raise ValueError("A Sacred Book requires a configured backpack item and a positive luck bonus")
@@ -97,7 +110,16 @@ def parse_sacred_books(config, bag):
             if type(silver_cost) is not int or not 0 <= silver_cost < 2**31:
                 raise ValueError("Sacred Book upgrade silver cost must be a nonnegative int32")
             upgrade = BookUpgrade(**upgrade)
-        books[int(key)] = SacredBook(**(row | {"upgrade": upgrade}))
+        compose = None
+        if "compose" in row:
+            costs = row["compose"]
+            if (not isinstance(costs, dict) or costs.keys() != {"item_id", "quantity", "silver_cost"}
+                    or not all(map(positive_item_integer, costs.values()))
+                    or costs["item_id"] not in bag.items or costs["item_id"] == row["item_id"]):
+                raise ValueError("Sacred Book compose requires a distinct Bag material, quantity and silver cost")
+            compose = BookCompose(CombineRecipe(costs["item_id"], costs["quantity"], row["item_id"]),
+                                  costs["silver_cost"])
+        books[int(key)] = SacredBook(**(row | {"upgrade": upgrade, "compose": compose}))
     return books
 
 
@@ -130,6 +152,32 @@ def book_request(payload):
     except (IndexError, ValueError):
         return None
     return book_id if positive_item_integer(book_id) else None
+
+
+def compose_request(payload):
+    """Read the book ID from a native request for a bound product."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+    except (IndexError, ValueError):
+        return None
+    values = dict(fields)
+    book_id = values.get(1)
+    if len(fields) == len(values) == 2 and values.get(2) == 0 and positive_item_integer(book_id):
+        return book_id
+    return None
+
+
+def compose_book(database, role_id, bag, compose, default_silver):
+    """Spend the book materials and silver within the caller's write transaction."""
+    balance = wallet_balance(database, role_id, SILVER_COIN, default_silver)
+    if balance < compose.silver_cost:
+        return None
+    changes = combine_items(database, role_id, bag, compose.recipe, non_bound_only=False, force_bound=True)
+    if changes is None:
+        return None
+    remaining = balance - compose.silver_cost
+    save_wallet_balance(database, role_id, SILVER_COIN, remaining)
+    return changes, remaining
 
 
 def first_slot_request(payload):

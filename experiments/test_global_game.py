@@ -12402,13 +12402,13 @@ class GlobalGameTest(unittest.TestCase):
 
         from global_item_data import EquipmentRule, parse_bag
 
-        plate, food, star = 739845, 739846, 845
+        plate, food, star = 37799, 2100, 1
         bag = parse_bag({"slots": 3, "items": {
             str(plate): {"max_stack": 1, "bound": True}, str(food): {"max_stack": 8, "bound": True},
         }})
         bag = replace(bag, equipment={plate: EquipmentRule(16, 1, 10, 1)})
-        rules = {"item_id": plate, "min_star_level": 1, "stars": {str(star): 1},
-                 "experience_feed": {"star_id": star, "item_id": food, "points": 1, "limit": 100,
+        rules = {"item_id": plate, "min_star_level": 1, "stars": {str(star): 20},
+                 "experience_feed": {"star_id": star, "item_id": food, "points": 40, "limit": 1000, "initial_exp": 9850,
                                      "weekly_limit": 2}}
         serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
                         game_factory=partial(GlobalGameServer, starplate=rules))
@@ -12448,13 +12448,16 @@ class GlobalGameTest(unittest.TestCase):
             bag_updates = 0
             saw_snapshot = False
             while bag_updates < 2 or not saw_snapshot:
-                message, _ = client.receive()
+                message, body = client.receive()
                 if message == 1:
                     client.send(2)
                 elif message == 10408:
                     bag_updates += 1
                 elif message == 11980:
-                    saw_snapshot = True
+                    snapshot = dict(scalar_fields(body))
+                    if snapshot[2]:
+                        self.assertEqual(dict(scalar_fields(snapshot[1]))[3], 9850)
+                        saw_snapshot = True
 
         with serve() as (web, game):
             web.clock = lambda: now
@@ -12465,14 +12468,14 @@ class GlobalGameTest(unittest.TestCase):
             with self.gem_socket_client(web, game, role, config=config) as (_, client, slots):
                 client.send(11816, integer(1, slots[0, 0][2]))
                 finish_equip(client)
-                self.assertEqual(act(client), (1, 1))
-                self.assertEqual(act(client), (2, 2))
+                self.assertEqual(act(client), (9890, 1))
+                self.assertEqual(act(client), (9930, 2))
                 client.send(10309, feed)
                 self.flush_commands(client)
                 with closing(web.connect()) as database:
                     self.assertEqual(tuple(database.execute(
                         "SELECT experience FROM global_starplate_experience WHERE character_id = ?", (role,),
-                    ).fetchone()), (2,))
+                    ).fetchone()), (80,))
                     self.assertEqual(tuple(database.execute(
                         "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = ?", (role, food),
                     ).fetchone()), (2,))
@@ -12483,7 +12486,9 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game):
             web.clock = lambda: now
             with self.gem_socket_client(web, game, role, config=config) as (_, client, _):
-                self.assertEqual(self.take(client, 11980)[3], 2)
+                snapshot = self.take(client, 11980)
+                self.assertEqual(snapshot[3], 2)
+                self.assertEqual(dict(scalar_fields(snapshot[1]))[3], 9930)
                 client.send(10309, feed)
                 self.flush_commands(client)
                 now += 7 * 86_400
@@ -12499,11 +12504,11 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = ?", (role, food),
                     ).fetchone()[0], 2)
                     database.execute("DROP TRIGGER skip_weekly_feed")
-                self.assertEqual(act(client), (3, 1))
+                self.assertEqual(act(client), (9970, 1))
             with closing(web.connect()) as database:
                 self.assertEqual(tuple(database.execute(
                     "SELECT experience FROM global_starplate_experience WHERE character_id = ?", (role,),
-                ).fetchone()), (3,))
+                ).fetchone()), (120,))
                 self.assertEqual(tuple(database.execute(
                     "SELECT week_start, used FROM global_starplate_weekly_feeds WHERE character_id = ?", (role,),
                 ).fetchone()), (now, 1))

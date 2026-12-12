@@ -97,6 +97,7 @@ class ExperienceFeed:
     limit: int
     level_up_at: int | None = None
     weekly_limit: int | None = None
+    initial_exp: int = 0
 
 
 @dataclass(frozen=True)
@@ -139,7 +140,7 @@ class Starplate:
         feed = config.get("experience_feed")
         if feed is not None:
             required = {"star_id", "item_id", "points", "limit"}
-            if (not isinstance(feed, dict) or not required <= feed.keys() <= required | {"level_up_at", "weekly_limit"}
+            if (not isinstance(feed, dict) or not required <= feed.keys() <= required | {"level_up_at", "weekly_limit", "initial_exp"}
                     or not all(positive_item_integer(value) for value in feed.values())
                     or feed["star_id"] not in stars or feed["item_id"] not in bag.items
                     or feed["item_id"] == item_id or feed["points"] > feed["limit"]):
@@ -147,6 +148,10 @@ class Starplate:
             if "level_up_at" in feed and (feed["level_up_at"] > feed["limit"]
                                           or stars[feed["star_id"]] == MAX_ITEM_INTEGER):
                 raise ValueError("Starplate needs a level-up threshold within the experience limit")
+            if "initial_exp" in feed and (
+                "level_up_at" in feed or feed["initial_exp"] + feed["limit"] > MAX_ITEM_INTEGER
+            ):
+                raise ValueError("Starplate initial experience requires a fixed level and a valid wire limit")
             feed = ExperienceFeed(**feed)
         return cls(item_id, min_level, stars, feed)
 
@@ -298,6 +303,7 @@ class Starplate:
         opened = self.equipped(database, role_id)
         stars = []
         active = 0
+        feed = self.experience_feed
         if opened:
             active = self.selected(database, role_id)
             progress = {star: (points, level) for star, points, level in database.execute("""
@@ -305,9 +311,11 @@ class Starplate:
             """, (role_id,))}
             for star, initial in sorted(self.stars.items()):
                 points, level = progress.get(star, (0, None))
-                stars.append(blob(1, integer(1, star) + integer(2, max(initial, level or 0))
+                current = max(initial, level or 0)
+                if feed is not None and feed.star_id == star and current == initial:
+                    points = min(MAX_ITEM_INTEGER, points + feed.initial_exp)
+                stars.append(blob(1, integer(1, star) + integer(2, current)
                                   + integer(3, points) + integer(4, 0)))
-        feed = self.experience_feed
         used = 0 if feed is None or feed.weekly_limit is None else self.weekly_feeds_used(
             database, role_id, week_started_at(now))
         return (b"".join(stars) + integer(2, int(opened)) + integer(3, used) + integer(4, active)

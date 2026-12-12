@@ -55,6 +55,7 @@ class MeridianProfile:
     upgrade_cost: int | None = None
     learn_material_id: int | None = None
     node_luck_bonuses: dict[int, int] = field(default_factory=dict)
+    node_critical_bonuses: dict[int, int] = field(default_factory=dict)
 
 
 def parse_profile(raw, bag):
@@ -90,8 +91,10 @@ def parse_profile(raw, bag):
             raise ValueError("Learning a manual requires a distinct backpack material and starting level one")
     nodes = {}
     luck_bonuses = {}
+    critical_bonuses = {}
+    optional_node_fields = {"requires", "requires_any", "luck_bonus", "critical_bonus"}
     for node in raw["nodes"]:
-        if (not isinstance(node, dict) or node.keys() - {"requires", "requires_any", "luck_bonus"} != {"slot_id", "cost"}
+        if (not isinstance(node, dict) or node.keys() - optional_node_fields != {"slot_id", "cost"}
                 or not positive_item_integer(node["slot_id"]) or node["slot_id"] >= SLOT_COUNT
                 or node["slot_id"] in nodes or not positive_item_integer(node["cost"])):
             raise ValueError("Invalid or duplicate meridian slot or cost")
@@ -99,6 +102,10 @@ def parse_profile(raw, bag):
             if not positive_item_integer(node["luck_bonus"]):
                 raise ValueError("Meridian luck bonus must be a positive integer")
             luck_bonuses[node["slot_id"]] = node["luck_bonus"]
+        if "critical_bonus" in node:
+            if not positive_item_integer(node["critical_bonus"]):
+                raise ValueError("Meridian critical bonus must be a positive integer")
+            critical_bonuses[node["slot_id"]] = node["critical_bonus"]
         prerequisites = [node["requires"]] if "requires" in node else []
         if "requires_any" in node:
             if "requires" in node or not isinstance(node["requires_any"], list) or not node["requires_any"]:
@@ -107,7 +114,8 @@ def parse_profile(raw, bag):
         if any(not positive_item_integer(slot) or slot not in nodes for slot in prerequisites):
             raise ValueError("Meridian prerequisites must refer to earlier slots")
         nodes[node["slot_id"]] = (node["cost"], tuple(prerequisites))
-    return MeridianProfile(**(raw | {"nodes": nodes, "node_luck_bonuses": luck_bonuses}))
+    return MeridianProfile(**(raw | {"nodes": nodes, "node_luck_bonuses": luck_bonuses,
+                                    "node_critical_bonuses": critical_bonuses}))
 
 
 def request_slot(payload, profile):

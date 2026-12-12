@@ -435,6 +435,11 @@ ROLE_VIEW_ELEMENT_ATTACK_ATTRIBUTES = (
     (ROLE_VIEW_METAL_ATTACK, "metal_attack"), (ROLE_VIEW_EARTH_ATTACK, "earth_attack"),
 )
 ROLE_VIEW_CRIT_RATE = (41, "physical_critical_rate")
+ROLE_VIEW_PHYSICAL_CRITICAL = (21, "physical_critical")
+ROLE_VIEW_MAGICAL_CRITICAL = (71, "magical_critical")
+ROLE_VIEW_CRITICAL_FIELDS = dict.fromkeys((0, 2, 4, 6, 9, 11, 12, 14), ROLE_VIEW_PHYSICAL_CRITICAL[0]) | dict.fromkeys(
+    (1, 3, 5, 7, 8, 10, 13), ROLE_VIEW_MAGICAL_CRITICAL[0],
+)
 ROLE_VIEW_ATTRIBUTES = (
     (1, "id"), (2, "profession"), (3, "level"),
     (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
@@ -1447,7 +1452,8 @@ def role_property_report(role, attributes, current):
             "name": view["name"], "will_send": True, "container_tag": 1,
             "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES
                                           + ROLE_VIEW_ATTACK_ATTRIBUTES + ROLE_VIEW_ELEMENT_ATTACK_ATTRIBUTES
-                                          + (ROLE_VIEW_CRIT_RATE,), attributes),
+                                          + (ROLE_VIEW_CRIT_RATE, ROLE_VIEW_PHYSICAL_CRITICAL, ROLE_VIEW_MAGICAL_CRITICAL),
+                                          attributes),
             "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
         },
         str(SYNC_ATTRIBUTES): {
@@ -11305,6 +11311,13 @@ class GlobalGameServer(ThreadingTCPServer):
         crit_field, crit_property = ROLE_VIEW_CRIT_RATE
         if crit_property in display:
             attributes[crit_field] = display[crit_property]
+        if (profile := self.meridians) is not None and profile.node_critical_bonuses:
+            if (field := ROLE_VIEW_CRITICAL_FIELDS.get(role["profession"])) is not None:
+                with closing(self.world.connect()) as database:
+                    slots = global_meridians.active_slots(database, role["id"], profile)
+                bonus = sum(profile.node_critical_bonuses.get(slot, 0) for slot in slots)
+                if bonus:
+                    attributes[field] = min(MAX_STAT, attributes.get(field, 0) + bonus)
         if (attack := attack or self.physical_attack_report(role["id"])) is not None:
             attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
         if (gate := self.level_gate) is not None:

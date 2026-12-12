@@ -150,6 +150,56 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assert_snapshot(self.replies(client), 1, 5, manual_level=1)
                 self.assertEqual(self.balance(game, role), 0)
 
+    def test_crimson_book_node_five_publishes_saved_critical_rating(self):
+        """Apply the authored JD rating once without changing rate or damage."""
+        profile = PROFILE | {"manual_level": 1, "min_role_level": 179, "nodes": [
+            {"slot_id": 1, "cost": 6},
+            {"slot_id": 5, "cost": 12, "requires": 1, "critical_bonus": 59},
+        ]}
+        bag = {"slots": 4, "items": {str(MATERIAL): {"max_stack": 99, "bound": True}}}
+        factory = partial(GlobalGameServer, meridians=profile)
+        serve = partial(self.serve, SCENE, bag=bag, starting_stats=game_tests.EARLY_CONQUEST_STARTING_STATS,
+                        game_factory=factory)
+
+        def verify_critical(client, tag, expected):
+            client.send(12356)
+            attributes = dict(scalar_fields(self.take(client, 10333)[1]))
+            self.assertEqual({key: value for key, value in attributes.items() if key in (21, 23, 41, 71, 73)},
+                             {tag: expected} if expected else {})
+
+        with serve() as (web, game):
+            roles = {}
+            for profession, tag in ((4, 21), (1, 71)):
+                role = game.create_role("local", f"CrimsonCrit{profession}",
+                                        {2: 0, 3: profession, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+                roles[tag] = role
+                self.set_level(game, role, 179)
+                self.assertTrue(game.grant_item("local", role, MATERIAL, 18))
+                with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                    self.enter_role(client, role, level=179)
+                    client.send(10276, integer(1, 1))
+                    self.assert_snapshot(self.replies(client), manual_level=1)
+                    verify_critical(client, tag, 0)
+                    client.send(12272, self.request(1))
+                    self.assert_snapshot(self.replies(client), 1, sync_type=2, manual_level=1)
+                    verify_critical(client, tag, 0)
+                    client.send(12272, self.request(5))
+                    self.assert_snapshot(self.replies(client), 1, 5, sync_type=2, manual_level=1)
+                    verify_critical(client, tag, 59)
+                    client.send(12272, self.request(5))
+                    self.assertEqual(self.replies(client), [])
+                    self.assertEqual(self.balance(game, role), 0)
+                    verify_critical(client, tag, 59)
+
+        with serve() as (web, game):
+            for tag, role in roles.items():
+                with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                    self.enter_role(client, role, level=179)
+                    client.send(10276, integer(1, 1))
+                    self.assert_snapshot(self.replies(client), 1, 5, manual_level=1)
+                    verify_critical(client, tag, 59)
+
+
     def test_material_spend_dependency_and_reentry(self):
         """Reject early and unaffordable requests, then restore both saved nodes."""
         factory = partial(GlobalGameServer, meridians=PROFILE)

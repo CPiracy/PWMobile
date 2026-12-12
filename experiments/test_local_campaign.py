@@ -507,6 +507,60 @@ class CampaignTest(unittest.TestCase):
             self.enter(visitor)
             self.assertEqual(events(), [])
 
+    def test_calendar_receipt_cannot_finish_the_next_window_after_travel_and_restart(self):
+        """Keep one role's dialogue, travel and event progress through separate restarts.
+
+        A delayed reply may belong to yesterday's turn-in. The receipt must
+        still be readable without completing today's newly accepted objective.
+        """
+        quest = "station-log"
+        self.now = 33_000
+        with self.serve():
+            role = self.create("Station Courier")
+            self.enter(role)
+            dialogue = self.command("talk", "lab-guide", key="intro")
+
+        with self.serve():
+            self.assertEqual(self.enter(role), dialogue)
+            self.command("accept", quest)
+            self.command("accept", "field-log")
+            self.walk(1, 2, 3, 4)
+            crossing = self.command("travel", "field-path", key="cross")
+
+        with self.serve():
+            self.assertEqual(self.enter(role), crossing)
+            self.assertEqual(self.command("travel", "field-path", key="cross"), crossing)
+            self.walk(1)
+            self.command("gather", "reed-bank")
+            self.walk(0)
+            self.command("travel", "entry-path")
+            self.walk(3, 2, 1, 0)
+            self.now = 33_419
+            completed = self.command("talk", "lab-guide")
+            reward = self.command("turn_in", quest, key="yesterday")
+            self.assertEqual(reward["station_credits"], 2)
+            self.assertEqual(reward["coins"], completed["coins"] + 1)
+
+        self.now = 119_400
+        with self.serve():
+            self.enter(role)
+            fresh = self.command("accept", quest)
+            self.assertEqual(fresh["quests"][quest]["progress"], [0])
+            self.assertEqual(self.command("turn_in", quest, key="yesterday"), reward)
+            self.assertEqual(self.command("talk", "lab-guide", key="intro"), dialogue)
+            self.assertEqual(self.enter(role), fresh)
+            self.assertEqual(fresh["quests"]["field-log"]["progress"], [1])
+            self.command("talk", "lab-guide")
+            today = self.command("turn_in", quest, key="today")
+            self.assertEqual(today["station_credits"], 4)
+            self.assertEqual(today["coins"], reward["coins"] + 1)
+
+        with self.serve():
+            self.assertEqual(self.enter(role), today)
+            self.assertEqual(self.command("turn_in", quest, key="today"), today)
+            self.command("turn_in", quest, status=409)
+            self.assertEqual(self.enter(role), today)
+
     def test_weekly_event_keeps_its_utc_window_across_restarts(self):
         """Open on Monday UTC and give each occurrence independent quest progress."""
         quest = "station-log"

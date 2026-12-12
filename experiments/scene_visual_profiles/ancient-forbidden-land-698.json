@@ -1,0 +1,12 @@
+{
+  "scene_class": 698,
+  "entry_xyz": [172.19, 300.74, 217.77],
+  "camera": "3D, 960x540, covered walkway on the right, near column pair at x=475",
+  "renderer": "Mesa llvmpipe",
+  "reference": "research/screenshots/map-acceptance/structures/698-structure-control.png",
+  "pixel_offset": 6,
+  "regions": [
+    {"label": "walkway_roof", "box": [409, 98, 647, 161], "min_score": 0.55},
+    {"label": "walkway_columns", "box": [456, 182, 620, 215], "min_score": 0.55}
+  ]
+}

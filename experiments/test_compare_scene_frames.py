@@ -63,6 +63,27 @@ class SceneFramesTest(unittest.TestCase):
                 results = compare(reference, frames, profile)
                 self.assertEqual([result['status'] for result in results], [expected] * 3)
 
+    def test_walkway_distinguishes_occlusion_from_camera_jitter(self):
+        """Check each landmark independently at the approved camera angle."""
+        profile = json.loads((PROFILE.parent / 'ancient-forbidden-land-698.json').read_text(encoding='utf-8'))
+        reference = load_frame(ROOT / profile['reference'])
+        shifted = ImageChops.offset(reference, 4, -2)
+        for hidden in profile['regions']:
+            with self.subTest(hidden=hidden['label']):
+                masked = reference.copy()
+                left, top, right, bottom = hidden['box']
+                pad = profile['pixel_offset']
+                masked.paste(0, (left - pad, top - pad, right + pad, bottom + pad))
+                for frames, expected in (([reference, shifted], 'matched'),
+                                         ([shifted, masked], 'unstable'),
+                                         ([masked, masked], 'mismatch')):
+                    results = compare(reference, frames, profile)
+                    self.assertEqual(
+                        {row['label']: row['status'] for row in results},
+                        {region['label']: expected if region == hidden else 'matched'
+                         for region in profile['regions']},
+                    )
+
     def test_power_saving_changes_brightness_without_removing_structures(self):
         profile = json.loads((PROFILE.parent / 'abyssal-realm-3504.json').read_text(encoding='utf-8'))
         reference = load_frame(FRAMES / 'structures/3504-entry.png')

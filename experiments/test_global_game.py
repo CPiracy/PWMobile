@@ -30511,6 +30511,78 @@ class GlobalGameTest(unittest.TestCase):
                         sender.send(11926, integer(1, alternate))
                         self.assertEqual(self.take(sender, 11820)[1], alternate)
 
+    def test_public_chat_discards_messages_queued_for_the_departing_role(self):
+        """Keep queued World and BigWorld messages tied to the selected recipient."""
+        profile = {"server_level": 15, "minimum_server_level": 15, "minimum_role_level": 1,
+                   "cooldown_seconds": 0}
+        factory = partial(GlobalGameServer, scene_players=True, bigworld_chat=profile)
+        config = {223: 1, 587: 0, 592: 0, 733: 0, 2207: 1, 2208: 15, 2209: 1}
+        blocked, resume = Event(), Event()
+        with self.serve(world_chat_cooldown=0, game_factory=factory) as (web, game):
+            game.next_heartbeat = float("inf")
+            _, sender_ticket = self.ticket(web, TEST_KEY)
+            _, reader_ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, sender_ticket) as sender, self.connect(game, reader_ticket) as reader:
+                self.take(sender, 10003)
+                self.take(reader, 10003)
+                author = self.create(sender, "PublicWriter")
+                self.read_scene(sender, author, config=config)
+                alternate = self.create(reader, "NextPublicReader")
+                self.read_scene(reader, alternate, config=config)
+                known = self.create(reader, "OldPublicReader")
+                self.read_scene(reader, known, config=config)
+                sender.send(10276, integer(1, 1))
+                self.take(sender, 12432)
+
+                def confirm_reader_scene(role):
+                    """Consume both independent entry updates for the reader."""
+                    reader.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(sender, 12507)[4], role)
+                    updates = {}
+                    while len(updates) < 2:
+                        message, body = reader.receive()
+                        if (message, body) not in ((10615, b""), (12261, b"")):
+                            self.assertIn(message, {12432, 12507})
+                            updates[message] = body
+                    self.assertEqual(dict(scalar_fields(updates[12507]))[4], author)
+
+                confirm_reader_scene(known)
+                handler = game.active_handler(web.account_for_session("second"), known)
+
+                def hold_reader_writer(connection, message, body):
+                    """Hold the recipient's writer before it dequeues either chat message."""
+                    if connection is handler.request and message == 2 and not blocked.is_set():
+                        blocked.set()
+                        self.assertTrue(resume.wait(5))
+                    send_frame(connection, message, body)
+
+                with patch("global_game.send_frame", side_effect=hold_reader_writer):
+                    try:
+                        reader.send(1)
+                        self.assertTrue(blocked.wait(2))
+                        for channel in (1, 22):
+                            sender.send(10879, text(1, "Queued before selection") + integer(2, channel))
+                            self.assertEqual(self.take(sender, 12560)[2], channel)
+                        with handler.scene_update_condition:
+                            self.assertTrue(handler.scene_update_condition.wait_for(
+                                lambda: sum(frame[0] == 12560 for frame in handler.scene_replies) == 2, timeout=1,
+                            ))
+                        reader.send(11271, integer(1, alternate))
+                        self.assertEqual(self.take(sender, 10528), {1: known})
+                    finally:
+                        resume.set()
+                    self.take(reader, 2)
+                    self.assertEqual(self.take(reader, 12354), {1: 0, 2: alternate})
+
+                self.assertEqual(self.take(reader, 10528), {1: author})
+                self.read_scene(reader, alternate, config=config)
+                confirm_reader_scene(alternate)
+                for channel in (1, 22):
+                    sender.send(10879, text(1, "Published for the new role") + integer(2, channel))
+                    for client in (sender, reader):
+                        chat = self.take(client, 12560)
+                        self.assertEqual((chat[1], chat[2]), (b"Published for the new role", channel))
+
     def test_chat_player_info_requires_ready_sessions_and_a_public_world_author(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
         with self.serve(world_chat_cooldown=0) as (web, game):

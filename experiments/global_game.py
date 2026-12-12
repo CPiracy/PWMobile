@@ -9846,16 +9846,22 @@ class GlobalGameServer(ThreadingTCPServer):
             peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
 
     def broadcast_public_chat(self, payload):
-        """Send a prepared public message to the active accounts in this world.
+        """Send a public message to the roles currently receiving chat in this world.
+
+        Bind queued messages to each recipient's confirmed scene so changing
+        roles before the writer sends the message invalidates that delivery.
 
         Args:
             payload: Encoded public chat from the dispatching account.
         """
-        with self.connections_lock:
-            connections = tuple(self.connections)
-        for handler in connections:
+        if self.scene_players:
+            recipients = self.team_peers().values()
+        else:
+            with self.connections_lock:
+                recipients = tuple((handler, None) for handler in self.connections)
+        for handler, player in recipients:
             try:
-                handler.reply(RECEIVE_WORLD_CHAT, payload)
+                handler.reply(RECEIVE_WORLD_CHAT, payload, expected_player=player)
             except OSError:
                 pass
 

@@ -117,19 +117,30 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                     "SELECT quantity FROM global_bag WHERE guid = ?", (guids[MATERIAL],),
                 ).fetchone()[0], 1)
 
+        def check_restored(client, position, level):
+            """Verify that equipping and syncing leave the acquired item's properties intact.
+
+            Args:
+                client: Fresh connection to the restarted test server.
+                position: Expected active slot or the unsigned sentinel for no selection.
+                level: Expected sync level of the acquired item.
+            """
+            expected = [fixture.PACK[0], fixture.PACK[1] | {6: 1}]
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, config=fixture.SYNC_CONFIG)
+            client.send(10276, integer(1, 1))
+            pack = self.take(client, ARTIFACT_PACK, repeated=True)
+            self.assertEqual([dict(scalar_fields(entry)) for tag, entry in pack if tag == 1], expected)
+            self.assertEqual([value for tag, value in pack if tag == 3], [position])
+            sync = self.take(client, ARTIFACT_SYNC_DATA, repeated=True)
+            self.assertEqual(dict(scalar_fields(sync[0][1])), {1: fixture.SECOND, 2: 1, 3: level})
+
         with serve() as (web, game):
             _, ticket = self.ticket(web, fixture.fixture.TEST_KEY)
             with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                client.send(11271, integer(1, role))
-                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                self.read_scene(client, role, config=fixture.SYNC_CONFIG)
-                client.send(10276, integer(1, 1))
-                pack = self.take(client, ARTIFACT_PACK, repeated=True)
-                self.assertEqual([dict(scalar_fields(entry))[1] for tag, entry in pack if tag == 1],
-                                 [fixture.FIRST, fixture.SECOND])
-                sync = self.take(client, ARTIFACT_SYNC_DATA, repeated=True)
-                self.assertEqual(dict(scalar_fields(sync[0][1])), {1: fixture.SECOND, 2: 1, 3: 1})
+                check_restored(client, position=2**64 - 1, level=1)
                 self.take(client, 11606)
                 self.take(client, 10408)
                 self.take(client, 10408)
@@ -140,6 +151,11 @@ class GlobalArtifactAcquisitionTest(unittest.TestCase):
                 changed = self.take(client, ARTIFACT_SYNC_DATA)
                 self.assertEqual(dict(scalar_fields(changed[1])), {1: fixture.SECOND, 2: 1, 3: 2})
                 self.assertEqual(changed[2], 1)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, fixture.fixture.TEST_KEY)
+            with self.connect(game, ticket) as client:
+                check_restored(client, position=1, level=2)
 
 
 if __name__ == "__main__":

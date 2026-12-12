@@ -11,6 +11,11 @@ from global_wire import blob, integer, scalar_fields
 STARPLATE_ACTION = 10309
 SYNC_STARPLATE = 11980
 FEED_EXPERIENCE = 0
+UPGRADE_STAR = 1
+LEVEL_CHANGED = 1
+BALANCE_STAR = 6
+BALANCE_MATERIAL = 2110
+BALANCE_REQUIREMENTS = (1, 2)
 FEED_ONE_LEVEL = 4
 EXPERIENCE_CHANGED = 2
 ACTIVATE_TRAIT = 2
@@ -28,6 +33,14 @@ STARPLATE_EXPERIENCE_SCHEMA = """
         star_id INTEGER NOT NULL CHECK (star_id > 0),
         experience INTEGER NOT NULL CHECK (experience > 0),
         level INTEGER CHECK (level BETWEEN 1 AND 2147483647),
+        PRIMARY KEY (character_id, star_id)
+    )
+"""
+STARPLATE_STARGAZE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_starplate_stargaze_levels (
+        character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        star_id INTEGER NOT NULL CHECK (star_id > 0),
+        level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 2147483647),
         PRIMARY KEY (character_id, star_id)
     )
 """
@@ -108,6 +121,7 @@ class Starplate:
     min_star_level: int
     stars: dict[int, int]
     experience_feed: ExperienceFeed | None = None
+    balance_upgrade: bool = False
 
     @classmethod
     def parse(cls, config, bag):
@@ -124,7 +138,7 @@ class Starplate:
         if config is None:
             return None
         required = {"item_id", "min_star_level", "stars"}
-        if not isinstance(config, dict) or not required <= config.keys() <= required | {"experience_feed"}:
+        if not isinstance(config, dict) or not required <= config.keys() <= required | {"experience_feed", "balance_upgrade"}:
             raise ValueError("A Starplate profile requires an item, threshold and stars")
         item_id, min_level, stars = (config[key] for key in ("item_id", "min_star_level", "stars"))
         item = bag.equipment.get(item_id) if bag is not None and positive_item_integer(item_id) else None
@@ -153,7 +167,13 @@ class Starplate:
             ):
                 raise ValueError("Starplate initial experience requires a fixed level and a valid wire limit")
             feed = ExperienceFeed(**feed)
-        return cls(item_id, min_level, stars, feed)
+        balance_upgrade = config.get("balance_upgrade", False)
+        if type(balance_upgrade) is not bool or (balance_upgrade and (
+            stars.get(BALANCE_STAR) != 1 or not all(star in stars for star in BALANCE_REQUIREMENTS)
+            or BALANCE_MATERIAL not in bag.items or (feed is not None and feed.star_id == BALANCE_STAR)
+        )):
+            raise ValueError("Balance upgrade requires a level-one Balance, its prerequisite stars and Five-Colored Stone")
+        return cls(item_id, min_level, stars, feed, balance_upgrade)
 
     def equipped(self, database, role_id):
         """Return whether the selected role is wearing the configured item."""
@@ -215,6 +235,55 @@ class Starplate:
             ON CONFLICT (character_id) DO UPDATE SET star_id = excluded.star_id
         """, (role_id, star))
         return star if saved.rowcount == 1 else None
+
+    def balance_level(self, database, role_id):
+        """Read the saved Balance rank, falling back to the profile's starting level.
+
+        Args:
+            database: Connection holding the current Starplate state.
+            role_id: Owner of the equipped Starplate.
+
+        Returns:
+            The current Balance rank.
+        """
+        row = database.execute("""
+            SELECT level FROM global_starplate_stargaze_levels WHERE character_id = ? AND star_id = ?
+        """, (role_id, BALANCE_STAR)).fetchone()
+        return row[0] if row is not None else self.stars[BALANCE_STAR]
+
+    def upgrade_balance(self, database, role_id, star):
+        """Spend one Five-Colored Stone and save the next Balance rank.
+
+        The caller owns the write transaction, so the material is restored if
+        the rank cannot be stored.
+
+        Args:
+            database: Connection holding the caller's write transaction.
+            role_id: Owner of the equipped Starplate.
+            star: Star requested by the client.
+
+        Returns:
+            Changed Bag slots, or None if the upgrade is unavailable.
+
+        Raises:
+            IntegrityError: A checked write could not be saved.
+        """
+        if (not self.balance_upgrade or star != BALANCE_STAR or not self.equipped(database, role_id)
+                or self.balance_level(database, role_id) != 1
+                or any(self.star_level(database, role_id, required) < 2 for required in BALANCE_REQUIREMENTS)):
+            return None
+        material = next(((slot, stack) for slot, stack in load_bag(database, role_id).items()
+                         if stack.item_id == BALANCE_MATERIAL), None)
+        if material is None:
+            return None
+        slot, stack = material
+        slots = consume_item_stack(database, role_id, slot, stack, 1)
+        saved = database.execute("""
+            INSERT INTO global_starplate_stargaze_levels (character_id, star_id, level) VALUES (?, ?, ?)
+        """, (role_id, star, 2))
+        if saved.rowcount != 1:
+            raise IntegrityError("Could not save Starplate Balance rank")
+        return slots
 
     def add_experience(self, database, role_id, star, *, now, gain_level=False):
         """Spend one authored material and persist experience and quota together.
@@ -312,7 +381,9 @@ class Starplate:
             for star, initial in sorted(self.stars.items()):
                 points, level = progress.get(star, (0, None))
                 current = max(initial, level or 0)
-                if feed is not None and feed.star_id == star and current == initial:
+                if self.balance_upgrade and star == BALANCE_STAR:
+                    current, points = self.balance_level(database, role_id), 0
+                elif feed is not None and feed.star_id == star and current == initial:
                     points = min(MAX_ITEM_INTEGER, points + feed.initial_exp)
                 stars.append(blob(1, integer(1, star) + integer(2, current)
                                   + integer(3, points) + integer(4, 0)))

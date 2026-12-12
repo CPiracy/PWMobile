@@ -3331,6 +3331,11 @@ class GameHandler(BaseRequestHandler):
                     if slots is None:
                         return
                     sync_type = global_starplate.EXPERIENCE_CHANGED
+                elif operation == global_starplate.UPGRADE_STAR:
+                    slots = profile.upgrade_balance(database, self.role_id, star)
+                    if slots is None:
+                        return
+                    sync_type = global_starplate.LEVEL_CHANGED
                 elif profile.change_selection(database, self.role_id, star, operation) is None:
                     return
                 packet = profile.packet(database, self.role_id, role["profession"], now=now, sync_type=sync_type)
@@ -8782,6 +8787,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.starplate is not None:
                 database.execute(global_starplate.STARPLATE_SCHEMA)
                 global_starplate.create_experience_schema(database)
+                if self.starplate.balance_upgrade:
+                    database.execute(global_starplate.STARPLATE_STARGAZE_SCHEMA)
                 if self.starplate.experience_feed is not None and self.starplate.experience_feed.weekly_limit is not None:
                     database.execute(global_starplate.STARPLATE_WEEKLY_FEED_SCHEMA)
             if self.meridians is not None:

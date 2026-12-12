@@ -12516,6 +12516,84 @@ class GlobalGameTest(unittest.TestCase):
             with self.gem_socket_client(web, game, role, config=config) as (_, client, _):
                 self.assertEqual(self.take(client, 11980)[3], 0)
 
+    def test_starplate_balance_upgrade_spends_once_and_restores_the_rank(self):
+        """Spend the native Balance material once and restore the level after restart."""
+        from dataclasses import replace
+        from global_item_data import EquipmentRule, parse_bag
+
+        plate, stone = 37799, 2110
+        bag = parse_bag({"slots": 3, "items": {
+            str(plate): {"max_stack": 1, "bound": True}, str(stone): {"max_stack": 8, "bound": True},
+        }})
+        bag = replace(bag, equipment={plate: EquipmentRule(16, 1, 10, 1)})
+        rules = {"item_id": plate, "min_star_level": 20, "stars": {"1": 20, "2": 1, "6": 1, "7": 1},
+                 "balance_upgrade": True}
+        serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, starplate=rules))
+        request = integer(1, 6) + integer(2, 1) + integer(3, 0)
+
+        def snapshot(client, *, opened, sync_type, level):
+            fields = self.take(client, 11980, repeated=True)
+            data = dict(fields)
+            self.assertEqual((data[2], data[5]), (opened, sync_type))
+            if opened:
+                stars = [dict(scalar_fields(value)) for tag, value in fields if tag == 1]
+                self.assertIn({1: 6, 2: level, 3: 0, 4: 0}, stars)
+                self.assertIn({1: 7, 2: 1, 3: 0, 4: 0}, stars)
+
+        def stone_count(web, role):
+            with closing(web.connect()) as database:
+                return database.execute(
+                    "SELECT quantity FROM global_bag WHERE character_id = ? AND item_id = ?", (role, stone),
+                ).fetchone()[0]
+
+        with serve() as (web, game):
+            role = game.create_role("local", "Balance Learner", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                    [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, plate, 1))
+            self.assertTrue(game.grant_item("local", role, stone, 2))
+            with self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
+                snapshot(client, opened=0, sync_type=0, level=1)
+                client.send(10309, request)
+                self.flush_commands(client)
+                client.send(11816, integer(1, slots[0, 0][2]))
+                self.take(client, 10408)
+                self.take(client, 10408)
+                snapshot(client, opened=1, sync_type=0, level=1)
+                client.send(10309, request)
+                self.flush_commands(client)
+                self.assertEqual(stone_count(web, role), 2)
+
+        rules["stars"]["2"] = 2
+        with serve() as (web, game):
+            with self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, _):
+                snapshot(client, opened=1, sync_type=0, level=1)
+                client.send(10309, integer(1, 7) + integer(2, 1) + integer(3, 0))
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.execute("""
+                        CREATE TRIGGER skip_balance BEFORE INSERT ON global_starplate_stargaze_levels
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                client.send(10309, request)
+                self.flush_commands(client)
+                self.assertEqual(stone_count(web, role), 2)
+                with closing(web.connect()) as database, database:
+                    database.execute("DROP TRIGGER skip_balance")
+                client.send(10309, request)
+                self.take(client, 10408)
+                snapshot(client, opened=1, sync_type=1, level=2)
+                client.send(10309, request)
+                self.flush_commands(client)
+                self.assertEqual(stone_count(web, role), 1)
+
+        with serve() as (web, game):
+            with self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, _):
+                snapshot(client, opened=1, sync_type=0, level=2)
+                client.send(10309, request)
+                self.flush_commands(client)
+                self.assertEqual(stone_count(web, role), 1)
+
     def test_authored_starplate_one_level_feed_extends_legacy_experience(self):
         """Keep the old experience, the neighbor's trait, and exactly one promoted level."""
         from dataclasses import replace

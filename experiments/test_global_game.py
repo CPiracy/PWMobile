@@ -28134,7 +28134,7 @@ class GlobalGameTest(unittest.TestCase):
             outsider = select(3)
             leader, member, third = group
 
-            def agree():
+            def agree(*, before_last_answer=None, closed_clients=group):
                 """Open and finish a check in a known order on the original ready sockets."""
                 leader.send(10426, request)
                 for client in group:
@@ -28144,8 +28144,10 @@ class GlobalGameTest(unittest.TestCase):
                 for client in group:
                     update = list(scalar_fields(until(client, 11354, forbid=(10954,))))
                     self.assertEqual([value for field, value in update if field == 2], [1, 1, 0])
+                if before_last_answer is not None:
+                    before_last_answer()
                 third.send(10137, request)
-                for client in group:
+                for client in closed_clients:
                     closed = list(scalar_fields(until(client, 11354, forbid=(10954,))))
                     self.assertEqual([value for field, value in closed if field == 2], [4, 4, 4])
 
@@ -28157,15 +28159,36 @@ class GlobalGameTest(unittest.TestCase):
             now[0] += 17
 
             enter_scene = GameHandler.enter_scene
+            write_wire_frame = GameHandler.write_wire_frame
+            writer_waiting, leader_assigned = Event(), Event()
+
+            def delay_leader_writer(handler, message, body):
+                """Pause the leader's FIFO writer ahead of the terminal readiness frame."""
+                if handler.role_id == roles[0] and message == 2 and not leader_assigned.is_set():
+                    writer_waiting.set()
+                    self.assertTrue(leader_assigned.wait(3))
+                return write_wire_frame(handler, message, body)
+
+            def pause_before_last_answer():
+                """Wait for the leader's writer to reach its heartbeat before admitting."""
+                leader.send(1)
+                self.assertTrue(writer_waiting.wait(3))
 
             def lose_assignment(handler, role, **kwargs):
                 """Interrupt the middle client's outgoing scene after the durable admission."""
                 if role["id"] == roles[1] and kwargs.get("destination") is copy:
                     raise OSError("test scene publication interrupted")
-                return enter_scene(handler, role, **kwargs)
+                result = enter_scene(handler, role, **kwargs)
+                if role["id"] == roles[0] and kwargs.get("destination") is copy:
+                    leader_assigned.set()
+                return result
 
-            with patch.object(GameHandler, "enter_scene", lose_assignment):
-                agree()
+            with (patch.object(GameHandler, "enter_scene", lose_assignment),
+                  patch.object(GameHandler, "write_wire_frame", delay_leader_writer)):
+                try:
+                    agree(before_last_answer=pause_before_last_answer, closed_clients=(leader, third))
+                finally:
+                    leader_assigned.set()
                 assigned(leader, roles[0], copy)
                 assigned(third, roles[2], copy)
                 while packet := member.receive():

@@ -1593,7 +1593,7 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(message, body, expected_player=expected_player, on_sent=on_sent)
 
     def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None,
-                    expected_friend_role=None, duel_health=None, on_sent=None):
+                    expected_present_role=None, duel_health=None, on_sent=None):
         """Queue a reply guarded by its optional scene and visibility requirements.
 
         Args:
@@ -1603,7 +1603,7 @@ class GameHandler(BaseRequestHandler):
             echo: Sender and scene identity for a private-chat echo.
             visible_player: Scene identity that the recipient must still see.
             guild_id: Guild membership required for the reply.
-            expected_friend_role: Role still receiving relationship updates.
+            expected_present_role: Selected role still receiving the reply.
             duel_health: Role and saved HP to revalidate before a Spar HP update.
         """
         if self.scene_update_thread is None:
@@ -1622,7 +1622,7 @@ class GameHandler(BaseRequestHandler):
                 self.stop_scene_updates()
                 return
             self.scene_replies.append(
-                (message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role,
+                (message, body, size, expected_player, echo, visible_player, guild_id, expected_present_role,
                  duel_health, on_sent)
             )
             self.scene_reply_bytes += size
@@ -1757,13 +1757,13 @@ class GameHandler(BaseRequestHandler):
                     refresh, tick = self.scene_refresh_pending, self.scene_tick_pending
                     self.scene_refresh_pending = self.scene_tick_pending = False
                     frame = None
-                    expected_player = echo = visible_player = guild_id = expected_friend_role = None
+                    expected_player = echo = visible_player = guild_id = expected_present_role = None
                     duel_health = None
                     on_sent = None
                     if not (refresh or tick):
                         if self.scene_replies:
                             (message, body, size, expected_player, echo, visible_player, guild_id,
-                             expected_friend_role, duel_health, on_sent) = self.scene_replies.popleft()
+                             expected_present_role, duel_health, on_sent) = self.scene_replies.popleft()
                             self.scene_reply_bytes -= size
                             frame = message, body
                         else:
@@ -1813,12 +1813,12 @@ class GameHandler(BaseRequestHandler):
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
                                         UPDATE_ITEM,
                                     )))
-                    with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
+                    with self.send_lock if check_player or expected_present_role is not None else nullcontext():
                         if check_player and (
                             self.role_selection_pending or not self.owns_scene_player(expected_player)
                         ):
                             continue
-                        if expected_friend_role is not None and self.friend_presence_role != expected_friend_role:
+                        if expected_present_role is not None and self.friend_presence_role != expected_present_role:
                             continue
                         if message == global_party.RECEIVE_INVITE and not self.server.present_team_invite(
                             expected_player, dict(scalar_fields(body))[3],
@@ -4983,7 +4983,7 @@ class GameHandler(BaseRequestHandler):
             if (self.friend_presence_role != role_id or self.request is not self.account.game_socket
                     or not self.server.session_valid(self.account, self.token)):
                 return False
-            self.write_reply(message, body, expected_friend_role=role_id)
+            self.write_reply(message, body, expected_present_role=role_id)
             return True
 
     def send_wedding_list(self):
@@ -6677,7 +6677,7 @@ class GameHandler(BaseRequestHandler):
             if (self.server.friend_presence_handler(observer_id) is self
                     and self.friendship_confirmed(observer_id, friend_id) is False):
                 with suppress(OSError):
-                    self.write_reply(FRIEND_REMOVED, integer(1, friend_id), expected_friend_role=observer_id)
+                    self.write_reply(FRIEND_REMOVED, integer(1, friend_id), expected_present_role=observer_id)
 
     def send_chat_player_info(self, payload):
         """Report an online World chat author's current party in their menu data.
@@ -6863,7 +6863,7 @@ class GameHandler(BaseRequestHandler):
                 online = self.server.friend_presence_handler(friend["id"]) is not None
                 body = integer(1, 0) + blob(2, friend_info(friend, online=online))
                 with suppress(OSError):
-                    self.write_reply(FRIEND_LIST_UPDATE, body, expected_friend_role=observer_id)
+                    self.write_reply(FRIEND_LIST_UPDATE, body, expected_present_role=observer_id)
 
     def friendship_confirmed(self, role_id, friend_id):
         """Read whether the current relationship is an accepted friendship.

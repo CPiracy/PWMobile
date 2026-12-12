@@ -34,17 +34,22 @@ class Attempt:
     ready: set[int]
     outcome: str | None = None
 
-    def publish(self, server, *, initial=False):
+    def publish(self, server, *, initial=False, admitting=False):
         """Send aligned roster and status fields to the original scene players.
 
         Args:
             server: Local Global game server hosting the party.
             initial: Whether to open a ready window instead of refreshing it.
+            admitting: Whether the same roles can change scenes before delivery.
         """
         body = b"".join(integer(1, role) for role in self.peers)
         body += b"".join(integer(2, CLOSED if self.outcome else int(role in self.ready)) for role in self.peers)
         body += integer(3, DESTINATION) + integer(6, int(initial))
-        server.send_team_updates(self.peers, ((role, VIEW, body) for role in self.peers))
+        if admitting:
+            for role, (peer, _) in self.peers.items():
+                peer.write_reply(VIEW, body, expected_present_role=role)
+        else:
+            server.send_team_updates(self.peers, ((role, VIEW, body) for role in self.peers))
 
 
 @dataclass(frozen=True)
@@ -212,8 +217,7 @@ class Readiness:
             if now >= attempt.deadline + RETRY_BUFFER_SECONDS:
                 del self.attempts[party]
 
-    @staticmethod
-    def _close(server, party, attempt, outcome):
+    def _close(self, server, party, attempt, outcome):
         """Record one outcome and dismiss the original clients' windows.
 
         Args:
@@ -223,7 +227,7 @@ class Readiness:
             outcome: Reason the check ended, including unanimous readiness.
         """
         attempt.outcome = outcome
-        attempt.publish(server)
+        attempt.publish(server, admitting=outcome == "ready" and bool(self.admission_roles))
         record("game_phoenix_readiness_closed", party_id=party, outcome=outcome)
 
     @staticmethod

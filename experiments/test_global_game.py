@@ -28035,6 +28035,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_fate_preset_switches_only_the_selected_roles_saved_preset(self):
         """Use the client preset selector and restore the saved choice after a restart."""
+        config = {587: 0, 2135: 1}
         factory = partial(GlobalGameServer, fate_presets=True)
         serve = partial(self.serve, game_factory=factory, starting_stats=LAB_STARTING_STATS)
 
@@ -28052,7 +28053,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 first = self.create(client, "FirstPreset")
-                self.read_scene(client, first)
+                self.read_scene(client, first, config=config)
                 client.send(12723, integer(1, 1))
                 self.flush_commands(client)
                 confirm_entry(client, 0)
@@ -28065,7 +28066,7 @@ class GlobalGameTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, OTHER_KEY)[1]) as client:
                 self.take(client, 10003)
                 second = self.create(client, "SecondPreset")
-                self.read_scene(client, second)
+                self.read_scene(client, second, config=config)
                 confirm_entry(client, 0)
 
         with serve() as (web, game):
@@ -28074,7 +28075,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.take(client, 12354)
-                    self.read_scene(client, role)
+                    self.read_scene(client, role, config=config)
                     confirm_entry(client, preset)
 
     def test_partnership_album_flag_is_sent_only_on_request(self):

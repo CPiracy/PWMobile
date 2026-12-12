@@ -7608,6 +7608,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_STARPLATE, 1)
                 if (feed := starplate.experience_feed) is not None and feed.weekly_limit is not None:
                     config += integer(STARPLATE_WEEKLY_FEED_LIMIT, feed.weekly_limit)
+            if self.server.fate_presets:
+                config += integer(global_fate_presets.OPEN_FATE_CHART, 1)
             if self.server.daily_sign_in:
                 config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
             if self.server.weekly_recharge is not None:

@@ -3,6 +3,7 @@
 from global_wire import integer, scalar_fields
 
 
+OPEN_FATE_CHART = 2135
 SELECT_PRESET = 12723
 SYNC_FATE = 10525
 SCHEMA = """

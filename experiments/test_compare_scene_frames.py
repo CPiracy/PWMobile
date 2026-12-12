@@ -45,6 +45,11 @@ class SceneFramesTest(unittest.TestCase):
         self.assertEqual([frame['matched'] for frame in result['frames']], [False, True])
         self.assertIsNone(result['visible_geometry'])
 
+        series = capture['entry_timeline']['frames']
+        series[0]['file'] = './' + series[1]['file']
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            compare_entry_timeline(reference, frames, capture, profile)
+
         capture['entry'] = [120.22427, 290.0, 71.80779]
         with self.assertRaisesRegex(ValueError, 'position'):
             compare_entry_timeline(reference, frames, capture, profile)
@@ -55,6 +60,8 @@ class SceneFramesTest(unittest.TestCase):
         incomplete = load_frame(FRAMES / 'entry/457.png')
         shifted_reference = ImageChops.offset(reference, 4, -2)
         for frames, expected in (
+            ([reference], 'unstable'),
+            ([incomplete], 'unstable'),
             ([incomplete, incomplete], 'mismatch'),
             ([reference, incomplete], 'unstable'),
             ([incomplete, reference, shifted_reference], 'matched'),

@@ -18,6 +18,22 @@ def load_frame(path):
         return ImageOps.grayscale(frame)
 
 
+def load_observations(paths):
+    """Reject repeated files while allowing separate captures of a static scene."""
+    seen = set()
+    frames = []
+    for path in paths:
+        stat = path.stat()
+        identity = (stat.st_dev, stat.st_ino) if stat.st_ino else path.resolve()
+        if identity in seen:
+            raise ValueError('Capture frames must be distinct files')
+        seen.add(identity)
+        frames.append(load_frame(path))
+    if not frames:
+        raise ValueError('No capture frames')
+    return frames
+
+
 def gradient_patch(frame, box):
     patch = frame.crop(box).resize((PATCH_SIZE, PATCH_SIZE), Image.Resampling.BOX)
     pixels = patch.tobytes()
@@ -31,6 +47,8 @@ def gradient_patch(frame, box):
 
 def match_status(matches):
     recent = matches[-2:]
+    if len(recent) < 2:
+        return 'unstable'
     if all(recent):
         return 'matched'
     return 'unstable' if any(recent) else 'mismatch'
@@ -124,19 +142,14 @@ def compare_entry_timeline(reference, directory, capture, profile):
 
     timeline = capture['entry_timeline']
     previous_end = 0
-    files, frames = set(), []
+    paths = []
     for frame in timeline['frames']:
-        filename = frame['file']
         start, end = frame['start_seconds'], frame['end_seconds']
-        if filename in files or not (previous_end <= start <= end and isfinite(end)):
-            raise ValueError('Capture frames must be distinct and have ordered time windows')
-        frames.append(load_frame(directory / filename))
-        files.add(filename)
+        if not (previous_end <= start <= end and isfinite(end)):
+            raise ValueError('Capture frames must have ordered time windows')
+        paths.append(directory / frame['file'])
         previous_end = end
-    if not frames:
-        raise ValueError('Capture timeline has no frames')
-
-    regions = compare(reference, frames, profile)
+    regions = compare(reference, load_observations(paths), profile)
     structures = regions[:len(profile['regions'])]
     observations = [
         {**frame, 'matched': all(region['scores'][index] >= region['min_score'] for region in structures)}
@@ -172,7 +185,7 @@ def main():
             report = compare_entry_timeline(reference, args.capture.parent, capture, profile)
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return int(report['visible_geometry'] is None)
-        results = compare(reference, [load_frame(path) for path in args.frames], profile)
+        results = compare(reference, load_observations(args.frames), profile)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, f'{error}\n')
     print(json.dumps(results, ensure_ascii=False, indent=2))

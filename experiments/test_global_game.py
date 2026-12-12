@@ -21128,15 +21128,38 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(result(web, token, roles[1]), (200, expected | {"status": "cleared", "cleared": 2}))
 
         self.database = self.directory / "expired-copy.sqlite3"
-        with serve() as (web, game):
-            web.clock = lambda: now
-            token, ticket = self.ticket(web, OTHER_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                role = self.create(client, "QuartzLate")
-                self.read_scene(client, role, class_id=scene_id)
-                acknowledge(client, 5, 5, 0)
-                self.assertEqual(result(web, token, role), (200, expected | {"status": "timeout", "cleared": 0}))
+        now = deadline - 1
+        for restored in (False, True):
+            with serve() as (web, game), ExitStack() as stack:
+                web.clock = lambda: now
+                tickets = [self.ticket(web, key) for key in (TEST_KEY, OTHER_KEY)]
+                clients = [stack.enter_context(self.connect(game, ticket)) for _, ticket in tickets]
+                if not restored:
+                    late_roles = []
+                for index, client in enumerate(clients):
+                    self.take(client, 10003)
+                    if restored:
+                        role = late_roles[index]
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    else:
+                        role = self.create(client, f"QuartzLate{index}")
+                        late_roles.append(role)
+                    self.read_scene(client, role, class_id=scene_id)
+                    acknowledge(client, 5, 5, 0)
+                    if restored:
+                        self.assertEqual(self.take(client, 11977), {1: 0, 2: scene_id, 11: 0})
+                for client in clients:
+                    self.take(client, 12507)
+                    self.flush_commands(client)
+                if not restored:
+                    now = deadline
+                    for client in clients:
+                        self.assertEqual(self.take(client, 11977), {1: 0, 2: scene_id, 11: 0})
+                        self.flush_commands(client)
+                for (token, _), role in zip(tickets, late_roles):
+                    self.assertEqual(result(web, token, role),
+                                     (200, expected | {"status": "timeout", "cleared": 0}))
 
     def test_shared_target_yields_its_id_to_a_live_player_in_the_same_room(self):
         """Hide a colliding actor before publishing the joining player object."""

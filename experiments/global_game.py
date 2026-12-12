@@ -1540,6 +1540,7 @@ class GameHandler(BaseRequestHandler):
         self.visible_shared_targets = {}
         self.visible_party_drops = set()
         self.visible_copy_progress = None
+        self.copy_result_sent = False
         self.scene_update_condition = Condition()
         self.scene_updates_closed = False
         self.scene_refresh_pending = False
@@ -3039,7 +3040,8 @@ class GameHandler(BaseRequestHandler):
             occupied_ids: Live player IDs in this room, including the receiver.
         """
         player = self.scene_player
-        targets = self.server.shared_target_snapshot(self.scene)
+        expired = self.group_copy_timeout_due(self.server.world.clock()) if self.scene.copy_progress else False
+        targets = self.server.shared_target_snapshot(self.scene, settle=expired)
         for npc, wire_id, current in targets:
             previous_id, previous = self.visible_shared_targets.get(npc.server_id, (None, None))
             visible = current.visible and wire_id is not None and wire_id not in occupied_ids
@@ -3065,11 +3067,18 @@ class GameHandler(BaseRequestHandler):
                 body = (integer(1, cleared) + integer(2, len(targets)) + integer(3, self.scene.class_id)
                         + integer(4, self.scene.copy_deadline) + integer(5, 0))
                 self.write_reply(COPY_SCENE_PROGRESS, body, expected_player=player)
-                if targets and cleared == len(targets):
-                    remaining_ms = self.scene.copy_deadline * 1000 - int(self.server.world.clock() * 1000)
-                    remaining_ms = min(global_party.INT32_MAX, max(0, remaining_ms))
-                    result = integer(1, 1) + integer(2, self.scene.class_id) + integer(11, remaining_ms)
-                    self.write_reply(COPY_SCENE_RESULT, result, expected_player=player)
+            won = bool(targets) and cleared == len(targets)
+            if not self.copy_result_sent and (won or expired):
+                remaining_ms = self.scene.copy_deadline * 1000 - int(self.server.world.clock() * 1000)
+                remaining_ms = min(global_party.INT32_MAX, max(0, remaining_ms)) if won else 0
+                result = integer(1, won) + integer(2, self.scene.class_id) + integer(11, remaining_ms)
+                self.write_reply(COPY_SCENE_RESULT, result, expected_player=player)
+                self.copy_result_sent = True
+
+    def group_copy_timeout_due(self, now):
+        """Check whether this scene entry needs its final group copy snapshot."""
+        return (self.scene_acknowledged and self.scene_player is not None and self.scene.copy_progress
+                and not self.copy_result_sent and now >= self.scene.copy_deadline)
 
     def sync_party_drops_locked(self):
         """Reconcile shared ground objects for the current entry and membership."""
@@ -7719,6 +7728,7 @@ class GameHandler(BaseRequestHandler):
             self.visible_shared_targets.clear()
             self.visible_party_drops.clear()
             self.visible_copy_progress = None
+            self.copy_result_sent = False
             self.clear_visible_practice_pet()
             with self.scene_update_condition:
                 previous_peers = sorted(self.visible_scene_players)
@@ -8561,6 +8571,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_horn_item_id = guild_horn_item_id
         self.homestead_map = homestead_map
         profiles = (scene, *extra_scenes)
+        self.has_group_copy_results = any(profile.copy_progress for profile in profiles)
         if any(profile.party_ground_loot for profile in profiles) and (self.bag is None or not scene_players):
             raise ValueError("Party ground loot requires a Bag and scene players")
         self.has_duels = any(profile.duel is not None for profile in profiles)
@@ -10220,7 +10231,7 @@ class GlobalGameServer(ThreadingTCPServer):
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
         has_timers = (self.has_mission_timers or self.has_practice_counter_buffs or self.has_copy_victories
-                      or bool(self.practice_scoring))
+                      or bool(self.practice_scoring) or self.has_group_copy_results)
         if not heartbeat_due and not has_timers:
             return
         if heartbeat_due:
@@ -10235,6 +10246,8 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             connections = tuple(self.connections)
         for handler in connections:
+            if self.has_group_copy_results and handler.group_copy_timeout_due(wall_time):
+                handler.queue_scene_update(refresh=True)
             if not heartbeat_due and not (
                 handler.mission_timer_due(wall_time) or handler.practice_counter_buff_due(wall_time)
                 or handler.practice_result_due(wall_time) or handler.copy_victory_due(wall_time)
@@ -10285,17 +10298,20 @@ class GlobalGameServer(ThreadingTCPServer):
         for peer in listeners:
             peer.queue_scene_update(refresh=True)
 
-    def shared_target_snapshot(self, scene):
+    def shared_target_snapshot(self, scene, *, settle=False):
         """Read the committed state used to reconcile one room's shared actors.
 
         Args:
             scene: Current scene and instance for the recipient.
+            settle: Wait for an in-flight final attack before reading the deadline outcome.
 
         Returns:
             Scene actors, their outward IDs, and their saved or initial shared state.
         """
         entries = self.shared_targets[scene.class_id]
-        with closing(self.world.connect()) as database:
+        with closing(self.world.connect()) as database, database:
+            if settle:
+                database.execute("BEGIN IMMEDIATE")
             saved = load_shared_spawns(database, scene.class_id, scene.instance)
         targets = []
         for npc in scene.npcs:

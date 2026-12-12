@@ -5534,6 +5534,7 @@ class GameHandler(BaseRequestHandler):
             return
         activating = message == global_sacred_books.ACTIVATE_BOOK
         changes = {}
+        silver = None
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
@@ -5543,8 +5544,13 @@ class GameHandler(BaseRequestHandler):
                 if activating:
                     if not global_sacred_books.activate_book(database, self.role_id, book_id, book):
                         return
-                elif (changes := global_sacred_books.upgrade_book(database, self.role_id, book_id, book)) is None:
-                    return
+                else:
+                    upgrade = global_sacred_books.upgrade_book(
+                        database, self.role_id, book_id, book, self.server.wallet_defaults.get(SILVER_COIN, 0),
+                    )
+                    if upgrade is None:
+                        return
+                    changes, silver = upgrade
                 books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
         except sqlite3.IntegrityError:
             record("game_sacred_book_write_rejected", role_id=self.role_id, book_id=book_id)
@@ -5554,6 +5560,8 @@ class GameHandler(BaseRequestHandler):
         if changes:
             self.publish_bag_slots(changes)
         self.reply(global_sacred_books.BOOK_MASTER_INFO, global_sacred_books.book_master_info(books))
+        if silver is not None:
+            self.publish_wallet({SILVER_COIN: silver})
         self.sync_attributes(role)
 
     def pickup_item(self, payload):
@@ -8322,6 +8330,8 @@ class GlobalGameServer(ThreadingTCPServer):
         for item in bag_items.values():
             if item.wallet_credit is not None:
                 self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
+        if any(book.upgrade and book.upgrade.silver_cost for book in self.sacred_books.values()):
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
         if self.constellation is not None and any(slot.silver_cost for slot in self.constellation.slots.values()):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.world_chat_cooldown = world_chat_cooldown

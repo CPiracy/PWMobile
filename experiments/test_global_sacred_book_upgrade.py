@@ -5,6 +5,7 @@ from functools import partial
 import unittest
 
 from global_game import GlobalGameServer
+from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 import test_global_game as fixture
 
@@ -34,6 +35,71 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
     create = fixture.GlobalGameTest.create
     read_scene = fixture.GlobalGameTest.read_scene
     flush_commands = fixture.GlobalGameTest.flush_commands
+
+    def test_resolve_upgrade_spends_the_configured_silver_and_material_together(self):
+        """Keep both costs on refusal and restore the successful upgrade on re-entry."""
+        books = {"1": {"item_id": 8000, "luck_bonus": 1,
+                       "upgrade": {"item_id": 8108, "quantity": 2, "luck_bonus": 2, "silver_cost": 1000}}}
+        bag = {"slots": 2, "items": {"8000": {"max_stack": 1, "bound": True},
+                                    "8108": {"max_stack": 99, "bound": True}}}
+        factory = partial(GlobalGameServer, sacred_books=books)
+        with self.serve(bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
+                        game_factory=factory) as (web, game), closing(web.connect()) as database:
+            role = game.create_role("local", "ResolveKeeper", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.assertTrue(game.grant_item("local", role, 8000, 1))
+            self.assertTrue(game.grant_item("local", role, 8108, 2))
+            with database:
+                database.execute("UPDATE global_role_stats SET level = 55 WHERE character_id = ?", (role,))
+                save_wallet_balance(database, role, SILVER_COIN, 999)
+            for reconnect in (False, True):
+                _, ticket = self.ticket(web, fixture.TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.read_scene(client, role, level=55, config={587: 0, 1461: 1})
+                    client.send(10276, integer(1, 1))
+                    self.take(client, 11606)
+                    self.take(client, 10408)
+                    if not reconnect:
+                        self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 2)
+                    self.assertEqual(self.take(client, 12638), {1: 1, 2: 2} if reconnect else {})
+                    self.assertEqual(self.take(client, 12432)[10], 0 if reconnect else 999)
+                    self.take(client, 12432)
+                    if reconnect:
+                        continue
+
+                    request = integer(1, 1)
+                    client.send(11657, request)
+                    self.assertEqual(self.take(client, 12638), {1: 1, 2: 1})
+                    self.take(client, 12432)
+                    before = tuple(database.iterdump())
+                    client.send(12604, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), before)
+                    with database:
+                        save_wallet_balance(database, role, SILVER_COIN, 1000)
+                        database.execute("""
+                            CREATE TRIGGER reject_resolve_rank BEFORE UPDATE ON global_sacred_books
+                            BEGIN SELECT RAISE(IGNORE); END
+                        """)
+                    before = tuple(database.iterdump())
+                    client.send(12604, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), before)
+                    with database:
+                        database.execute("DROP TRIGGER reject_resolve_rank")
+
+                    client.send(12604, request)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3]))[4], 0)
+                    self.assertEqual(self.take(client, 12638), {1: 1, 2: 2})
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: 0})
+                    self.take(client, 12432)
+                    self.assertEqual(wallet_balance(database, role, SILVER_COIN, None), 0)
+                    committed = tuple(database.iterdump())
+                    client.send(12604, request)
+                    self.flush_commands(client)
+                    self.assertEqual(tuple(database.iterdump()), committed)
 
     def test_book_upgrade_requires_its_active_id_and_spends_materials_once(self):
         """Check rank pairs, the effective bonus, rollback, repeat and restart."""

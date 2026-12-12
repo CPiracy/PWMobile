@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
 from global_inventory import consume_item_stack, load_bag, positive_item_integer
+from global_shop import SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer, scalar_fields
 
 
@@ -22,11 +23,12 @@ BOOK_SCHEMA = """
 
 @dataclass(frozen=True)
 class BookUpgrade:
-    """Define the Bag material and the total Luck at the second rank."""
+    """Define the material and silver costs and the total Luck at the second rank."""
 
     item_id: int
     quantity: int
     luck_bonus: int
+    silver_cost: int = 0
 
 
 @dataclass(frozen=True)
@@ -77,9 +79,13 @@ def parse_sacred_books(config, bag):
                 or row["item_id"] not in bag.items):
             raise ValueError("A Sacred Book requires a configured backpack item and a positive luck bonus")
         if (upgrade := row.get("upgrade")) is not None:
-            if (not isinstance(upgrade, dict) or upgrade.keys() != {"item_id", "quantity", "luck_bonus"}
-                    or not all(map(positive_item_integer, upgrade.values())) or upgrade["item_id"] not in bag.items):
+            if (not isinstance(upgrade, dict) or upgrade.keys() - {"silver_cost"} != {"item_id", "quantity", "luck_bonus"}
+                    or not all(positive_item_integer(upgrade[field]) for field in ("item_id", "quantity", "luck_bonus"))
+                    or upgrade["item_id"] not in bag.items):
                 raise ValueError("Sacred Book upgrade requires a configured Bag item, quantity and luck bonus")
+            silver_cost = upgrade.get("silver_cost", 0)
+            if type(silver_cost) is not int or not 0 <= silver_cost < 2**31:
+                raise ValueError("Sacred Book upgrade silver cost must be a nonnegative int32")
             upgrade = BookUpgrade(**upgrade)
         books[int(key)] = SacredBook(**(row | {"upgrade": upgrade}))
     return books
@@ -135,16 +141,17 @@ def activate_book(database, role_id, book_id, book):
     """, (role_id, book_id, role_id, book.item_id)).rowcount == 1
 
 
-def upgrade_book(database, role_id, book_id, book):
-    """Spend the configured materials and save the second rank.
+def upgrade_book(database, role_id, book_id, book, default_silver):
+    """Spend the configured materials and silver and save the second rank.
 
     Args:
         database: Connection in the caller's write transaction.
         role_id: Current role whose account ownership has been checked.
         book_id: Identifier of the configured book to upgrade.
-        book: Definition supplying the required materials for the next rank.
+        book: Definition supplying the required materials and silver for the next rank.
+        default_silver: Balance to use before the role's first wallet write.
     Returns:
-        Changed Bag positions, or None when the book or materials are ineligible.
+        Changed Bag positions and optional new silver balance, or None on refusal.
     Raises:
         IntegrityError: A Bag or rank write failed and needs rollback.
     """
@@ -161,6 +168,12 @@ def upgrade_book(database, role_id, book_id, book):
                  if stack.item_id == upgrade.item_id]
     if sum(stack.quantity for _, stack in materials) < upgrade.quantity:
         return None
+    silver = None
+    if upgrade.silver_cost:
+        silver = wallet_balance(database, role_id, SILVER_COIN, default_silver) - upgrade.silver_cost
+        if silver < 0:
+            return None
+        save_wallet_balance(database, role_id, SILVER_COIN, silver)
     changes = {}
     remaining = upgrade.quantity
     for slot, stack in materials:
@@ -174,7 +187,7 @@ def upgrade_book(database, role_id, book_id, book):
     """, (role_id, book_id))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the checked Sacred Book rank")
-    return changes
+    return changes, silver
 
 
 def active_books(database, role_id, books):

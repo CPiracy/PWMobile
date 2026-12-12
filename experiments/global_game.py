@@ -250,6 +250,7 @@ GUILD_LEAGUE_SCENE = 147
 PRACTICE_BATTLE_START = 11155
 PRACTICE_BATTLE_SCORE = 13057
 PRACTICE_BATTLE_RESULT = 10943
+PRACTICE_BATTLE_NO_WINNER = -1
 PRACTICE_BATTLE_SECONDS = 900
 PRACTICE_RECOVERY_REQUEST = 12399
 PRACTICE_RECOVERY_ONSITE = integer(1, 0)
@@ -9101,13 +9102,13 @@ class GlobalGameServer(ThreadingTCPServer):
         return slots
 
     def publish_practice_score(self, scene, *, listener=None):
-        """Publish committed points and a decisive result to ready participants.
+        """Publish committed points and the final result to ready participants.
 
         Derive points from saved target HP. Serialize reads and enqueueing so
         simultaneous defeats cannot deliver an older score after a newer one.
-        At the deadline wait for combat transactions and persist one winner
-        reward with its receipt before publishing the result.
-        A late entry with a decisive score needs side IDs before the result.
+        At the deadline wait for combat transactions and persist any winner
+        reward with its receipt before publishing the result. Use the client's
+        unset winner ID for a tie. A late entry needs side IDs before the result.
 
         Args:
             scene: The scene and instance whose target defeats count.
@@ -9152,8 +9153,6 @@ class GlobalGameServer(ThreadingTCPServer):
                 new_entry = previous is None or previous[0] is not player
                 if finished:
                     peer.practice_result_player = player
-                    if winner is None and new_entry:
-                        continue
                 reverse = admission.second_side_first(role_id)
                 (first, own_points), (second, rival_points) = reversed(sides) if reverse else sides
                 body = integer(1, first.id) + integer(2, own_points) + integer(3, second.id) + integer(4, rival_points)
@@ -9163,8 +9162,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if previous != (player, body):
                     peer.practice_score_snapshot = player, body
                     peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)
-                if finished and winner is not None:
-                    peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, winner.id), expected_player=player)
+                if finished:
+                    result = PRACTICE_BATTLE_NO_WINNER if winner is None else winner.id
+                    peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, result), expected_player=player)
                     if reward_slots is not None:
                         peer.publish_bag_slots(reward_slots)
 

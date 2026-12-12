@@ -641,26 +641,30 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_authored_match_scores_one_committed_defeat_for_its_participants(self):
         """Check score snapshots, an active TCP reconnect and the deadline result."""
-        self.check_authored_match_result(tie=False)
+        self.check_authored_match_result()
 
-    def test_authored_match_with_equal_scores_does_not_report_a_winner(self):
-        """Check that the result packet does not turn a tie into a defeat."""
-        self.check_authored_match_result(tie=True)
+    def test_native_guild_league_finishes_zero_score_without_a_winner_or_reward(self):
+        """Finish a scoreless match at the deadline for both sides."""
+        self.check_authored_match_result(tied_points=0, reward=True, scene_class=147)
+
+    def test_native_guild_league_finishes_equal_scores_without_a_winner_or_reward(self):
+        """Finish a tied match after both sides earn a point."""
+        self.check_authored_match_result(tied_points=1, reward=True, scene_class=147)
 
     def test_authored_match_grants_one_reward_to_its_deadline_winner(self):
         """Keep the winner's single reward after leaving and reconnecting."""
-        self.check_authored_match_result(tie=False, reward=True)
+        self.check_authored_match_result(reward=True)
 
     def test_native_guild_league_puts_each_players_own_army_first(self):
         """Check side order on initial entry, a live update and a resumed match."""
-        self.check_authored_match_result(tie=False, scene_class=147)
+        self.check_authored_match_result(scene_class=147)
 
-    def check_authored_match_result(self, *, tie, reward=False, scene_class=229402):
+    def check_authored_match_result(self, *, tied_points=None, reward=False, scene_class=229402):
         """Exercise an authored battle over TCP and repeat entry after restart.
 
         Args:
-            tie: Whether the second participant also earns a point.
-            reward: Whether to configure and verify a winner-only item grant.
+            tied_points: Each side's score in a tie, or None for a one-point win.
+            reward: Whether the match has a configured winner-only item grant.
             scene_class: Destination whose client presentation the scenario checks.
         """
         initial = 1_800_200_000
@@ -685,6 +689,10 @@ class GlobalGameTest(unittest.TestCase):
         attack = integer(1, skill) + integer(2, target)
         zero = {1: army_a, 2: 0, 3: army_b, 4: 0}
         one = zero | {2: 1}
+        tie = tied_points is not None
+        has_winner_reward = reward and not tie
+        final_score = zero | {2: tied_points, 4: tied_points} if tie else one
+        result_body = b"\x08" + b"\xff" * 9 + b"\x01" if tie else integer(1, army_a)
 
         def relative_score(role, score):
             """Return the expected score packet for an invited role.
@@ -715,7 +723,7 @@ class GlobalGameTest(unittest.TestCase):
             Returns:
                 Whether the selected participant can receive their result.
             """
-            if reward and roles and handler.role_id == roles[0] and not winner_ready.is_set():
+            if has_winner_reward and roles and handler.role_id == roles[0] and not winner_ready.is_set():
                 return False
             return check_result_due(handler, second)
 
@@ -813,16 +821,16 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             packets = [(message, body) for message, body in commands(client)
                        if message in (11155, 13057, 10943)]
-            if role not in roles[:2] or tie:
+            if role not in roles[:2]:
                 self.assertEqual(packets, [])
                 return
             self.assertEqual([message for message, _ in packets], [11155, 13057, 10943])
             start = dict(scalar_fields(packets[0][1]))
-            expected = relative_score(role, one)
+            expected = relative_score(role, final_score)
             self.assertEqual({tag: start[tag] for tag in range(1, 5)},
                              {1: expected[1], 2: expected[3], 3: initial, 4: now})
             self.assertEqual(scores(packets), [expected])
-            self.assertEqual(packets[2][1], integer(1, army_a))
+            self.assertEqual(packets[2][1], result_body)
 
         factory = partial(GlobalGameServer, scene_players=True)
         reward_bag = {"slots": 2, "items": {str(reward_item): {"max_stack": 10, "bound": False}}} if reward else None
@@ -862,33 +870,34 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(scores(commands(first)), [])
                 self.assertEqual(scores(commands(second)), [])
 
-                first.send(12890, attack)
-                partial_hit = commands(first)
-                self.assertEqual([dict(scalar_fields(body)) for message, body in partial_hit if message == 10672],
-                                 [{1: target, 2: 9}])
-                self.assertEqual(scores(partial_hit), [])
-                self.assertEqual(scores(commands(second)), [])
+                if tied_points != 0:
+                    first.send(12890, attack)
+                    partial_hit = commands(first)
+                    self.assertEqual([dict(scalar_fields(body)) for message, body in partial_hit if message == 10672],
+                                     [{1: target, 2: 9}])
+                    self.assertEqual(scores(partial_hit), [])
+                    self.assertEqual(scores(commands(second)), [])
 
-                combat_clock.return_value += 500_000_000
-                first.send(12890, attack)
-                finishing_hit = commands(first)
-                self.assertEqual([dict(scalar_fields(body)) for message, body in finishing_hit if message == 10672],
-                                 [{1: target, 2: 0}])
-                self.assertEqual(scores(finishing_hit), [one])
-                self.assertEqual(scores(commands(second)), [relative_score(roles[1], one)])
-                self.assertEqual(scores(commands(visitor)), [])
+                    combat_clock.return_value += 500_000_000
+                    first.send(12890, attack)
+                    finishing_hit = commands(first)
+                    self.assertEqual([dict(scalar_fields(body)) for message, body in finishing_hit if message == 10672],
+                                     [{1: target, 2: 0}])
+                    self.assertEqual(scores(finishing_hit), [one])
+                    self.assertEqual(scores(commands(second)), [relative_score(roles[1], one)])
+                    self.assertEqual(scores(commands(visitor)), [])
 
-                combat_clock.return_value += 500_000_000
-                first.send(12890, attack)
-                self.assertFalse(any(message in (10672, 13057) for message, _ in commands(first)))
-                self.assertEqual(scores(commands(second)), [])
-                if tie:
+                    combat_clock.return_value += 500_000_000
+                    first.send(12890, attack)
+                    self.assertFalse(any(message in (10672, 13057) for message, _ in commands(first)))
+                    self.assertEqual(scores(commands(second)), [])
+                if tied_points:
                     second.send(12890, attack)
                     self.assertEqual(scores(commands(second)), [])
                     combat_clock.return_value += 500_000_000
                     second.send(12890, attack)
-                    self.assertEqual(scores(commands(second)), [one | {4: 1}])
-                    self.assertEqual(scores(commands(first)), [one | {4: 1}])
+                    self.assertEqual(scores(commands(second)), [relative_score(roles[1], final_score)])
+                    self.assertEqual(scores(commands(first)), [final_score])
                 if not tie and not reward:
                     second.socket.shutdown(socket.SHUT_RDWR)
                     self.assertEqual(self.take(first, 10528), {1: roles[1]})
@@ -921,9 +930,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertFalse(any(message == 10943 for message, _ in commands(client)))
 
                 now = initial + 900
-                if tie:
-                    game.next_heartbeat = 0
-                if reward:
+                if has_winner_reward:
                     self.assertEqual(self.take(second, 10943), {1: army_a})
                     assert_reward(web, granted=False)
                     with closing(web.connect()) as database, database:
@@ -937,19 +944,15 @@ class GlobalGameTest(unittest.TestCase):
                         assert_reward(web, granted=False)
                         with closing(web.connect()) as database, database:
                             database.execute("DROP TRIGGER skip_match_reward")
-                for client in ((first,) if reward else (first, second)):
-                    if tie:
-                        self.take(client, 1)
-                        client.send(2)
-                    else:
-                        self.assertEqual(self.take(client, 10943), {1: army_a})
-                        if reward:
-                            item = dict(scalar_fields(self.take(client, 10408)[3]))
-                            self.assertEqual((item[1], item[4]), (reward_item, 1))
+                for client in ((first,) if has_winner_reward else (first, second)):
+                    self.assertEqual(self.take_body(client, 10943), result_body)
+                    if has_winner_reward:
+                        item = dict(scalar_fields(self.take(client, 10408)[3]))
+                        self.assertEqual((item[1], item[4]), (reward_item, 1))
                     client.send(10276, integer(1, 1))
-                    self.assertFalse(any(message in (11155, 13057, 10943) for message, _ in commands(client)))
+                    self.assertFalse(any(message in (10408, 11155, 13057, 10943) for message, _ in commands(client)))
                 if reward:
-                    assert_reward(web)
+                    assert_reward(web, granted=has_winner_reward)
                 self.assertFalse(any(message in (11155, 13057, 10943) for message, _ in commands(visitor)))
                 second.send(12890, attack)
                 self.assertFalse(any(message in (10672, 13057, 10943) for message, _ in commands(second)))
@@ -959,7 +962,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(first, 12354), {1: 0, 2: roles[0]})
                 self.read_scene(first, roles[0], class_id=match.class_id)
                 verify_finished_entry(first, roles[0])
-                if reward:
+                if has_winner_reward:
                     first.send(10449)
                     leaving = commands(first)
                     scene, = (dict(scalar_fields(body)) for message, body in leaving if message == 10954)
@@ -972,7 +975,8 @@ class GlobalGameTest(unittest.TestCase):
                         SELECT character_id, hp FROM global_combat_targets WHERE server_id = ?
                         ORDER BY character_id
                     """, (target,)).fetchall()
-                    self.assertEqual([tuple(row) for row in rows], [(role, 0) for role in roles[:2 if tie else 1]])
+                    scorers = roles[:2] if tied_points else roles[:1] if not tie else []
+                    self.assertEqual([tuple(row) for row in rows], [(role, 0) for role in scorers])
 
             with serve() as (web, game), ExitStack() as stack:
                 now += 2
@@ -983,7 +987,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.take(client, 10003)
                     client.send(11271, integer(1, role))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-                    if reward and role == roles[0]:
+                    if has_winner_reward and role == roles[0]:
                         self.read_scene(client, role, class_id=lobby.class_id)
                         client.send(10276, integer(1, 1))
                         client.send(11449)
@@ -993,7 +997,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.read_scene(client, role, class_id=match.class_id)
                     verify_finished_entry(client, role)
                 if reward:
-                    assert_reward(web)
+                    assert_reward(web, granted=has_winner_reward)
 
     def test_match_admission_request_has_no_effect_without_a_scene_profile(self):
         """Keep the request inactive in scenes with no authored admission."""

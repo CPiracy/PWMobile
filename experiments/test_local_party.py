@@ -408,6 +408,34 @@ class PartyTest(unittest.TestCase):
             for listener in ("west", "east"):
                 self.assertEqual(self.call(listener, "GET", path)["samples"], [])
 
+    def test_listener_cursor_survives_a_speaker_leaving_the_shared_buffer(self):
+        """Keep the other speaker's position across rollover, mute and a lost reply."""
+        path = "/world/party/signal"
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve():
+            for player in ("north", "south", "west"):
+                self.enter(player)
+            for player in ("south", "west"):
+                self.join_party("north", player)
+            for speaker in ("north", "south"):
+                self.call(speaker, "POST", path, {"enabled": True})
+            self.call("west", "POST", path, {"receive_only": True})
+            for index in range(32):
+                speaker = "north" if index % 2 else "south"
+                self.call(speaker, "POST", path, {"samples": [index] * 64}, status=201)
+            first = self.call("west", "POST", path, {"after": ""})
+            self.assertEqual([frame["samples"][0] for frame in first["samples"]], list(range(32)))
+            after = {"after": first["cursor"]}
+            self.call("north", "POST", path, {"enabled": False})
+            frame = {"samples": [32] * 64}
+            self.call("south", "POST", path, frame, status=201)
+            resumed = self.call("west", "POST", path, after)
+            self.assertEqual(resumed["samples"], [frame | {"sender_id": self.roles["south"]}])
+            self.assertEqual(self.call("west", "POST", path, after), resumed)
+            self.call("north", "POST", path, {"enabled": True})
+            self.call("north", "POST", path, frame, status=201)
+            latest = self.call("west", "POST", path, {"after": resumed["cursor"]})
+            self.assertEqual(latest["samples"], [frame | {"sender_id": self.roles["north"]}])
+
     def test_group_signal_evicts_old_samples_and_expires_recent_samples(self):
         """Resume at the oldest retained frame after eviction and expire it on time."""
         path = "/world/party/signal"

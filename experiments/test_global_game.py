@@ -19928,10 +19928,10 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(first, 12507)[4], second_role)
 
     def test_authored_group_copy_exit_and_restart_preserve_shared_progress(self):
-        """Keep shared combat and its deadline through one member's exit and a restart.
+        """Keep shared combat and its deadline through leadership changes, exit and restart.
 
         Scene assignments are lab setup. The TCP flow exercises team membership,
-        combat updates and return to the exit destination.
+        leadership transfer, combat updates and return to the exit destination.
         """
         copy_class, target, skill = 851201, 8577021, 8577022
         landing = Scene(851202, (6, 0, 3))
@@ -20021,6 +20021,14 @@ class GlobalGameTest(unittest.TestCase):
             self.take(member, 12432)
             self.flush_commands(member)
 
+            leader.send(10109, integer(1, member_id))
+            roster = self.take(leader, 11665, repeated=True)
+            self.assertEqual(self.take(member, 11665, repeated=True), roster)
+            self.assertEqual([value for field, value in roster if field == 5], [member_id, leader_id])
+            self.assertEqual([value for field, value in roster if field == 12], [7, 7])
+            self.flush_commands(leader)
+            self.flush_commands(member)
+
             now = deadline - 0.125
             attack = integer(1, skill) + integer(2, target)
             leader.send(12890, attack)
@@ -20052,7 +20060,8 @@ class GlobalGameTest(unittest.TestCase):
             acknowledge_copy(client, 2)
             restored = self.take(client, 11665, repeated=True)
             self.assertEqual(dict(restored)[1], dict(roster)[1])
-            self.assertEqual([value for field, value in restored if field == 12], [1, 7])
+            self.assertEqual([value for field, value in restored if field == 5], [member_id, leader_id])
+            self.assertEqual([value for field, value in restored if field == 12], [7, 1])
 
     def test_authored_group_copy_reward_is_private_atomic_and_one_per_role(self):
         """Award one cleared-copy reward per authored role through HTTP.

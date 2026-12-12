@@ -7736,6 +7736,40 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 119, 11: 6})
                 self.flush_commands(client)
 
+    def test_currency_exchange_spends_silver_ingots_and_restores_both_wallets(self):
+        """Settle the native Silver Ingot tab with an independent wallet and rate."""
+        factory = partial(GlobalGameServer, currency_exchange={"rate": 7, "fee": 2, "allow_silver_ingots": True})
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ExchangeSilver")
+                self.read_scene(client, role, config={228: 1, 229: 1, 587: 0})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 0, 11: 0, 13: 0})
+                self.flush_commands(client)
+                client.send(12878, bytes.fromhex("08 03 10 00 18 03 20 17"))
+                self.assertEqual(self.take(client, 11952), {1: 0, 2: 23})
+                self.flush_commands(client)
+                with closing(web.connect()) as database, database:
+                    database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
+                                         ((role, 0, 20), (role, 1, 5), (role, 3, 4)))
+                client.send(12878, bytes.fromhex("08 03 10 00 18 03 20 18"))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 1820, 13: 1})
+                self.assertEqual(self.take(client, 11952), {1: 1, 2: 24})
+                self.flush_commands(client)
+
+        with self.serve(game_factory=factory) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, config={228: 1, 229: 1, 587: 0})
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12432), {1: role, 10: 1820, 11: 5, 13: 1})
+                self.flush_commands(client)
+
     def test_currency_exchange_refuses_without_partial_wallet_changes(self):
         """Keep both balances on an invalid exchange or a failed second write."""
         factory = partial(GlobalGameServer, currency_exchange={"rate": 7, "fee": 2})
@@ -7752,7 +7786,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 100, 11: 9})
                 self.flush_commands(client)
 
-                for index, (source, target, amount) in enumerate(((1, 0, 10), (0, 1, 1), (1, 0, 0),
+                for index, (source, target, amount) in enumerate(((1, 0, 10), (0, 1, 1), (3, 0, 1), (1, 0, 0),
                                                                   (1, 0, 2**64 - 1)), 4):
                     with self.subTest(source=source, target=target, amount=amount):
                         client.send(12878, integer(1, source) + integer(2, target)

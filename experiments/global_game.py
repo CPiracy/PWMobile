@@ -167,7 +167,7 @@ from global_personal_chat import (
 )
 from global_shop import (
     ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN,
-    GOLD_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
+    GOLD_COIN, MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN, SILVER_INGOTS,
     WALLET_FIELDS, YUANBAO, ZHENBAO_COIN, ZHENBAO_COIN_FIELD, initialize_wallet, load_buyback, parse_shop,
     save_wallet_balance, shop_arguments, wallet_balance,
 )
@@ -3899,13 +3899,13 @@ class GameHandler(BaseRequestHandler):
         source, target, amount, index = arguments
         profile = self.server.currency_exchange
         balances = None
-        if profile is not None and (source, target) == (GOLD_COIN, SILVER_COIN):
+        if profile is not None and target == SILVER_COIN:
             try:
                 with closing(self.server.world.connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE")
                     role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                     if role is not None:
-                        balances = profile.settle(database, self.role_id, self.server.wallet_defaults, amount)
+                        balances = profile.settle(database, self.role_id, self.server.wallet_defaults, source, amount)
             except sqlite3.Error as error:
                 balances = None
                 record("game_currency_exchange_failed", role_id=self.role_id, reason=type(error).__name__)
@@ -8319,6 +8319,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.currency_exchange is not None:
             self.wallet_defaults.setdefault(GOLD_COIN, 0)
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
+            if self.currency_exchange.allow_silver_ingots:
+                self.wallet_defaults.setdefault(SILVER_INGOTS, 0)
         if (self.mail is not None or any(quest.silver for quest in self.missions.values())
                 or any(entry.silver for entry in achievement_level_records)
                 or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):

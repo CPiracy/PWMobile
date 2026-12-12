@@ -1,51 +1,61 @@
-"""Settle a configured local exchange of Gold Coin for Silver Coin."""
+"""Settle configured local exchanges for Silver Coin."""
 
 from dataclasses import dataclass
 
-from global_shop import GOLD_COIN, MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
+from global_shop import GOLD_COIN, MAX_BALANCE, SILVER_COIN, SILVER_INGOTS, save_wallet_balance, wallet_balance
 from global_wire import scalar_fields
 
 
 REQUEST = 12878
 RESULT = 11952
+SILVER_INGOT_RATE = 600
 
 
 @dataclass(frozen=True)
 class CoinExchange:
     rate: int
     fee: int
+    allow_silver_ingots: bool = False
 
-    def settle(self, database, role_id, defaults, amount):
-        """Convert gold to silver within the caller's write transaction.
+    def settle(self, database, role_id, defaults, source, amount):
+        """Convert a supported source to Silver Coin within a write transaction.
 
         Args:
             database: SQLite connection in the write transaction.
             role_id: Role whose wallet is changing.
             defaults: Starting balances for missing wallet rows.
-            amount: Number of gold coins to spend.
+            source: Wallet currency to spend.
+            amount: Number of units to spend.
 
         Returns:
-            Both saved balances, or None if either balance would be out of range.
+            Both saved balances, or None if the source is disabled or a balance is invalid.
 
         Raises:
             sqlite3.Error: A wallet row could not be saved.
         """
         if not 1 <= amount <= MAX_BALANCE:
             return None
-        gold = wallet_balance(database, role_id, GOLD_COIN, defaults[GOLD_COIN]) - amount
-        silver = wallet_balance(database, role_id, SILVER_COIN, defaults[SILVER_COIN]) + amount * self.rate - self.fee
-        if gold < 0 or silver > MAX_BALANCE:
+        if source == GOLD_COIN:
+            credit = amount * self.rate - self.fee
+        elif source == SILVER_INGOTS and self.allow_silver_ingots:
+            credit = amount * SILVER_INGOT_RATE
+        else:
             return None
-        save_wallet_balance(database, role_id, GOLD_COIN, gold)
+        remaining = wallet_balance(database, role_id, source, defaults[source]) - amount
+        silver = wallet_balance(database, role_id, SILVER_COIN, defaults[SILVER_COIN]) + credit
+        if remaining < 0 or silver > MAX_BALANCE:
+            return None
+        save_wallet_balance(database, role_id, source, remaining)
         save_wallet_balance(database, role_id, SILVER_COIN, silver)
-        return {GOLD_COIN: gold, SILVER_COIN: silver}
+        return {source: remaining, SILVER_COIN: silver}
 
 
 def parse_profile(config):
     """Validate the authored conversion rate and flat silver fee.
 
     Args:
-        config: JSON object with rate and fee, or None to disable settlement.
+        config: JSON object with rate, fee and optional allow_silver_ingots,
+            or None to disable settlement.
 
     Returns:
         The coin exchange, or None if disabled.
@@ -55,12 +65,15 @@ def parse_profile(config):
     """
     if config is None:
         return None
-    if not isinstance(config, dict) or config.keys() != {"rate", "fee"}:
+    if not isinstance(config, dict) or config.keys() - {"allow_silver_ingots"} != {"rate", "fee"}:
         raise ValueError("Currency exchange requires a rate and fee")
     rate, fee = config["rate"], config["fee"]
     if type(rate) is not int or type(fee) is not int or not 0 <= fee < rate <= MAX_BALANCE:
         raise ValueError("Currency exchange needs a positive rate and a fee below that rate")
-    return CoinExchange(rate, fee)
+    allow_silver_ingots = config.get("allow_silver_ingots", False)
+    if type(allow_silver_ingots) is not bool:
+        raise ValueError("Currency exchange allow_silver_ingots must be a boolean")
+    return CoinExchange(rate, fee, allow_silver_ingots)
 
 
 def request_fields(payload):

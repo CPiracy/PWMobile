@@ -10,6 +10,7 @@ from PIL import Image, ImageOps, ImageStat
 
 
 PATCH_SIZE = 32
+MIN_LUMA = 8
 
 
 def load_frame(path):
@@ -84,8 +85,10 @@ def compare_lighting(reference, captures, options):
     observations = []
     for frame in captures:
         measured = levels(frame)
-        shifts = [observed / baseline for baseline, observed in zip(expected, measured) if baseline >= 8]
-        if all(abs(a - b) <= tolerance for a, b in zip(expected, measured)):
+        shifts = [observed / baseline for baseline, observed in zip(expected, measured) if baseline >= MIN_LUMA]
+        if max(measured) < MIN_LUMA <= max(expected):
+            state = 'insufficient_light'
+        elif all(abs(a - b) <= tolerance for a, b in zip(expected, measured)):
             state = 'stable'
         elif len(shifts) >= 2 and max(shifts) - min(shifts) <= 0.06:
             state = 'uniform_brightness_shift'
@@ -95,7 +98,7 @@ def compare_lighting(reference, captures, options):
     return {'label': 'lighting', 'regions': [region['label'] for region in regions],
             'reference_luma': [round(value, 2) for value in expected], 'max_luma_delta': tolerance,
             'observations': observations,
-            'status': match_status([row['state'] != 'local_lighting_change' for row in observations])}
+            'status': match_status([row['state'] in ('stable', 'uniform_brightness_shift') for row in observations])}
 
 
 def compare(reference, captures, profile):

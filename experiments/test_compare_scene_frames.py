@@ -119,6 +119,21 @@ class SceneFramesTest(unittest.TestCase):
             self.assertEqual(sample['luma'][1], 0)
             self.assertAlmostEqual(sample['luma'][0], lighting['reference_luma'][0], delta=8)
 
+    def test_black_ground_in_both_samples_does_not_count_as_power_saving(self):
+        """Detect a fully dark path even when the gate and wall still match."""
+        path = PROFILE.parent / 'abyssal-realm-3505-renderers.json'
+        profile = json.loads(path.read_text(encoding='utf-8'))
+        profile['lighting']['regions'] = [
+            {'label': 'left_path', 'box': [92, 242, 199, 281]},
+            {'label': 'right_path', 'box': [199, 242, 306, 281]},
+        ]
+        reference = load_frame(ROOT / profile['reference'])
+        frames = [load_frame(FRAMES / folder / '3505.png') for folder in ('entry', 'swiftshader-repeat')]
+        gate, wall, lighting = compare(reference, frames, profile)
+        self.assertEqual((gate['status'], wall['status']), ('matched', 'matched'))
+        self.assertEqual(lighting['status'], 'mismatch')
+        self.assertEqual([row['state'] for row in lighting['observations']], ['insufficient_light'] * 2)
+
     def test_persistent_local_darkening_is_a_lighting_mismatch(self):
         profile = json.loads((PROFILE.parent / 'cuju-464.json').read_text(encoding='utf-8'))
         reference = load_frame(FRAMES / 'structures/464-entry.png')

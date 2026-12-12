@@ -928,6 +928,32 @@ class LocalRoundTest(unittest.TestCase):
                 self.assertEqual(state["season"]["current"]["wins"], new_wins)
             self.assertEqual(self.rounds("outsider"), [])
 
+    def test_leaderboard_and_first_claim_agree_at_the_season_boundary(self):
+        """Settle the previous match once when a spectator and winner arrive together."""
+        windows = [{"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"},
+                   {"starts_at": 10_005, "ends_at": 10_030}]
+        with self.serve(round_seasons=windows):
+            first, second = self.enter("first"), self.enter("second")
+            self.enter("outsider")
+            invite = self.act("first", "invite", target=second["id"], seasonal=True, status=201)["round"]
+            match = self.act("second", "accept", round_id=invite["id"])["round"]
+            self.act("first", "score", round_id=match["id"], marker=match["marker"])
+
+            self.now = 10_005
+            claim = {"season_id": match["season_id"]}
+            board, receipt = together(
+                lambda: self.call("GET", f"{ROUTE}/leaderboard", self.tokens["outsider"]),
+                lambda: self.act("first", "claim_season_reward", status=201, **claim),
+            )
+            self.assertEqual(board["current"]["leaders"], [])
+            self.assertEqual(board["last_finished"]["leaders"], [
+                {"character_id": first["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
+                {"character_id": second["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0},
+            ])
+            self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
+            self.assertEqual(self.call("GET", f"{ROUTE}/leaderboard", self.tokens["second"]), board)
+            self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
+
     def test_ineligible_claim_settles_expired_round_before_reconnect(self):
         """Keep the due outcome when the first claim is from the losing role."""
         window = {"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"}

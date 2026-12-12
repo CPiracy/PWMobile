@@ -3,11 +3,11 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
+from global_equipment import STARPLATE_SLOT
 from global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
 from global_wire import blob, integer, scalar_fields
 
 
-STARPLATE_SLOT = 16
 STARPLATE_ACTION = 10309
 SYNC_STARPLATE = 11980
 FEED_EXPERIENCE = 0

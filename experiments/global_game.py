@@ -307,6 +307,8 @@ SEASON_PREPARE_START_LEVEL = 2084
 OPEN_ZHIBO = 587
 OPEN_TIANSHU = 1461
 OPEN_PLANET = 1463
+OPEN_STARPLATE = 1281
+STARPLATE_WEEKLY_FEED_LIMIT = 1280
 OPEN_FASHION = 801
 OPEN_GOD_WEAPON = 942
 OPEN_GOD_WEAPON_SYNC = 957
@@ -7590,6 +7592,10 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_TIANSHU, 1)
             if self.server.constellation is not None:
                 config += integer(OPEN_PLANET, 1)
+            if (starplate := self.server.starplate) is not None:
+                config += integer(OPEN_STARPLATE, 1)
+                if (feed := starplate.experience_feed) is not None and feed.weekly_limit is not None:
+                    config += integer(STARPLATE_WEEKLY_FEED_LIMIT, feed.weekly_limit)
             if self.server.daily_sign_in:
                 config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
             if self.server.weekly_recharge is not None:

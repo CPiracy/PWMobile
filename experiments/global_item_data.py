@@ -4,7 +4,7 @@ import csv
 from dataclasses import replace
 
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
-from global_equipment import MAX_EQUIPMENT_SLOT, WEAPON_SLOT
+from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
 from global_inventory import MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
 
@@ -183,12 +183,15 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     for key, row in common.items():
         subclass = row.get("SubClassID")
         authored_slot = "equipment_slot" in items[key]
-        if subclass != "1" and not (subclass in {"2", "3"} and authored_slot):
+        starplate_slot = subclass == "10" and items[key].get("equipment_slot") == STARPLATE_SLOT
+        if subclass != "1" and not (subclass in {"2", "3"} and authored_slot) and not starplate_slot:
             continue
         if (row.get("ClassID"), row["MaxStackSize"], row.get("UniqueEquip"), row["NeedXiuZhenLv"],
             row["IsSeasonLimit"], row["SexReq"]) != ("1", "1", "0", "-1", "0", "-1"):
             continue
-        if row.get("BindType") not in pickup_binding:
+        bind_type = row.get("BindType")
+        prebound_starplate = starplate_slot and bind_type == "2" and items[key]["bound"]
+        if bind_type not in pickup_binding and not prebound_starplate:
             continue
         minimum = int(row["MinLevelRequire"])
         maximum = int(row["MaxLevelRequire"])

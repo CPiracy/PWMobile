@@ -142,6 +142,9 @@ class Client:
         return packet
 
 
+STARPLATE_CONFIG = {587: 0, 1281: 1}
+
+
 class GlobalGameTest(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
@@ -12161,6 +12164,30 @@ class GlobalGameTest(unittest.TestCase):
         }}
         return backpack_from_tables(self.directory, selection)
 
+    def test_starplate_table_item_requires_its_native_equipment_slot(self):
+        """Read a Moon Starplate equivalent using the source level and slot."""
+        from global_item_data import backpack_from_tables
+
+        (self.directory / "CommonItem_JD.txt").write_text(
+            "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
+            "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tUniqueEquip\n"
+            "37799\t1\t0\t115\t999\t-1\t0\t-1\t-1\t1\t10\t2\t0\n",
+            encoding="utf-8",
+        )
+        (self.directory / "UsableItem_JD.txt").write_text(
+            "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n",
+            encoding="utf-8",
+        )
+        catalog = {"slots": 2, "items": {"37799": {"bound": True, "equipment_slot": 16}}}
+        rule = backpack_from_tables(self.directory, catalog).equipment[37799]
+        self.assertEqual((rule.slot, rule.min_level, rule.max_level), (16, 115, 999))
+
+        for invalid in ({"bound": False}, {"equipment_slot": 0}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                backpack_from_tables(self.directory, catalog | {"items": {
+                    "37799": catalog["items"]["37799"] | invalid,
+                }})
+
     def test_authored_starplate_selects_one_eligible_trait_and_restores_it(self):
         """Check guarded selection, replacement, cancellation, and reconnect."""
         from dataclasses import replace
@@ -12190,7 +12217,7 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game):
             role = game.create_role("local", "Test Constellation", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, plate, 1))
-            with self.gem_socket_client(web, game, role) as (_, client, slots):
+            with self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
                 verify_state(client, opened=0)
                 change(client, 701, 2)
                 self.flush_commands(client)
@@ -12208,7 +12235,7 @@ class GlobalGameTest(unittest.TestCase):
                 change(client, 701, 3)
                 self.flush_commands(client)
 
-        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+        with serve() as (web, game), self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
             self.assertEqual(slots[1, 16][2], guid)
             verify_state(client, opened=1, active=702)
             client.send(10657, integer(1, guid))
@@ -12226,7 +12253,7 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 10408)
             verify_state(client, opened=0)
 
-        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+        with serve() as (web, game), self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
             verify_state(client, opened=0)
             self.assertEqual(slots[0, 0][2], guid)
             client.send(11816, integer(1, guid))
@@ -12262,7 +12289,7 @@ class GlobalGameTest(unittest.TestCase):
         with serve() as (web, game):
             role = game.create_role("local", "Mineral Cartographer", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, plate, 1))
-            with self.gem_socket_client(web, game, role) as (_, client, slots):
+            with self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
                 verify_state(client, opened=0)
                 client.send(10309, feed)
                 self.flush_commands(client)
@@ -12303,7 +12330,7 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10309, feed)
                 self.flush_commands(client)
 
-        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+        with serve() as (web, game), self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
             self.assertEqual(slots[initial_slot[1], initial_slot[2]], initial | {4: 1})
             verify_state(client, opened=1, points=7, active=neighbor)
             client.send(10309, integer(1, neighbor) + integer(2, 3) + integer(3, 0))
@@ -12326,6 +12353,7 @@ class GlobalGameTest(unittest.TestCase):
                                      "weekly_limit": 2}}
         serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS,
                         game_factory=partial(GlobalGameServer, starplate=rules))
+        config = STARPLATE_CONFIG | {1280: 2}
         now = int(datetime(2024, 1, 1, tzinfo=UTC).timestamp())
         feed = integer(1, star) + integer(2, 0) + integer(3, 0)
 
@@ -12375,7 +12403,7 @@ class GlobalGameTest(unittest.TestCase):
                                     [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, plate, 1))
             self.assertTrue(game.grant_item("local", role, food, 4))
-            with self.gem_socket_client(web, game, role) as (_, client, slots):
+            with self.gem_socket_client(web, game, role, config=config) as (_, client, slots):
                 client.send(11816, integer(1, slots[0, 0][2]))
                 finish_equip(client)
                 self.assertEqual(act(client), (1, 1))
@@ -12395,7 +12423,7 @@ class GlobalGameTest(unittest.TestCase):
 
         with serve() as (web, game):
             web.clock = lambda: now
-            with self.gem_socket_client(web, game, role) as (_, client, _):
+            with self.gem_socket_client(web, game, role, config=config) as (_, client, _):
                 self.assertEqual(self.take(client, 11980)[3], 2)
                 client.send(10309, feed)
                 self.flush_commands(client)
@@ -12421,7 +12449,7 @@ class GlobalGameTest(unittest.TestCase):
                     "SELECT week_start, used FROM global_starplate_weekly_feeds WHERE character_id = ?", (role,),
                 ).fetchone()), (now, 1))
             now += 7 * 86_400
-            with self.gem_socket_client(web, game, role) as (_, client, _):
+            with self.gem_socket_client(web, game, role, config=config) as (_, client, _):
                 self.assertEqual(self.take(client, 11980)[3], 0)
 
     def test_authored_starplate_one_level_feed_extends_legacy_experience(self):
@@ -12455,7 +12483,7 @@ class GlobalGameTest(unittest.TestCase):
             role = game.create_role("local", "Flint Surveyor", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, plate, 1))
             self.assertTrue(game.grant_item("local", role, food, 4))
-            with self.gem_socket_client(web, game, role) as (_, client, slots):
+            with self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
                 self.take(client, 11980)
                 client.send(11816, integer(1, slots[0, 0][2]))
                 self.take(client, 10408)
@@ -12475,7 +12503,7 @@ class GlobalGameTest(unittest.TestCase):
             if any(row[1] == "level" for row in database.execute("PRAGMA table_info(global_starplate_experience)")):
                 database.execute("ALTER TABLE global_starplate_experience DROP COLUMN level")
 
-        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+        with serve() as (web, game), self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
             self.assertEqual(slots[initial[1], initial[2]], stack)
             verify_state(client, points=5)
             for denied in (level_feed[:-2], level_feed + integer(3, 0), level_feed[:-2] + integer(3, 1),
@@ -12502,7 +12530,7 @@ class GlobalGameTest(unittest.TestCase):
             client.send(10309, level_feed)
             self.flush_commands(client)
 
-        with serve() as (web, game), self.gem_socket_client(web, game, role) as (_, client, slots):
+        with serve() as (web, game), self.gem_socket_client(web, game, role, config=STARPLATE_CONFIG) as (_, client, slots):
             self.assertEqual(slots[initial[1], initial[2]], stack | {4: 2})
             verify_state(client, level=4, points=10)
             client.send(10309, selector + integer(2, 2) + integer(3, 0))

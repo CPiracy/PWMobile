@@ -114,11 +114,13 @@
       "frames": [
         {
           "frame": "safe450-ready.png",
-          "sha256": "7fe0b3334b4e125024065522d9f063a62af5c85e8bc1875329dfa8d13cb1113c"
+          "sha256": "7fe0b3334b4e125024065522d9f063a62af5c85e8bc1875329dfa8d13cb1113c",
+          "review_sha256": "043277147976cb89ebf2b289582486727364672d59a1c3ebbeda44c02e53989e"
         },
         {
           "frame": "safe450-walk.png",
-          "sha256": "4349d6483932aeb68e33df433d37b49e79863b9016aff77ca21d35196fa5b1cd"
+          "sha256": "4349d6483932aeb68e33df433d37b49e79863b9016aff77ca21d35196fa5b1cd",
+          "review_sha256": "6b01caf9ddec6ac24d536e9dfefa927cb0e2e5c457d964094b14b5308821c9e9"
         }
       ]
     },
@@ -223,11 +225,13 @@
       "frames": [
         {
           "frame": "upper451-ready.png",
-          "sha256": "c19651e67be6364ba1f6b3a66e8707f2a9d4c6385df430a7b369a30b8b8cf319"
+          "sha256": "c19651e67be6364ba1f6b3a66e8707f2a9d4c6385df430a7b369a30b8b8cf319",
+          "review_sha256": "cd3d17c1368a14b1505273d1398a69d622e2216e7e87bc722bf44dba3851831b"
         },
         {
           "frame": "upper451-walk.png",
-          "sha256": "2061434e2bc91776eb90e327dabc48a3a14035f40893fdf3fcc7c1e335469801"
+          "sha256": "2061434e2bc91776eb90e327dabc48a3a14035f40893fdf3fcc7c1e335469801",
+          "review_sha256": "895500c39bc449b3947d0e3e6d144a7dfdbb46ca6e2a5b2fcbb781e2a3d3bec2"
         }
       ]
     }

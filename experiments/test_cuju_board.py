@@ -1,9 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
+from threading import Event
 from unittest import TestCase, main
+from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene
+from global_game import GameHandler, GlobalGameServer, Scene
 from global_wire import integer, scalar_fields
+from local_round import ROUND_SECONDS, move_ball
 import test_global_game as fixture
 from test_global_game import ACCOUNTS, OTHER_KEY, SPAWN, TEST_KEY, request
 
@@ -27,6 +31,88 @@ class CujuBoardTest(TestCase):
     connect = fixture.GlobalGameTest.connect
     take = fixture.GlobalGameTest.take
     take_body = fixture.GlobalGameTest.take_body
+
+    def test_idle_deadline_finishes_the_same_round_for_both_seats(self):
+        """Settle a due ball round and deliver its result without a web request."""
+        arena = Scene(464, (51.25, 50.06, 32.16), ball_round_id=1)
+        factory = partial(GlobalGameServer, scene_players=True)
+        now = 1_800_000_000
+        route = "/world/round"
+        with self.serve(arena, game_factory=factory) as (web, game):
+            web.clock = lambda: now
+            game.next_heartbeat = float("inf")
+            red = game.create_role("local", "CujuDawn", {2: 0, 3: 4}, ())["id"]
+            blue = game.create_role("second", "CujuDusk", {2: 1, 3: 1}, ())["id"]
+            red_token, red_ticket = self.ticket(web, TEST_KEY)
+            blue_token, blue_ticket = self.ticket(web, OTHER_KEY)
+            for token, role in ((red_token, red), (blue_token, blue)):
+                self.assertEqual(request(web.server_port, "POST", "/world/enter", token,
+                                         {"character_id": role, "locale": "EN"})[0], 200)
+            self.assertEqual(request(web.server_port, "POST", route, red_token,
+                                     {"action": "invite", "target": blue, "mode": "ball"})[0], 201)
+            self.assertEqual(request(web.server_port, "POST", route, blue_token,
+                                     {"action": "accept", "round_id": 1})[0], 200)
+            with self.connect(game, red_ticket) as a, self.connect(game, blue_ticket) as b:
+                for client, role in ((a, red), (b, blue)):
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    collect(client)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(len(collect(client)[13041]), 2)
+                now += ROUND_SECONDS - 1
+                for client in (a, b):
+                    self.assertNotIn(10068, collect(client))
+                now += 1
+                for client in (a, b):
+                    self.assertEqual(self.take_body(client, 10068), b"")
+                    self.assertNotIn(10068, collect(client))
+                with closing(web.connect()) as db:
+                    self.assertEqual(tuple(db.execute("SELECT finished, left_by FROM local_rounds").fetchone()),
+                                     (1, None))
+
+    def test_copy_and_cuju_results_are_ordered_with_a_concurrent_scene_transfer(self):
+        """Hold scene identity through the write of the three completion frames."""
+        scene, destination = Scene(11, SPAWN), Scene(464, (51.25, 50.06, 32.16))
+        factory = partial(GlobalGameServer, scene_players=True)
+        for opcode in (11977, 13041, 10068):
+            with self.subTest(opcode=opcode), self.serve(
+                scene, extra_scenes=(destination,), game_factory=factory,
+            ) as (web, game):
+                role = game.create_role("local", f"Fixture{opcode}", {2: 0, 3: 4}, ())["id"]
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    collect(client)
+                    client.send(10276, integer(1, 1))
+                    collect(client)
+                    handler = game.active_handler(web.account_for_session("local"), role)
+                    entered, release, transfer_started = Event(), Event(), Event()
+                    write = GameHandler.write_wire_frame
+
+                    def blocked_write(peer, message, body):
+                        if peer is handler and message == opcode:
+                            entered.set()
+                            if not release.wait(3):
+                                raise OSError("Timed out waiting for fixture send release")
+                        write(peer, message, body)
+
+                    def transfer():
+                        transfer_started.set()
+                        return game.transfer_role("local", role, destination.class_id)
+
+                    with patch.object(GameHandler, "write_wire_frame", blocked_write), ThreadPoolExecutor(1) as pool:
+                        handler.reply(opcode, b"", expected_player=handler.scene_player)
+                        try:
+                            self.assertTrue(entered.wait(2))
+                            moved = pool.submit(transfer)
+                            self.assertTrue(transfer_started.wait(2))
+                            with self.assertRaises(TimeoutError):
+                                moved.result(timeout=0.25)
+                        finally:
+                            release.set()
+                        self.assertTrue(moved.result(timeout=2))
+                    self.assertIn(opcode, collect(client))
 
     def test_committed_goal_is_published_once_and_result_is_restored(self):
         accounts = ACCOUNTS | {'viewer': 'Cuju-third-player-test-key-for-board-case'}
@@ -84,7 +170,27 @@ class CujuBoardTest(TestCase):
                 goal = {**original[0], 4: 1, 6: 1}
                 for version, token in enumerate((red_token, blue_token, red_token)):
                     move = {'action': 'move_ball', 'round_id': round_id, 'direction': 1, 'version': version}
-                    status, outcome = request(web.server_port, 'POST', route, token, move)
+                    if version == 2:
+                        stored, finish = Event(), Event()
+
+                        def hold_final_goal(*args):
+                            saved = move_ball(*args)
+                            stored.set()
+                            if not finish.wait(3):
+                                raise AssertionError('The fixture did not release its final goal')
+                            return saved
+
+                        with patch('local_round.move_ball', hold_final_goal), ThreadPoolExecutor(1) as pool:
+                            pending = pool.submit(request, web.server_port, 'POST', route, token, move)
+                            try:
+                                self.assertTrue(stored.wait(2))
+                                now += ROUND_SECONDS
+                                game.service_actions()
+                            finally:
+                                finish.set()
+                            status, outcome = pending.result(timeout=3)
+                    else:
+                        status, outcome = request(web.server_port, 'POST', route, token, move)
                     self.assertEqual(status, 200, outcome)
                     for client in (a, b):
                         seen = collect(client)

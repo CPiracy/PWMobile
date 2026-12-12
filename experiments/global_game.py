@@ -1884,11 +1884,11 @@ class GameHandler(BaseRequestHandler):
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
                                         BROADCAST_ATTRIBUTES,
                                         DROP_ITEM_INFO,
-                                        COPY_SCENE_PROGRESS,
+                                        COPY_SCENE_PROGRESS, COPY_SCENE_RESULT,
                                         SCENE_BUILDING_UPDATE,
                                         PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, global_jump.NOTIFY,
                                         PRACTICE_BATTLE_START,
-                                        PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT,
+                                        PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT, CUJU_SCORE, CUJU_RESULT,
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
                                         UPDATE_ITEM,
                                     )))
@@ -1960,8 +1960,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_practice_counter_buff(int(effect_time * 1000))
                 if self.practice_result_due(effect_time):
                     self.server.publish_practice_score(self.scene, listener=self)
-                    if self.scene.ball_round_id is not None:
-                        self.sync_cuju_score(self.scene.ball_round_id)
+                if self.cuju_deadline_due(effect_time):
+                    self.sync_cuju_score(self.scene.ball_round_id)
                 if self.next_mount_skin_deadline is not None and effect_time >= self.next_mount_skin_deadline:
                     self.sync_mount_wardrobe(int(effect_time))
                 self.expire_mail(wall_time)
@@ -3482,6 +3482,12 @@ class GameHandler(BaseRequestHandler):
         elif result is not None:
             self.publish_attack(skill_id, target_id, result)
 
+    def cuju_deadline_due(self, now):
+        """Check whether the current Cuju entry needs its saved round settled."""
+        snapshot = self.cuju_score_snapshot
+        return (snapshot is not None and snapshot[0] is self.scene_player and self.scene_acknowledged
+                and snapshot[3] is not None and now >= snapshot[3])
+
     def sync_cuju_score(self, round_id):
         """Publish the saved board and result for this confirmed Cuju scene entry."""
         with self.send_lock:
@@ -3493,15 +3499,20 @@ class GameHandler(BaseRequestHandler):
             if previous is not None and previous[0] is not player:
                 previous = None
             try:
-                with closing(self.server.world.connect()) as database:
-                    database.execute("BEGIN")
+                with closing(self.server.world.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
                     row = local_round.owned_round(database, self.role_id, round_id)
                     if row["ball_version"] is None or row["deadline"] is None:
                         return
+                    now = int(self.server.world.clock())
+                    if not row["finished"] and now >= row["deadline"]:
+                        local_round.active(database, row, now)
+                        row = local_round.owned_round(database, self.role_id, round_id)
                     _, red, blue = local_round.ball_scores(row)
                     scores = red, blue
                     finished = bool(row["finished"] and row["left_by"] is None)
-                    if previous is not None and previous[1:] == (scores, finished):
+                    deadline = None if row["finished"] else row["deadline"]
+                    if previous is not None and previous[1:] == (scores, finished, deadline):
                         return
                     ids = row["first_id"], row["second_id"]
                     roles = {role["id"]: role for role in database.execute("""
@@ -3522,7 +3533,7 @@ class GameHandler(BaseRequestHandler):
                     self.write_reply(CUJU_SCORE, packet, expected_player=player)
             if finished and (previous is None or not previous[2]):
                 self.write_reply(CUJU_RESULT, b"", expected_player=player)
-            self.cuju_score_snapshot = player, scores, finished
+            self.cuju_score_snapshot = player, scores, finished, deadline
 
     def use_ball_skill(self, action):
         """Apply one native scene cast to the selected role's authored round.
@@ -8683,6 +8694,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.homestead_map = homestead_map
         profiles = (scene, *extra_scenes)
         self.has_group_copy_results = any(profile.copy_progress for profile in profiles)
+        self.has_cuju_round = any(profile.class_id == CUJU_SCENE and profile.ball_round_id is not None
+                                  for profile in profiles)
         if any(profile.party_ground_loot for profile in profiles) and (self.bag is None or not scene_players):
             raise ValueError("Party ground loot requires a Bag and scene players")
         self.has_duels = any(profile.duel is not None for profile in profiles)
@@ -10383,7 +10396,7 @@ class GlobalGameServer(ThreadingTCPServer):
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
         has_timers = (self.has_mission_timers or self.has_practice_counter_buffs or self.has_copy_victories
-                      or bool(self.practice_scoring) or self.has_group_copy_results)
+                      or bool(self.practice_scoring) or self.has_group_copy_results or self.has_cuju_round)
         if not heartbeat_due and not has_timers:
             return
         if heartbeat_due:
@@ -10403,6 +10416,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if not heartbeat_due and not (
                 handler.mission_timer_due(wall_time) or handler.practice_counter_buff_due(wall_time)
                 or handler.practice_result_due(wall_time) or handler.copy_victory_due(wall_time)
+                or handler.cuju_deadline_due(wall_time)
             ):
                 continue
             if self.scene_players:
@@ -10478,6 +10492,7 @@ class GlobalGameServer(ThreadingTCPServer):
         An authored progress profile succeeds when every configured target has
         been defeated before attacks close at the deadline. Committed target
         generations preserve the outcome across respawn and server restart.
+        Serialize the read with attacks so a final hit can settle first.
 
         Args:
             account_id: Authenticated owner of the selected role.
@@ -10490,7 +10505,7 @@ class GlobalGameServer(ThreadingTCPServer):
             sqlite3.Error: The saved assignment or progress could not be read.
         """
         with closing(self.world.connect()) as database, database:
-            database.execute("BEGIN")
+            database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             scene = self.scenes.get(role["scene_class"]) if role is not None else None
             if scene is None or not scene.copy_progress or role["scene_instance"] != scene.instance:

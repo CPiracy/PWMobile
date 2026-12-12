@@ -20,7 +20,7 @@ import local_campaign
 import local_friends
 import local_guild
 import local_party
-from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
+from global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
 from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_inventory import add_items
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
@@ -21041,7 +21041,7 @@ class GlobalGameTest(unittest.TestCase):
         scene_id, first, second, skill = 851301, 8577121, 8577122, 8577123
         now = 1_800_700_125
         deadline = now + 90
-        self.enterContext(patch("global_game.time_ns", side_effect=lambda: now * 1_000_000_000))
+        self.enterContext(patch("global_game.time_ns", side_effect=lambda: int(now * 1_000_000_000)))
         landing = Scene(851302, (4, 0, 3))
         scene = Scene(scene_id, (0, 0, 0), instance=35, exit_to=landing.class_id,
                       copy_deadline=deadline, copy_progress=True, npcs=(
@@ -21155,10 +21155,42 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(dict(scalar_fields(self.take(client, 10870)[1]))[12], 5)
                 self.flush_commands(client)
             use_skill(one, two, second, 2)
-            use_skill(two, one, second, 0)
-            for client in (one, two):
-                progress(client, 2)
-                self.assertEqual(self.take(client, 11977), {1: 1, 2: scene_id, 11: 85_000})
+            now = deadline - 0.25
+            damaged, finish = Event(), Event()
+
+            def hold_final_damage(*args, **kwargs):
+                saved = damage_shared_spawn(*args, **kwargs)
+                damaged.set()
+                if not finish.wait(3):
+                    raise AssertionError("The fixture did not release its last attack")
+                return saved
+
+            with patch("global_combat.damage_shared_spawn", hold_final_damage), ThreadPoolExecutor(1) as pool:
+                two.send(12890, integer(1, skill) + integer(2, second))
+                try:
+                    self.assertTrue(damaged.wait(2))
+                    now = deadline
+                    pending = pool.submit(result, web, tokens[1], roles[0])
+                    try:
+                        early = pending.result(timeout=0.25)
+                    except TimeoutError:
+                        pass
+                    else:
+                        self.fail(f"Copy read returned before the last attack committed: {early}")
+                finally:
+                    finish.set()
+                self.assertEqual(pending.result(timeout=3), (200, expected | {"status": "cleared", "cleared": 2}))
+            for client in (two, one):
+                client.send(1)
+                frames = []
+                while (frame := client.receive()) != (2, b""):
+                    self.assertIsNotNone(frame)
+                    frames.append(frame)
+                self.assertIn((10672, integer(1, second) + integer(2, 0)), frames)
+                self.assertEqual([dict(scalar_fields(body)) for opcode, body in frames if opcode == 11038],
+                                 [{1: 2, 2: 2, 3: scene_id, 4: deadline, 5: 0}])
+                self.assertEqual([dict(scalar_fields(body)) for opcode, body in frames if opcode == 11977],
+                                 [{1: 1, 2: scene_id, 11: 0}])
             self.flush_commands(one)
             self.flush_commands(two)
             self.flush_commands(visitor)
@@ -21169,7 +21201,7 @@ class GlobalGameTest(unittest.TestCase):
             for token, role in zip(tokens[1:], roles):
                 self.assertEqual(result(web, token, role), (200, expected | {"status": "cleared", "cleared": 2}))
 
-        now = deadline + 1
+        now = deadline + 3
         with serve() as (web, game):
             web.clock = lambda: now
             game.advance_shared_respawns()

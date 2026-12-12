@@ -18,6 +18,7 @@ import zlib
 import local_auction_bid
 import local_campaign
 import local_friends
+import local_guild
 import local_party
 from global_combat import BasicAttack, parse_attack_effect, parse_skill_bars
 from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
@@ -312,6 +313,49 @@ class GlobalGameTest(unittest.TestCase):
         if expect_grounded_aircraft:
             self.assertEqual(player.get(47), 2**64 - 1)
         return tuple(struct.unpack("<f", scene[field])[0] for field in (6, 7, 8))
+
+    def test_guild_league_admission_requires_assigned_accepted_membership(self):
+        lobby = Scene(148, (16, 0, 24), practice_admission={
+            "scene_class": 147, "role_ids": [1, 2], "guild_ids": [1, 2],
+        })
+        match = Scene(147, (48, 0, 64), instance=37)
+        accounts = ACCOUNTS | {"visitor": "visitor-account-test-key-for-practice-match"}
+        with self.serve(lobby, extra_scenes=(match,), accounts=accounts) as (web, game), ExitStack() as stack:
+            players = []
+            for key, name in ((TEST_KEY, "CedarPlayer"), (OTHER_KEY, "BirchPlayer"),
+                              (accounts["visitor"], "GuildVisitor")):
+                _, ticket = self.ticket(web, key)
+                player = stack.enter_context(self.connect(game, ticket))
+                self.take(player, 10003)
+                role = self.create(player, name)
+                self.read_scene(player, role, class_id=148)
+                player.send(10276, integer(1, 1))
+                self.flush_commands(player)
+                players.append(player)
+
+            a, b, outsider = players
+            a.send(11449)
+            self.flush_commands(a)
+            with closing(web.connect()) as database, database:
+                local_guild.create(database, 3, "CedarGuild")
+                local_guild.create(database, 2, "BirchGuild")
+                database.execute("""
+                    INSERT INTO local_guild_relationships (guild_id, character_id, accepted, can_invite)
+                    VALUES (1, 1, 0, 0)
+                """)
+            for player in (a, outsider):
+                player.send(11449)
+                self.flush_commands(player)
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE local_guild_relationships SET guild_id = 2, accepted = 1 WHERE character_id = 1")
+            a.send(11449)
+            self.flush_commands(a)
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE local_guild_relationships SET guild_id = 1 WHERE character_id = 1")
+            for role, player in enumerate((a, b), 1):
+                player.send(11449)
+                self.assertEqual(self.read_scene(player, role, class_id=147, include_config=False), match.spawn)
+                self.assertEqual(game.role(("local", "second")[role - 1], role)["scene_instance"], 37)
 
     def test_authored_match_admits_only_configured_roles_and_restores_the_scene(self):
         """Check the empty admission request across three roles and a restart."""

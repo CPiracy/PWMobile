@@ -836,6 +836,7 @@ class PracticeAdmission:
     scene_class: int
     role_ids: tuple[int, int]
     battle: PracticeBattle | dict[str, object] | None = None
+    guild_ids: tuple[int, int] | None = None
 
     def __post_init__(self):
         """Validate the destination, invited roles and optional battle."""
@@ -845,6 +846,12 @@ class PracticeAdmission:
                 or self.role_ids[0] == self.role_ids[1]):
             raise ValueError("Practice admission requires a destination and two distinct role IDs")
         object.__setattr__(self, "role_ids", tuple(self.role_ids))
+        if self.guild_ids is not None:
+            if (self.scene_class != GUILD_LEAGUE_SCENE or not isinstance(self.guild_ids, (list, tuple))
+                    or len(self.guild_ids) != 2 or not all(map(positive_item_integer, self.guild_ids))
+                    or self.guild_ids[0] == self.guild_ids[1]):
+                raise ValueError("Guild League admission requires two distinct guild IDs")
+            object.__setattr__(self, "guild_ids", tuple(self.guild_ids))
         if self.battle is not None and not isinstance(self.battle, PracticeBattle):
             object.__setattr__(self, "battle", PracticeBattle(**self.battle))
 
@@ -2310,7 +2317,11 @@ class GameHandler(BaseRequestHandler):
                     and (admission.battle is None or self.server.world.clock() < admission.battle.deadline)):
                 role = self.server.role(self.account.id, self.role_id)
                 if role is not None and role["scene_class"] == self.scene.class_id:
-                    self.enter_scene(role, destination=self.server.scenes[admission.scene_class])
+                    guild_ids = admission.guild_ids
+                    if guild_ids is None or self.server.has_guild_membership(
+                        self.role_id, guild_ids[admission.role_ids.index(self.role_id)],
+                    ):
+                        self.enter_scene(role, destination=self.server.scenes[admission.scene_class])
             return
         if message == CULTIVATION_TRIAL_ENTER:
             if self.server.cultivation is not None and self.scene_acknowledged and not self.role_selection_pending:

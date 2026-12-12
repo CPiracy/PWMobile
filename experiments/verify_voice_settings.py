@@ -122,7 +122,13 @@ def read_switches(frame):
     )
     if left == right:
         return UNKNOWN
-    party = count_pixels((474, 253, 490, 267), lambda r, g, b: g - r > 29 and g - b > 13) >= 40
+    indicator = (474, 253, 490, 267)
+    party = count_pixels(indicator, lambda r, g, b: g - r > 29 and g - b > 13) >= 40
+    unchecked = count_pixels(
+        indicator, lambda r, g, b: 90 <= g < 145 and max(r, g, b) - min(r, g, b) < 20
+    ) >= 200
+    if party == unchecked:
+        return UNKNOWN
     return party, right
 
 

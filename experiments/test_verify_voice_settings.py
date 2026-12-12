@@ -27,6 +27,22 @@ class VoiceSettingsEvidenceTest(unittest.TestCase):
         with Image.open(PARTY_CAPTURE) as frame:
             self.assertEqual(read_switches(frame.crop((0, 0, 960, 540))), "party-chat")
 
+    def test_guest_party_switch_survives_restart_independently_of_real_time_audio(self):
+        """Check the saved Guest sequence without operating a live device."""
+        for name, enabled in (("chatsets", True), ("partyagain", False), ("partyboot", False), ("partyrestore", True)):
+            with self.subTest(name=name), Image.open(SCREENSHOTS / "guest-chat-1212" / f"{name}.png") as frame:
+                self.assertEqual(read_switches(frame), (enabled, True))
+
+    def test_obscured_party_switch_stops_before_any_tap(self):
+        """A missing checkmark alone does not establish that Party is off."""
+        actions = []
+        with Image.open(CAPTURES / "chat-settings.png") as frame:
+            ImageDraw.Draw(frame).rectangle((463, 242, 498, 278), fill="white")
+            self.assertEqual(read_switches(frame), "unknown")
+            with self.assertRaises(ValueError):
+                verify_voice_settings(actions.append, lambda _: read_switches(frame))
+        self.assertEqual(actions, [])
+
     def test_gray_frame_with_a_switch_like_shape_is_unknown(self):
         frame = Image.new("RGB", (960, 540), (185, 185, 185))
         ImageDraw.Draw(frame).rectangle((789, 344, 805, 359), fill="white")

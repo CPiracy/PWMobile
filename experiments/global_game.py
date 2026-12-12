@@ -373,6 +373,7 @@ GUILD_ALLIANCE_RESPONSE = 12136
 GUILD_ALLIANCE_APPLY_LIST = 10817
 PROPOSE_GUILD_ALLIANCE = 0
 ACCEPT_GUILD_ALLIANCE = 0
+DECLINE_GUILD_ALLIANCE = 1
 AUTHORED_GUILD_PROPOSAL_DAYS = 1
 NO_GUILD = 2**64 - 1
 NEARBY_CHAT_CHANNEL = 0
@@ -2259,7 +2260,7 @@ class GameHandler(BaseRequestHandler):
         if message == GUILD_ALLIANCE_RESPONSE and self.server.guild_alliance_accept:
             if (self.scene_acknowledged and not self.role_selection_pending
                     and self.server.active_handler(self.account, self.role_id) is self):
-                self.server.accept_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
+                self.server.respond_to_guild_alliance(self.account.id, self.role_id, transform(body, self.nonce))
             return
         if message == global_card_formation.CARD_OPERATION:
             formation = self.server.card_formation
@@ -8076,7 +8077,7 @@ class GlobalGameServer(ThreadingTCPServer):
             partnership_share: Send snapshots and enable the client certificate export menu.
             fate_presets: Enable the three selectable presets for each local role.
             card_formations: Optional authored owner, card and ordinary slot positions.
-            guild_alliance_accept: Enable the TCP acceptance of existing authored guild proposals.
+            guild_alliance_accept: Enable TCP responses to existing authored guild proposals.
             guild_alliance_propose: Allow guild leaders to submit authored alliance proposals over TCP.
             common_limit_shop: Optional dynamic offer and personal quota profile.
             limit_shop: Optional ordinary catalogue with bound-ingot offers and daily quotas.
@@ -9739,11 +9740,11 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.guild_alliance_accept:
             self.notify_pending_alliances(role_id, target)
 
-    def accept_guild_alliance(self, account_id, role_id, payload):
-        """Accept a pending authored alliance through the existing guild rules.
+    def respond_to_guild_alliance(self, account_id, role_id, payload):
+        """Accept or decline an incoming alliance proposal through the existing guild rules.
 
         The TCP request names the proposing guild. Resolve its current pending
-        relation while holding the same write transaction as acceptance.
+        relation while holding the same write transaction as the response.
 
         Args:
             account_id: Account expected to own the selected role.
@@ -9756,8 +9757,11 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         values = dict(fields)
         proposer = values.get(1, 0)
-        if len(fields) != 2 or not 0 < proposer < 2**63 or values.get(2) != ACCEPT_GUILD_ALLIANCE:
+        operation = values.get(2)
+        if (len(fields) != 2 or not 0 < proposer < 2**63
+                or operation not in (ACCEPT_GUILD_ALLIANCE, DECLINE_GUILD_ALLIANCE)):
             return
+        action = "accept_pact" if operation == ACCEPT_GUILD_ALLIANCE else "end_pact"
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
@@ -9774,7 +9778,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if proposal is None:
                 return
             try:
-                local_guild.apply(database, role_id, account_id, {"action": "accept_pact", "target": proposal["id"]})
+                local_guild.apply(database, role_id, account_id, {"action": action, "target": proposal["id"]})
             except RuleError:
                 return
         if self.guild_alliance_propose:

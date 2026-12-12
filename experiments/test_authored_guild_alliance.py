@@ -105,8 +105,9 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
             pending, = self.guild(web, tokens[0], "propose_pact", target=recipient)["pacts"]
             active = pending | {"status": "active"}
             response = integer(1, source) + integer(2, 0)
+            decline = integer(1, source) + integer(2, 1)
             for client, payload in ((clients[0], integer(1, recipient) + integer(2, 0)), (clients[2], response),
-                                    (clients[1], integer(1, source) + integer(2, 1)),
+                                    (clients[2], decline), (clients[1], integer(1, source) + integer(2, 2)),
                                     (clients[1], response + integer(2, 0)), (clients[1], response[:-1])):
                 with self.subTest(payload=payload.hex(), origin=client.nonce):
                     client.send(12136, payload)
@@ -118,6 +119,10 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 self.flush_commands(clients[1])
                 for token in tokens[:2]:
                     self.assertEqual(self.guild(web, token)["pacts"], [active])
+            clients[1].send(12136, decline)
+            self.flush_commands(clients[1])
+            for token in tokens[:2]:
+                self.assertEqual(self.guild(web, token)["pacts"], [active])
 
         with serve() as (web, game):
             for key, role in zip(keys[:2], roles):
@@ -125,8 +130,8 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 self.select_role(web, token, role)
                 self.assertEqual(self.guild(web, token)["pacts"], [active])
 
-    def test_submit_and_accept_alliance_with_the_two_leaders_over_tcp(self):
-        """Use one private, durable relation for both TCP guild actions."""
+    def test_submit_decline_and_accept_alliance_with_the_two_leaders_over_tcp(self):
+        """Refresh both leaders after declining or accepting an incoming proposal."""
         accounts = game_tests.ACCOUNTS | {"member": MEMBER_KEY, "observer": OBSERVER_KEY}
         keys = game_tests.TEST_KEY, game_tests.OTHER_KEY, MEMBER_KEY, OBSERVER_KEY
         factory = partial(GlobalGameServer, guild_alliance_accept=True, guild_alliance_propose=True)
@@ -182,13 +187,19 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                     self.assertEqual(self.guild(web, token)["pacts"], [pending])
 
             response = integer(1, source) + integer(2, 0)
+            decline = integer(1, source) + integer(2, 1)
             clients[3].send(12136, response)
             self.flush_commands(clients[3])
             self.assertNotIn("pacts", self.guild(web, tokens[3]))
+            clients[3].send(12136, decline)
+            self.flush_commands(clients[3])
+            clients[0].send(12136, integer(1, recipient) + integer(2, 1))
+            self.flush_commands(clients[0])
             self.assertEqual(self.guild(web, tokens[1])["pacts"], [pending])
 
         with serve() as (web, game), ExitStack() as stack:
             leaders = []
+            leader_tokens = []
             for key, role, snapshot in zip(keys[:2], roles[:2], (outgoing, incoming)):
                 token, ticket = self.ticket(web, key)
                 self.select_role(web, token, role)
@@ -196,6 +207,30 @@ class AuthoredGuildAllianceTest(unittest.TestCase):
                 client = stack.enter_context(self.connect(game, ticket))
                 self.enter(client, role, snapshot=snapshot)
                 leaders.append(client)
+                leader_tokens.append(token)
+            leaders[1].send(12136, decline)
+            self.assertEqual(self.take_body(leaders[0], 10817), b"")
+            self.assertEqual(self.take_body(leaders[1], 10817), b"")
+            leaders[1].send(12136, decline)
+            for client, token in zip(leaders, leader_tokens):
+                self.flush_commands(client)
+                self.assertNotIn("pacts", self.guild(web, token))
+
+        with serve() as (web, game), ExitStack() as stack:
+            leaders = []
+            for key, role in zip(keys[:2], roles[:2]):
+                token, ticket = self.ticket(web, key)
+                self.select_role(web, token, role)
+                self.assertNotIn("pacts", self.guild(web, token))
+                client = stack.enter_context(self.connect(game, ticket))
+                self.enter(client, role, snapshot=b"")
+                leaders.append(client)
+            leaders[0].send(12064, proposal)
+            self.assertEqual(self.take_body(leaders[0], 10817), outgoing)
+            self.assertEqual(self.take_body(leaders[1], 10817), incoming)
+            replacement, = self.guild(web, token)["pacts"]
+            self.assertNotEqual(replacement["id"], pending["id"])
+            pending = replacement
             leaders[1].send(12136, response)
             self.assertEqual(self.take_body(leaders[0], 10817), b"")
             self.assertEqual(self.take_body(leaders[1], 10817), b"")

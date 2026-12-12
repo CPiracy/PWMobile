@@ -7912,6 +7912,10 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_TIANSHU, 1)
                 if self.server.sacred_book_first_slot_level is not None:
                     config += integer(TIANSHU_FIRST_SLOT_LEVEL, self.server.sacred_book_first_slot_level)
+            if self.server.meridians is not None:
+                config += (integer(global_meridians.OPEN_MANUAL, 1)
+                           + integer(global_meridians.OPEN_MERIDIANS, 1)
+                           + integer(global_meridians.OPEN_MERIDIAN_OPERATION, 1))
             if self.server.constellation is not None:
                 config += integer(OPEN_PLANET, 1)
             if (formation := self.server.card_formation) is not None:

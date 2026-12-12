@@ -28,6 +28,7 @@ PROFILE = {
 BAG = {"slots": 4, "items": {str(MATERIAL): {"max_stack": 4, "bound": True}}}
 EMPTY_SYNC = bytes.fromhex("080110001a6a080010001800" + "2800" * 50)
 SCENE = Scene(731089, (1.0, 2.0, 3.0))
+MERIDIAN_CONFIG = {587: 0, 1824: 1, 2185: 1, 2186: 1}
 
 
 class AuthoredMeridianTest(unittest.TestCase):
@@ -102,6 +103,17 @@ class AuthoredMeridianTest(unittest.TestCase):
                 SELECT COALESCE(SUM(quantity), 0) FROM global_bag WHERE character_id = ? AND item_id = ?
             """, (role, item)).fetchone()[0]
 
+    def test_native_meridian_config_is_scoped_to_the_authored_profile(self):
+        for profile in (None, PROFILE | {"min_role_level": 179}):
+            with self.subTest(enabled=profile is not None):
+                factory = partial(GlobalGameServer, meridians=profile)
+                with (self.serve(SCENE, bag=BAG, game_factory=factory) as (web, game),
+                      self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client):
+                    self.take(client, 10003)
+                    role = self.create(client, "MeridianGateOn" if profile is not None else "MeridianGateOff")
+                    config = MERIDIAN_CONFIG if profile is not None else {587: 0}
+                    self.read_scene(client, role, class_id=SCENE.class_id, config=config)
+
     def test_crimson_book_node_five_accepts_one_connected_node(self):
         """Activate Crimson Book node 5 through its level-one JD connections."""
         profile = PROFILE | {"manual_level": 1, "min_role_level": 179, "nodes": [
@@ -147,7 +159,7 @@ class AuthoredMeridianTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "GlassKestrel")
-                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.read_scene(client, role, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
                 self.assertTrue(game.grant_item("local", role, MATERIAL, 9))
                 client.send(10276, integer(1, 1))
                 self.assertIn((10236, EMPTY_SYNC), self.replies(client))
@@ -213,7 +225,7 @@ class AuthoredMeridianTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "StoneLeaf")
-                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.read_scene(client, role, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
                 self.set_level(game, role, MIN_LEVEL)
                 self.assertTrue(game.grant_item("local", role, MATERIAL, 8))
                 client.send(10276, integer(1, 1))
@@ -283,7 +295,7 @@ class AuthoredMeridianTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "Copper Tern")
-                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.read_scene(client, role, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
                 self.set_level(game, role, MIN_LEVEL)
                 self.assertTrue(game.grant_item("local", role, MATERIAL, 5))
                 client.send(10276, integer(1, 1))
@@ -347,7 +359,7 @@ class AuthoredMeridianTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "River Silhouette")
-                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.read_scene(client, role, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
                 self.set_level(game, role, MIN_LEVEL)
                 self.assertTrue(game.grant_item("local", role, MATERIAL, 3))
                 self.assertTrue(game.grant_item("local", role, LEARN_MATERIAL, 1))
@@ -375,7 +387,7 @@ class AuthoredMeridianTest(unittest.TestCase):
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)
                 role = self.create(client, "ClayKestrel")
-                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.read_scene(client, role, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
                 self.set_level(game, role, MIN_LEVEL)
                 self.assertTrue(game.grant_item("local", role, MATERIAL, 4))
                 client.send(10276, integer(1, 1))
@@ -421,7 +433,7 @@ class AuthoredMeridianTest(unittest.TestCase):
             with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
                 role = self.create(client, "MeridianLuck")
-                self.read_scene(client, role, class_id=SCENE.class_id)
+                self.read_scene(client, role, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
                 self.set_level(game, role, MIN_LEVEL)
                 with closing(game.world.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET luck = 4 WHERE character_id = ?", (role,))
@@ -434,7 +446,7 @@ class AuthoredMeridianTest(unittest.TestCase):
                 verify_luck(client, 17)
 
                 sibling = self.create(client, "MeridianLuckSibling")
-                self.read_scene(client, sibling, class_id=SCENE.class_id)
+                self.read_scene(client, sibling, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
                 self.set_level(game, sibling, MIN_LEVEL)
                 with closing(game.world.connect()) as database, database:
                     database.execute("UPDATE global_role_stats SET luck = 4 WHERE character_id = ?", (sibling,))
@@ -467,7 +479,7 @@ class AuthoredMeridianTest(unittest.TestCase):
         self.take(client, 10003)
         client.send(11271, integer(1, role))
         self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-        self.read_scene(client, role, level=level, class_id=SCENE.class_id)
+        self.read_scene(client, role, level=level, class_id=SCENE.class_id, config=MERIDIAN_CONFIG)
         self.replies(client)
 
     @staticmethod

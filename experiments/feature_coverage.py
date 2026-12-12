@@ -103,11 +103,12 @@ def compare_actions(before, after):
             changes.append(f"- `{key}` добавлено в реестр ({current.target}, {current.level}).")
         elif current is None:
             changes.append(f"- `{key}` исключено из реестра ({previous.target}, {previous.level}).")
-        elif previous.target != current.target:
-            changes.append(f"- `{key}` изменение цели — {previous.target} → {current.target}.")
-        elif previous.level != current.level:
-            scope = " (применимость уточняется)" if current.target == TARGETS[1] else ""
-            changes.append(f"- `{key}` — {previous.level} → {current.level}{scope}.")
+        else:
+            if previous.target != current.target:
+                changes.append(f"- `{key}` изменение цели — {previous.target} → {current.target}.")
+            if previous.level != current.level:
+                scope = " (применимость уточняется)" if current.target == TARGETS[1] else ""
+                changes.append(f"- `{key}` — {previous.level} → {current.level}{scope}.")
     return changes
 
 

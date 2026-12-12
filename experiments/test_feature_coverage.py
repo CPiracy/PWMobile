@@ -49,6 +49,19 @@ class FeatureCoverageTest(unittest.TestCase):
             "- `unused` исключено из реестра (Учтено, Открыто).",
         ])
 
+    def test_scope_and_level_can_change_together(self):
+        """Show both changes when an action enters or leaves the target scope."""
+        candidate = {"tab": Action("PW-BAG", "Открыть вкладку", "Уточнить", "Открыто")}
+        confirmed = {"tab": Action("PW-BAG", "Открыть вкладку", "Учтено", "Global")}
+        self.assertEqual(compare_actions(candidate, confirmed), [
+            "- `tab` изменение цели — Уточнить → Учтено.",
+            "- `tab` — Открыто → Global.",
+        ])
+        self.assertEqual(compare_actions(confirmed, candidate), [
+            "- `tab` изменение цели — Учтено → Уточнить.",
+            "- `tab` — Global → Открыто (применимость уточняется).",
+        ])
+
     def test_invalid_or_duplicate_entries_do_not_produce_counts(self):
         """Reject rows whose stable ID or support category cannot be counted."""
         row = "| bag-sort | PW-BAG | Сортировать | Учтено | Global | [Проверка](inventory.md) |\n"

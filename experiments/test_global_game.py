@@ -8775,11 +8775,11 @@ class GlobalGameTest(unittest.TestCase):
         serve = partial(self.serve, bag=bag, starting_stats=LAB_STARTING_STATS)
         install = bytes.fromhex("08 00 10 01 18 00 20 01")
         remove = bytes.fromhex("08 00 10 00 18 00 20 00")
-        installed = [(1, 0), (2, 1), (3, 0)]
+        installed = [(1, 0), (2, 1), (3, 0), (4, 0)]
         mastered = {1: 1, 2: 1}
         threshold = 55
 
-        def enter(client, role, level, *, first_slot=False, has_book=False, board=()):
+        def enter(client, role, level, *, first_slot=False, has_book=False, board=((4, 0),)):
             """Load the selected role and check the books independently of the board."""
             config = {587: 0, 1461: 1}
             if first_slot:
@@ -8855,7 +8855,7 @@ class GlobalGameTest(unittest.TestCase):
                 enter(client, role, threshold, first_slot=True, has_book=True, board=installed)
                 for _ in range(2):
                     client.send(12597, remove)
-                    self.assertEqual(self.take_body(client, 10076), b"")
+                    self.assertEqual(self.take(client, 10076), {4: 0})
                 self.flush_commands(client)
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:

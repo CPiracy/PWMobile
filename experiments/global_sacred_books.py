@@ -14,6 +14,7 @@ UPGRADE_BOOK = 12604
 BOOK_MASTER_INFO = 12638
 SET_BOARD_SLOT = 12597
 BOARD_SETUP = 10076
+UNFORMED_FORMATION = 0
 COMPOSE_BOOK = 12069
 COMPOSE_RESULT = 11374
 COMPOSE_MIN_LEVEL = 55
@@ -302,13 +303,14 @@ def resolve_equip_bonuses(database, role_id):
 
 
 def first_slot_snapshot(database, role_id, books):
-    """Encode the saved unbound slot without adding formation or combat fields."""
+    """Encode the saved unbound slot and the Unformed board identity."""
     saved = database.execute("""
         SELECT book_id FROM global_sacred_book_first_slot WHERE character_id = ?
     """, (role_id,)).fetchone()
+    slot = b""
     if saved is not None and saved[0] in books:
-        return integer(1, 0) + integer(2, saved[0]) + integer(3, 0)
-    return b""
+        slot = integer(1, 0) + integer(2, saved[0]) + integer(3, 0)
+    return slot + integer(4, UNFORMED_FORMATION)
 
 
 def activate_book(database, role_id, book_id, book):

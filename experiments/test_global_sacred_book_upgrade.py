@@ -227,7 +227,7 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
             self.assertEqual(self.take(client, 10076, repeated=True), expected)
             self.assertEqual(self.take(client, 12432)[39], attack)
 
-        installed = [(1, 0), (2, 1), (3, 0)]
+        installed = [(1, 0), (2, 1), (3, 0), (4, 0)]
         with serve() as (web, game):
             role = game.create_role("local", "ResolveGear", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31},
                                     (42, 131))["id"]
@@ -246,7 +246,7 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
                 for _ in range(2):
                     self.take(client, 10408)
                 self.take(client, 12638)
-                self.take(client, 10076)
+                self.assertEqual(self.take(client, 10076), {4: 0})
                 self.take(client, 12432)
                 self.take(client, 12432)
                 client.send(11657, integer(1, 1))
@@ -288,5 +288,5 @@ class GlobalSacredBookUpgradeTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12432)[39], low + 107)
                 self.assertEqual(stats(client), (hp + 38, strength + 14, low + 107, high + 107, luck))
                 for _ in range(2):
-                    board(client, remove, [], low)
+                    board(client, remove, [(4, 0)], low)
                     self.assertEqual(stats(client), (hp + 38, strength, low, high, luck))

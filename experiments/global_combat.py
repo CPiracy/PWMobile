@@ -681,11 +681,15 @@ def attack_arguments(payload):
     return None
 
 
-def target_free_skill_id(payload):
-    """Read the skill ID of a cast that has no target.
+def target_free_skill_id(payload, *, allow_selected_target=False):
+    """Read a self-directed action from a native cast.
+
+    Some self-directed skills keep the selected actor in the outgoing cast.
+    Accept that field only for callers whose action ignores the actor.
 
     Args:
         payload: Encoded skill request with its native coordinate fields.
+        allow_selected_target: Whether a positive selected actor may be present.
 
     Returns:
         The positive skill ID, or None if the cast lacks the native fields.
@@ -695,8 +699,11 @@ def target_free_skill_id(payload):
     except (IndexError, ValueError):
         return None
     values = dict(fields)
-    if (len(fields) == len(values) and values.keys() == ATTACK_FIELDS.keys() - {2}
-            and positive_item_integer(values[1])):
+    if len(fields) != len(values):
+        return None
+    if allow_selected_target and 2 in values and not positive_item_integer(values.pop(2)):
+        return None
+    if values.keys() == ATTACK_FIELDS.keys() - {2} and positive_item_integer(values[1]):
         return values[1]
     return None
 

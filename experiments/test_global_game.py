@@ -1338,10 +1338,11 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(enter(owner, owner_id), roster | {2: owner_id})
                 owner.send(10276, integer(1, 1))
                 self.take(owner, 10870)
-                for malformed_cast in (cast + integer(2, target_id), cast[:-5], cast + integer(1, 51101)):
+                for malformed_cast in (cast + integer(2, 0), cast[:-5], cast + integer(1, 51101),
+                                       cast + integer(2, target_id) + integer(2, target_id)):
                     owner.send(12890, malformed_cast)
                     self.flush_commands(owner)
-                owner.send(12890, cast)
+                owner.send(12890, cast + integer(2, target_id))
                 pet = dict(scalar_fields(self.take(owner, 11851)[1]))[1]
                 self.assertEqual(self.take(owner, 11872), {1: 1, 2: pet})
                 owner.send(12890, cast)

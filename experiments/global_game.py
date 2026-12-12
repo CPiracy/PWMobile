@@ -3425,7 +3425,8 @@ class GameHandler(BaseRequestHandler):
         if self.scene.ball_round_id is not None and (action := ball_skill_action(payload)) is not None:
             self.use_ball_skill(action)
             return
-        if self.scene.practice_pet is not None and target_free_skill_id(payload) == PRACTICE_SUMMON_SKILL:
+        if (self.scene.practice_pet is not None
+                and target_free_skill_id(payload, allow_selected_target=True) == PRACTICE_SUMMON_SKILL):
             self.handle_pet_request(integer(1, 1), requires_selection=True)
             return
         if (arguments := attack_arguments(payload)) is None:

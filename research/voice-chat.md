@@ -84,12 +84,13 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 
 | Действие | Что видно |
 |---|---|
-| Коснуться микрофона слева от поля World или Cross-Server | [Игра предлагает разрешить микрофон в настройках телефона](screenshots/guest-chat-1212/crossdeny.png) |
+| Коснуться микрофона слева от поля Cross-Server | [Игра предлагает разрешить микрофон в настройках телефона](screenshots/guest-chat-1212/crossdeny.png) |
 | Повторить в Party без группы | [Сначала требуется вступить в группу](screenshots/guest-chat-1212/partydenied.png) |
 | В поле Nearby коснуться микрофона клавиатуры | [Android запрашивает доступ для Gboard](screenshots/guest-chat-1212/gbclean.png) |
 | Выбрать Don’t allow | [Клавиатура сообщает о недоступности голосового ввода](screenshots/guest-chat-1212/gbcleanrefused.png) |
 
-После первого отказа Gboard в World проверили [черновик в Nearby](screenshots/guest-chat-1212/neartext.png).
+В World игровой микрофон показал ту же подсказку. Отдельный кадр World с чужими сообщениями не сохраняли.
+После первого отказа Gboard в World и до повторного отказа в Nearby проверили [черновик в Nearby](screenshots/guest-chat-1212/neartext.png).
 Три символа `abc` ввели командой Android при открытой клавиатуре и удалили.
 Оба разрешения остались выключены. Сообщения в публичные каналы не отправляли.
 Надпись о микрофоне не доказывает запуск распознавания речи.

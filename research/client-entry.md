@@ -273,6 +273,27 @@ AppGallery Global 17990 с SHA-256
 и сетью, и состоянием профиля. Регистрация нового Guest на ноутбуке
 не проверялась. Однозначно связать отказ с IP по этим запускам нельзя.
 
+### Потеря сети в мире на Conquest
+
+12 декабря, Windows Android 14, Global 17990 / ASTC 3718, PID 5617.
+В Etherblade открыта [Bag перед короткими разрывами](screenshots/guest-loss-1212/manualpre.png).
+На тестовом AVD отключали Wi-Fi и мобильные данные, включали режим полёта,
+затем возвращали прежние настройки. Время МСК по сохранению кадров.
+
+| Проба | Наблюдения |
+|---|---|
+| Долгий разрыв, без нажатий | В 22:55:22 [Retry(13)](screenshots/guest-loss-1212/lost7.png), в 22:56:24 [Retry(12)](screenshots/guest-loss-1212/lost68.png). После возврата сети в 22:56:37 виден [Reconnecting](screenshots/guest-loss-1212/rest12.png), в 22:57:03 открыта [Bag](screenshots/guest-loss-1212/rest37.png) |
+| Короткий разрыв, без нажатий | В 22:57:50 виден [Retry(10)](screenshots/guest-loss-1212/return1.png), в 22:58:13 снова открыта [Bag](screenshots/guest-loss-1212/aftershort2.png) |
+| Короткий разрыв, касание Retry во время отсчёта | В 22:58:38 [Retry(10)](screenshots/guest-loss-1212/handreturn.png). В 22:58:48, уже после касания, виден [Retry(1)](screenshots/guest-loss-1212/handdone.png). В 22:59:01 открыта [Bag](screenshots/guest-loss-1212/handlater.png) |
+
+Сетка инвентаря (x от 522 до 824, y от 126 до 427 включительно)
+на всех трёх итоговых кадрах совпала пиксель в пиксель с контрольным
+кадром в 22:57:23. Та же роль, 17/40 ячеек, Mirage Stone ×4.
+Без касаний клиент восстанавливал экран. Немедленная реакция на ручной
+повтор во время отсчёта не подтверждена. Координаты и серверное состояние
+по кадрам сумки неизвестны. Это ориентир для [#11](https://github.com/CPiracy/PWMobile/issues/11).
+Диалог после входа в мир не подтверждает [Retry на этапе инициализации](#что-проверяет-retry).
+
 ## Разрыв при загрузке роли в Local Lab
 
 9 декабря 2026 года Global AppGallery 17990 / ASTC 3715 запустился на Windows WHPX со SwiftShader. Две попытки входа с просроченными билетами закончились отказом сервера и общим окном ошибки подключения. Свежий лабораторный билет позволил войти ролью EntryRowan в Celestial Vale `93/1`. Короткий штатный шаг сохранил координаты `256,04556 / 300,39001 / 278,53070`. [Ошибка при просрочке](screenshots/native-entry/entry-load-loss-20261209/expired-ticket-ui.png) · [Снимок перед разрывом](screenshots/native-entry/entry-load-loss-20261209/before-loss.state.json)

@@ -141,7 +141,10 @@ class DailySignIn:
                            (12, 0), (13, 0), (14, late.activity_points if late else 100)))
         display_day = min(max(day, FIRST_DAY), len(self.rewards))
         late_days = {claimed_on for reward_day, claimed_on in claims.items() if reward_day < claimed_on}
-        fields.extend(((15, display_day), (16, 1), (17, display_day), (18, len(claims)), (19, int(day in claims)),
+        selected = display_day
+        if late and day == display_day and day in claims and day not in late_days and len(late_days) < late.limit:
+            selected = next((index for index in range(FIRST_DAY, day) if index not in claims), display_day)
+        fields.extend(((15, display_day), (16, 1), (17, selected), (18, len(claims)), (19, int(day in claims)),
                        (20, len(late_days)), (21, int(day in late_days)), (22, 1),
                        (23, int(day == display_day)), (24, late.limit if late else 0)))
         return b"".join(integer(tag, value) for tag, value in fields)

@@ -17981,8 +17981,8 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual([value for tag, value in fields if tag == 3], statuses)
             self.assertEqual([value for tag, value in fields if tag == 10], [9101, 9102])
             self.assertEqual([value for tag, value in fields if tag == 11], [1, 2])
-            self.assertEqual({tag: value for tag, value in fields if tag in (15, 18, 19, 22, 23)},
-                             {15: day, 18: count, 19: signed_today, 22: 1, 23: allow_sign})
+            self.assertEqual({tag: value for tag, value in fields if tag in (15, 17, 18, 19, 22, 23)},
+                             {15: day, 17: day, 18: count, 19: signed_today, 22: 1, 23: allow_sign})
 
         with self.serve(bag=bag, starting_stats=LAB_STARTING_STATS, game_factory=factory) as (web, game):
             game.next_heartbeat = float("inf")
@@ -18149,14 +18149,14 @@ class GlobalGameTest(unittest.TestCase):
         serve = partial(self.serve, scene, bag=bag, starting_stats=LAB_STARTING_STATS, activeness=activity,
                         combat=combat, game_factory=factory)
 
-        def snapshot(client, *, day, marked, late_count, late_today):
+        def snapshot(client, *, day, selected, marked, late_count, late_today):
             """Check the native calendar columns and its late sign-in counters."""
             fields = self.take(client, 11823, repeated=True)
             self.assertEqual([value for tag, value in fields if tag == 3],
                              [2 if index in marked else 1 for index in range(1, 7)])
             self.assertEqual([value for tag, value in fields if tag == 14], [80] * 6)
-            self.assertEqual({tag: value for tag, value in fields if tag in (15, 18, 19, 20, 21, 24)}, {
-                15: day, 18: len(marked), 19: int(day in marked), 20: late_count, 21: late_today, 24: 2,
+            self.assertEqual({tag: value for tag, value in fields if tag in (15, 17, 18, 19, 20, 21, 24)}, {
+                15: day, 17: selected, 18: len(marked), 19: int(day in marked), 20: late_count, 21: late_today, 24: 2,
             })
 
         def enter(stack, web, game, role, *, balance, points):
@@ -18188,53 +18188,53 @@ class GlobalGameTest(unittest.TestCase):
                 role = game.create_role("local", "LateSignIn", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
                 set_activity(web, role, defeats=1)
                 client = enter(stack, web, game, role, balance=0, points=40)
-                snapshot(client, day=4, marked=set(), late_count=0, late_today=0)
+                snapshot(client, day=4, selected=4, marked=set(), late_count=0, late_today=0)
                 self.take(client, 12432)
                 client.send(11934, integer(1, 4))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 19})
-                snapshot(client, day=4, marked={4}, late_count=0, late_today=0)
+                snapshot(client, day=4, selected=1, marked={4}, late_count=0, late_today=0)
                 client.send(11934, integer(1, 1))
-                snapshot(client, day=4, marked={4}, late_count=0, late_today=0)
+                snapshot(client, day=4, selected=1, marked={4}, late_count=0, late_today=0)
                 set_activity(web, role, defeats=2)
                 client.send(10147)
                 self.assertEqual(self.take(client, 12695)[1], 80)
                 client.send(11934, integer(1, 2))
-                snapshot(client, day=4, marked={4}, late_count=0, late_today=0)
+                snapshot(client, day=4, selected=1, marked={4}, late_count=0, late_today=0)
                 client.send(11934, integer(1, 1))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 30})
-                snapshot(client, day=4, marked={1, 4}, late_count=1, late_today=1)
+                snapshot(client, day=4, selected=4, marked={1, 4}, late_count=1, late_today=1)
                 for day in (1, 2):
                     client.send(11934, integer(1, day))
-                    snapshot(client, day=4, marked={1, 4}, late_count=1, late_today=1)
+                    snapshot(client, day=4, selected=4, marked={1, 4}, late_count=1, late_today=1)
 
             with serve() as (web, game), ExitStack() as stack:
                 game.next_heartbeat = float("inf")
                 web.clock = lambda: now
                 client = enter(stack, web, game, role, balance=30, points=80)
-                snapshot(client, day=4, marked={1, 4}, late_count=1, late_today=1)
+                snapshot(client, day=4, selected=4, marked={1, 4}, late_count=1, late_today=1)
                 self.take(client, 12432)
                 now += 86400
                 game.next_heartbeat = 0
                 self.assertEqual(self.take(client, 12695)[1], 0)
-                snapshot(client, day=5, marked={1, 4}, late_count=1, late_today=0)
+                snapshot(client, day=5, selected=5, marked={1, 4}, late_count=1, late_today=0)
                 game.next_heartbeat = float("inf")
                 client.send(11934, integer(1, 5))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 53})
-                snapshot(client, day=5, marked={1, 4, 5}, late_count=1, late_today=0)
+                snapshot(client, day=5, selected=2, marked={1, 4, 5}, late_count=1, late_today=0)
                 client.send(11934, integer(1, 2))
-                snapshot(client, day=5, marked={1, 4, 5}, late_count=1, late_today=0)
+                snapshot(client, day=5, selected=2, marked={1, 4, 5}, late_count=1, late_today=0)
                 set_activity(web, role, defeats=2)
                 client.send(11934, integer(1, 2))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 66})
-                snapshot(client, day=5, marked={1, 2, 4, 5}, late_count=2, late_today=1)
+                snapshot(client, day=5, selected=5, marked={1, 2, 4, 5}, late_count=2, late_today=1)
 
                 now += 86400
                 set_activity(web, role, defeats=2)
                 client.send(11934, integer(1, 6))
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 95})
-                snapshot(client, day=6, marked={1, 2, 4, 5, 6}, late_count=2, late_today=0)
+                snapshot(client, day=6, selected=6, marked={1, 2, 4, 5, 6}, late_count=2, late_today=0)
                 client.send(11934, integer(1, 3))
-                snapshot(client, day=6, marked={1, 2, 4, 5, 6}, late_count=2, late_today=0)
+                snapshot(client, day=6, selected=6, marked={1, 2, 4, 5, 6}, late_count=2, late_today=0)
                 self.flush_commands(client)
 
     def test_activeness_credits_a_configured_defeat_and_claims_a_milestone_once(self):

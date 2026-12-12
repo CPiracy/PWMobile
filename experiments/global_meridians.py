@@ -48,7 +48,7 @@ class MeridianProfile:
     manual_level: int
     min_role_level: int
     material_id: int
-    nodes: dict[int, tuple[int, int | None]]
+    nodes: dict[int, tuple[int, tuple[int, ...]]]
     upgrade_cost: int | None = None
     learn_material_id: int | None = None
     node_luck_bonuses: dict[int, int] = field(default_factory=dict)
@@ -88,7 +88,7 @@ def parse_profile(raw, bag):
     nodes = {}
     luck_bonuses = {}
     for node in raw["nodes"]:
-        if (not isinstance(node, dict) or node.keys() - {"requires", "luck_bonus"} != {"slot_id", "cost"}
+        if (not isinstance(node, dict) or node.keys() - {"requires", "requires_any", "luck_bonus"} != {"slot_id", "cost"}
                 or not positive_item_integer(node["slot_id"]) or node["slot_id"] >= SLOT_COUNT
                 or node["slot_id"] in nodes or not positive_item_integer(node["cost"])):
             raise ValueError("Invalid or duplicate meridian slot or cost")
@@ -96,10 +96,14 @@ def parse_profile(raw, bag):
             if not positive_item_integer(node["luck_bonus"]):
                 raise ValueError("Meridian luck bonus must be a positive integer")
             luck_bonuses[node["slot_id"]] = node["luck_bonus"]
-        prerequisite = node.get("requires")
-        if "requires" in node and (not positive_item_integer(prerequisite) or prerequisite not in nodes):
-            raise ValueError("Meridian prerequisite must refer to an earlier slot")
-        nodes[node["slot_id"]] = (node["cost"], prerequisite)
+        prerequisites = [node["requires"]] if "requires" in node else []
+        if "requires_any" in node:
+            if "requires" in node or not isinstance(node["requires_any"], list) or not node["requires_any"]:
+                raise ValueError("Meridian alternatives require a nonempty list without a separate prerequisite")
+            prerequisites = node["requires_any"]
+        if any(not positive_item_integer(slot) or slot not in nodes for slot in prerequisites):
+            raise ValueError("Meridian prerequisites must refer to earlier slots")
+        nodes[node["slot_id"]] = (node["cost"], tuple(prerequisites))
     return MeridianProfile(**(raw | {"nodes": nodes, "node_luck_bonuses": luck_bonuses}))
 
 
@@ -229,12 +233,12 @@ def activate_node(database, role_id, profile, slot_id):
     Raises:
         IntegrityError: A validated write did not affect the required row.
     """
-    cost, prerequisite = profile.nodes[slot_id]
+    cost, prerequisites = profile.nodes[slot_id]
     level = manual_level(database, role_id, profile)
     if not level:
         return None
     slots = active_slots(database, role_id, profile)
-    if slot_id in slots or (prerequisite is not None and prerequisite not in slots):
+    if slot_id in slots or (prerequisites and slots.isdisjoint(prerequisites)):
         return None
     changed = spend_material(database, role_id, profile.material_id, cost)
     if changed is None:

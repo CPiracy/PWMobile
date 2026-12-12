@@ -102,6 +102,42 @@ class AuthoredMeridianTest(unittest.TestCase):
                 SELECT COALESCE(SUM(quantity), 0) FROM global_bag WHERE character_id = ? AND item_id = ?
             """, (role, item)).fetchone()[0]
 
+    def test_crimson_book_node_five_accepts_one_connected_node(self):
+        """Activate Crimson Book node 5 through its level-one JD connections."""
+        profile = PROFILE | {"manual_level": 1, "min_role_level": 179, "nodes": [
+            {"slot_id": 1, "cost": 6},
+            {"slot_id": 2, "cost": 6, "requires": 1},
+            {"slot_id": 3, "cost": 7, "requires": 1},
+            {"slot_id": 5, "cost": 12, "requires_any": [1, 2, 3]},
+        ]}
+        bag = {"slots": 4, "items": {str(MATERIAL): {"max_stack": 99, "bound": True}}}
+        factory = partial(GlobalGameServer, meridians=profile)
+        with self.serve(SCENE, bag=bag, starting_stats=game_tests.LAB_STARTING_STATS,
+                        game_factory=factory) as (web, game):
+            role = game.create_role("local", "CrimsonLink", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            self.set_level(game, role, 179)
+            self.assertTrue(game.grant_item("local", role, MATERIAL, 18))
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role, level=179)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), manual_level=1)
+                client.send(12272, self.request(5))
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(self.balance(game, role), 18)
+                client.send(12272, self.request(1))
+                self.assert_snapshot(self.replies(client), 1, sync_type=2, manual_level=1)
+                self.assertEqual(self.balance(game, role), 12)
+                client.send(12272, self.request(5))
+                self.assert_snapshot(self.replies(client), 1, 5, sync_type=2, manual_level=1)
+                client.send(12272, self.request(5))
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(self.balance(game, role), 0)
+            with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
+                self.enter_role(client, role, level=179)
+                client.send(10276, integer(1, 1))
+                self.assert_snapshot(self.replies(client), 1, 5, manual_level=1)
+                self.assertEqual(self.balance(game, role), 0)
+
     def test_material_spend_dependency_and_reentry(self):
         """Reject early and unaffordable requests, then restore both saved nodes."""
         factory = partial(GlobalGameServer, meridians=PROFILE)
@@ -420,17 +456,18 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assert_snapshot(self.replies(client))
                 verify_luck(client, 4)
 
-    def enter_role(self, client, role):
+    def enter_role(self, client, role, *, level=MIN_LEVEL):
         """Select an existing test role and read its scene assignment.
 
         Args:
             client: Newly authenticated loopback client.
             role: Saved character to select.
+            level: Expected saved level in the scene assignment.
         """
         self.take(client, 10003)
         client.send(11271, integer(1, role))
         self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
-        self.read_scene(client, role, level=MIN_LEVEL, class_id=SCENE.class_id)
+        self.read_scene(client, role, level=level, class_id=SCENE.class_id)
         self.replies(client)
 
     @staticmethod

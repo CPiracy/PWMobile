@@ -955,6 +955,7 @@ class Scene:
     ball_round_id: int | None = None
     scene_activation: tuple[int, ...] = ()
     open_dynamic_level: int | None = None
+    allow_pole_swim: bool = False
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1025,6 +1026,8 @@ class Scene:
             raise ValueError("Invalid movement speed")
         if type(self.require_ground_contact) is not bool:
             raise ValueError("Invalid ground contact setting")
+        if type(self.allow_pole_swim) is not bool or (self.allow_pole_swim and not self.require_ground_contact):
+            raise ValueError("POLE swimming requires ground contact validation")
         if type(self.practice_jump) is not bool or (
             self.practice_jump and (not self.require_ground_contact or self.instance != 1
                                     or self.exit_to is not None or self.environment_id is not None
@@ -1111,7 +1114,9 @@ class Scene:
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
-            return ground_profile == self.ground_profile and self.ground.on_surface(position)
+            if ground_profile != self.ground_profile:
+                return False
+            return self.ground.on_ground_or_water(position) if self.allow_pole_swim else self.ground.on_surface(position)
         return self.ground is None or self.ground.allows_walk(position)
 
     def accepts_legacy_saved_position(self, position):
@@ -1125,7 +1130,7 @@ class Scene:
 
     def accepts_move(self, start, end):
         if self.require_ground_contact:
-            return self.ground.supports_grounded_move(start, end)
+            return self.ground.supports_grounded_move(start, end, allow_swim=self.allow_pole_swim)
         return self.ground is None or self.ground.allows_walk(end)
 
     def allows_mount(self, role):

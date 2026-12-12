@@ -56,6 +56,18 @@ class ReadPolesTest(unittest.TestCase):
                 self.assertTrue(grid.on_surface(end))
                 self.assertEqual(grid.supports_grounded_move(start, end), expected)
 
+    def test_swimming_stays_between_the_surface_and_solid_bed(self):
+        wet = struct.pack("<IBBHHHH", 0, 1, 1, 200, 150, 390, 175)
+        dry = struct.pack("<IBBHH", 0, 1, 0, 200, 150)
+        grid = PoleGrid(HEADER + wet + dry)
+        surface, submerged = (0.25, 3.9, 0.25), (0.25, 2.55, 0.25)
+        self.assertFalse(grid.supports_grounded_move(surface, submerged))
+        self.assertTrue(grid.supports_grounded_move(surface, submerged, allow_swim=True))
+        for position in ((0.25, 1.75, 0.25), (0.25, 3.91, 0.25), (0.75, 2.55, 0.25)):
+            with self.subTest(position=position):
+                self.assertFalse(grid.in_water(position))
+        self.assertFalse(grid.supports_grounded_move(surface, (0.75, 3.9, 0.25), allow_swim=True))
+
     def test_derives_entry_height_only_for_an_unambiguous_base_surface(self):
         empty = struct.pack("<IBB", 0, 0, 0)
         single = struct.pack("<IBBHH", 0, 1, 0, 243, 181)

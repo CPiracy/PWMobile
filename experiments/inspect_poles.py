@@ -18,6 +18,7 @@ CELL = struct.Struct("<4xBB")
 REGION = struct.Struct("<ii")
 REGION_CELL = struct.Struct("<4xhhBx")
 INTERVAL_TOP = struct.Struct("<H")
+INTERVAL = struct.Struct("<HH")
 INTERVAL_BYTES = 4
 
 
@@ -109,6 +110,33 @@ class PoleGrid:
         return tuple(INTERVAL_TOP.unpack_from(self.payload, offset + CELL.size + index * INTERVAL_BYTES)[0] / 100
                      for index in range(main))
 
+    def in_water(self, position):
+        """Check the water intervals, raising their beds above overlapping solid intervals."""
+        x, y, z = position
+        cell = self.cell_at(x, z)
+        if cell is None:
+            return False
+        ix, iz = cell
+        header = self.offsets[ix * self.nz + iz]
+        main, water = CELL.unpack_from(self.payload, header)
+        start = header + CELL.size
+        solids = tuple(INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)
+                       for index in range(main)) if water else ()
+        for index in range(main, main + water):
+            surface, bed = INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)
+            if y > surface / 100:
+                continue
+            for top, bottom in solids:
+                if bottom <= bed <= top:
+                    bed = top
+            if bed / 100 <= y:
+                return True
+        return False
+
+    def on_ground_or_water(self, position):
+        """Accept a position supported by the ground or a water interval."""
+        return self.on_surface(position) or self.in_water(position)
+
     def resolve_entry(self, position):
         """Resolve an unconditional base surface using the original entry hint."""
         if not isinstance(position, (list, tuple)) or len(position) != 3 or not all(
@@ -151,16 +179,18 @@ class PoleGrid:
         x, y, z = position
         return any(abs(y - height) <= self.step for height in self.surfaces_at(x, z))
 
-    def supports_grounded_move(self, start, end):
-        """Check a straight walking segment for continuous ground contact."""
-        if not self.on_surface(start) or not self.on_surface(end):
+    def supports_grounded_move(self, start, end, *, allow_swim=False):
+        """Check a straight movement segment for continuous ground or water contact."""
+        supported = self.on_ground_or_water if allow_swim else self.on_surface
+        if not supported(start) or not supported(end):
             return False
         dx, dy, dz = (target - origin for origin, target in zip(start, end))
-        steps = max(1, math.ceil(max(abs(dx), abs(dz)) / self.step * 2))
+        span = max(abs(dx), abs(dz), abs(dy) if allow_swim else 0)
+        steps = max(1, math.ceil(span / self.step * 2))
         if abs(dy) > self.step * steps:
             return False
         x, y, z = start
-        return all(self.on_surface((x + dx * fraction, y + dy * fraction, z + dz * fraction))
+        return all(supported((x + dx * fraction, y + dy * fraction, z + dz * fraction))
                    for fraction in (index / steps for index in range(1, steps)))
 
 

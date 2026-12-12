@@ -306,6 +306,20 @@ ARM64 Global 17990 показывает две отдельные зависим
 [Фильтр полёта](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/fly_filter.cpp#L9-L43) ·
 [20 секунд в конфигурации](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/cooldowncfg.h#L14)
 
+#### Условия полёта на исходном Conquest
+
+12 декабря в 23:03 МСК на [гостевом профиле Global 17990 / ASTC 3718](client-entry.md#повторный-вход-на-ноутбуке-12-декабря)
+в Etherblade персонаж 9-го уровня нажал Fly. Открылось окно Azure Dance
+с подсказкой Complete quests to obtain. У строки уровня 7 видна отметка
+Completed, следующие строки — First Trial (11) и Ascend (15).
+Кнопка Claim серая. Награду не запрашивали. На этом этапе Fly открывает
+список условий. Успешный взлёт, расход ресурса и посадку на Conquest
+ещё предстоит проверить. Название награды на этом экране не доказывает
+соответствие конкретному предмету учебного профиля.
+
+Кадр `flightinfo.png` остался локально из-за видимых сообщений других
+игроков. SHA-256 `c71ac00fdae48d2a210b68d5cf0d12c85214b448eeae5ee96742e85737cc8761`.
+
 #### Награда за обучение полёту
 
 В Global 17990 `FlyRootController.OnClickGetReward` (`0x3123760`) проверяет `FinishFlyMis` и завершение последнего задания в своей строке `FlyMisData`. Кнопка отправляет пустой `CG_GETFLYMISREWARD` (`12926`, сериализатор `0x4681F50`). Обработчик `10248` (`0x5932AB0`) сохраняет флаг `FinishFlyMis` из тега 1. Строка 4 в JD и HJ задаёт задания 260, 454, 697 и предмет 20237. `UsableItem_JD[20237]` указывает `ScriptId=221` и `UseParamA=124`. В `FashionBase[124]` у Blademaster указан `FashionData[404]` с `FashionPart=8` и `IndexID=53`. Кнопка Skins → Flying в запросе `10033` передаёт именно `IndexID` (`0x3827F64`). Это отдельные идентификаторы предмета, записи гардероба и летательного средства.

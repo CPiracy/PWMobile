@@ -1,11 +1,13 @@
-"""Check that equipment transfers preserve items when a write is skipped."""
+"""Check equipment transfers and refinement requests."""
 
 import sqlite3
 import unittest
 from contextlib import closing
 
-from global_equipment import EQUIPMENT_SCHEMA, move_equipment
+from global_equipment import EQUIPMENT_PACK, EQUIPMENT_SCHEMA, move_equipment
 from global_inventory import BAG_SCHEMA, BagItem, BagProfile, EquipmentRule
+from global_wire import integer
+from lab_refinement import RefineRequest, refine_request
 
 
 class EquipmentTransferTest(unittest.TestCase):
@@ -52,3 +54,21 @@ class EquipmentTransferTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT * FROM global_bag").fetchall(), [bag_row])
                 self.assertEqual(database.execute("SELECT * FROM global_equipment").fetchall(), [equipment_row])
                 self.assertIsNone(change)
+
+
+class RefinementRequestTest(unittest.TestCase):
+    def test_native_auto_refine_accepts_no_blessing(self):
+        """Decode the manual and automatic forms for an unblessed upgrade."""
+        request = integer(1, EQUIPMENT_PACK) + integer(2, 1) + integer(3, 2) + integer(6, 0) + integer(7, -1)
+
+        for blessing in (b"", integer(4, 0), integer(4, -1)):
+            with self.subTest(blessing=blessing):
+                self.assertEqual(refine_request(request + blessing), RefineRequest(EQUIPMENT_PACK, 1, 2, None))
+
+    def test_native_auto_refine_still_rejects_an_actual_blessing(self):
+        """Keep unimplemented blessing and delegation outside the authored route."""
+        request = integer(1, EQUIPMENT_PACK) + integer(2, 1) + integer(3, 2) + integer(7, -1)
+
+        for selection in (integer(4, 8), integer(5, 1), integer(6, 1)):
+            with self.subTest(selection=selection):
+                self.assertIsNone(refine_request(request + selection))

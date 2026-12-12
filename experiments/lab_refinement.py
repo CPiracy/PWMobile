@@ -13,7 +13,7 @@ from local_rules import RuleError, require
 REFINE_EQUIPMENT = 10180
 REFINE_RESULT = 10171
 INHERIT_REFINEMENT = 12392
-UNSPECIFIED_NPC = 2**64 - 1
+UNSPECIFIED_SELECTION = 2**64 - 1
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS lab_item_refinements (
         guid INTEGER PRIMARY KEY CHECK (guid > 0),
@@ -46,8 +46,9 @@ def refine_request(payload):
     """Decode a basic refinement request and its optional NPC selection.
 
     The authored rule covers a player refining their own item with a selected
-    material stack. The Bag route sends -1 for the NPC. Reject blessings
-    and delegation.
+    material stack. The Bag route sends -1 for the NPC. Auto Refine also
+    uses -1 for an empty blessing selection. A selected blessing or
+    delegated operation is outside this route.
 
     Args:
         payload: Protobuf fields from the client request.
@@ -63,10 +64,11 @@ def refine_request(payload):
     npc_id = values.get(7)
     if (len(values) != len(fields) or values.get(1) not in (BACKPACK, EQUIPMENT_PACK)
             or not all(0 < values.get(tag, 0) <= MAX_BAG_GUID for tag in (2, 3))
-            or any(values.get(tag, 0) for tag in (4, 5, 6))
-            or (npc_id != UNSPECIFIED_NPC and not positive_item_integer(npc_id))):
+            or values.get(4, 0) not in (0, UNSPECIFIED_SELECTION)
+            or any(values.get(tag, 0) for tag in (5, 6))
+            or (npc_id != UNSPECIFIED_SELECTION and not positive_item_integer(npc_id))):
         return None
-    return RefineRequest(values[1], values[2], values[3], None if npc_id == UNSPECIFIED_NPC else npc_id)
+    return RefineRequest(values[1], values[2], values[3], None if npc_id == UNSPECIFIED_SELECTION else npc_id)
 
 
 def refinement_levels(database, role_id, item_id):

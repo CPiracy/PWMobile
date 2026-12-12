@@ -537,6 +537,35 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(state["campaign"]["items"], {"tonic": 2})
             self.assertEqual(self.act("leader", "leave"), EMPTY)
 
+    def test_only_one_authorized_member_withdraws_the_last_guild_item(self):
+        """Keep the last tonic with the winning member across a restart."""
+        with self.serve():
+            roles = {name: self.enter(name) for name in ("leader", "member")}
+            guild_id = self.act("leader", "create", name="Workshop")["guild"]["id"]
+            self.act("leader", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=guild_id)
+            self.act("leader", "set_withdraw_permission", target=roles["member"]["id"], allowed=True)
+            self.storage_action("leader", roles["leader"], "guild_deposit", "last-item")
+
+            outcomes = together(*(
+                lambda name=name: request(self.port, "POST", "/world/action", self.tokens[name], {
+                    "character_id": roles[name]["id"], "action": "guild_withdraw", "target": "tonic",
+                    "request_id": f"race-{name}",
+                }) for name in roles
+            ))
+            self.assertCountEqual([status for status, _ in outcomes], [200, 409])
+            self.assertEqual(next(body for status, body in outcomes if status == 409),
+                             {"error": "guild_storage_empty"})
+            self.assertEqual(self.storage("leader")["quantity"], 0)
+
+        with self.serve():
+            for name, (status, _) in zip(roles, outcomes, strict=True):
+                self.enter(name, roles[name])
+                state = self.call("GET", "/world/state", self.tokens[name])
+                expected = int(name == "member") + int(status == 200)
+                self.assertEqual(state["campaign"]["items"].get("tonic", 0), expected)
+                self.assertEqual(self.storage(name)["quantity"], 0)
+
     def test_guild_storage_uses_the_selected_role_within_one_account(self):
         """Keep the guild reserve and withdrawal receipt scoped to the entered role."""
         with self.serve():

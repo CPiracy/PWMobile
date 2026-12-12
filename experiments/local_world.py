@@ -1718,7 +1718,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.nearby_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.guild_chat_lock = Lock()
         self.guild_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
-        self.signal_histories = {route: deque(maxlen=GROUP_SIGNAL_LIMIT) for route in SIGNAL_ROUTES}
+        self.signal_histories = {}
         self.tls = tls
         self.clock = time
         self.game = None
@@ -1834,6 +1834,8 @@ class LocalWorldServer(ThreadingHTTPServer):
 
         Recheck the recorded audience on read. A changed membership or opt-in
         has a different identity even when the same character returns.
+        Each group has a separate buffer so another group's traffic cannot
+        evict a recent sample. Drop idle buffers when any group next polls.
 
         Args:
             database: Connection holding the current membership transaction.
@@ -1878,17 +1880,22 @@ class LocalWorldServer(ThreadingHTTPServer):
             active = {entry["token"] for peer in self.accounts.values()
                       if (entry := peer.signal_selections.get(route)) is not None and now < peer.deadline
                       and members.get(peer.character_id) == entry["identity"]}
-            history = self.signal_histories[route]
-            while history and history[0][0] <= now:
-                history.popleft()
+            for key, history in tuple(self.signal_histories.items()):
+                while history and history[0][0] <= now:
+                    history.popleft()
+                if not history:
+                    del self.signal_histories[key]
+            group = (route, membership["id"])
             if samples is not None:
                 campaign.require(selection is not None, "group_signal_disabled")
                 campaign.require(not selection["receive_only"], "group_signal_receive_only")
                 message = {"sender_id": account.character_id, "samples": samples}
+                history = self.signal_histories.setdefault(group, deque(maxlen=GROUP_SIGNAL_LIMIT))
                 history.append((now + GROUP_SIGNAL_SECONDS, token, active - {token}, message))
                 return {"status": "sent"}
             return {"enabled": selection is not None, "samples": [
-                message for _, source, audience, message in history if token in audience and source in active
+                message for _, source, audience, message in self.signal_histories.get(group, ())
+                if token in audience and source in active
             ]}
 
     def online_role_ids(self):

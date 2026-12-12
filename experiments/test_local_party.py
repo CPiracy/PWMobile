@@ -312,6 +312,32 @@ class PartyTest(unittest.TestCase):
                 self.assertNotEqual(renewed["id"], instance["id"])
                 self.assertEqual(self.call(player, "GET", path), empty)
 
+    def test_group_signal_keeps_independent_buffers_for_two_parties_in_one_zone(self):
+        """Keep a listener's recent frame while another party fills its own buffer."""
+        path = "/world/party/signal"
+        accounts = ACCOUNTS | {"east": "fourth-local-test-account-party-east"}
+        with patch("local_world.monotonic", side_effect=lambda: self.now), self.serve(accounts=accounts):
+            for player in accounts:
+                self.enter(player)
+            for speaker, listener in (("north", "west"), ("south", "east")):
+                self.join_party(speaker, listener)
+                self.call(speaker, "POST", path, {"enabled": True})
+                self.call(listener, "POST", path, {"receive_only": True})
+
+            tone = {"samples": [120, 136] * 32}
+            self.call("north", "POST", path, tone, status=201)
+            self.assertEqual(self.call("east", "GET", path)["samples"], [])
+            for index in range(33):
+                self.call("south", "POST", path, {"samples": [index] * 64}, status=201)
+            self.assertEqual(self.call("west", "GET", path)["samples"],
+                             [tone | {"sender_id": self.roles["north"]}])
+            received = self.call("east", "GET", path)["samples"]
+            self.assertEqual([frame["samples"][0] for frame in received], list(range(1, 33)))
+            self.assertEqual({frame["sender_id"] for frame in received}, {self.roles["south"]})
+            self.now += 3
+            for listener in ("west", "east"):
+                self.assertEqual(self.call(listener, "GET", path)["samples"], [])
+
     def test_group_signal_evicts_old_samples_and_expires_recent_samples(self):
         """Keep only recent short samples within the local buffer limit."""
         path = "/world/party/signal"

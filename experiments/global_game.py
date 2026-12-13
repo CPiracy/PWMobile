@@ -277,6 +277,7 @@ FORCE_POSITION = 12856
 FACE_DIRECTION = 10534
 SCENE_NOTICE = 10111
 EXIT_COPY_ENVIRONMENT = 10167
+STORY_FAILURE_EXIT_SECONDS = 30
 COPY_SCENE_LEFT_TIME = 11461
 COPY_SCENE_PROGRESS = 11038
 COPY_SCENE_RESULT = 11977
@@ -1569,6 +1570,7 @@ class GameHandler(BaseRequestHandler):
         self.visible_shared_targets = {}
         self.visible_party_drops = set()
         self.visible_copy_progress = None
+        self.story_deadline = None
         self.copy_result_sent = False
         self.scene_update_condition = Condition()
         self.scene_updates_closed = False
@@ -1958,6 +1960,10 @@ class GameHandler(BaseRequestHandler):
             wall_time = int(time())
             if self.scene_acknowledged:
                 effect_time = self.server.world.clock()
+                if self.story_timeout_due(effect_time):
+                    self.expire_story(effect_time)
+                    self.reply(HEARTBEAT, integer(1, wall_time))
+                    return
                 if self.copy_victory_due(effect_time) and self.finish_copy_victory(effect_time):
                     self.reply(HEARTBEAT, integer(1, wall_time))
                     return
@@ -2834,6 +2840,16 @@ class GameHandler(BaseRequestHandler):
                                 deadline = self.server.copy_result_until(database, self.role_id, copy_quest)
                                 if deadline is not None:
                                     victory = CopyVictory(copy_quest, deadline)
+                    if phase is not None and copy_quest.copy_scene.time_limit_seconds is not None:
+                        now = self.server.world.clock()
+                        self.story_deadline = self.server.start_story_timer(self.role_id, copy_quest, now)
+                        if self.story_timeout_due(now):
+                            self.expire_story(now)
+                            if not self.scene_acknowledged:
+                                return
+                            phase = None
+                        else:
+                            self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.story_deadline))
                     if victory is not None:
                         self.copy_victory = victory
                         now = self.server.world.clock()
@@ -6254,6 +6270,25 @@ class GameHandler(BaseRequestHandler):
         return (self.scene_acknowledged and self.next_mission_deadline is not None
                 and now >= self.next_mission_deadline)
 
+    def story_timeout_due(self, now):
+        """Check the active attempt or its post-failure exit deadline."""
+        return (self.scene_acknowledged and self.story_deadline is not None
+                and now >= self.story_deadline + (STORY_FAILURE_EXIT_SECONDS if self.copy_result_sent else 0))
+
+    def expire_story(self, now):
+        """Publish the failed result once and return to the waiting objective after the grace period.
+
+        Args:
+            now: World clock in seconds, including time spent disconnected.
+        """
+        remaining = self.story_deadline + STORY_FAILURE_EXIT_SECONDS - now
+        if remaining <= 0:
+            self.leave_scene()
+        elif not self.copy_result_sent:
+            self.reply(COPY_SCENE_RESULT, integer(1, 0) + integer(2, self.scene.class_id)
+                       + integer(11, int(remaining * 1000)))
+            self.copy_result_sent = True
+
     def copy_victory_due(self, now):
         """Check whether the current scene's committed result has finished."""
         return (self.server.has_copy_victories and self.scene_acknowledged and self.copy_victory is not None
@@ -7852,6 +7887,7 @@ class GameHandler(BaseRequestHandler):
         try:
             selected_mount_skin = self.server.persist_scene_entry(
                 self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
+                reset_story=self.server.copy_event_quests.get(saved_class) if waiting_missions else None,
                 clear_maze_phase=(self.server.maze_phase_checkpoint is not None
                                   and getattr(self, "scene", None) is not None
                                   and self.scene.class_id == MAZE_SCENE_CLASS and scene.practice_maze),
@@ -7870,6 +7906,7 @@ class GameHandler(BaseRequestHandler):
             self.visible_shared_targets.clear()
             self.visible_party_drops.clear()
             self.visible_copy_progress = None
+            self.story_deadline = None
             self.copy_result_sent = False
             self.clear_visible_practice_pet()
             with self.scene_update_condition:
@@ -8524,6 +8561,8 @@ class GlobalGameServer(ThreadingTCPServer):
             self.cultivation_mission = mission_id
             self.cultivation_target = cultivation["target_level"]
         self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
+        self.has_story_timers = any(mission.copy_scene is not None and mission.copy_scene.time_limit_seconds
+                                    for mission in self.missions.values())
         self.has_copy_victories = any(mission.copy_scene is not None and mission.copy_scene.victory_exit_seconds
                                       for mission in self.missions.values())
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
@@ -10449,7 +10488,8 @@ class GlobalGameServer(ThreadingTCPServer):
             self.advance_shared_respawns()
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
-        has_timers = (self.has_mission_timers or self.has_practice_counter_buffs or self.has_copy_victories
+        has_timers = (self.has_mission_timers or self.has_story_timers or self.has_practice_counter_buffs
+                      or self.has_copy_victories
                       or bool(self.practice_scoring) or self.has_group_copy_results or self.has_cuju_round)
         if not heartbeat_due and not has_timers:
             return
@@ -10468,7 +10508,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.has_group_copy_results and handler.group_copy_timeout_due(wall_time):
                 handler.queue_scene_update(refresh=True)
             if not heartbeat_due and not (
-                handler.mission_timer_due(wall_time) or handler.practice_counter_buff_due(wall_time)
+                handler.mission_timer_due(wall_time) or handler.story_timeout_due(wall_time)
+                or handler.practice_counter_buff_due(wall_time)
                 or handler.practice_result_due(wall_time) or handler.copy_victory_due(wall_time)
                 or (self.has_cuju_round and handler.cuju_deadline_due(wall_time))
             ):
@@ -11136,7 +11177,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return self.save_copy_position(database, account_id, restored, scene)
 
     def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False,
-                            clear_maze_phase=False):
+                            clear_maze_phase=False, reset_story=None):
         """Save the destination and reconcile travel state before sending scene packets.
 
         Args:
@@ -11146,6 +11187,7 @@ class GlobalGameServer(ThreadingTCPServer):
             position: Position to write, or None to keep the saved position.
             clear_flight: Whether the saved flight is invalid at this entry.
             clear_maze_phase: Whether this verified exit clears the maze phase.
+            reset_story: Accepted story to reset when leaving a timed attempt.
 
         Returns:
             The selected mount appearance for the destination, if available.
@@ -11153,7 +11195,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             sqlite3.Error: The scene or mount update could not be committed.
         """
-        if (position is None and not clear_flight and not clear_maze_phase
+        if (position is None and not clear_flight and not clear_maze_phase and reset_story is None
                 and (self.bag is None or not self.bag.mount_skins_enabled)):
             return None
         with closing(self.world.connect()) as database, database:
@@ -11168,6 +11210,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
                 if deleted.rowcount != 1:
                     raise sqlite3.IntegrityError("Could not clear practice flight")
+            if reset_story is not None and reset_story.copy_scene.time_limit_seconds is not None:
+                saved = database.execute("""
+                    UPDATE global_missions SET copy_event = 0, copy_deadline = NULL
+                    WHERE character_id = ? AND mission_id = ? AND stage = ?
+                """, (role["id"], reset_story.mission_id, ACCEPTED))
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not reset the timed story attempt")
             if clear_maze_phase:
                 database.execute("DELETE FROM global_maze_phase WHERE character_id = ?", (role["id"],))
             return self.restore_mount(database, role, scene)
@@ -12116,6 +12165,29 @@ class GlobalGameServer(ThreadingTCPServer):
                     return role, replace(venue, instance=row["id"])
             return self.save_copy_position(database, account_id, role, source), source
 
+    def start_story_timer(self, role_id, quest, now):
+        """Start an attempt on first acknowledgement or restore its original deadline.
+
+        Args:
+            role_id: Current character.
+            quest: Timed story in the acknowledged scene.
+            now: World clock in seconds.
+
+        Returns:
+            The persistent deadline in Unix seconds.
+
+        Raises:
+            sqlite3.IntegrityError: The accepted objective could not be updated.
+        """
+        with closing(self.world.connect()) as database, database:
+            row = database.execute("""
+                UPDATE global_missions SET copy_deadline = COALESCE(copy_deadline, ?)
+                WHERE character_id = ? AND mission_id = ? AND stage = ? RETURNING copy_deadline
+            """, (math.ceil(now) + quest.copy_scene.time_limit_seconds, role_id, quest.mission_id, ACCEPTED)).fetchone()
+            if row is None:
+                raise sqlite3.IntegrityError("Could not start the timed story attempt")
+            return row[0]
+
     def copy_result_until(self, database, role_id, quest):
         """Read the pending victory deadline for a particular role and quest."""
         row = database.execute("""
@@ -12186,6 +12258,12 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None or role["scene_class"] != copy.scene_class:
                 return None
+            if copy.time_limit_seconds is not None:
+                deadline = database.execute("""
+                    SELECT copy_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?
+                """, (role_id, quest.mission_id)).fetchone()[0]
+                if deadline is None or self.world.clock() >= deadline:
+                    return None
             if phase + 1 == len(copy.events) and not copy.defeat_targets:
                 if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
                     database.rollback()

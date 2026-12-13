@@ -64,6 +64,26 @@ class MissionPrerequisiteTest(unittest.TestCase):
                     dict(GUIDE, mission_id=2448),
                 ])
 
+    def test_story_time_limit_only_applies_to_timed_event_routes(self):
+        """Reject ambiguous deadline profiles before serving a character."""
+        route = {"scene_class": 185, "min_level": 2, "profession": 4, "excluded_missions": [],
+                 "events": [{"story": 293}], "return_position": [120, 299, 72], "time_limit_seconds": 1200}
+        invalid = [{"time_limit_seconds": value} for value in (0, -1, True, 1.5, None)]
+        for change in [*invalid, {"defeat_targets": [999]}, {"announce_first_event_on_assignment": True}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse_missions(dict(GUIDE, mission_id=713, action={"copy_scene": route | change}))
+
+    def test_older_story_progress_survives_the_deadline_migration(self):
+        """Keep existing characters on the same phase without assigning a timer."""
+        with closing(sqlite3.connect(":memory:")) as database:
+            database.execute("CREATE TABLE global_missions (character_id, mission_id, stage, copy_event)")
+            database.execute("INSERT INTO global_missions VALUES (1, 713, 1, 2)")
+            initialize_missions(database)
+            initialize_missions(database)
+            self.assertEqual(database.execute(
+                "SELECT character_id, mission_id, stage, copy_event, copy_deadline FROM global_missions"
+            ).fetchall(), [(1, 713, 1, 2, None)])
+
     def test_copy_scene_admission_checks_level_and_excluded_mission_on_the_same_role(self):
         portal = {"scene_class": 185, "min_level": 2, "profession": 4, "excluded_missions": [1982]}
         alternate = dict(GUIDE, mission_id=1982)

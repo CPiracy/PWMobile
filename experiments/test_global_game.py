@@ -23662,6 +23662,106 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(11257, mission)
                 self.assertEqual(self.take(client, 10482), {2: 0})
 
+    def test_story_copy_timeout_preserves_the_mission_and_allows_a_fresh_attempt(self):
+        """Keep the original deadline across restarts and reject a late final event."""
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 4, 1) + cell * 4)
+        source = Scene(592, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        destination = Scene(605, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                            exit_to=592, environment_id=1)
+        npc = {"data_id": 22501, "position": list(source.spawn), "radius": 1}
+        quest = {"mission_id": 5602, "scene_class": 592, "npc": npc, "turn_in_npc": npc,
+                 "action": {"copy_scene": {"scene_class": 605, "min_level": 1, "profession": 1,
+                                           "excluded_missions": [], "return_position": list(source.spawn),
+                                           "time_limit_seconds": 1200,
+                                           "events": [{"story": 293}, {"cutscene": 570}]}}}
+        run = partial(self.serve, source, extra_scenes=(destination,), quest=quest)
+        mission = integer(1, 5602)
+        now = 10000
+
+        def state(stage):
+            self.assertEqual(self.take(client, 11827), {1: 5602, 2: 0, 3: stage})
+
+        def begin(deadline):
+            self.read_scene(client, role, class_id=605, include_config=False)
+            state(1)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 11461), {1: deadline})
+            self.assertEqual(self.take(client, 12974), {1: 293})
+            self.take(client, 12908)
+            client.send(11566, integer(1, 293))
+            self.assertEqual(self.take(client, 11370), {1: 570})
+
+        with run() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            web.clock = lambda: now
+            self.take(client, 10003)
+            role = self.create(client, "TimedTrail")
+            self.read_scene(client, role, class_id=592)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11306)
+            client.send(11257, mission)
+            self.take(client, 10482)
+            state(1)
+            state(3)
+            begin(11200)
+
+        now = 11199
+        with run() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            web.clock = lambda: now
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, class_id=605)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 11461), {1: 11200})
+            self.assertEqual(self.take(client, 11370), {1: 570})
+            self.take(client, 12908)
+            self.take(client, 11306)
+            now = 11200
+            client.send(11841, integer(1, 570))
+            self.assertEqual(self.take(client, 11977), {1: 0, 2: 605, 11: 30000})
+            client.send(11841, integer(1, 570))
+            self.flush_commands(client)
+            now += 30
+            state(3)
+            state(3)
+            self.take(client, 10167)
+            self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), source.spawn)
+            client.send(10276, integer(1, 1))
+            client.send(12895, mission)
+            self.assertEqual(self.take(client, 12550), {1: 5602, 2: 0})
+            client.send(11385, mission)
+            begin(12430)
+
+        now = 12461
+        with run() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            web.clock = lambda: now
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, class_id=605)
+            client.send(10276, integer(1, 1))
+            state(3)
+            state(3)
+            self.take(client, 10167)
+            self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), source.spawn)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11306)
+            client.send(11385, mission)
+            begin(13661)
+            client.send(11841, integer(1, 570))
+            state(2)
+            self.take(client, 10167)
+            self.assertEqual(self.read_scene(client, role, class_id=592, include_config=False), source.spawn)
+
+            with closing(web.connect()) as database:
+                self.assertEqual(database.execute(
+                    "SELECT stage, copy_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?",
+                    (role, 5602),
+                ).fetchone()[:], (2, None))
+
     def test_story_copy_preserves_party_phases_if_completion_write_is_skipped(self):
         """Keep a late member's phase and retry the leader's uncommitted completion."""
         from inspect_poles import PoleGrid

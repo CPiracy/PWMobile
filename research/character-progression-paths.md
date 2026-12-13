@@ -165,7 +165,9 @@ TCP проверяет отказ при 999 серебра, откат, пов�
 
 У Strength нажатие на [сундук](screenshots/conquest-1213/artifact-preview.png) показывает содержимое Strength Pack. [Значок сертификата](screenshots/conquest-1213/artifact-path.png) ведёт к [списку Daily](screenshots/conquest-1213/artifact-events.png) с [порогами допуска](screenshots/conquest-1213/artifact-gates.png). В [карточке Paperclip for Villa](screenshots/conquest-1213/artifact-paperclip.png) указаны одиночный режим и сброс в 04:00. На уровне 20 нажатие Go дало [отказ](screenshots/conquest-1213/artifact-denied.png).
 
-Подтверждён доступ к списку целей. Получение артефакта, влияние на BR и рост Pact или Sync требуют отдельной проверки. Для этой проверки в [#88](https://github.com/CPiracy/PWMobile/issues/88) достаточно персонажа с уже открытым артефактом и материалами.
+На уровне 25 гость запустил Paperclip for Villa и [завершил десять обменов](ui-acceptance.md#награда-celestial-guidance-за-paperclip). На уровне 43 в Seven Sacred Treasures [Strength стал 1/7](screenshots/conquest-1213/div25-strength.png), остальные шесть целей остались на нуле. После смены персонажа и нового входа [сохранился 1/7](screenshots/conquest-1213/div25-strength-reentry.png). Таким образом, для проверенной цепочки в Daily засчитали десять обменов, а для Strength одно выполнение события. Отдельно в Celestial Guidance получили три Mirage Stone. Момент изменения Strength внутри цепочки не фиксировали.
+
+Подтверждён первый шаг Strength. Получение артефакта, влияние на BR и рост Pact или Sync требуют отдельной проверки. Для этой проверки в [#88](https://github.com/CPiracy/PWMobile/issues/88) достаточно персонажа с уже открытым артефактом и материалами.
 
 ## Проверенные серверные профили
 

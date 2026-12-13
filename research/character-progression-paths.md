@@ -570,7 +570,7 @@ Global 17990 проверяет `OpenFaZe` и `UnlockNewFunction[294]` пере�
 следующего доступного спутника через `GetNextEidolonFightGuid`. Для
 выбранного GUID `SendSummonEidolon` (`0x2E30BF4`) отправляет `10365` с
 `uint64` в поле 1. Если результат выбора равен `ulong.MaxValue`, HUD
-пропускает отправку. Штатный способ отзыва остаётся открытым.
+пропускает отправку. В интерфейсе отзыв выполняет Recall. Форму запроса отзыва не проверяли.
 
 В обработчике `11999` (`0x58CCE3C`) тип лежит в поле 1, GUID в поле 2.
 `SYNC=0` обновляет активный GUID, `REQ_CALLBACK=1` передаёт управление
@@ -580,8 +580,16 @@ Global 17990 проверяет `OpenFaZe` и `UnlockNewFunction[294]` пере�
 коллекции. [Обычный питомец](../experiments/README.md#призыв-и-отзыв-обычного-питомца)
 
 Для приёмки нужны список принадлежащих роли Eidolon, один штатный выбор
-с парой `10365`/`11999`, наблюдатель и повторный вход. Если интерфейс даёт
-отозвать спутника, записать это действие отдельно. [#23](https://github.com/CPiracy/PWMobile/issues/23)
+с парой `10365`/`11999`, наблюдатель и повторный вход. Отзыв со стороны владельца проверен ниже. [#23](https://github.com/CPiracy/PWMobile/issues/23)
+
+### Призыв и отзыв Mount Spirit на Conquest
+
+13 декабря 2026 года, Global 17990 / ASTC 3718. На гостевой роли в [Archive](screenshots/conquest-1213/moon-archive.png) у Mount Spirit указан класс C, тип PATK, Level 30 и [источник Quest](screenshots/conquest-1213/moon-source.png). После Pleasant Surprise у торговца спутниками роль уровня 44 получила [Mount Spirit с рейтингом 48](screenshots/conquest-1213/eidolon-owned.png). В шапке указан Level 30, на шкале развития Lv.1 и 0/8. Базовое умение [Attack](screenshots/conquest-1213/eidolon-attack.png) отображается отдельно от изучаемых книг.
+
+- [Fight](screenshots/conquest-1213/eidolon-fight.png) сменил кнопку на Recall и поднял BR с 11131 до 11179. [Recall](screenshots/conquest-1213/eidolon-recall.png) вернул Fight и BR 11131. Спутник остался в списке. Release не использовали.
+- После второго Fight, выхода в выбор персонажей и входа той же ролью [на экране появился Mount Spirit](screenshots/conquest-1213/eidolon-hud.png). В [карточке](screenshots/conquest-1213/eidolon-restored.png) сохранились активный статус Recall, рейтинг 48, Growth Rate 0.871 и исходные параметры.
+
+Это наблюдение со стороны владельца. Для [#23](https://github.com/CPiracy/PWMobile/issues/23) видимость у другого игрока и сетевое сообщение отзыва не проверены. [Локальная проверка группы](../experiments/test_local_party.py) использует учебного спутника.
 
 ## Штатный Train у участника гильдии
 

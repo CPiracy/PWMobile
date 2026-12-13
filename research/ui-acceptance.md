@@ -1603,6 +1603,16 @@ Windows AVD, гостевая роль уровня 19. Проверили дв�
 [Справка](screenshots/conquest-1213/sign-rules.png) указывает 28 дней и обновление
 в 04:00. Саму смену суток и позднюю отметку на Conquest не наблюдали.
 
+### Награда Celestial Guidance за Paperclip
+
+13 декабря 2026 года на US-098 Conquest (Global 17990 / ASTC 3718) гость прошёл Paperclip for Villa. В [Daily до старта](screenshots/conquest-1213/div25-daily.png) было 0/10 попыток. После десяти обменов и возврата к Mopey Lee строка стала [Completed, Chances 10/10, Activity 10/10](screenshots/conquest-1213/div25-complete.png). Общая активность выросла до 10. Первый порог награды за активность равен 20.
+
+1. В [Celestial Guidance, Day 1](screenshots/conquest-1213/celestial-open.png) цель Complete Paperclip for Villa 1 time стала доступна к выдаче. До получения было 0 звёзд и [15 камней в Bag](screenshots/conquest-1213/celestial-before.png). Подсказки [награды](screenshots/conquest-1213/celestial-stone.png) и [стопки](screenshots/conquest-1213/celestial-kind.png) указывают на привязанный Mirage Stone.
+2. Одно нажатие Available дало [три камня и одно очко](screenshots/conquest-1213/celestial-claim.png). Строка переместилась вниз со [статусом Claimed](screenshots/conquest-1213/celestial-claimed.png). В [Bag осталось 37 занятых ячеек](screenshots/conquest-1213/celestial-after.png), стопка выросла до 18.
+3. После Settings → Characters и входа той же ролью снова нажали [Claimed](screenshots/conquest-1213/celestial-repeat.png). Сохранилась одна звезда, [18 камней](screenshots/conquest-1213/celestial-restored.png) и [10/10 в Daily](screenshots/conquest-1213/div25-complete-reentry.png). Повторной выдачи в интерфейсе нет.
+
+Для [#21](https://github.com/CPiracy/PWMobile/issues/21) это отдельная награда за выполненную цель события. Здесь нет выбора предмета. Условие выдачи Qixi S-Box и сброс в 04:00 этот опыт не проверяет. На стенде [проверены однократность и независимость наград](../experiments/test_local_campaign.py) на учебных заданиях.
+
 ### Награда за двадцатый уровень и выбор плаща
 
 US-098 Conquest, 13 декабря 2026 года, Global 17990 / ASTC 3718. Один гостевой персонаж до и после повышения уровня.

@@ -910,6 +910,18 @@ SQLite сохранила стадию 3 у 257 и 224, Spirit 5050 и сере�
 
 Следующий Continue отправил `11257 {1:311}` для First Jump. Стенд вернул `10482 {2:0}`. Для 311 в этом профиле нет сценария. [Наблюдавшийся маршрут First Jump](navigation.md#first-jump-в-исходном-etherblade)
 
+### Ascend после остановки клиента в Heavenfall Tower
+
+13 декабря 2026 года, US-098 Conquest, оригинальный Global 17990 / ASTC 3718. Один гостевой Blademaster 43-го уровня прошёл участок основной цепочки.
+
+1. В [Ascend](screenshots/conquest-1213/ascend-quest.png) требовался первый этаж Heavenfall Tower. Обещаны 100 серебра и 20 Spirit. Go открыла [Daily](screenshots/conquest-1213/ascend-daily.png). В [карточке](screenshots/conquest-1213/ascend-info.png) указаны одиночный режим, уровень 27 и сброс в 04:00. На [Normal](screenshots/conquest-1213/ascend-select.png) открыт F1 при BR 10436, рекомендовано 6282. Доступны десять попыток Challenge.
+2. Сразу после Challenge, ещё до загрузки этажа, появились [5 очков активности](screenshots/conquest-1213/ascend-activity.png). На первом этаже включили Auto. [Success](screenshots/conquest-1213/ascend-success.png) показал Mirage Stone ×3, Divinity 100 и переход на F2 по таймеру. Клиент автоматически продолжил прохождение.
+3. На F3 остановили приложение, заново запустили его и выбрали ту же роль. При загрузке [цель уже зелёная](screenshots/conquest-1213/ascend-resume.png). Персонаж вернулся к Booker в Celestial Vale. В [списке Main Quest](screenshots/conquest-1213/ascend-done.png) у Ascend исчезло 0/1. В [Bag](screenshots/conquest-1213/ascend-bag.png) было 24 Mirage Stone против [18 до башни](screenshots/conquest-1213/celestial-restored.png). Это итог нескольких этажей.
+4. В [Daily](screenshots/conquest-1213/ascend-resumed-daily.png) показаны Chances 1/10 и Activity 5/5, общая активность 15 вместо 10. Пока был открыт список, баланс изменился [с 199440 до 199540](screenshots/conquest-1213/ascend-paid.png). Это совпадает с заявленной наградой Ascend. Отдельно Spirit не измеряли. Повторный просмотр [этажей](screenshots/conquest-1213/ascend-resumed-tower.png) показал F3 Cleared, F4 Available и девять оставшихся попыток. Точный момент зачёта F3 относительно остановки не установлен.
+5. Без повторного входа на F1 появились Raise Your Skills и Narrow Escape. В Archosaur City [продолжился диалог](screenshots/conquest-1213/ascend-story.png). Дальнейший [отказ из-за заполненной сумки](screenshots/conquest-1213/ascend-denied.png) относится к последующему участку.
+
+Для [#53](https://github.com/CPiracy/PWMobile/issues/53) подтверждено восстановление выполненной цели после остановки процесса. Повторную сдачу Ascend не вызывали. Класс карты по одному названию не определяли. [Локальные тесты](../experiments/test_global_game.py) проверяют восстановление боевой цели и однократное зачисление за настроенные задания. Полный маршрут Ascend на стенде остаётся открытым.
+
 ### Автоматическая сдача First Jump
 
 В сохранённой сессии оригинала действие у коробки отправило `12040`. Сервер подтвердил `11827` для 311 в стадии 2, принял 312 через `10482`, прислал для него стадии 1 и 2 и завершил 311 ответом `12550`. Отдельного запроса сдачи `12895` у коробки в этом фрагменте нет. Номер пакета и порядок ответов сверены по записи, поля клиентского запроса взяты из схемы `CG_MISSION_STATE` целевой сборки.

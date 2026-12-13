@@ -31028,6 +31028,16 @@ class GlobalGameTest(unittest.TestCase):
                     self.flush_commands(a)
                     self.flush_commands(b)
                 exchange(a, "Привет гильдии", owner_actor, (a, b))
+                status, state = request(web.server_port, "POST", "/world/friends", member,
+                                        {"action": "block", "target": owner_id})
+                self.assertEqual(status, 200, state)
+                exchange(a, "Muted for member", owner_actor, (a,))
+                self.flush_commands(b)
+                status, state = request(web.server_port, "POST", "/world/friends", member,
+                                        {"action": "unblock", "target": owner_id})
+                self.assertEqual(status, 200, state)
+                exchange(a, "Visible after unblock", owner_actor, (a, b))
+                self.flush_commands(c)
                 reply_sequence = exchange(b, "Reply to guild", member_actor, (b, a))
                 if guild_horn_item_id is not None:
                     next_sequence = b.sequence
@@ -31068,18 +31078,8 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(database.execute(
                             "SELECT quantity FROM global_bag WHERE character_id=? AND item_id=?",
                             (owner_id, guild_horn_item_id),
-                        ).fetchone()[0], 9)
+                        ).fetchone()[0], 7)
                     return
-                status, state = request(web.server_port, "POST", "/world/friends", member,
-                                        {"action": "block", "target": owner_id})
-                self.assertEqual(status, 200, state)
-                exchange(a, "Muted for member", owner_actor, (a,))
-                self.flush_commands(b)
-                status, state = request(web.server_port, "POST", "/world/friends", member,
-                                        {"action": "unblock", "target": owner_id})
-                self.assertEqual(status, 200, state)
-                exchange(a, "Visible after unblock", owner_actor, (a, b))
-                self.flush_commands(c)
                 c.send(10879, text(1, "Outsider") + channel)
                 for payload in (text(1, "Spoofed address") + channel + integer(5, roles[2]),
                                 text(1, "Spoofed guild") + channel + integer(7, guild_id),

@@ -6177,6 +6177,9 @@ class GameHandler(BaseRequestHandler):
             if attributes:
                 self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
             self.reply(MISSION_COMMIT_RESULT, response)
+        formation = self.server.card_formation
+        if formation is not None and formation.role_id == self.role_id and formation.reward_mission_id == mission_id:
+            self.sync_card_formation()
         if advanced or quest.unlock_function is not None:
             self.sync_mission_function_unlocks(role)
 
@@ -8494,6 +8497,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        if (self.card_formation is not None and self.card_formation.reward_mission_id is not None
+                and self.card_formation.reward_mission_id not in self.missions):
+            raise ValueError("Rune reward requires a configured mission")
         self.mission_function_unlocks = tuple(mission for mission in self.missions.values()
                                               if mission.unlock_function is not None)
         self.cultivation_mission = None
@@ -12292,6 +12298,8 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE" if upgrade else "BEGIN")
             if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
                 raise RuleError("character_not_found", 404)
+            if not formation.available(database):
+                raise RuleError("card_formation_unavailable", 404)
             rank = formation.card_rank(database)
             if upgrade:
                 if rank:

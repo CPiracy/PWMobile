@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import sqlite3
 
 from global_inventory import positive_item_integer
+from global_missions import mission_is_turned_in
 from global_wire import blob, integer, scalar_fields
 
 
@@ -101,6 +102,7 @@ class CardFormation:
     upgrade_material_id: int | None = None
     upgrade_material_quantity: int = 0
     rank_material_guid: int | None = None
+    reward_mission_id: int | None = None
 
     @classmethod
     def parse(cls, config):
@@ -117,8 +119,8 @@ class CardFormation:
         """
         if config is None:
             return None
-        if (not isinstance(config, dict)
-                or config.keys() - {"upgrade", "array_count", "rank_material_guid"} != {"role_id", "guid", "card_id", "slots"}):
+        optional = {"upgrade", "array_count", "rank_material_guid", "reward_mission_id"}
+        if not isinstance(config, dict) or config.keys() - optional != {"role_id", "guid", "card_id", "slots"}:
             raise ValueError("Card formation requires role_id, guid, card_id and slots")
         for field in ("role_id", "guid", "card_id"):
             limit = 2**31 if field == "card_id" else 2**63
@@ -132,6 +134,8 @@ class CardFormation:
         array_count = config.get("array_count", 1)
         if type(array_count) is not int or array_count not in (1, 2):
             raise ValueError("Card formation array_count must be one or two")
+        if "reward_mission_id" in config and not positive_item_integer(config["reward_mission_id"]):
+            raise ValueError("Rune reward requires a positive mission ID")
         upgrade = config.get("upgrade")
         rank_material_guid = config.get("rank_material_guid")
         if "rank_material_guid" in config and (
@@ -148,8 +152,19 @@ class CardFormation:
             material_id, quantity = upgrade["item_id"], upgrade["quantity"]
         return cls(
             config["role_id"], config["guid"], config["card_id"], frozenset(slots), array_count,
-            material_id, quantity, rank_material_guid,
+            material_id, quantity, rank_material_guid, config.get("reward_mission_id"),
         )
+
+    def available(self, database):
+        """Check ownership against the committed quest reward.
+
+        Args:
+            database: Connection used to read or change the formation.
+
+        Returns:
+            Whether the configured role has earned the cards or starts with them.
+        """
+        return self.reward_mission_id is None or mission_is_turned_in(database, self.role_id, self.reward_mission_id)
 
     def requested_change(self, payload):
         """Accept placement or removal of the prepared card in a valid slot.
@@ -262,11 +277,13 @@ class CardFormation:
             rank_up: Whether to consume the prepared duplicate and save the first rank.
 
         Returns:
-            Encoded card information and six slot positions, or None for a stale removal.
+            Encoded cards and slots, or None if unavailable or refused.
 
         Raises:
             sqlite3.Error: SQLite could not record or read the placement.
         """
+        if not self.available(database):
+            return None
         sync_type = INITIAL
         rank = self.card_rank(database)
         if rank_up:

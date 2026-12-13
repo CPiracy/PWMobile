@@ -2037,6 +2037,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-card-formations", type=Path, help="JSON profile for a prepared card and its slots")
     parser.add_argument("--game-fate-presets", action="store_true",
                         help="enable selection of saved local Fate Chart presets")
+    parser.add_argument("--game-fate-min-level", type=int,
+                        help="minimum character level for Fate Chart presets (239 for Global JD)")
     parser.add_argument("--game-partnership-snapshots", action="store_true",
                         help="restore accepted local partner identity after scene entry")
     parser.add_argument("--game-partnership-share", action="store_true",
@@ -2077,6 +2079,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-item-combine requires --game-bag with the material and product items")
     if args.game_test_guild_auction_membership_24h and not args.game_test_guild_auction:
         parser.error("--game-test-guild-auction-membership-24h requires --game-test-guild-auction")
+    if args.game_fate_min_level is not None and (not args.game_fate_presets or args.game_fate_min_level < 1):
+        parser.error("--game-fate-min-level requires --game-fate-presets and a positive level")
     if args.game_home_min_level is not None and args.game_home_scene is None:
         parser.error("--game-home-min-level requires --game-home-scene")
     if args.game_meridians is not None and args.game_bag is None:
@@ -2415,7 +2419,8 @@ def main(argv=None, *, game_factory=None):
                     **({"guild_training": guild_training} if guild_training is not None else {}),
                     **({"partnership_snapshots": True} if args.game_partnership_snapshots else {}),
                     **({"partnership_share": True} if args.game_partnership_share else {}),
-                    **({"fate_presets": True} if args.game_fate_presets else {}),
+                    **({"fate_presets": True, "fate_min_level": args.game_fate_min_level}
+                       if args.game_fate_presets else {}),
                     **({"card_formations": cards} if cards is not None else {}),
                     **({"guild_alliance_accept": True} if args.game_guild_alliance_accept else {}),
                     **({"guild_alliance_propose": True} if args.game_guild_alliance_propose else {}),

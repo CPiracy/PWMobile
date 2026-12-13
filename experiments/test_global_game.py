@@ -28746,6 +28746,39 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.assertEqual(dict(scalar_fields(self.take(client, 11656)[1]))[3], 1)
 
+    def test_fate_preset_requires_the_configured_level_on_entry_and_selection(self):
+        """Keep locked profiles read-only and restore the chosen preset at the threshold."""
+        factory = partial(GlobalGameServer, fate_presets=True, fate_min_level=239)
+        serve = partial(self.serve, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+        config = {587: 0, 2135: 1}
+        with serve() as (web, game), closing(web.connect()) as database:
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "FateGate")
+                self.read_scene(client, role, config=config)
+                database.execute("UPDATE global_role_stats SET level = 238 WHERE character_id = ?", (role,))
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                client.send(12723, integer(1, 1))
+                self.flush_commands(client)
+                self.assertIsNone(database.execute("SELECT preset_id FROM global_fate_presets").fetchone())
+                database.execute("UPDATE global_role_stats SET level = 239 WHERE character_id = ?", (role,))
+                client.send(12723, integer(1, 2))
+                self.assertEqual(self.take(client, 10525)[5], 2)
+                database.execute("UPDATE global_role_stats SET level = 238 WHERE character_id = ?", (role,))
+                client.send(12723, integer(1, 0))
+                self.flush_commands(client)
+                database.execute("UPDATE global_role_stats SET level = 239 WHERE character_id = ?", (role,))
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, level=239, config=config)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12432)
+            self.assertEqual(self.take(client, 10525)[5], 2)
+
     def test_fate_preset_switches_only_the_selected_roles_saved_preset(self):
         """Use the client preset selector and restore the saved choice after a restart."""
         config = {587: 0, 2135: 1}

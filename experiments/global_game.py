@@ -5172,6 +5172,11 @@ class GameHandler(BaseRequestHandler):
         with closing(self.server.world.connect()) as database, database:
             if selected is not None:
                 database.execute("BEGIN IMMEDIATE")
+            if self.server.fate_min_level is not None and database.execute(
+                "SELECT 1 FROM global_role_stats WHERE character_id = ? AND level >= ?",
+                (self.role_id, self.server.fate_min_level),
+            ).fetchone() is None:
+                return
             snapshot = global_fate_presets.snapshot(database, self.role_id, selected=selected)
         self.reply(global_fate_presets.SYNC_FATE, snapshot)
 
@@ -8374,7 +8379,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
                  guild_horn=False, guild_horn_item_id=None, loudspeaker_item_id=None,
                  guild_alliance_accept=False, currency_exchange=None,
-                 partnership_snapshots=False, partnership_share=False, fate_presets=False,
+                 partnership_snapshots=False, partnership_share=False, fate_presets=False, fate_min_level=None,
                  guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
         """Initialize the game service with scene and feature profiles.
@@ -8435,6 +8440,7 @@ class GlobalGameServer(ThreadingTCPServer):
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             partnership_share: Send snapshots and enable the client certificate export menu.
             fate_presets: Enable the three selectable presets for each local role.
+            fate_min_level: Optional minimum saved role level for viewing and selecting presets.
             card_formations: Optional authored owner, card and ordinary slot positions.
             guild_alliance_accept: Enable TCP responses to existing authored guild proposals.
             guild_alliance_propose: Allow guild leaders to submit authored alliance proposals over TCP.
@@ -8482,7 +8488,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_alliance_propose = guild_alliance_propose
         self.partnership_snapshots = partnership_snapshots or partnership_share
         self.partnership_share = partnership_share
+        if fate_min_level is not None and (not fate_presets or not positive_item_integer(fate_min_level)):
+            raise ValueError("A Fate Chart level requires enabled presets and a positive level")
         self.fate_presets = fate_presets
+        self.fate_min_level = fate_min_level
         self.card_formation = global_card_formation.CardFormation.parse(card_formations)
         self.nearby_chat_radius = nearby_chat_radius
         self.scene_connections_closed = False

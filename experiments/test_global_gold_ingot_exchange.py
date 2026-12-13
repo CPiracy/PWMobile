@@ -32,6 +32,30 @@ class GoldIngotExchangeTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             yield client
 
+    def test_coin_exchange_matches_two_observed_quotes_after_restart(self):
+        """Check each observed settlement independently of intervening balance changes."""
+        factory = partial(GlobalGameServer, currency_exchange={"rate": 10, "fee": 0})
+        cases = ((1, 282724, 24, 282734, 23), (3, 283262, 23, 283292, 20))
+        with self.serve(game_factory=factory) as (web, game):
+            saved = {}
+            for amount, silver, gold, final_silver, final_gold in cases:
+                role = game.create_role("local", f"Coins{amount}", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31},
+                                        (42, 131))["id"]
+                with closing(web.connect()) as database, database:
+                    database.executemany("INSERT INTO global_wallet VALUES (?, ?, ?)",
+                                         ((role, 0, silver), (role, 1, gold)))
+                with self.enter(web, game, role) as client:
+                    self.assertEqual(self.take(client, 12432), {1: role, 10: silver, 11: gold})
+                    client.send(12878, integer(1, 1) + integer(2, 0) + integer(3, amount) + integer(4, 1))
+                    saved[role] = {1: role, 10: final_silver, 11: final_gold}
+                    self.assertEqual(self.take(client, 12432), saved[role])
+                    self.assertEqual(self.take(client, 11952), {1: 1, 2: 1})
+
+        with self.serve(game_factory=factory) as (web, game):
+            for role, expected in saved.items():
+                with self.enter(web, game, role) as client:
+                    self.assertEqual(self.take(client, 12432), expected)
+
     def test_three_sources_share_the_silver_limit_without_spending_bound_ingots(self):
         """Keep the synthetic refund separate from three exchanges sharing the silver limit."""
         profile = {"rate": 7, "fee": 2, "allow_silver_ingots": True, "allow_gold_ingots": True}

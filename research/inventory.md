@@ -151,6 +151,34 @@ TCP-тесты проверяют пять валют, восстановлен�
 
 Сервер перезапущен с пустым каталогом ваучеров. Штатный вход восстановил четыре остатка, а запоздалый повтор вернул ту же квитанцию, сохранил SQLite побайтно и не отправил новое обновление кошелька. Сценарий подтверждает отображение тестового HTTP-начисления в APK. Для #19 остаются выбор и отмена тестового продукта в штатном Recharge, зачисление от его провайдера и повтор его уведомления. [После перезапуска](screenshots/inventory/wallet-use-voucher/after-restart.png) · [Снимки и ответы](screenshots/inventory/wallet-use-voucher/observations.json) · [#19](https://github.com/CPiracy/PWMobile/issues/19)
 
+#### Обмен монет в исходном Conquest
+
+14 декабря 2026 года, Global 1.799.0.3718, US-098 Conquest, Guest уровня 44.
+В Bag нажали плюс у Silver Coin и выбрали Gold Coin в Currency Exchange.
+После ввода количества Confirm закрывает клавиатуру. Операцию проводит Exchange.
+
+| Действие | Gold Coin | Silver Coin | Что видно |
+|---|---:|---:|---|
+| [Ввод одной монеты](screenshots/conquest-1214/preview.png) | 24 | 282724 | Предпросмотр 10 |
+| [Exchange](screenshots/conquest-1214/credited.png) | 23 | 282734 | Get Silver Coins 10 |
+| [Max](screenshots/conquest-1214/maximum.png) и [Cancel](screenshots/conquest-1214/cancelled.png) | 23 | 282734 | Предпросмотр 230, остатки прежние |
+| [Первый повторный вход](screenshots/conquest-1214/first-return.png) | 23 | 283262 | Серебра на 528 больше |
+| [Ввод трёх монет](screenshots/conquest-1214/three.png) | 23 | 283262 | Предпросмотр 30 |
+| [Exchange](screenshots/conquest-1214/three-result.png) | 20 | 283292 | Get Silver Coins 30 |
+| [Второй повторный вход](screenshots/conquest-1214/second-return.png) | 20 | 283917 | Серебра на 625 больше |
+
+В обоих обменах зачислена полная сумма предпросмотра. Списанные Gold Coin
+после перезапуска клиента не восстановились. До каждого открытия Bag
+продолжался сюжет в Archosaur Outskirts. Источник дополнительных 528 и 625
+не установлен. По этим кадрам нельзя подтвердить неизменность серебра
+при входе или отсутствие комиссии для других сумм.
+
+[Локальный тест](../experiments/test_global_gold_ingot_exchange.py) проверяет
+две пары начальных и конечных остатков на отдельных ролях при `rate=10`,
+`fee=0`. После перезапуска сервера обе пары сохранились. На исходной роли
+остатки слитков нулевые. Для Silver Ingot и Gold Ingot видны курсы 600
+и 6000, фактическое списание слитков здесь не проверено. [#19](https://github.com/CPiracy/PWMobile/issues/19)
+
 ### Постоянные облики маунтов
 
 6 декабря 2026 года LabActivity применил Gale: Yellow в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. Кнопка Use отправила 10894 для GUID 5. Сервер очистил слот и отправил 13062 с FashionBase 91, Deadline −1 и открытым цветом 7. SQLite подтвердила пустую сумку и владение цветом. В первом прогоне вкладка Mount открылась с пустым списком. После перезапуска сервера с девятью позициями CurFashionId и ShowFashion обычный вход восстановил каталог. В Skins → Mount фильтр Purchased only оставил один Gale. Выбор показал облик Light Yellow, изображение маунта и кнопку Equip. [Коллекция после повторного входа](screenshots/inventory/labactivity-gale-yellow-owned.png). [Кнопка Use](screenshots/inventory/labactivity-gale-use.png) · [Вкладка Mount](screenshots/inventory/labactivity-gale-mount.png) · [Приёмка #167](https://github.com/CPiracy/PWMobile/issues/167)

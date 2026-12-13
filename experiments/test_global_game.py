@@ -10069,6 +10069,59 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(storage(owner, leader, withdraw)["bag"]["items"], [stack, bound])
             guild(owner, "leave")
 
+    def test_guild_stack_waits_for_bag_space_and_updates_only_the_connected_recipient(self):
+        """Keep both live bags consistent with a refused and retried guild transfer."""
+        bag = {"slots": 1, "items": {"71001": {"max_stack": 10, "bound": False, "discardable": True}}}
+        factory = partial(GlobalGameServer, guild_storage_slots=1)
+
+        def update(client):
+            packet = self.take(client, 10408)
+            self.assertEqual((packet[1], packet[2]), (0, 0))
+            return dict(scalar_fields(packet[3]))
+
+        def join(client, account, name, quantity):
+            self.take(client, 10003)
+            role = self.create(client, name)
+            self.read_scene(client, role)
+            self.assertTrue(game.grant_item(account, role, 71001, quantity))
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            return role, update(client)
+
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            owner, first = self.ticket(web, TEST_KEY)
+            other, second = self.ticket(web, OTHER_KEY)
+            with self.connect(game, first) as sender, self.connect(game, second) as recipient:
+                leader, stack = join(sender, "local", "PineSender", 4)
+                member, full = join(recipient, "second", "PineReceiver", 10)
+                with closing(web.connect()) as database, database:
+                    local_guild.create(database, leader, "Pine")
+                    local_guild.apply(database, leader, "local", {"action": "invite", "target": member})
+                    local_guild.accept(database, member, local_guild.membership(database, leader)["id"])
+                    local_guild.apply(database, leader, "local",
+                                      {"action": "set_withdraw_permission", "target": member, "allowed": True})
+
+                path = f"/characters/{member}/guild-storage"
+                deposit = {"action": "deposit", "guid": stack[2]}
+                withdraw = deposit | {"action": "withdraw"}
+                status, stored = request(web.server_port, "POST", f"/characters/{leader}/guild-storage", owner, deposit)
+                self.assertEqual(status, 200, stored)
+                empty = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+                self.assertEqual(update(sender), empty)
+                self.assertEqual(request(web.server_port, "POST", path, other, withdraw)[0], 409)
+                status, state = request(web.server_port, "GET", path, other)
+                self.assertEqual(status, 200)
+                self.assertEqual(state["storage"], stored["storage"])
+                self.assertEqual(state["bag"]["items"][0]["guid"], full[2])
+                self.flush_commands(recipient)
+                recipient.send(10310, integer(1, full[2]))
+                self.assertEqual(update(recipient), empty)
+                self.assertEqual(request(web.server_port, "POST", path, other, withdraw)[0], 200)
+                self.assertEqual(update(recipient), stack)
+                self.assertEqual(request(web.server_port, "POST", path, other, withdraw)[0], 409)
+                self.flush_commands(recipient)
+                self.flush_commands(sender)
+
     def test_guild_storage_rolls_back_a_failed_write_and_settles_one_withdrawal(self):
         """Keep exactly one copy across two accounts and an independent guild."""
         from threading import Barrier

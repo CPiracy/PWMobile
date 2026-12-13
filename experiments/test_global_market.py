@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -140,6 +141,51 @@ class GlobalMarketTest(unittest.TestCase):
         self.assertIsNone(market_for_owner(self.database, SELLER))
         self.assertIsNone(self.purchase(remaining))
         self.assertEqual(self.balance(SELLER, SILVER_COIN), 10_000)
+
+    def test_missing_market_writes_never_duplicate_or_lose_the_stack(self):
+        """Keep the original owner, balance and mail when SQLite skips a required row."""
+        with self.skipped_write("INSERT ON global_markets"), self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            open_market(self.database, OTHER, "Reserve", quota=60)
+        self.assertIsNone(market_for_owner(self.database, OTHER))
+
+        for operation in ("DELETE ON global_bag", "INSERT ON global_market_lots"):
+            with self.subTest(operation=operation), self.skipped_write(operation):
+                self.reserve()
+        self.assertEqual(load_bag(self.database, SELLER), {0: self.stack})
+        self.assertEqual(self.balance(SELLER, SILVER_COIN), 130_000)
+        self.assertEqual(load_lots(self.database, self.market.id), [])
+
+        lot = self.reserve().lot
+        for operation in ("UPDATE OF listed ON global_market_lots", "UPDATE OF quota ON global_markets",
+                          "INSERT ON global_market_deals"):
+            with self.subTest(operation=operation), self.skipped_write(operation):
+                self.purchase(lot)
+        self.assertEqual(self.balance(BUYER, GOLD_INGOTS), 600)
+        self.assertEqual(market_for_owner(self.database, SELLER).quota, 60)
+        self.assertEqual(load_deals(self.database, self.market.id), [])
+        self.assertEqual(inbox(self.database, BUYER, NOW), [])
+
+        for operation in ("UPDATE OF listed ON global_market_lots", "UPDATE OF closed ON global_markets"):
+            with self.subTest(operation=operation), self.skipped_write(operation), self.database:
+                self.database.execute("BEGIN IMMEDIATE")
+                close_market(self.database, SELLER, NOW)
+        self.assertEqual(inbox(self.database, SELLER, NOW), [])
+        self.assertEqual(load_lots(self.database, self.market.id), [lot])
+        self.assertIsNotNone(self.purchase(lot))
+
+    @contextmanager
+    def skipped_write(self, operation):
+        """Require a skipped market write to abort the caller's transaction."""
+        self.database.execute(f"""
+            CREATE TRIGGER skip_write BEFORE {operation}
+            BEGIN SELECT RAISE(IGNORE); END
+        """)
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                yield
+        finally:
+            self.database.execute("DROP TRIGGER skip_write")
 
     def test_purchase_rolls_back_when_mail_cannot_be_written(self):
         lot = self.reserve().lot

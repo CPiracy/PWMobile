@@ -1,6 +1,7 @@
 """Transactions for the Global Riverside Market lab profile."""
 
 from dataclasses import dataclass
+from sqlite3 import IntegrityError
 
 from global_inventory import Stack, positive_item_integer
 from global_mail import Mail, deliver
@@ -171,6 +172,14 @@ def market_quota(database, owner_id, initial):
     return tuple(previous) if previous is not None else (initial, initial)
 
 
+def _write_one(database, statement, parameters):
+    """Abort the transaction if a required market write did not affect exactly one row."""
+    cursor = database.execute(statement, parameters)
+    if cursor.rowcount != 1:
+        raise IntegrityError("Expected one market row to change")
+    return cursor
+
+
 def open_market(database, owner_id, name, *, quota):
     """Open an admitted owner's market with a caller-provided quota."""
     if not isinstance(name, str) or not name.strip() or type(quota) is not int or not 0 < quota <= MAX_BALANCE:
@@ -178,7 +187,7 @@ def open_market(database, owner_id, name, *, quota):
     remaining, maximum = market_quota(database, owner_id, quota)
     if remaining <= 0 or market_for_owner(database, owner_id) is not None:
         return None
-    result = database.execute("""
+    result = _write_one(database, """
         INSERT INTO global_markets (owner_id, name, quota, quota_max) VALUES (?, ?, ?, ?)
     """, (owner_id, name, remaining, maximum))
     return Market(result.lastrowid, owner_id, name, remaining, maximum)
@@ -220,9 +229,9 @@ def reserve(database, profile, owner_id, source_guid, unit_price, quantity, now)
     silver = wallet_balance(database, owner_id, SILVER_COIN, profile.starting_balances.get(SILVER_COIN, 0))
     if fee > silver:
         return None
-    database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (owner_id, source_guid))
+    _write_one(database, "DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (owner_id, source_guid))
     save_wallet_balance(database, owner_id, SILVER_COIN, silver - fee)
-    result = database.execute("""
+    result = _write_one(database, """
         INSERT INTO global_market_lots (
             market_id, source_guid, item_id, quantity, unit_price, currency, quota, listed_at
         )
@@ -263,10 +272,10 @@ def purchase(database, profile, buyer_id, market_id, lot_guid, quantity, now):
     if total > balance:
         return None
     proceeds = total - total * profile.deal_tax // 100
-    database.execute("UPDATE global_market_lots SET listed = 0 WHERE id = ?", (lot.id,))
-    database.execute("UPDATE global_markets SET quota = quota - ? WHERE id = ?", (lot.quota, market.id))
+    _write_one(database, "UPDATE global_market_lots SET listed = 0 WHERE id = ? AND listed = 1", (lot.id,))
+    _write_one(database, "UPDATE global_markets SET quota = quota - ? WHERE id = ?", (lot.quota, market.id))
     save_wallet_balance(database, buyer_id, lot.currency, balance - total)
-    result = database.execute("""
+    result = _write_one(database, """
         INSERT INTO global_market_deals (lot_id, buyer_id, total, proceeds, bought_at)
         VALUES (?, ?, ?, ?, ?)
     """, (lot.id, buyer_id, total, proceeds, now))
@@ -300,7 +309,7 @@ def approve(database, deal_id, now):
 
 
 def return_lot(database, owner_id, lot, now):
-    database.execute("UPDATE global_market_lots SET listed = 0 WHERE id = ?", (lot.id,))
+    _write_one(database, "UPDATE global_market_lots SET listed = 0 WHERE id = ? AND listed = 1", (lot.id,))
     return deliver_market_mail(database, lot.id, 2, owner_id, "Please claim your unsold item.", now,
                                item_id=lot.item_id, quantity=lot.quantity)
 
@@ -318,5 +327,5 @@ def close_market(database, owner_id, now):
     if market is None:
         return None
     deliveries = [return_lot(database, owner_id, lot, now) for lot in load_lots(database, market.id)]
-    database.execute("UPDATE global_markets SET closed = 1 WHERE id = ?", (market.id,))
+    _write_one(database, "UPDATE global_markets SET closed = 1 WHERE id = ?", (market.id,))
     return deliveries

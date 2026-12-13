@@ -47,7 +47,7 @@ DEFAULT_ACCOUNT = "local"
 ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ACCESS_KEY = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_HASH_ITERATIONS = 600_000
-ACCOUNT_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/account-storage")
+SHARED_STORAGE_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/(account|guild)-storage")
 EQUIPPED_CONTAINER_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/equipped-container")
 REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][0-9]{0,18})")
 PUBLIC_PARCEL_ROUTE = re.compile(r"/world/plots/public/([A-Za-z0-9_-]{1,64})")
@@ -249,8 +249,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.card_formation(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/history", self.path):
             self.auction_history(int(match[1]))
-        elif match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
-            self.account_storage(int(match[1]))
+        elif match := SHARED_STORAGE_ROUTE.fullmatch(self.path):
+            self.shared_storage(int(match[1]), match[2])
         elif match := EQUIPPED_CONTAINER_ROUTE.fullmatch(self.path):
             self.equipped_container(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/group-copy", self.path):
@@ -619,8 +619,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path in SIGNAL_ROUTES:
             self.group_signal(update=True)
             return
-        if match := ACCOUNT_STORAGE_ROUTE.fullmatch(self.path):
-            self.account_storage(int(match[1]), write=True)
+        if match := SHARED_STORAGE_ROUTE.fullmatch(self.path):
+            self.shared_storage(int(match[1]), match[2], write=True)
             return
         if match := EQUIPPED_CONTAINER_ROUTE.fullmatch(self.path):
             self.equipped_container(int(match[1]), write=True)
@@ -722,19 +722,20 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(status, result)
 
-    def account_storage(self, role_id, *, write=False):
+    def shared_storage(self, role_id, scope, *, write=False):
         """Serve an authenticated storage snapshot or stack transfer.
 
         Args:
             role_id: Role whose bag is involved in the request.
+            scope: Account or guild storage selected by the route.
             write: Whether the request contains a transfer.
         """
         with self.account_session() as account:
             if account is None:
                 return
             game = self.server.game
-            if getattr(game, "account_storage_slots", None) is None:
-                self.reply(404, {"error": "account_storage_unavailable"})
+            if getattr(game, f"{scope}_storage_slots", None) is None:
+                self.reply(404, {"error": f"{scope}_storage_unavailable"})
                 return
             transfer = None
             if write:
@@ -744,11 +745,11 @@ class WorldHandler(BaseHTTPRequestHandler):
                 action, guid = body.get("action"), body.get("guid")
                 if (body.keys() != {"action", "guid"} or action not in ("deposit", "withdraw")
                         or type(guid) is not int or not 0 < guid < 2**63):
-                    self.reply(400, {"error": "invalid_account_storage_request"})
+                    self.reply(400, {"error": f"invalid_{scope}_storage_request"})
                     return
                 transfer = (action == "deposit", guid)
             try:
-                state = game.account_storage_state(account, role_id, transfer=transfer)
+                state = game.shared_storage_state(account, role_id, transfer=transfer, guild=scope == "guild")
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
             except sqlite3.Error:
@@ -2008,6 +2009,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-knapsack-catalog", type=Path,
                         help="APK row-identifiers.tsv.gz for displaying prepared personal Knapsack stacks")
     parser.add_argument("--game-depot-slots", type=int, help="enable a personal Depot at NPCs with a Depot dialogue")
+    parser.add_argument("--game-guild-storage-slots", type=int, help="enable unbound guild stacks over the local API")
     parser.add_argument("--game-account-storage-slots", type=int, help="enable account storage over the local JSON API")
     parser.add_argument("--game-shop", type=Path, help="JSON file with a local NPC shop and prices")
     parser.add_argument("--game-mall", type=Path, help="JSON file with static Global YuanBaoShop offers")
@@ -2104,6 +2106,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-knapsack-catalog requires --game-bag with backpack capacity and item selection")
     if args.game_depot_slots is not None and args.game_bag_data is None:
         parser.error("--game-depot-slots requires --game-bag-data for item eligibility")
+    if args.game_guild_storage_slots is not None and args.game_bag is None:
+        parser.error("--game-guild-storage-slots requires --game-bag")
     if args.game_account_storage_slots is not None and args.game_bag is None:
         parser.error("--game-account-storage-slots requires --game-bag")
     if args.game_auction is not None and args.game_bag_data is None:
@@ -2410,6 +2414,8 @@ def main(argv=None, *, game_factory=None):
                     **({"vouchers": vouchers} if vouchers is not None else {}),
                     **({"test_recharges": test_recharges} if test_recharges is not None else {}),
                     **({"depot": depot} if depot is not None else {}),
+                    **({"guild_storage_slots": args.game_guild_storage_slots}
+                       if args.game_guild_storage_slots is not None else {}),
                     **({"account_storage_slots": args.game_account_storage_slots}
                        if args.game_account_storage_slots is not None else {}),
                     **({"kitbag_items": kitbag_items} if kitbag_items is not None else {}),

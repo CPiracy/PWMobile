@@ -10000,6 +10000,128 @@ class GlobalGameTest(unittest.TestCase):
             self.assertIsNone(emptied["container"])
             self.assertIn(container | {"slot": ordinary["slot"]}, emptied["bag"]["items"])
 
+    def test_guild_storage_moves_one_stack_and_rechecks_withdrawal_after_reentry(self):
+        """Keep a guild stack intact across revocation, restart, transfer and departure."""
+        bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False},
+                                     "71002": {"max_stack": 10, "bound": True}}}
+        factory = partial(GlobalGameServer, guild_storage_slots=1, account_storage_slots=1)
+        serve = partial(self.serve, bag=bag, game_factory=factory)
+
+        def login(key, role):
+            token = self.ticket(web, key)[0]
+            status, state = request(web.server_port, "POST", "/world/enter", token,
+                                    {"character_id": role, "locale": "EN"})
+            self.assertEqual(status, 200, state)
+            return token
+
+        def guild(token, action, *, expected=200, **fields):
+            status, state = request(web.server_port, "POST", "/world/guild", token, {"action": action, **fields})
+            self.assertEqual(status, expected, state)
+            return state
+
+        def storage(token, role, body=None, *, expected=200):
+            path = f"/characters/{role}/guild-storage"
+            status, state = request(web.server_port, "GET" if body is None else "POST", path, token, body)
+            self.assertEqual(status, expected, state)
+            return state
+
+        with serve() as (web, game):
+            leader = game.create_role("local", "PineLeader", {2: 0, 3: 1}, [])["id"]
+            member = game.create_role("second", "PineHelper", {2: 0, 3: 1}, [])["id"]
+            owner = login(TEST_KEY, leader)
+            other = login(OTHER_KEY, member)
+            guild_id = guild(owner, "create", name="Pine")["guild"]["id"]
+            guild(owner, "invite", target=member)
+            storage(other, member, expected=403)
+            guild(other, "accept", guild_id=guild_id)
+            self.assertTrue(game.grant_item("local", leader, 71001, 4))
+            self.assertTrue(game.grant_item("local", leader, 71002, 1))
+            stack, bound = storage(owner, leader)["bag"]["items"]
+            deposit = {"action": "deposit", "guid": stack["guid"]}
+            withdraw = deposit | {"action": "withdraw"}
+            storage(owner, leader, deposit | {"guid": bound["guid"]}, expected=409)
+            storage(owner, leader, deposit)
+            self.assertEqual(storage(other, member)["storage"]["items"], [stack])
+            self.assertEqual(self.account_storage_request(web, owner, leader)[1]["storage"]["items"], [])
+            storage(other, leader, withdraw, expected=404)
+            storage(other, member, withdraw, expected=403)
+            guild(owner, "set_withdraw_permission", target=member, allowed=True)
+            guild(owner, "set_withdraw_permission", target=member, allowed=False)
+
+        with serve() as (web, game):
+            owner = login(TEST_KEY, leader)
+            other = login(OTHER_KEY, member)
+            storage(other, member, withdraw, expected=403)
+            guild(owner, "set_withdraw_permission", target=member, allowed=True)
+            result = storage(other, member, withdraw)
+            self.assertEqual(result["bag"]["items"], [stack])
+            self.assertEqual(result["storage"]["items"], [])
+            storage(other, member, withdraw, expected=409)
+            storage(other, member, deposit)
+            guild(other, "leave")
+            self.assertEqual(guild(owner, "leave", expected=409), {"error": "guild_storage_not_empty"})
+
+        with serve() as (web, game):
+            owner = login(TEST_KEY, leader)
+            other = login(OTHER_KEY, member)
+            storage(other, member, expected=403)
+            storage(other, member, withdraw, expected=403)
+            self.assertEqual(storage(owner, leader, withdraw)["bag"]["items"], [stack, bound])
+            guild(owner, "leave")
+
+    def test_guild_storage_rolls_back_a_failed_write_and_settles_one_withdrawal(self):
+        """Keep exactly one copy across two accounts and an independent guild."""
+        from threading import Barrier
+
+        bag = {"slots": 2, "items": {"71001": {"max_stack": 10, "bound": False}}}
+        accounts = ACCOUNTS | {"third": "other-guild-account-for-transfer-check"}
+        factory = partial(GlobalGameServer, guild_storage_slots=1)
+        with self.serve(accounts=accounts, bag=bag, game_factory=factory) as (web, game):
+            players = []
+            for name, key in accounts.items():
+                role = game.create_role(name, name.title() + "Bank", {2: 0, 3: 1}, [])["id"]
+                players.append((role, self.ticket(web, key)[0]))
+            leader, member, visitor = players
+            with closing(web.connect()) as database, database:
+                local_guild.create(database, leader[0], "Pine")
+                local_guild.create(database, visitor[0], "Cedar")
+                local_guild.apply(database, leader[0], "local", {"action": "invite", "target": member[0]})
+                local_guild.accept(database, member[0], local_guild.membership(database, leader[0])["id"])
+                local_guild.apply(database, leader[0], "local",
+                                  {"action": "set_withdraw_permission", "target": member[0], "allowed": True})
+
+            def storage(player, body=None):
+                role, token = player
+                return request(web.server_port, "GET" if body is None else "POST",
+                               f"/characters/{role}/guild-storage", token, body)
+
+            self.assertTrue(game.grant_item("local", leader[0], 71001, 4))
+            stack, = storage(leader)[1]["bag"]["items"]
+            deposit = {"action": "deposit", "guid": stack["guid"]}
+            withdrawal = deposit | {"action": "withdraw"}
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_guild_stack BEFORE INSERT ON global_guild_storage
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                self.assertEqual(storage(leader, deposit)[0], 503)
+                self.assertEqual(storage(leader)[1]["bag"]["items"], [stack])
+                database.execute("DROP TRIGGER skip_guild_stack")
+            self.assertEqual(storage(leader, deposit)[0], 200)
+            self.assertEqual(storage(visitor)[1]["storage"]["items"], [])
+            self.assertEqual(storage(visitor, withdrawal)[0], 409)
+            start = Barrier(2, timeout=5)
+
+            def withdraw(player):
+                start.wait()
+                return storage(player, withdrawal)[0]
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                self.assertEqual(sorted(workers.map(withdraw, (leader, member))), [200, 409])
+            states = [storage(player)[1] for player in players]
+            self.assertEqual([item for state in states for item in state["bag"]["items"]], [stack])
+            self.assertTrue(all(not state["storage"]["items"] for state in states))
+
     def test_account_storage_transfers_one_stack_between_owned_roles(self):
         """Share unbound stacks only between roles of the authenticated account."""
         bag = {"slots": 2, "items": {

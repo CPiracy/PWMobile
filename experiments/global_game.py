@@ -91,7 +91,7 @@ from global_craft import (
 )
 from global_depot import (
     ACCOUNT_STORAGE_SCHEMA, DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
-    depot_item_guid, load_account_storage, load_depot, move_account_storage, move_depot,
+    depot_item_guid, load_depot, load_shared_storage, move_depot, move_shared_storage,
 )
 from global_equipment import (
     EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, KIT_PACK_SLOTS, SACK_CLIENT_SLOT,
@@ -8416,6 +8416,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
                  daily_sign_in=False, artifacts=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
+                 guild_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
                  test_guild_auction=False, test_guild_auction_membership_24h=False,
                  starplate=None, practice=None, sacred_books=None, sacred_book_first_slot_level=None, meridians=None,
@@ -8469,6 +8470,7 @@ class GlobalGameServer(ThreadingTCPServer):
             auction_tables: Client table directory for auction rules.
             vouchers: Authored test wallet credits by voucher code.
             account_storage_slots: Optional capacity for the account storage API.
+            guild_storage_slots: Optional capacity for shared guild stacks.
             title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
             test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
@@ -8659,6 +8661,9 @@ class GlobalGameServer(ThreadingTCPServer):
         if account_storage_slots is not None and (self.bag is None or not positive_item_integer(account_storage_slots)):
             raise ValueError("Account storage needs a backpack and a positive capacity")
         self.account_storage_slots = account_storage_slots
+        if guild_storage_slots is not None and (self.bag is None or not positive_item_integer(guild_storage_slots)):
+            raise ValueError("Guild storage needs a backpack and a positive capacity")
+        self.guild_storage_slots = guild_storage_slots
         self.item_combine = parse_item_combine(item_combine, self.bag)
         self.sacred_books = global_sacred_books.parse_sacred_books(sacred_books, self.bag)
         if sacred_book_first_slot_level is not None and (
@@ -12660,25 +12665,27 @@ class GlobalGameServer(ThreadingTCPServer):
                     handler.sync_attributes(role)
         return state
 
-    def account_storage_state(self, account, role_id, *, transfer=None):
-        """Read or transfer account storage for an owned role.
+    def shared_storage_state(self, account, role_id, *, transfer=None, guild=False):
+        """Read or transfer shared stacks for an owned role.
 
         Hold the authenticated account lock across this call. Store the move
         atomically before notifying a connected character of its bag changes.
 
         Args:
-            account: Authenticated account owning the storage and the role.
+            account: Authenticated account owning the selected role.
             role_id: ID of the character whose bag is involved.
             transfer: Pair of deposit flag and stack GUID, or None to read.
+            guild: Use the role's current guild instead of the account store.
 
         Returns:
-            Backpack and account storage capacity and occupied slots.
+            Backpack and shared storage capacity and occupied slots.
 
         Raises:
             RuleError: The feature, role, or stack transfer is unavailable.
         """
-        if self.account_storage_slots is None:
-            raise RuleError("account_storage_unavailable", 404)
+        capacity = self.guild_storage_slots if guild else self.account_storage_slots
+        if capacity is None:
+            raise RuleError("guild_storage_unavailable" if guild else "account_storage_unavailable", 404)
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN" if transfer is None else "BEGIN IMMEDIATE")
             owned_role = database.execute("""
@@ -12687,16 +12694,25 @@ class GlobalGameServer(ThreadingTCPServer):
             """, (role_id, account.id)).fetchone()
             if owned_role is None:
                 raise RuleError("character_not_found", 404)
+            guild_id = None
+            if guild:
+                current = local_guild.membership(database, role_id)
+                if current is None:
+                    raise RuleError("guild_membership_required", 403)
+                guild_id = current["id"]
+                if (transfer is not None and not transfer[0] and current["leader_id"] != role_id
+                        and not current["can_withdraw"]):
+                    raise RuleError("guild_withdraw_permission_required", 403)
             if transfer is not None:
                 deposit, guid = transfer
-                moved = move_account_storage(
-                    database, account.id, role_id, self.bag, self.account_storage_slots, guid, deposit=deposit,
+                moved = move_shared_storage(
+                    database, account.id, role_id, self.bag, capacity, guid, deposit=deposit, guild_id=guild_id,
                 )
                 if moved is None:
                     raise RuleError("storage_transfer_unavailable", 409)
             state = {
                 "bag": pack_view(self.bag.slots, load_bag(database, role_id)),
-                "storage": pack_view(self.account_storage_slots, load_account_storage(database, account.id)),
+                "storage": pack_view(capacity, load_shared_storage(database, account.id, guild_id=guild_id)),
             }
         if transfer is not None and (handler := self.active_handler(account, role_id)) is not None:
             source, destination, stack = moved

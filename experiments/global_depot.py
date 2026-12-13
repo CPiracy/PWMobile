@@ -1,4 +1,4 @@
-"""Persistent personal Depot for the Global lab server."""
+"""Persistent Depot, account and guild storage for the Global lab server."""
 
 from dataclasses import dataclass
 from math import dist, isfinite
@@ -87,17 +87,25 @@ def load_depot(database, role_id):
     return _load_slots(database, "global_depot", "character_id", role_id)
 
 
-def load_account_storage(database, account_id):
-    """Load the slots owned by one account.
+def _shared_storage_owner(account_id, guild_id):
+    """Select the internal storage table and owner from a verified membership."""
+    if guild_id is not None:
+        return "global_guild_storage", "guild_id", guild_id
+    return "global_account_storage", "account_id", account_id
+
+
+def load_shared_storage(database, account_id, *, guild_id=None):
+    """Load shared slots owned by the account or its role's guild.
 
     Args:
         database: Connection used to read the current snapshot.
-        account_id: Account that owns the storage.
+        account_id: Account that owns the role.
+        guild_id: Verified guild ID, or None for account storage.
 
     Returns:
         Stored stacks keyed by slot.
     """
-    return _load_slots(database, "global_account_storage", "account_id", account_id)
+    return _load_slots(database, *_shared_storage_owner(account_id, guild_id))
 
 
 def _load_slots(database, table, owner_column, owner):
@@ -152,23 +160,24 @@ def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, 
     return moved
 
 
-def move_account_storage(database, account_id, role_id, bag_profile, storage_slots, guid, *, deposit):
-    """Transfer an unbound stack between an owned bag and account storage.
+def move_shared_storage(database, account_id, role_id, bag_profile, storage_slots, guid, *, deposit, guild_id=None):
+    """Transfer an unbound stack between an owned bag and shared storage.
 
     Args:
         database: Connection in the caller's write transaction.
-        account_id: Account that owns the storage and the selected role.
+        account_id: Account that owns the selected role.
         role_id: Owned role whose bag is involved in the transfer.
         bag_profile: Backpack capacity and item catalogue.
-        storage_slots: Account storage capacity.
+        storage_slots: Shared storage capacity.
         guid: Identifier of the stack to move.
-        deposit: Whether to put the stack into the account storage.
+        deposit: Whether to put the stack into shared storage.
+        guild_id: Verified guild ID, or None for account storage.
 
     Returns:
         Source slot, destination slot and stack, or None if the move is refused.
     """
     bag = ("global_bag", "character_id", role_id)
-    storage = ("global_account_storage", "account_id", account_id)
+    storage = _shared_storage_owner(account_id, guild_id)
     source, destination = (bag, storage) if deposit else (storage, bag)
     capacity = storage_slots if deposit else bag_profile.slots
 
@@ -182,7 +191,12 @@ def move_account_storage(database, account_id, role_id, bag_profile, storage_slo
             Whether the stack is unbound and fits the current item profile.
         """
         item = bag_profile.items.get(stack.item_id)
-        return not stack.bound and item is not None and stack.quantity <= item.max_stack
+        if stack.bound or item is None or stack.quantity > item.max_stack:
+            return False
+        if guild_id is None:
+            return True
+        return (stack.item_id not in bag_profile.equipment and item.mount_skin is None and item.costume is None
+                and (bag_profile.container is None or stack.item_id != bag_profile.container.item_id))
 
     return _move_stack(database, source, destination, guid, capacity, eligible=eligible)
 
@@ -218,7 +232,7 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
 
     other_packs = database.execute("""
         SELECT name FROM sqlite_schema WHERE type = 'table' AND name != ?
-        AND name IN ('global_bag', 'global_kitbag', 'global_depot', 'global_account_storage')
+        AND name IN ('global_bag', 'global_kitbag', 'global_depot', 'global_account_storage', 'global_guild_storage')
     """, (source_table,)).fetchall()
     if any(database.execute(f"SELECT 1 FROM {table} WHERE guid = ?", (guid,)).fetchone() for table, in other_packs):
         return None

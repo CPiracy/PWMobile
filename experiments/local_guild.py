@@ -44,6 +44,15 @@ def initialize(database):
             guild_id INTEGER PRIMARY KEY REFERENCES local_guilds (id) ON DELETE CASCADE,
             quantity INTEGER NOT NULL CHECK (quantity >= 0)
         );
+        CREATE TABLE IF NOT EXISTS global_guild_storage (
+            guid INTEGER PRIMARY KEY CHECK (guid > 0),
+            guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE RESTRICT,
+            slot INTEGER NOT NULL CHECK (slot >= 0),
+            item_id INTEGER NOT NULL CHECK (item_id BETWEEN 1 AND 2147483647),
+            bound INTEGER NOT NULL CHECK (bound = 0),
+            quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 2147483647),
+            UNIQUE (guild_id, slot)
+        );
         CREATE TABLE IF NOT EXISTS local_guild_pacts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             first_guild_id INTEGER NOT NULL REFERENCES local_guilds (id) ON DELETE CASCADE,
@@ -314,7 +323,8 @@ def leave(database, current, character_id):
             SELECT 1 FROM local_guild_relationships WHERE guild_id = ? AND accepted = 1 AND character_id <> ?
         """, (guild_id, character_id)).fetchone()
         require(other is None, "guild_has_members")
-        require(storage_quantity(database, guild_id) == 0, "guild_storage_not_empty")
+        stack = database.execute("SELECT 1 FROM global_guild_storage WHERE guild_id = ? LIMIT 1", (guild_id,))
+        require(storage_quantity(database, guild_id) == 0 and stack.fetchone() is None, "guild_storage_not_empty")
         database.execute("DELETE FROM local_guilds WHERE id = ?", (guild_id,))
     else:
         database.execute("DELETE FROM local_guild_relationships WHERE guild_id = ? AND character_id = ?",

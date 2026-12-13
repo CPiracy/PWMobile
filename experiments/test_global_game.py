@@ -8411,10 +8411,15 @@ class GlobalGameTest(unittest.TestCase):
         shop = {
             "shop_id": 1, "scene_class": 11, "npc_data_id": 612, "radius": 2,
             "starting_balances": {"0": 850},
-            "offers": {"62": {"item_id": 6000, "buy_currency": 0, "buy_price": 400,
-                              "sell_currency": 0, "sell_price": 1}},
+            "offers": {
+                "62": {"item_id": 6000, "buy_currency": 0, "buy_price": 400, "sell_currency": 0, "sell_price": 1},
+                "63": {"item_id": 6001, "buy_currency": 0, "buy_price": 10, "sell_currency": 0, "sell_price": 1},
+            },
         }
-        bag = {"slots": 2, "items": {"6000": {"max_stack": 9999, "bound": True}}}
+        bag = {"slots": 1, "items": {
+            "6000": {"max_stack": 9999, "bound": True},
+            "6001": {"max_stack": 9999, "bound": True},
+        }}
         scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(600, 612, (0, 0, 0), 1, 0),))
         order = integer(1, 1) + integer(2, 62) + integer(3, 1)
 
@@ -8453,6 +8458,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 11606)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {1: 6000, 2: guid, 3: 1, 4: 1})
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 450})
+                client.send(12131, integer(1, 1) + integer(2, 63) + integer(3, 1))
+                self.flush_commands(client)
                 client.send(12131, order)
                 self.assertEqual(dict(scalar_fields(self.take(client, 10408)[3])), {1: 6000, 2: guid, 3: 1, 4: 2})
                 self.assertEqual(self.take(client, 12432), {1: role, 10: 50})

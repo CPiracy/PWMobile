@@ -31171,6 +31171,15 @@ class GlobalGameTest(unittest.TestCase):
                     team_id = join(east, west, east_id, west_id)
                     exchange(east, east_actor, "Привет группе", (east, west), parameter=observer_id)
                     exchange(west, west_actor, "Принял", (west, east))
+                    with closing(web.connect()) as database, database:
+                        database.execute("INSERT INTO local_chat_blocks VALUES (?, ?)", (west_id, east_id))
+                    exchange(east, east_actor, "Muted", (east,))
+                    self.flush_commands(west)
+                    exchange(west, west_actor, "Still visible", (west, east))
+                    with closing(web.connect()) as database, database:
+                        database.execute("DELETE FROM local_chat_blocks WHERE recipient_id = ? AND sender_id = ?",
+                                         (west_id, east_id))
+                    exchange(east, east_actor, "Unmuted", (east, west))
 
                     observer.send(10879, text(1, "Outsider") + party_channel + integer(7, team_id))
                     east.send(10879, text(1, "Addressed") + party_channel + integer(5, observer_id))

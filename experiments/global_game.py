@@ -9769,11 +9769,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 if membership is None:
                     return
                 members = global_party.team_members(database, membership["id"])
+                blocked = local_friends.blocked_chat_recipient_ids(database, role_id)
             author = next((member for member in members if member["id"] == role_id), None)
             if author is None:
                 return
             body = blob(1, content) + integer(2, TEAM_CHAT_CHANNEL) + blob(5, chat_actor(author))
-            self.send_team_updates(peers, ((member["id"], RECEIVE_WORLD_CHAT, body) for member in members))
+            updates = ((member["id"], RECEIVE_WORLD_CHAT, body) for member in members if member["id"] not in blocked)
+            self.send_team_updates(peers, updates)
 
     def next_team_invitation(self, role_id, peers):
         """Reserve the oldest eligible offer for this entry's writer.

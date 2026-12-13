@@ -1077,12 +1077,13 @@ class Scene:
             reward = self.copy_reward
             if (not self.copy_progress or not isinstance(reward, dict)
                     or reward.keys() != {"role_ids", "item_id", "quantity"}
-                    or not isinstance(reward["role_ids"], (list, tuple)) or len(reward["role_ids"]) != 2
+                    or not isinstance(reward["role_ids"], (list, tuple))
+                    or not 2 <= len(reward["role_ids"]) <= global_party.TEAM_SIZE
                     or not all(positive_item_integer(role_id) for role_id in reward["role_ids"])
-                    or reward["role_ids"][0] == reward["role_ids"][1]
+                    or len(set(reward["role_ids"])) != len(reward["role_ids"])
                     or not positive_item_integer(reward["item_id"])
                     or not positive_item_integer(reward["quantity"])):
-                raise ValueError("A copy reward requires two distinct roles and a positive item grant")
+                raise ValueError("A copy reward requires two to six distinct roles and a positive item grant")
             object.__setattr__(self, "copy_reward", {**reward, "role_ids": tuple(reward["role_ids"])})
         if self.environment_id is not None and (
             type(self.environment_id) is not int or not (self.environment_id == -1 or 0 < self.environment_id < 2**31)
@@ -8808,6 +8809,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 destination.exit_to != phoenix.class_id or scene is destination
             ):
                 raise ValueError("Phoenix admission requires a separate scene 43 with an exit to scene 6")
+            if (phoenix.phoenix_admission_roles and destination.copy_reward is not None
+                    and set(destination.copy_reward["role_ids"]) != set(phoenix.phoenix_admission_roles)):
+                raise ValueError("Phoenix reward recipients must match the admitted roster")
             self.phoenix_readiness = global_phoenix.Readiness(phoenix.phoenix_admission_roles)
         if any(profile.copy_reward is not None and (self.bag is None
                or profile.copy_reward["item_id"] not in self.bag.items) for profile in profiles):

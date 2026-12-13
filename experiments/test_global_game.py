@@ -21021,6 +21021,19 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual([value for field, value in restored if field == 5], [member_id, leader_id])
             self.assertEqual([value for field, value in restored if field == 12], [7, 1])
 
+    def test_group_copy_rejects_duplicate_out_of_range_and_mismatched_recipients(self):
+        """Keep reward grants scoped to the entire admitted party."""
+        source = Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=(1, 2, 3))
+        for roles in ([1], [1, 2, 2], list(range(1, 8))):
+            with self.subTest(roles=roles), self.assertRaises(ValueError):
+                Scene(43, SPAWN, exit_to=6, copy_progress=True, copy_deadline=1100,
+                      copy_reward={"role_ids": roles, "item_id": 8677201, "quantity": 1})
+        copy = Scene(43, SPAWN, exit_to=6, copy_progress=True, copy_deadline=1100,
+                     copy_reward={"role_ids": [1, 2, 4], "item_id": 8677201, "quantity": 1})
+        with self.assertRaisesRegex(ValueError, "must match the admitted roster"):
+            with self.serve(source, extra_scenes=(copy,), game_factory=partial(GlobalGameServer, scene_players=True)):
+                self.fail("An unrelated role was listed for a Phoenix reward")
+
     def test_authored_group_copy_reward_is_private_atomic_and_one_per_role(self):
         """Award one cleared-copy reward per authored role through HTTP.
 
@@ -29166,8 +29179,17 @@ class GlobalGameTest(unittest.TestCase):
         accounts = {f"player{index}": f"phoenix-maximum-size-test-account-{index}" for index in range(7)}
         roster = tuple(range(1, 7))
         source = Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=roster, phoenix_min_level=15)
-        copy = Scene(43, SPAWN, instance=37, exit_to=6)
-        request = integer(1, 43) + integer(2, 1)
+        target, skill, reward = 8577121, 8577123, 8577201
+        copy = Scene(43, SPAWN, instance=37, exit_to=6, copy_progress=True, copy_deadline=1100,
+                     copy_reward={"role_ids": roster, "item_id": reward, "quantity": 2},
+                     npcs=(SceneNpc(target, 8577131, SPAWN, 1, 2),))
+        bag = {"slots": 2, "items": {str(reward): {"max_stack": 10, "bound": False}}}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 3, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": 43, "server_id": target, "hp": 3, "shared_respawn_ms": 60_000}],
+        }
+        go = integer(1, 43) + integer(2, 1)
         factory = partial(GlobalGameServer, scene_players=True)
 
         def until(client, expected):
@@ -29192,7 +29214,7 @@ class GlobalGameTest(unittest.TestCase):
 
         def agree():
             for index, sender in enumerate(clients[:6]):
-                sender.send(10426 if not index else 10137, request)
+                sender.send(10426 if not index else 10137, go)
                 states = [1] * (index + 1) + [0] * (5 - index) if index < 5 else [4] * 6
                 for peer in clients[:6]:
                     view = until(peer, 11354)
@@ -29200,14 +29222,16 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual([value for field, value in view if field == 2], states)
 
         with self.serve(source, extra_scenes=(copy,), game_factory=factory, accounts=accounts,
-                        starting_stats=LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+                        starting_stats=LAB_STARTING_STATS, combat=combat, bag=bag) as (web, game), ExitStack() as stack:
             now = 1000
             web.clock = lambda: now
             clients = []
+            tokens = {}
             for index, (account_id, key) in enumerate(accounts.items(), start=1):
                 role = game.create_role(account_id, "Valley" + chr(64 + index), {2: 0, 3: 1}, ())["id"]
                 self.assertEqual(role, index)
-                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                tokens[role], ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
                 clients.append(client)
                 until(client, 10003)
                 client.send(11271, integer(1, role))
@@ -29229,7 +29253,7 @@ class GlobalGameTest(unittest.TestCase):
                     members = [value for field, value in until(peer, 11665) if field == 5]
                     self.assertEqual(members, list(roster[:role]))
             leader.send(11649, integer(1, 7))
-            leader.send(10426, request)
+            leader.send(10426, go)
             barrier()
             self.assertFalse(game.phoenix_readiness.attempts)
             set_level(15)
@@ -29252,9 +29276,32 @@ class GlobalGameTest(unittest.TestCase):
             for peer in clients[:6]:
                 scene = dict(until(peer, 10954))
                 self.assertEqual((scene[1], scene[2]), (43, 37))
+                until(peer, 12507)
+                peer.send(10276, integer(1, 1))
+                self.assertEqual(dict(until(peer, 11038))[1], 0)
             with closing(web.connect()) as database:
                 rooms = database.execute("SELECT scene_class, scene_instance FROM global_roles ORDER BY character_id")
                 self.assertEqual([tuple(row) for row in rooms], [(43, 37)] * 6 + [(6, None)])
+
+            def claim(role):
+                return request(web.server_port, "POST", f"/characters/{role}/group-copy/reward", tokens[role], {})
+
+            self.assertEqual(claim(1), (409, {"error": "group_copy_reward_not_ready"}))
+            leader.send(12890, integer(1, skill) + integer(2, target))
+            for peer in clients[:6]:
+                self.assertEqual(dict(until(peer, 11038))[1], 1)
+                self.assertEqual(dict(until(peer, 11977)), {1: 1, 2: 43, 11: 83000})
+            self.assertEqual(claim(7), (404, {"error": "group_copy_reward_unavailable"}))
+            receipts = set()
+            for role in roster:
+                status, result = claim(role)
+                self.assertEqual((status, result["item_id"], result["quantity"]), (201, reward, 2))
+                receipts.add(result["receipt_id"])
+                self.assertEqual(claim(role), (409, {"error": "group_copy_reward_claimed"}))
+            self.assertEqual(len(receipts), len(roster))
+            with closing(web.connect()) as database:
+                bags = database.execute("SELECT character_id, item_id, quantity FROM global_bag ORDER BY character_id")
+                self.assertEqual([tuple(row) for row in bags], [(role, reward, 2) for role in roster])
 
     def test_authored_phoenix_admission_is_atomic_and_restores_the_roster(self):
         """Restore the admitted roster and publish one shared victory to its members."""

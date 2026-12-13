@@ -10676,6 +10676,22 @@ class GlobalGameTest(unittest.TestCase):
         depot = DepotProfile(1, frozenset({5000}), {3419: 2})
         factory = partial(GlobalGameServer, depot=depot, kitbag_items={5000, 5100})
         cases = ((False, False, bag.slots), (True, False, bag.slots), (False, True, 0), (True, True, None))
+        def check_snapshot(client, ordinary, materials, stored):
+            """Compare every occupied slot advertised at scene entry."""
+            client.send(10276, integer(1, 1))
+            self.take(client, 10870)
+            self.take(client, 11606)
+            self.take(client, 11606)
+            for pack, offset, slots in ((0, 0, ordinary), (0, bag.slots, materials), (3, 0, stored)):
+                if pack == 3:
+                    self.take(client, 11606)
+                for slot, item in slots.items():
+                    packet = self.take(client, 10408)
+                    self.assertEqual((packet[1], packet[2]), (pack, offset + slot))
+                    self.assertEqual(dict(scalar_fields(packet[3])),
+                                     {1: item.item_id, 2: item.guid, 3: int(item.bound), 4: item.quantity})
+
+        snapshots = []
         with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
             for index, (full_bag, full_knapsack, wire_slot) in enumerate(cases):
                 with self.subTest(full_bag=full_bag, full_knapsack=full_knapsack):
@@ -10696,14 +10712,7 @@ class GlobalGameTest(unittest.TestCase):
                                 self.assertTrue(add_items(database, role, bag, 5100, KITBAG_SLOTS, kitbag=True))
                             ordinary = load_bag(database, role)
                             materials = load_bag(database, role, kitbag=True)
-                        client.send(10276, integer(1, 1))
-                        self.take(client, 10870)
-                        self.take(client, 11606)
-                        self.take(client, 11606)
-                        for _ in range(len(ordinary) + len(materials)):
-                            self.take(client, 10408)
-                        self.take(client, 11606)
-                        self.take(client, 10408)
+                        check_snapshot(client, ordinary, materials, {0: stone})
 
                         client.send(12535, integer(1, stone.guid))
                         stored = {0: stone}
@@ -10724,6 +10733,25 @@ class GlobalGameTest(unittest.TestCase):
                         if not full_bag and not full_knapsack:
                             next_stack = add_items(database, role, bag, 6000, 1)[0]
                             self.assertGreater(next_stack.guid, stone.guid)
+                            ordinary[0] = next_stack
+                    snapshots.append((role, stone, ordinary, materials, stored))
+
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            for role, stone, ordinary, materials, stored in snapshots:
+                with self.subTest(reconnected_role=role):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, role))
+                        self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                        self.read_scene(client, role, class_id=6, config={587: 0, 1946: 1})
+                        check_snapshot(client, ordinary, materials, stored)
+                        client.send(12535, integer(1, stone.guid))
+                        self.flush_commands(client)
+                    with closing(web.connect()) as database:
+                        self.assertEqual(load_depot(database, role), stored)
+                        self.assertEqual(load_bag(database, role), ordinary)
+                        self.assertEqual(load_bag(database, role, kitbag=True), materials)
 
     def test_conflicting_knapsack_and_depot_guid_leaves_both_packs_and_connection_unchanged(self):
         from global_depot import DepotProfile, load_depot

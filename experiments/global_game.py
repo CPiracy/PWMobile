@@ -11017,11 +11017,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (shared_target := shared.get(actor.server_id)) is not None:
                     if (reward := shared_target.victory_drop) is not None:
                         item = self.bag.items[reward.item_id]
+                        party = local_party.party_for(database, role_id) if scene.party_ground_loot else None
                         drop = place_ground_drop(database, role_id, scene, reward.item_id, item.pickup_bound,
-                                                 reward.quantity, actor.position)
+                                                 reward.quantity, actor.position,
+                                                 party_id=party["id"] if party is not None else None)
                         if drop is None:
                             raise sqlite3.IntegrityError("Could not allocate a victory drop object ID")
-                        drops.append(drop)
+                        if drop.party_id is None:
+                            drops.append(drop)
                     continue
                 if (activity := self.activeness) is not None:
                     activeness = activity.award_defeat(database, role, activity.day(time()), actor.data_id) or activeness

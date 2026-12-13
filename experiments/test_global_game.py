@@ -20849,6 +20849,75 @@ class GlobalGameTest(unittest.TestCase):
                 for role, account in ((first_role, "local"), (second_role, "second")):
                     self.assertEqual(game.role(account, role)["experience"], 2 if role == winner else 0)
 
+    def test_party_victory_shares_one_ground_object_with_the_non_finishing_member(self):
+        """Share the defeated target's lot once in an opted-in scene."""
+        from global_inventory import BagItem, BagProfile
+
+        actor, skill, item = 84301, 84302, 84303
+        scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor, 84305, (1, 0, 0), 1, 2),), party_ground_loot=True)
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": actor, "hp": 5,
+                         "experience": 7, "shared_respawn_ms": 60_000,
+                         "victory_drop": {"item_id": item, "quantity": 2}}],
+        }
+        bag = BagProfile(2, {item: BagItem(10, False, pickup_bound=True)})
+        attack = integer(1, skill) + integer(2, actor)
+
+        def until(client, marker):
+            frames = []
+            while True:
+                message, body = client.receive()
+                if message == 1:
+                    client.send(2)
+                    continue
+                frames.append((message, dict(scalar_fields(body))))
+                if message == marker:
+                    return frames
+
+        factory = partial(GlobalGameServer, scene_players=True)
+        with self.serve(scene, combat=combat, bag=bag, starting_stats=LAB_STARTING_STATS,
+                        game_factory=factory) as (web, game), ExitStack() as stack:
+            players = []
+            for key, name in ((TEST_KEY, "CopperScout"), (OTHER_KEY, "CopperGuard")):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, class_id=scene.class_id)
+                client.send(10276, integer(1, 1))
+                client.send(1)
+                until(client, 2)
+                players.append((client, role))
+            (first, leader), (second, member) = players
+            first.send(11649, integer(1, member))
+            invite = until(second, 11422)[-1][1]
+            second.send(12720, integer(1, 1) + integer(3, leader) + integer(5, invite[3]))
+            until(first, 11665)
+            until(second, 11665)
+            first.send(12890, attack)
+            for client, _ in players:
+                self.assertEqual(until(client, 10672)[-1][1], {1: actor, 2: 2})
+            second.send(12890, attack)
+            result = until(second, 11468)
+            with closing(web.connect()) as database:
+                row, = database.execute("SELECT obj_id, party_id FROM global_ground_drops")
+                self.assertEqual(row["party_id"], local_party.party_for(database, leader)["id"])
+            for client, role in players:
+                frames = result if client is second else []
+                if 11292 not in dict(frames):
+                    frames += until(client, 11292)
+                drop, = [fields for message, fields in frames if message == 11292]
+                self.assertEqual((drop[1], drop[2], drop[3], drop[8]), (row["obj_id"], role, item, 2))
+            first.send(10483, integer(1, row["obj_id"]))
+            self.assertEqual(until(first, 12749)[-1][1][2], 0)
+            second.send(10483, integer(1, row["obj_id"]))
+            self.assertEqual(until(second, 12749)[-1][1][2], 1)
+            with closing(web.connect()) as database:
+                rows = database.execute("SELECT character_id, item_id, quantity FROM global_bag")
+                self.assertEqual([tuple(row) for row in rows], [(leader, item, 2)])
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
+
     def test_shared_victory_personal_drop_can_only_be_claimed_once_by_the_finisher(self):
         """Keep a shared target's personal reward private and durable through TCP."""
         from global_inventory import BagItem, BagProfile

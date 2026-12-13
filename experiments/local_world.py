@@ -1417,7 +1417,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                         now = int(self.server.clock())
                         if update:
                             queue = queue.copy()
-                            party.update_matchmaking(database, queue, character_id, account.id, now, body)
+                            party.update_matchmaking(database, queue, character_id, account.id, now, body,
+                                                     scenes=campaign.CONTENT["scenes"])
                         result = party.matchmaking_status(database, queue, character_id, now)
                     if update:
                         self.server.matchmaking_queue = queue

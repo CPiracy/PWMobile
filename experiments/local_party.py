@@ -271,7 +271,7 @@ def create(database, leader_id, *, match_destination=None):
 
 
 def cancel_matchmaking(queue, character_id):
-    """Remove a role's entry and its proposed partner, if any.
+    """Remove one waiting role or every participant in its proposal.
 
     Args:
         queue: Match entries protected by the server's team lock.
@@ -279,27 +279,32 @@ def cancel_matchmaking(queue, character_id):
     """
     entry = queue.pop(character_id, None)
     if entry is not None and entry.proposal_id is not None:
-        partner = next(role for role, candidate in queue.items() if candidate.proposal_id == entry.proposal_id)
-        del queue[partner]
+        for role, candidate in list(queue.items()):
+            if candidate.proposal_id == entry.proposal_id:
+                del queue[role]
 
 
-def _create_matched_party(database, leader_id, member_id, destination):
-    """Save the matched pair's membership and close their pending invitations.
+def _create_matched_party(database, queue, roster, destination):
+    """Save one party and remove its matched entries in the staged queue.
 
     Args:
         database: Campaign connection with an active write transaction.
-        leader_id: Character who submitted the first matched entry.
-        member_id: Character who submitted the second matched entry.
-        destination: Explicit destination, if either role supplied one.
+        queue: Copy of pending entries published only on commit.
+        roster: Matched characters in arrival order, leader first.
+        destination: Explicit destination if any participant supplied one.
     """
-    join(database, member_id, create(database, leader_id, match_destination=destination))
-    database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (member_id,))
+    party_id = create(database, roster[0], match_destination=destination)
+    for member in roster[1:]:
+        join(database, member, party_id)
+        database.execute("DELETE FROM party_invites WHERE invitee_id = ?", (member,))
+    for role in roster:
+        del queue[role]
 
 
-def update_matchmaking(database, queue, character_id, account_id, now, body):
+def update_matchmaking(database, queue, character_id, account_id, now, body, *, scenes):
     """Stage a queue change alongside the membership transaction.
 
-    A proposal can be withdrawn by either participant after its deadline.
+    A proposal can be withdrawn by any participant after its deadline.
     Confirming readiness requires a proposal whose deadline is still in the future.
     A waiting entry may switch destinations before a proposal is made.
     The caller publishes this copy only after committing the transaction.
@@ -311,6 +316,7 @@ def update_matchmaking(database, queue, character_id, account_id, now, body):
         account_id: Account that owns the selected role.
         now: Current time in epoch seconds.
         body: Validated JSON object with the requested action and arguments.
+        scenes: Campaign scene rules shared with manual party admission.
 
     Raises:
         RuleError: The requested action cannot be applied to the current queue.
@@ -327,13 +333,10 @@ def update_matchmaking(database, queue, character_id, account_id, now, body):
             cancel_matchmaking(queue, character_id)
             return
         require(entry.expires_at > now, "match_proposal_unavailable")
-        first, second = (role for role, candidate in queue.items() if candidate.proposal_id == proposal_id)
-        partner_id = first if second == character_id else second
-        if queue[partner_id].confirmed:
-            _create_matched_party(database, first, second, entry.destination)
-            cancel_matchmaking(queue, character_id)
-        else:
-            queue[character_id] = replace(entry, confirmed=True)
+        queue[character_id] = replace(entry, confirmed=True)
+        roster = [role for role, candidate in queue.items() if candidate.proposal_id == proposal_id]
+        if all(queue[role].confirmed for role in roster):
+            _create_matched_party(database, queue, roster, entry.destination)
         return
     if action == "cancel":
         require(body.keys() == {"action"}, "invalid_matchmaking_request", 400)
@@ -355,23 +358,32 @@ def update_matchmaking(database, queue, character_id, account_id, now, body):
             return
         require(entry.proposal_id is None, "match_proposal_destination_locked")
     cancel_matchmaking(queue, character_id)
-    partner_id = next((role for role, candidate in queue.items()
-                       if candidate.expires_at > now and candidate.account_id != account_id
-                       and candidate.require_ready == require_ready and candidate.proposal_id is None
-                       and (candidate.destination or DEFAULT_MATCH_DESTINATION) == effective_destination), None)
-    if partner_id is None:
-        queue[character_id] = MatchEntry(account_id, now + MATCH_WAIT_SECONDS, require_ready, destination)
+    scene = scenes[effective_destination]
+    size = max(2, scene.get("party_min_members", 2))
+    require(size <= scene.get("party_max_members", size), "party_too_large")
+    queue[character_id] = MatchEntry(account_id, now + MATCH_WAIT_SECONDS, require_ready, destination)
+    accounts = {account_id}
+    roster = []
+    for role, candidate in queue.items():
+        if (candidate.expires_at <= now or candidate.account_id in accounts or candidate.proposal_id is not None
+                or candidate.require_ready != require_ready
+                or (candidate.destination or DEFAULT_MATCH_DESTINATION) != effective_destination):
+            continue
+        roster.append(role)
+        accounts.add(candidate.account_id)
+        destination = destination or candidate.destination
+        if len(roster) == size - 1:
+            break
+    if len(roster) < size - 1:
         return
-    partner = queue[partner_id]
-    destination = destination or partner.destination
+    roster.append(character_id)
     if not require_ready:
-        _create_matched_party(database, partner_id, character_id, destination)
-        del queue[partner_id]
+        _create_matched_party(database, queue, roster, destination)
         return
     proposal_id = MATCH_PROPOSAL_ID_BASE + next(MATCH_PROPOSAL_IDS) % MATCH_PROPOSAL_ID_BASE
-    expires_at = now + MATCH_READY_SECONDS
-    queue[partner_id] = replace(partner, expires_at=expires_at, destination=destination, proposal_id=proposal_id)
-    queue[character_id] = MatchEntry(account_id, expires_at, require_ready, destination, proposal_id)
+    for role in roster:
+        queue[role] = replace(queue[role], expires_at=now + MATCH_READY_SECONDS, destination=destination,
+                              proposal_id=proposal_id)
 
 
 def matchmaking_status(database, queue, character_id, now):

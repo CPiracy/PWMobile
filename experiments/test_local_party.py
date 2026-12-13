@@ -629,6 +629,93 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(self.enter("west")["campaign"]["instance"], instance)
             self.assertEqual(self.call("west", "GET", path), chosen)
 
+    def test_vault_match_waits_for_the_minimum_and_all_confirmations_before_entry(self):
+        """Share one vault across the matched trio while keeping a fourth waiter separate."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "destination": "lab-vault", "require_ready": True}
+        vault = CONTENT["scenes"]["lab-vault"] | {"party_min_members": 3}
+        scenes = CONTENT["scenes"] | {"lab-vault": vault}
+        accounts = ACCOUNTS | {"east": "fourth-account-only-for-vault-match"}
+        with patch.dict(CONTENT, {"scenes": scenes}), self.serve(accounts=accounts):
+            for player in ACCOUNTS:
+                self.reach_vault(player, "study-gate")
+            self.enter("east")
+            for player in ("north", "west"):
+                self.assertEqual(self.call(player, "POST", path, join)["status"], "waiting")
+            proposal = self.call("south", "POST", path, join)
+            self.assertEqual(proposal["status"], "confirming")
+            ready = {"action": "ready", "proposal_id": proposal["proposal_id"]}
+            waiting = self.call("east", "POST", path, join)
+            self.assertEqual(waiting["status"], "waiting")
+            for player in ("west", "west", "north"):
+                self.assertEqual(self.call(player, "POST", path, ready), proposal | {"confirmed": True})
+            self.assertEqual(self.call("south", "GET", path), proposal)
+            grouped = self.call("south", "POST", path, ready)
+            self.assertEqual(grouped["party"]["leader_id"], self.roles["north"])
+            self.assertEqual(len(grouped["party"]["members"]), 3)
+            for player in ACCOUNTS:
+                self.assertEqual(self.call(player, "GET", path), grouped)
+            entries = [self.command(player, "party_travel", "study-gate") for player in ACCOUNTS]
+            self.assertEqual(len({entry["instance"]["id"] for entry in entries}), 1)
+            self.assertEqual(self.call("east", "GET", path), waiting)
+        with self.serve(accounts=accounts):
+            for player in ACCOUNTS:
+                self.enter(player)
+                self.assertEqual(self.world(player)["instance"]["id"], entries[0]["instance"]["id"])
+            self.enter("east")
+            self.assertEqual(self.call("east", "GET", path), {"status": "idle"})
+
+    def test_last_match_member_failure_preserves_the_entire_proposal_for_retry(self):
+        """Keep both earlier confirmations if the final membership write is skipped."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "destination": "lab-vault", "require_ready": True}
+        vault = CONTENT["scenes"]["lab-vault"] | {"party_min_members": 3}
+        with patch.dict(CONTENT, {"scenes": CONTENT["scenes"] | {"lab-vault": vault}}), self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+                proposal = self.call(player, "POST", path, join)
+            ready = {"action": "ready", "proposal_id": proposal["proposal_id"]}
+            for player in ("north", "west"):
+                self.call(player, "POST", path, ready)
+            with closing(sqlite3.connect(self.database)) as database:
+                database.execute(f"""
+                    CREATE TRIGGER skip_last_member BEFORE INSERT ON party_members
+                    WHEN NEW.character_id = {self.roles["south"]}
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+                self.assertEqual(self.call("south", "POST", path, ready, status=503),
+                                 {"error": "storage_unavailable"})
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM parties").fetchone()[0], 0)
+                database.execute("DROP TRIGGER skip_last_member")
+            for player in ACCOUNTS:
+                self.assertEqual(self.call(player, "GET", path), proposal | {"confirmed": player != "south"})
+            result = self.call("south", "POST", path, ready)
+            self.assertEqual(len(result["party"]["members"]), 3)
+
+    def test_six_member_proposal_cancels_together_and_can_match_again_without_confirmation(self):
+        """Withdraw every slot of one proposal while preserving an unrelated wait."""
+        path = "/world/matchmaking"
+        accounts = ACCOUNTS | {name: f"extended-queue-account-for-testing-{name}"
+                               for name in ("east", "hill", "lake", "arch")}
+        players = tuple(accounts)[:6]
+        join = {"action": "join", "destination": "lab-vault", "require_ready": True}
+        vault = CONTENT["scenes"]["lab-vault"] | {"party_min_members": 6, "party_max_members": 6}
+        with patch.dict(CONTENT, {"scenes": CONTENT["scenes"] | {"lab-vault": vault}}), self.serve(accounts=accounts):
+            for player in accounts:
+                self.enter(player)
+            for player in players[:-1]:
+                self.assertEqual(self.call(player, "POST", path, join)["status"], "waiting")
+            proposal = self.call(players[-1], "POST", path, join)
+            other = self.call("arch", "POST", path, join)
+            cancel = {"action": "cancel", "proposal_id": proposal["proposal_id"]}
+            self.assertEqual(self.call("hill", "POST", path, cancel), {"status": "idle"})
+            for player in players:
+                self.assertEqual(self.call(player, "GET", path), {"status": "idle"})
+            for player in players:
+                result = self.call(player, "POST", path, join | {"require_ready": False})
+            self.assertEqual(len(result["party"]["members"]), 6)
+            self.assertEqual(self.call("arch", "GET", path), other)
+
     def test_matchmaking_changes_waiting_destination_and_enters_one_matched_vault(self):
         """Match equal goals only and allow both roles through the vault entrances."""
         path = "/world/matchmaking"

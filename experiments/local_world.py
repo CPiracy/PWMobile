@@ -716,7 +716,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(404, {"error": "group_copy_reward_unavailable"})
                 return
             try:
-                status, result = game.claim_group_copy_reward(account.id, role_id)
+                status, result = game.claim_group_copy_reward(account, role_id)
             except sqlite3.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return

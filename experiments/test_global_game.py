@@ -29442,7 +29442,7 @@ class GlobalGameTest(unittest.TestCase):
                 message, payload = packet
                 if message == expected:
                     return list(scalar_fields(payload))
-                self.assertNotIn(message, (10954, 11354, 11422))
+                self.assertNotIn(message, (10954, 11354, 11422, 10408))
                 if message == 1:
                     client.send(2)
             self.fail(f"Disconnected while waiting for {expected}")
@@ -29541,7 +29541,12 @@ class GlobalGameTest(unittest.TestCase):
                 status, result = claim(role)
                 self.assertEqual((status, result["item_id"], result["quantity"]), (201, reward, 2))
                 receipts.add(result["receipt_id"])
+                update = dict(until(clients[role - 1], 10408))
+                self.assertEqual((update[1], update[2]), (0, 0))
+                item = dict(scalar_fields(update[3]))
+                self.assertEqual((item[1], item[4]), (reward, 2))
                 self.assertEqual(claim(role), (409, {"error": "group_copy_reward_claimed"}))
+            barrier()
             self.assertEqual(len(receipts), len(roster))
             with closing(web.connect()) as database:
                 bags = database.execute("SELECT character_id, item_id, quantity FROM global_bag ORDER BY character_id")

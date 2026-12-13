@@ -10642,14 +10642,14 @@ class GlobalGameServer(ThreadingTCPServer):
         return {"scene_class": scene.class_id, "instance": scene.instance, "deadline": scene.copy_deadline,
                 "total": len(targets), "cleared": cleared, "status": status}
 
-    def claim_group_copy_reward(self, account_id, role_id):
+    def claim_group_copy_reward(self, account, role_id):
         """Grant the saved result reward to one of its authored participants.
 
         The result check, backpack write, and unique receipt share one SQLite
         transaction so a failed grant cannot consume the participant's claim.
 
         Args:
-            account_id: Authenticated owner of the selected role.
+            account: Authenticated owner locked by the requesting session.
             role_id: Role requesting its reward.
 
         Returns:
@@ -10660,7 +10660,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
             scene = self.scenes.get(role["scene_class"]) if role is not None else None
             reward = scene.copy_reward if scene is not None else None
             if (reward is None or role["scene_instance"] != scene.instance
@@ -10688,6 +10688,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if receipt.rowcount != 1:
                 raise sqlite3.IntegrityError("Could not save group-copy reward receipt")
             receipt_id = receipt.lastrowid
+        if (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_bag_slots(slots)
         return 201, {"receipt_id": receipt_id, "scene_class": scene.class_id,
                      "instance": scene.instance, "item_id": reward["item_id"], "quantity": reward["quantity"]}
 

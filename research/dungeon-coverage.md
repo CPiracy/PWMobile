@@ -422,6 +422,16 @@ JD и HJ связывают `SceneClass[43]`, `SceneResource[14]` и
 Фактический спавн, цель боя и награду следует подтвердить одним
 сохранённым прохождением. [#5](https://github.com/CPiracy/PWMobile/issues/5)
 
+### Один участник при смене цели Phoenix
+
+В воскресенье 13 декабря 2026 года на US-098 Conquest (Global 17990 / ASTC 3718) проверили две цели EXP Run. В [карточке Phoenix Creek](screenshots/conquest-1213/creek-info.png) указаны вторник, четверг и суббота, уровень 15 и сброс в 04:00. В воскресенье [Go отказала](screenshots/conquest-1213/creek-refused.png), но [Team-up открыла список групп](screenshots/conquest-1213/creek-team.png).
+
+- На уровне 21 [создали группу Phoenix Vale](screenshots/conquest-1213/vale-solo.png) из одного гостевого персонажа. Видны ещё пять свободных мест. При Go клиент [запросил группу из трёх](screenshots/conquest-1213/vale-minimum.png). После отмены плюс у свободного места открыл [список приглашений](screenshots/conquest-1213/vale-invite.png).
+- В [Edit Target](screenshots/conquest-1213/creek-edit.png) выбрали Phoenix Creek с отключённым Automatch. [Цель группы изменилась](screenshots/conquest-1213/creek-edited.png). При том же составе теперь [показан отказ по доступности события](screenshots/conquest-1213/creek-precedence.png). После [Leave → Confirm](screenshots/conquest-1213/creek-leave.png) клиент сообщил о роспуске группы.
+- Справка указывает [привязку наград при найме ботов](screenshots/conquest-1213/creek-bots.png), [оба режима Phoenix](screenshots/conquest-1213/creek-modes.png) и [зависимость силы ботов от персонажа](screenshots/conquest-1213/creek-stats.png). [Межсерверный поиск](screenshots/conquest-1213/creek-cross.png) описан отдельно. Через плюс отдельного выбора ботов не увидели.
+
+Шесть позиций на экране не доказывают допуск шести участников. Фактический проход втроём, допуск вдвоём и полным составом, требования к классам и очередь остаются в [#81](https://github.com/CPiracy/PWMobile/issues/81). Публичный подбор и рассылку приглашений не запускали.
+
 ### Выбор Phoenix Vale на Conquest
 
 13 декабря 2026 года в исходном Global 17990 / ASTC 3718 на US-098 Conquest

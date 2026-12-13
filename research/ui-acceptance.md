@@ -1045,7 +1045,39 @@ TCP-зонд сменил лабораторный профиль так, что
 
 В контрольном профиле очки связаны с заданными достижениями за уровень. У двух ролей разный прогресс. Профиль TCP использует первую строку `AchievementReward[0]` из Global 17990. Порог 100, выдача по одной привязанной единице `817`, `829` и `3531`. В `CommonItem` это **100 Silver Ingots**, **10000 Silver Coins** и **Achv Beginner**. Тест проверяет полный откат при нехватке одной ячейки и отказе записи отметки, одну успешную выдачу, отказ повторного запроса и сохранение отметки после рестарта. Второй игрок без очков награду не получает. [Профиль](../experiments/README.md#награда-за-очки-достижений) · [Регрессия TCP](../experiments/test_global_game.py)
 
-11 декабря в Global 17990 / ASTC 3715 на Windows роль с 100 очками на авторском сервере открыла Achievement → Rewards. Taster показал `100/100`. Нажатие Claim отправило `12191` с ID `0`. Клиент получил три обновления сумки `10408` с GUID `3`, `4` и `5` и показал Completed. После полного перезапуска APK и входа той же роли `12627` восстановил ID `0`, сумка получила те же три GUID, а первой видимой целью стала End of Beginning с `100/500`. Ранее выданный предмет `2245` сохранился. Получение 100 очков на исходном сервере и превращение двух предметов в валюту остаются отдельными проверками. [Доступная награда](screenshots/activeness/windows-20261211-achievement-reward/ready.png) · [После Claim](screenshots/activeness/windows-20261211-achievement-reward/completed.png) · [После входа](screenshots/activeness/windows-20261211-achievement-reward/reentry.png) · [Игровые сообщения](screenshots/activeness/windows-20261211-achievement-reward/trace.ndjson) · [Состояние сумки](screenshots/activeness/windows-20261211-achievement-reward/after.json) · [#21](https://github.com/CPiracy/PWMobile/issues/21)
+11 декабря в Global 17990 / ASTC 3715 на Windows роль с 100 очками на авторском сервере открыла Achievement → Rewards. Taster показал `100/100`. Нажатие Claim отправило `12191` с ID `0`. Клиент получил три обновления сумки `10408` с GUID `3`, `4` и `5` и показал Completed. После полного перезапуска APK и входа той же роли `12627` восстановил ID `0`, сумка получила те же три GUID, а первой видимой целью стала End of Beginning с `100/500`. Ранее выданный предмет `2245` сохранился. Проверка на исходном сервере приведена ниже. [Доступная награда](screenshots/activeness/windows-20261211-achievement-reward/ready.png) · [После Claim](screenshots/activeness/windows-20261211-achievement-reward/completed.png) · [После входа](screenshots/activeness/windows-20261211-achievement-reward/reentry.png) · [Игровые сообщения](screenshots/activeness/windows-20261211-achievement-reward/trace.ndjson) · [Состояние сумки](screenshots/activeness/windows-20261211-achievement-reward/after.json) · [#21](https://github.com/CPiracy/PWMobile/issues/21)
+
+#### Taster при двух свободных ячейках в Conquest
+
+14 декабря 2026 года, Global 1.799.0.3718, Guest уровня 44 на US-098.
+В Achievement → Rewards было [90 очков](screenshots/conquest-1214/ninety.png).
+После получения [Green](screenshots/conquest-1214/green.png) стало
+[100/100](screenshots/conquest-1214/taster-ready.png). Нажатие Claim дало
+[два уведомления](screenshots/conquest-1214/taster-given.png).
+[Повторное касание](screenshots/conquest-1214/taster-repeat.png) сохранило Completed.
+После перезапуска клиента Taster остался [в конце списка](screenshots/conquest-1214/taster-return.png).
+
+В сумке было [38/40](screenshots/conquest-1214/sort-return.png), стало
+[40/40](screenshots/conquest-1214/full.png). В [Recent](screenshots/conquest-1214/recent.png)
+появились только два предмета. В [системном письме](screenshots/conquest-1214/overflow-mail.png)
+указано, что награда перенесена из-за заполненной сумки. Вложение одно,
+[привязанный Achv Beginner](screenshots/conquest-1214/overflow-card.png).
+После освобождения места и входа [Claim в письме](screenshots/conquest-1214/overflow-claim.png)
+поместил [свиток в Bag](screenshots/conquest-1214/overflow-bag.png).
+Получение свитка само по себе не доказывает активацию титула.
+
+| Действие | Silver Coin | Silver Ingot | Результат |
+|---|---:|---:|---|
+| [100 Silver Ingots](screenshots/conquest-1214/ingot-card.png) → Use | 294556 | 0 → 100 | [Зачислено 100](screenshots/conquest-1214/ingot-credit.png) |
+| [10000 Silver Coins](screenshots/conquest-1214/silver-card.png) → Use | 294556 → 304556 | 100 | [Recent опустел](screenshots/conquest-1214/silver-credit.png) |
+| [Обмен трёх слитков](screenshots/conquest-1214/ingot-preview.png) | 304556 → 306356 | 100 → 97 | [Получено 1800](screenshots/conquest-1214/ingot-result.png) |
+| [Перезапуск и вход](screenshots/conquest-1214/ingot-restored.png) | 306356 | 97 | Gold Coin 20, оба остальных баланса 0 |
+
+Для [#19](https://github.com/CPiracy/PWMobile/issues/19) подтверждён расчёт
+3 × 600 без видимого удержания. Для [#21](https://github.com/CPiracy/PWMobile/issues/21)
+выявлено расхождение с лабораторным профилем от 11 декабря. На исходном
+сервере нехватка одной ячейки не отменила получение всей награды.
+Порядок доставки при нехватке двух или трёх ячеек не проверялся.
 
 #### Отдельная награда Green
 

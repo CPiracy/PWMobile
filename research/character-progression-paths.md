@@ -149,6 +149,24 @@ TCP проверяет отказ при 999 серебра, откат, пов�
 
 Прорыв практики использует `10393 CG_XIUZHEN_PRACTICE_BREAK` и `12955 GC_XIUZHEN_PRACTICE_BREAK_OP_RESULT`. В ответе поля 1–4 передают `XiuZhenLevel`, `OpType`, `Ret` и `XiuZhenPracticeId` соответственно. Обработчик на `0x59BAD50` показывает эффект прорыва при `OpType=2` и `Ret=0`, если открыт узел практики. При ненулевом `Ret` обработчик этой ветки завершает работу до вызова эффекта.
 
+## Условия получения артефакта на Conquest
+
+13 декабря 2026 года, Global 17990 / ASTC 3718. С гостевого персонажа 20-го уровня кнопка Artifact открывает [Seven Sacred Treasures](screenshots/conquest-1213/artifact-start.png). По [справке](screenshots/conquest-1213/artifact-help.png) нужно получить все семь наград за сертификаты. Итоговый артефакт зависит от класса. Счётчики в строках различаются.
+
+| Сертификат | Цель в интерфейсе | Прогресс | Проверенное ограничение |
+|---|---|---|---|
+| Strength | Paperclip for Villa | 0/7 | Уровень 25 |
+| Wisdom | 100 Affection с двумя друзьями | 0/1 | Взаимодействие с друзьями не проверяли |
+| Courage | Divine Valley | 0/4 | [Уровень 30, указан интервал 12:00–12:45](screenshots/conquest-1213/artifact-valley.png) |
+| Speed | Monster Massacre ×10 | 0/2 | Уровень 30 |
+| Endurance | Stone of Madness | 0/7 | Уровень 40 |
+| Technique | Cultivation Run | 0/10 | Уровень 29 |
+| Valor | Dusk: Eventide | 0/2 | Порог не установлен |
+
+У Strength нажатие на [сундук](screenshots/conquest-1213/artifact-preview.png) показывает содержимое Strength Pack. [Значок сертификата](screenshots/conquest-1213/artifact-path.png) ведёт к [списку Daily](screenshots/conquest-1213/artifact-events.png) с [порогами допуска](screenshots/conquest-1213/artifact-gates.png). В [карточке Paperclip for Villa](screenshots/conquest-1213/artifact-paperclip.png) указаны одиночный режим и сброс в 04:00. На уровне 20 нажатие Go дало [отказ](screenshots/conquest-1213/artifact-denied.png).
+
+Подтверждён доступ к списку целей. Получение артефакта, влияние на BR и рост Pact или Sync требуют отдельной проверки. Для этой проверки в [#88](https://github.com/CPiracy/PWMobile/issues/88) достаточно персонажа с уже открытым артефактом и материалами.
+
 ## Проверенные серверные профили
 
 | Действие | Авторский профиль и проверка | Остаётся в приёмке |

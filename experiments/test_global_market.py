@@ -173,6 +173,27 @@ class GlobalMarketTest(unittest.TestCase):
             self.database.execute("BEGIN IMMEDIATE")
             self.assertIsNotNone(approve(self.database, bought.deal.id, NOW + 2))
 
+    def test_skipped_approval_keeps_the_payout_pending_until_retry(self):
+        """Require a saved approval before delivering the seller's only payout."""
+        deal = self.purchase(self.reserve().lot).deal
+        self.database.execute("""
+            CREATE TRIGGER skip_review BEFORE UPDATE OF approved_at ON global_market_deals
+            BEGIN SELECT RAISE(IGNORE); END
+        """)
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            self.assertIsNone(approve(self.database, deal.id, NOW + 1))
+        self.assertIsNone(load_deals(self.database, self.market.id)[0].approved_at)
+        self.assertEqual(inbox(self.database, SELLER, NOW + 1), [])
+
+        self.database.execute("DROP TRIGGER skip_review")
+        with self.database:
+            self.database.execute("BEGIN IMMEDIATE")
+            payout = approve(self.database, deal.id, NOW + 2)
+            self.assertIsNone(approve(self.database, deal.id, NOW + 3))
+        self.assertEqual(load_deals(self.database, self.market.id)[0].approved_at, NOW + 2)
+        self.assertEqual(inbox(self.database, SELLER, NOW + 3), [payout])
+
     def test_only_one_buyer_claims_a_lot_across_connections(self):
         lot = self.reserve().lot
         directory = Path(self.enterContext(TemporaryDirectory()))

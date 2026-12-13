@@ -289,7 +289,11 @@ def approve(database, deal_id, now):
     if row is None:
         return None
     lot_id, proceeds, owner_id = row
-    database.execute("UPDATE global_market_deals SET approved_at = ? WHERE id = ?", (now, deal_id))
+    saved = database.execute("""
+        UPDATE global_market_deals SET approved_at = ? WHERE id = ? AND approved_at IS NULL
+    """, (now, deal_id))
+    if saved.rowcount != 1:
+        return None
     return deliver_market_mail(database, lot_id, 1, owner_id,
                                "Your sale has passed review. Please claim your earnings.", now,
                                bound_ingots=proceeds)

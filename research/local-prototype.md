@@ -490,6 +490,18 @@ HTTP подтвердил отказ изучения до разговора, �
 и отказ записи квитанции не публикуют изменение. Другой активный игрок
 не видит чужую сумку. [TCP-тест](../experiments/test_global_game.py)
 
+#### Книга Dexterity на Conquest
+
+13 декабря 2026 года, Global 17990 / ASTC 3718. У [Mount Spirit](character-progression-paths.md#призыв-и-отзыв-mount-spirit-на-conquest) уровня 1 в [Skills → Learn](screenshots/conquest-1213/eidolon-learn.png) восемь пустых мест и Lockable Skills 0/0. Карточка [Dexterity](screenshots/conquest-1213/eidolon-dexterity.png) показывает Lv.35 Eid. Skill Book, Tradable и прибавку 2 к ловкости спутника. В [Source](screenshots/conquest-1213/eidolon-source.png) указаны Stall и Exorcists’ Trial. При нуле книг [Learn отказала](screenshots/conquest-1213/eidolon-missing.png). [После нового входа](screenshots/conquest-1213/eidolon-repeat.png) результат повторился, рейтинг остался 48, ячейки пусты. Покупку и расход книги не проверяли.
+
+Встроенная справка уточняет правила для [#76](https://github.com/CPiracy/PWMobile/issues/76).
+
+- [Базовые и изучаемые навыки](screenshots/conquest-1213/eidolon-rules.png) разделены. В дополнение к восьми пассивным умениям на пяти звёздах открываются четыре места Morph.
+- [При изучении возможна замена](screenshots/conquest-1213/eidolon-replacement.png). Если выбрано защищённое умение, попытка завершается неудачей. Обычные и Morph не заменяют друг друга.
+- [Счётчик защиты](screenshots/conquest-1213/eidolon-locks.png) изначально нулевой. Для повышения уже изученного навыка нужны книги того же вида. При наличии обеих разновидностей [первыми расходуются привязанные](screenshots/conquest-1213/eidolon-priority.png). Это правило в справке относится к повышению.
+
+[Учебная проверка](../experiments/test_local_campaign.py) отклоняет обучение в занятом слоте. Этот результат нельзя переносить на все случаи Global. Не установлены вероятность замены, расход книги при неудаче и поведение Fairy.
+
 #### Книги Eidolon и Fairy в Global 17990
 
 Стартовые JD-таблицы AppGallery Global 17990 связывают следующие книги

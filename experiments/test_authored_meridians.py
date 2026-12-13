@@ -151,14 +151,21 @@ class AuthoredMeridianTest(unittest.TestCase):
                 self.assertEqual(self.balance(game, role), 0)
 
     def test_crimson_book_node_five_publishes_saved_critical_rating(self):
-        """Apply the authored JD rating once without changing rate or damage."""
-        profile = PROFILE | {"manual_level": 1, "min_role_level": 179, "nodes": [
+        """Earn the manual, learn it and keep the critical rating after restart."""
+        profile = PROFILE | {"manual_level": 1, "min_role_level": 179, "learn_material_id": LEARN_MATERIAL, "nodes": [
             {"slot_id": 1, "cost": 6},
             {"slot_id": 5, "cost": 12, "requires": 1, "critical_bonus": 59},
         ]}
-        bag = {"slots": 4, "items": {str(MATERIAL): {"max_stack": 99, "bound": True}}}
+        bag = {"slots": 4, "items": {str(item): {"max_stack": 99, "bound": True}
+                                     for item in (MATERIAL, LEARN_MATERIAL)}}
+        quest = {"mission_id": 7501, "scene_class": SCENE.class_id,
+                 "npc": {"data_id": 8501, "position": list(SCENE.spawn), "radius": 1},
+                 "action": {"complete_on_accept": True},
+                 "items": [{"item_id": LEARN_MATERIAL, "quantity": 1}, {"item_id": MATERIAL, "quantity": 18}]}
+        mission = integer(1, quest["mission_id"])
+        learn = integer(1, 1) + integer(2, MANUAL)
         factory = partial(GlobalGameServer, meridians=profile)
-        serve = partial(self.serve, SCENE, bag=bag, starting_stats=game_tests.EARLY_CONQUEST_STARTING_STATS,
+        serve = partial(self.serve, SCENE, bag=bag, quest=quest, starting_stats=game_tests.EARLY_CONQUEST_STARTING_STATS,
                         game_factory=factory)
 
         def verify_critical(client, tag, expected):
@@ -174,11 +181,26 @@ class AuthoredMeridianTest(unittest.TestCase):
                                         {2: 0, 3: profession, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
                 roles[tag] = role
                 self.set_level(game, role, 179)
-                self.assertTrue(game.grant_item("local", role, MATERIAL, 18))
                 with self.connect(game, self.ticket(web, game_tests.TEST_KEY)[1]) as client:
                     self.enter_role(client, role, level=179)
                     client.send(10276, integer(1, 1))
-                    self.assert_snapshot(self.replies(client), manual_level=1)
+                    self.assertIn((10236, EMPTY_SYNC), self.replies(client))
+                    client.send(12836, learn)
+                    self.assertEqual(self.replies(client), [])
+                    client.send(11257, mission)
+                    self.assertEqual(self.take(client, 10482)[2], 1)
+                    self.assertEqual(self.take(client, 11827)[3], 1)
+                    self.assertEqual(self.take(client, 11827)[3], 2)
+                    client.send(12895, mission)
+                    self.assertEqual(self.take(client, 12550)[2], 1)
+                    self.replies(client)
+                    self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 1)
+                    self.assertEqual(self.balance(game, role), 18)
+                    client.send(12836, learn)
+                    messages = self.replies(client)
+                    self.assert_snapshot(messages, sync_type=2, manual_level=1)
+                    self.assertIn((11963, integer(1, 1)), messages)
+                    self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 0)
                     verify_critical(client, tag, 0)
                     client.send(12272, self.request(1))
                     self.assert_snapshot(self.replies(client), 1, sync_type=2, manual_level=1)
@@ -197,6 +219,12 @@ class AuthoredMeridianTest(unittest.TestCase):
                     self.enter_role(client, role, level=179)
                     client.send(10276, integer(1, 1))
                     self.assert_snapshot(self.replies(client), 1, 5, manual_level=1)
+                    client.send(12895, mission)
+                    self.assertEqual(self.take(client, 12550)[2], 0)
+                    client.send(12836, learn)
+                    self.assertEqual(self.replies(client), [])
+                    self.assertEqual(self.balance(game, role, LEARN_MATERIAL), 0)
+                    self.assertEqual(self.balance(game, role), 0)
                     verify_critical(client, tag, 59)
 
 

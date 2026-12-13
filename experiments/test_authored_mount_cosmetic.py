@@ -70,6 +70,7 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
         handler.scene = game.scene
         handler.scene_player = None
         handler.next_mission_deadline = None
+        handler.story_deadline = None
         handler.next_practice_counter_buff_deadline = None
         handler.copy_mount = None
         handler.bag_slots = set()

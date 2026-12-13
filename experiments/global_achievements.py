@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from sqlite3 import IntegrityError
 
-from global_inventory import MAX_ITEM_INTEGER, add_items, positive_item_integer
+from global_inventory import MAX_ITEM_INTEGER, add_items, can_allocate_bag_guids, positive_item_integer
+import global_mail
 from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from global_wire import integer
 
@@ -166,7 +167,7 @@ def point_reward_snapshot(database, role_id):
     """, (role_id,)))
 
 
-def claim_point_reward(database, role_id, bag, reward):
+def claim_point_reward(database, role_id, bag, reward, *, mail_time=None):
     """Grant a point reward and record the claim in the caller's write transaction.
 
     Roll back the transaction when the function returns None. A bundle can
@@ -177,10 +178,13 @@ def claim_point_reward(database, role_id, bag, reward):
         role_id: Qualified character claiming the reward.
         bag: Backpack profile for the configured item.
         reward: Achievement point milestone selected by the character.
+        mail_time: Delivery time in seconds, or None when the mailbox is disabled.
+
     Returns:
-        Changed backpack slots or None when already claimed or the grant cannot fit.
+        Changed slots and staged letters, or None when the claim cannot commit.
+
     Raises:
-        IntegrityError: A backpack write or the claim marker was refused.
+        IntegrityError: A backpack, mailbox or claim write was refused.
     """
     key = role_id, reward.reward_id
     if database.execute("""
@@ -188,16 +192,27 @@ def claim_point_reward(database, role_id, bag, reward):
     """, key).fetchone() is not None:
         return None
     slots = {}
+    letters = []
     for item_id, quantity in reward.items:
         changed = add_items(database, role_id, bag, item_id, quantity)
-        if changed is None:
+        if changed is not None:
+            slots.update(changed)
+            continue
+        item = bag.items[item_id]
+        if mail_time is None or quantity > item.max_stack or not can_allocate_bag_guids(database, 1):
             return None
-        slots.update(changed)
+        letter = global_mail.Mail(
+            global_mail.allocate_mail_guid(database), role_id, "Achievements",
+            "Your reward is attached because your inventory was full.", mail_time,
+            item_id=item_id, quantity=quantity, bound=item.bound,
+        )
+        global_mail.deliver(database, letter)
+        letters.append(letter)
     if database.execute("""
         INSERT INTO global_achievement_point_claims (character_id, reward_id) VALUES (?, ?)
     """, key).rowcount != 1:
         raise IntegrityError("Could not save the achievement point reward claim")
-    return slots
+    return slots, letters
 
 
 def claimed_records(database, role_id):

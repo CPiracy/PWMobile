@@ -17843,6 +17843,90 @@ class GlobalGameTest(unittest.TestCase):
                 enter(client, other, 0)
                 self.assertEqual(replies(client, 12191, claim), [])
 
+    def test_achievement_overflow_mails_only_the_remainder_and_survives_restart(self):
+        """Keep the grant, inbox and claim marker atomic when only part of a bundle fits."""
+        items = (7101, 7102, 7103)
+        bag = {"slots": 2, "items": {str(item): {"max_stack": 1, "bound": True, "discardable": True}
+                                     for item in items}}
+        progression = {"automatic": {
+            "max_auto_level": 9, "server_level": 9,
+            "levels": {"1": {"exp_required": 7, "stat_increases_by_profession": {"1": {}}}},
+            "achievement_level_records": {"91": {"min_level": 2, "points": 5}},
+            "achievement_point_rewards": {"7": {"min_points": 5, "items": [
+                {"item_id": item, "quantity": 1} for item in items
+            ]}},
+        }}
+        profile = dict(bag=bag, progression=progression, starting_stats=LAB_STARTING_STATS, mail=[])
+        config = {587: 0, 448: 1, 2147: 1}
+        claim = integer(1, 7)
+
+        def collect(client):
+            client.send(1)
+            packets = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                elif packet[0] in (10408, 10041, 12627):
+                    packets.append((packet[0], dict(scalar_fields(packet[1]))))
+            return packets
+
+        with self.serve(**profile) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "Parcel", profession=1)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                collect(client)
+                self.assertTrue(game.grant_experience("local", role, 7))
+                collect(client)
+                with closing(web.connect()) as database:
+                    tables = ("global_bag", "global_mail", "global_achievement_point_claims")
+                    for rejected in tables:
+                        with self.subTest(rejected=rejected):
+                            database.execute(f"""
+                                CREATE TRIGGER skip_delivery BEFORE INSERT ON {rejected}
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                            client.send(12191, claim)
+                            self.assertEqual(collect(client), [])
+                            database.execute("DROP TRIGGER skip_delivery")
+                            for table in tables:
+                                self.assertIsNone(database.execute(f"SELECT 1 FROM {table}").fetchone())
+                client.send(12191, claim)
+                packets = collect(client)
+                self.assertCountEqual([kind for kind, _ in packets], [10408, 10408, 10041, 12627])
+                stacks = [dict(scalar_fields(row[3])) for kind, row in packets if kind == 10408]
+                self.assertEqual([stack[1] for stack in stacks], list(items[:2]))
+                letter = dict(packets)[10041]
+                attachment = dict(scalar_fields(letter[16]))
+                self.assertEqual((attachment[1], attachment[3], attachment[4]), (items[2], 1, 1))
+
+        with self.serve(**profile) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, level=2, config=config)
+                client.send(10276, integer(1, 1))
+                restored = collect(client)
+                self.assertEqual([row for kind, row in restored if kind == 10041], [letter])
+                self.assertEqual(dict(restored)[12627], {1: 7})
+                client.send(12191, claim)
+                delivery = integer(1, 1) + integer(2, letter[1])
+                client.send(10210, delivery)
+                self.assertEqual(collect(client), [])
+                client.send(10310, integer(1, stacks[0][2]))
+                self.take(client, 10408)
+                client.send(10210, delivery)
+                received = dict(collect(client))
+                self.assertEqual(received[10041][19], 1)
+                self.assertEqual(dict(scalar_fields(received[10408][3]))[1], items[2])
+                client.send(10210, delivery)
+                self.assertEqual(collect(client), [])
+
     def test_green_achievement_claim_grants_its_silver_once_without_a_backpack(self):
         """Claim the real Green row over TCP and recover the same wallet after restart."""
         from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance

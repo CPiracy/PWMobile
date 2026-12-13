@@ -6646,15 +6646,22 @@ class GameHandler(BaseRequestHandler):
                 claimed = global_achievements.claimed_records(database, self.role_id)
                 if global_achievements.earned_points(records, role["level"], claimed) < entry.min_points:
                     return
-                slots = global_achievements.claim_point_reward(database, self.role_id, self.server.bag, entry)
-                if slots is None:
+                now = int(time())
+                result = global_achievements.claim_point_reward(
+                    database, self.role_id, self.server.bag, entry,
+                    mail_time=now if self.server.mail is not None else None,
+                )
+                if result is None:
                     database.rollback()
                     return
                 snapshot = global_achievements.point_reward_snapshot(database, self.role_id)
         except sqlite3.Error as error:
             record("game_achievement_point_reward_failed", role_id=self.role_id, reason=type(error).__name__)
             return
+        slots, letters = result
         self.publish_bag_slots(slots)
+        if letters:
+            self.sync_deliveries(letters, now)
         self.reply(global_achievements.SYNC_ACHIEVEMENT_POINT_REWARDS, snapshot)
 
     def publish_level(self, role):

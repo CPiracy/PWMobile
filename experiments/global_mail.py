@@ -252,6 +252,14 @@ def deliver(database, mail):
     return True
 
 
+def allocate_mail_guid(database):
+    """Choose an unused delivery ID inside the caller's write transaction."""
+    mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
+    while database.execute("SELECT 1 FROM global_mail WHERE guid = ?", (mail_guid,)).fetchone() is not None:
+        mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
+    return mail_guid
+
+
 def send_player_attachment(database, account_id, role_id, bag, body, now, *, starting_silver):
     """Send one unbound stack or silver and save its repeatable receipt.
 
@@ -310,9 +318,7 @@ def send_player_attachment(database, account_id, role_id, bag, body, now, *, sta
         WHERE characters.id = ?
     """, (recipient_id,)).fetchone()
     require(recipient is not None, "mail_recipient_unavailable", 404)
-    mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
-    while database.execute("SELECT 1 FROM global_mail WHERE guid = ?", (mail_guid,)).fetchone() is not None:
-        mail_guid = (1 << 44) + secrets.randbelow(1 << 42)
+    mail_guid = allocate_mail_guid(database)
     mail = Mail(mail_guid, recipient_id, sender["name"], content, now, silver=silver)
     slots, balances = {}, {}
     if is_currency:

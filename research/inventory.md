@@ -947,6 +947,16 @@ Bag, Knapsack и оба места Depot. Тест сверяет сохранё
 количества или привязки. Для заполненных отсеков исходное поведение
 остаётся в [#95](https://github.com/CPiracy/PWMobile/issues/95).
 
+### Выдача Amber Stone при полной Bag на Conquest
+
+13 декабря 2026 года, US-098 Conquest, клиент 17990 / ASTC 3718. На гостевой роли в Knapsack лежал [один привязанный Lv.1 Amber Stone](screenshots/conquest-1213/kit-amber.png). Перед проверкой [заполнили обычную сумку](ui-acceptance.md#покупка-при-заполненной-bag-на-conquest).
+
+1. [Перенесли камень в Depot](screenshots/conquest-1213/kit-placed.png). Справа выбрали [Bag 40/40](screenshots/conquest-1213/kit-full.png). После нажатия на камень клиент показал [Removed, Depot 0/25, Bag 40/40](screenshots/conquest-1213/kit-removed.png). В Knapsack [снова одна штука с привязкой](screenshots/conquest-1213/kit-return.png).
+2. Повторили [перенос](screenshots/conquest-1213/kit-second.png) и [выдачу при открытом Knapsack](screenshots/conquest-1213/kit-direct.png). Слева 0/25, справа 1/40.
+3. Для контроля [оставили в Depot обычный предмет из Bag](screenshots/conquest-1213/kit-food.png) и [забрали второй сундук Grand Opening](screenshots/conquest-1213/kit-chest.png). При заполненной Bag выдача из Depot показала Insufficient Bag space. Cannot get the item. Это произошло и с [Bag справа](screenshots/conquest-1213/kit-denied.png), и с [Knapsack справа](screenshots/conquest-1213/kit-denied-again.png). Предмет остался в Depot. После освобождения одной ячейки [повторная выдача прошла](screenshots/conquest-1213/kit-retry.png).
+
+В этом опыте выбранная вкладка не меняет результат. Подтверждена выдача Amber Stone при полной Bag и свободном Knapsack. Для Crimson Stone обе вкладки ранее были свободны. Заполнение самого Knapsack в оригинале ещё не проверено. Кадры не показывают GUID. [Матрица ёмкости на локальном сервере](../experiments/test_global_game.py#L10674) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
+
 ### Возврат Crimson Stone из Depot в Knapsack
 
 13 декабря на исходном Conquest 17990 / ASTC 3718 гостевая роль сняла полученный в заданиях **Lv.1 Crimson Stone** через **Enhance → Soulstone → занятый слот → Unequip**. Клиент показал **Soulstone extracted**. Слот освободился, счётчик камней изменился с 0 на 1, серебро осталось 20 634. Снятый камень появился в Knapsack. Из **Inventory → Depot → Go** штатный маршрут привёл из Celestial Vale в Archosaur City к Bank Clerk. [Снятие](screenshots/depot-guest-1213/soulstone-extracted.png) · [Камень в Knapsack](screenshots/depot-guest-1213/knapsack-after-extraction.png) · [Маршрут к банку](screenshots/depot-guest-1213/visit-banker.png)
@@ -955,7 +965,7 @@ Bag, Knapsack и оба места Depot. Тест сверяет сохранё
 
 Камень снова положили в Depot и завершили приложение. После нового запуска и входа на эту роль Bank Clerk открыл Depot 1 с тем же видимым камнем ×1. Третий вывод снова оставил Bag 20/40, опустошил Depot и вернул один красный камень в Knapsack. [Depot после перезапуска](screenshots/depot-guest-1213/depot-after-restart.png) · [Knapsack после вывода](screenshots/depot-guest-1213/knapsack-after-restart.png)
 
-Авторский сервер теперь выбирает целую свободную ячейку Knapsack для предмета из его каталога. Неподходящий предмет, отключённый или заполненный Knapsack оставляют прежний выбор Bag при наличии места. Перенос сохраняет количество, привязку и GUID. Сервер публикует очищенный слот Depot и фактическую ячейку получателя после записи. Синтетический TCP-прогон проверяет все четыре сочетания ёмкостей, отсутствие изменений при заполнении обоих отсеков, повтор снятия, прежний стак после перезапуска и отказ вне радиуса банкира. Матрица ёмкости и fallback при полном Knapsack проверены на авторском сервере. На исходном Conquest оба отсека были свободны. [Серверные тесты](../experiments/test_global_game.py) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
+Авторский сервер теперь выбирает целую свободную ячейку Knapsack для предмета из его каталога. Неподходящий предмет, отключённый или заполненный Knapsack оставляют прежний выбор Bag при наличии места. Перенос сохраняет количество, привязку и GUID. Сервер публикует очищенный слот Depot и фактическую ячейку получателя после записи. Синтетический TCP-прогон проверяет все четыре сочетания ёмкостей, отсутствие изменений при заполнении обоих отсеков, повтор снятия, прежний стак после перезапуска и отказ вне радиуса банкира. Матрица ёмкости и fallback при полном Knapsack проверены на авторском сервере. При проверке Crimson Stone на исходном Conquest оба отсека были свободны. [Amber Stone при полной Bag](#выдача-amber-stone-при-полной-bag-на-conquest) проверен отдельно. [Серверные тесты](../experiments/test_global_game.py) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
 
 ##### Четыре состояния после перезапуска
 

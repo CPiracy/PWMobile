@@ -379,6 +379,29 @@ TCP-контроль использует два сохранённых сост
 
 После **Settings → Characters → Confirm** и нового входа Guru снова показал **To Tower of Origin**. При нажатии клиент остался в Celestial Vale и показал **No new Cultivation Level available**. Повторный вход сохранил Attuned 1/4, максимум HP 1769 и 25 379 серебра. [Отказ повторного входа в башню](screenshots/cultivation-guest-1213/repeat-denied.png) · [Стадия и баланс после нового входа](screenshots/cultivation-guest-1213/stage-after-reentry.png)
 
+### Divinity и практика после Paperclip
+
+13 декабря 2026 года, US-098 Conquest, Global 17990 / ASTC 3718. На уровне 25 гость открыл [источники Divinity](screenshots/conquest-1213/div25-source.png) и прошёл десять обменов [Paperclip for Villa](ui-acceptance.md#награда-celestial-guidance-за-paperclip) от [Mopey Lee](screenshots/conquest-1213/div25-lee.png) до [возврата к нему](screenshots/conquest-1213/div25-final.png). На старте сервер показывал уровень 79 и бонус Divinity 360%. При седьмом обмене клиент сообщил о 5174 Divinity. На кадре есть чужой чат, поэтому он не опубликован. По одному начислению нельзя установить формулу для остальных шагов.
+
+| Что измерили | До | После цепочки | После повторного входа |
+|---|---|---|---|
+| Числовой Cultivation Level | [Base Lv.1, 2800](screenshots/conquest-1213/div25-before.png) | [Inspired Lv.2, 5686](screenshots/conquest-1213/div25-after.png) | [Inspired Lv.2, 5686](screenshots/conquest-1213/div25-restored.png) |
+| Практика стадии Attuned | [1/4 после начала цепочки](screenshots/conquest-1213/div25-stage.png) | [1/4 до оплаты узлов](screenshots/conquest-1213/div25-after-stage.png) | [4/4 после трёх улучшений](screenshots/conquest-1213/attuned-restored.png) |
+
+Число справа от косой черты зависит от выбранного узла. При одном остатке 5686 и текущем Inspired Lv.2 страницы показывают [Base 3200](screenshots/conquest-1213/div25-base.png), [Inspired 5746](screenshots/conquest-1213/div25-inspired.png) и [Attuned 9704](screenshots/conquest-1213/div25-after.png). Для сравнения прогресса нужно фиксировать и страницу, и текущий уровень.
+
+На [активной стадии Attuned](screenshots/conquest-1213/div25-current.png) последовательно оплатили три узла по [1500 серебра](screenshots/conquest-1213/attuned-price.png).
+
+| Узел | Серебро после | Карточка и итог в Stats | BR после |
+|---|---:|---|---:|
+| [Hit 1](screenshots/conquest-1213/attuned-hit.png) | 202140 | Hit +8, показано 66 → 74 | 10405 |
+| [Max HP 3](screenshots/conquest-1213/attuned-hp.png) | 200640 | HP +15, показано 3954 → 3969 | 10420 |
+| [EVA 1](screenshots/conquest-1213/attuned-eva.png) | 199140 | Evasion +8, показано 92 → 100 | 10436 |
+
+Кадры анимации Hit и Evasion показывают промежуточные 72 и 98. В [Stats после нового входа](screenshots/conquest-1213/attuned-stats.png) итоговые 74 и 100 совпали с обещанной прибавкой. Баланс снизился с 203640 до 199140. После [4/4](screenshots/conquest-1213/attuned-full.png) EVA 1 показал Max Level, а [Blessed](screenshots/conquest-1213/attuned-blessed.png) осталась Not Promoted с требованиями уровня 29 и прохождения Crypt of Shadows. После Settings → Characters и входа той же ролью сохранились баланс, стадия и [BR 10436](screenshots/conquest-1213/celestial-restored.png).
+
+Для [#86](https://github.com/CPiracy/PWMobile/issues/86) подтверждены рост числового уровня и отдельная плата за практику. Обычная кнопка Upgrade на этих узлах не показала отдельного прорыва практики. [Стендовый тест](../experiments/test_global_practice.py) проверяет его на условном профиле.
+
 ### Допуск и выдача ступени в классическом сервере
 
 В PW 1.7.6 [условие задания](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/task/TaskTempl.inl#L874-L891)
@@ -401,7 +424,7 @@ TCP-контроль использует два сохранённых сост
 
 В [тесте перехода](../experiments/test_authored_cultivation.py) у вернувшейся роли уже есть этап 2 и ещё нет серебра. Сдача добавляет 2 000 серебра. После перезапуска повторный вход в пройденное испытание, повтор события и повтор сдачи не увеличивают баланс. Для второй роли этап не открывается. В WSL прошли 18 тестов испытания, практики, артефактов и сюжетных переходов.
 
-Номера задания и события в тесте условные. Для [#86](https://github.com/CPiracy/PWMobile/issues/86) остаются проверка штатного перехода Attuned на локальном сервере и исходный результат отдельного прорыва.
+Номера задания и события в тесте условные. Для [#86](https://github.com/CPiracy/PWMobile/issues/86) остаются проверка штатного перехода Attuned на локальном сервере и исходный результат отдельного прорыва практики.
 
 Для уже принадлежащего артефакта `initial_sync_level` в `--game-artifacts` включает один авторский шаг Sync. `11520` принимает ID базового артефакта и следующий уровень, `12789` публикует изменение и восстанавливает уровень при входе. Проверены неверный уровень запроса, отсутствие артефакта, отказ записи, повтор и перезапуск. Профиль без цены сохраняет бесплатный шаг. Для War Drum из Global AppGallery 17990 можно подключить цену шага Sync 2 → 3:
 

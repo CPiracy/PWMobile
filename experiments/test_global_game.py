@@ -16848,6 +16848,29 @@ class GlobalGameTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate NPC ID"):
             load_scene(profile)
 
+    def test_role_name_errors_allow_correction_and_preserve_the_roster_after_restart(self):
+        """Distinguish invalid names from normalized duplicates before entering the scene."""
+        with self.serve() as (web, game):
+            original = game.create_role("local", "Café", {2: 0, 3: 1}, ())["id"]
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                for name, error in (("  ", 1), ("A\nB", 1), ("Z" * 33, 1), (" CAFE\u0301 ", 2)):
+                    with self.subTest(name=name):
+                        client.send(10004, text(1, name) + integer(2, 0) + integer(3, 1))
+                        self.assertEqual(self.take(client, 10005), {1: error})
+                corrected = self.create(client, "River")
+                self.read_scene(client, corrected)
+
+        with self.serve() as (web, game):
+            with closing(web.connect()) as database:
+                rows = database.execute("SELECT id, name FROM characters ORDER BY id")
+                self.assertEqual([tuple(row) for row in rows], [(original, "Café"), (corrected, "River")])
+            _, ticket = self.ticket(web, OTHER_KEY)
+            with self.connect(game, ticket) as client:
+                roster = self.take(client, 10003)
+                self.assertEqual((roster[6], roster[7]), (corrected, b"River"))
+
     def test_tickets_and_role_ownership_are_isolated(self):
         """Reject foreign roles, reused tickets, and a name held by another account."""
         with self.serve() as (web, game):

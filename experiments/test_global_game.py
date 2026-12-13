@@ -29146,6 +29146,116 @@ class GlobalGameTest(unittest.TestCase):
             saved = game.role("guest", guest_id)
             self.assertEqual((saved["scene_class"], saved["scene_instance"]), (11, source.instance))
 
+    def test_phoenix_profile_requires_a_supported_party_and_level(self):
+        """Keep the original readiness-only profile and exclude invalid admission rosters."""
+        for size in range(3, 7):
+            roles = tuple(range(1, size + 1))
+            self.assertEqual(Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=list(roles),
+                                   phoenix_min_level=19).phoenix_admission_roles, roles)
+        for roles in ((1, 2), (1, 1, 2), tuple(range(1, 8))):
+            with self.subTest(roles=roles), self.assertRaises(ValueError):
+                Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=roles)
+        for minimum in (0, True, 1.5, -1):
+            with self.subTest(minimum=minimum), self.assertRaises(ValueError):
+                Scene(6, SPAWN, phoenix_readiness=True, phoenix_min_level=minimum)
+        with self.assertRaises(ValueError):
+            Scene(6, SPAWN, phoenix_min_level=15)
+
+    def test_phoenix_accepts_six_invited_roles_only_if_everyone_meets_the_level(self):
+        """Check the last invited role before readiness and again before committing the roster."""
+        accounts = {f"player{index}": f"phoenix-maximum-size-test-account-{index}" for index in range(7)}
+        roster = tuple(range(1, 7))
+        source = Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=roster, phoenix_min_level=15)
+        copy = Scene(43, SPAWN, instance=37, exit_to=6)
+        request = integer(1, 43) + integer(2, 1)
+        factory = partial(GlobalGameServer, scene_players=True)
+
+        def until(client, expected):
+            """Reject unexpected assignments and readiness changes during concurrent presence updates."""
+            while (packet := client.receive()) is not None:
+                message, payload = packet
+                if message == expected:
+                    return list(scalar_fields(payload))
+                self.assertNotIn(message, (10954, 11354, 11422))
+                if message == 1:
+                    client.send(2)
+            self.fail(f"Disconnected while waiting for {expected}")
+
+        def barrier():
+            for client in clients:
+                client.send(1)
+                self.assertEqual(until(client, 2), [])
+
+        def set_level(level):
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = 6", (level,))
+
+        def agree():
+            for index, sender in enumerate(clients[:6]):
+                sender.send(10426 if not index else 10137, request)
+                states = [1] * (index + 1) + [0] * (5 - index) if index < 5 else [4] * 6
+                for peer in clients[:6]:
+                    view = until(peer, 11354)
+                    self.assertEqual([value for field, value in view if field == 1], list(roster))
+                    self.assertEqual([value for field, value in view if field == 2], states)
+
+        with self.serve(source, extra_scenes=(copy,), game_factory=factory, accounts=accounts,
+                        starting_stats=LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+            now = 1000
+            web.clock = lambda: now
+            clients = []
+            for index, (account_id, key) in enumerate(accounts.items(), start=1):
+                role = game.create_role(account_id, "Valley" + chr(64 + index), {2: 0, 3: 1}, ())["id"]
+                self.assertEqual(role, index)
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                clients.append(client)
+                until(client, 10003)
+                client.send(11271, integer(1, role))
+                until(client, 12354)
+                until(client, 10954)
+                until(client, 12507)
+                client.send(10276, integer(1, 1))
+                until(client, 12432)
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 15")
+            set_level(14)
+            leader = clients[0]
+            for role in roster[1:]:
+                member = clients[role - 1]
+                leader.send(11649, integer(1, role))
+                invite = dict(until(member, 11422))
+                member.send(12720, integer(1, 1) + integer(3, 1) + integer(5, invite[3]))
+                for peer in clients[:role]:
+                    members = [value for field, value in until(peer, 11665) if field == 5]
+                    self.assertEqual(members, list(roster[:role]))
+            leader.send(11649, integer(1, 7))
+            leader.send(10426, request)
+            barrier()
+            self.assertFalse(game.phoenix_readiness.attempts)
+            set_level(15)
+            admit = game.persist_phoenix_admission
+
+            def lower_level(entries, destination):
+                set_level(14)
+                return admit(entries, destination)
+
+            with patch.object(game, "persist_phoenix_admission", side_effect=lower_level) as save:
+                agree()
+                barrier()
+                save.assert_called_once()
+            with closing(web.connect()) as database:
+                count = database.execute("SELECT COUNT(*) FROM global_roles WHERE scene_class = 6").fetchone()[0]
+                self.assertEqual(count, len(clients))
+            set_level(15)
+            now += 17
+            agree()
+            for peer in clients[:6]:
+                scene = dict(until(peer, 10954))
+                self.assertEqual((scene[1], scene[2]), (43, 37))
+            with closing(web.connect()) as database:
+                rooms = database.execute("SELECT scene_class, scene_instance FROM global_roles ORDER BY character_id")
+                self.assertEqual([tuple(row) for row in rooms], [(43, 37)] * 6 + [(6, None)])
+
     def test_authored_phoenix_admission_is_atomic_and_restores_the_roster(self):
         """Restore the admitted roster and publish one shared victory to its members."""
         accounts = ACCOUNTS | {"third": "phoenix-third-lab-admission-account",

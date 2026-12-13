@@ -5,11 +5,13 @@ from dataclasses import dataclass
 from socket import SHUT_RDWR
 from sqlite3 import Error
 
+from global_party import TEAM_SIZE
 from global_wire import integer
 from local_endpoints import record
 from local_party import party_for
 
 
+MIN_MEMBERS = 3
 SOURCE = 6
 DESTINATION = 43
 OPEN = 10426
@@ -113,7 +115,7 @@ class Readiness:
                 return
 
     def _open_check(self, server, handler, now, peers):
-        """Start a single ready check for the current three acknowledged members.
+        """Start a single ready check for the current eligible party.
 
         Args:
             server: Local Global game server hosting the party.
@@ -232,7 +234,7 @@ class Readiness:
 
     @staticmethod
     def _snapshot(server, leader, peers):
-        """Read the exact three-member roster and bind it to one live source room.
+        """Read the eligible party roster and bind it to one live source room.
 
         Args:
             server: Local Global game server hosting the party.
@@ -253,14 +255,16 @@ class Readiness:
                 return None
             party = membership["id"]
             members = tuple(tuple(row) for row in database.execute("""
-                SELECT character_id, membership_id FROM party_members
-                WHERE party_id = ? ORDER BY character_id != ?, character_id
+                SELECT m.character_id, m.membership_id, COALESCE(s.level, 1)
+                FROM party_members AS m LEFT JOIN global_role_stats AS s ON s.character_id = m.character_id
+                WHERE m.party_id = ? ORDER BY m.character_id != ?, m.character_id
             """, (party, leader)))
         room = leader_peer[1].room
-        if len(members) != 3 or any(
-            role not in peers or peers[role][0].role_selection_pending or peers[role][1].room != room
-            for role, _ in members
+        minimum = leader_peer[1].scene.phoenix_min_level
+        if not MIN_MEMBERS <= len(members) <= TEAM_SIZE or any(
+            level < minimum or role not in peers or peers[role][0].role_selection_pending or peers[role][1].room != room
+            for role, _, level in members
         ):
             return None
-        signature = membership["leadership_revision"], members
-        return party, signature, {role: peers[role] for role, _ in members}
+        signature = membership["leadership_revision"], tuple((role, revision) for role, revision, _ in members)
+        return party, signature, {role: peers[role] for role, _, _ in members}

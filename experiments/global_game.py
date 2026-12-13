@@ -947,6 +947,7 @@ class Scene:
     practice_maze: bool = False
     phoenix_readiness: bool = False
     phoenix_admission_roles: tuple[int, ...] = ()
+    phoenix_min_level: int = 1
     maze_phase_checkpoint: tuple[float, float, float] | None = None
     party_ground_loot: bool = False
     copy_deadline: int | None = None
@@ -1005,13 +1006,17 @@ class Scene:
             raise ValueError("Party ground loot must be explicitly enabled")
         if type(self.phoenix_readiness) is not bool or (self.phoenix_readiness and self.class_id != global_phoenix.SOURCE):
             raise ValueError("Phoenix readiness requires explicit opt-in on scene 6")
+        if (not positive_item_integer(self.phoenix_min_level)
+                or (self.phoenix_min_level != 1 and not self.phoenix_readiness)):
+            raise ValueError("A Phoenix level requirement needs readiness and a positive level")
         if (not isinstance(self.phoenix_admission_roles, (list, tuple))
                 or (self.phoenix_admission_roles and (
-                    not self.phoenix_readiness or len(self.phoenix_admission_roles) != 3
+                    not self.phoenix_readiness
+                    or not global_phoenix.MIN_MEMBERS <= len(self.phoenix_admission_roles) <= global_party.TEAM_SIZE
                     or not all(positive_item_integer(role) for role in self.phoenix_admission_roles)
-                    or len(set(self.phoenix_admission_roles)) != 3
+                    or len(set(self.phoenix_admission_roles)) != len(self.phoenix_admission_roles)
                 ))):
-            raise ValueError("Phoenix admission requires readiness and three distinct role IDs")
+            raise ValueError("Phoenix admission requires readiness and three to six distinct role IDs")
         object.__setattr__(self, "phoenix_admission_roles", tuple(self.phoenix_admission_roles))
         if type(self.practice_maze) is not bool:
             raise ValueError("Practice maze entry must be explicitly enabled")
@@ -12141,7 +12146,9 @@ class GlobalGameServer(ThreadingTCPServer):
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             roles = tuple(database.execute(ROLE_COLUMNS + " AND c.id = ?", entry).fetchone() for entry in entries)
-            if any(role is None or role["scene_class"] != global_phoenix.SOURCE or role["hp"] == 0 for role in roles):
+            minimum = self.scenes[global_phoenix.SOURCE].phoenix_min_level
+            if any(role is None or role["scene_class"] != global_phoenix.SOURCE
+                   or role["hp"] == 0 or role["level"] < minimum for role in roles):
                 return None
             return tuple(self.save_copy_position(database, account_id, role, destination)
                          for (account_id, _), role in zip(entries, roles, strict=True))

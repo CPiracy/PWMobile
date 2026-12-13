@@ -1603,6 +1603,24 @@ Windows AVD, гостевая роль уровня 19. Проверили дв�
 [Справка](screenshots/conquest-1213/sign-rules.png) указывает 28 дней и обновление
 в 04:00. Саму смену суток и позднюю отметку на Conquest не наблюдали.
 
+### Награда за двадцатый уровень и выбор плаща
+
+US-098 Conquest, 13 декабря 2026 года, Global 17990 / ASTC 3718. Один гостевой персонаж до и после повышения уровня.
+
+| Состояние | Что видно в Benefits → Level Up Pack |
+|---|---|
+| [Уровень 19](screenshots/conquest-1213/levels-bag.png), награда за 10 уже получена | [Level too low](screenshots/conquest-1213/levels-locked.png) в строке 20. Красной точки у Level Up Pack нет. |
+| [Уровень 20](screenshots/conquest-1213/levels-twenty.png) | [Кнопка Claim и две красные точки](screenshots/conquest-1213/levels-ready.png) у строки 20 и вкладки. Строка 30 ещё закрыта. |
+| [Получение](screenshots/conquest-1213/levels-paid.png) | Одна Lv.20 Level Pack и два Mirage Stone. [Повторное нажатие](screenshots/conquest-1213/levels-repeat.png) оставляет Claimed, обе точки исчезают. [При следующем открытии](screenshots/conquest-1213/levels-next.png) список начинается с уровня 30. |
+
+У [Lv.20 Level Pack](screenshots/conquest-1213/levels-box.png) в описании указаны коробки Lv.27 R1. По факту [выданы Amber Stone ×1 и Lv.20 EQPT S-Box ×2](screenshots/conquest-1213/levels-unpack.png). Сверяли по [карточке полученной коробки](screenshots/conquest-1213/levels-pickable.png).
+
+- В [Available Rewards](screenshots/conquest-1213/levels-options.png) по умолчанию открывается одна из двух коробок. [После закрытия крестиком](screenshots/conquest-1213/levels-cancel.png) обе остались в сумке.
+- [Выбрали Starsight Cape](screenshots/conquest-1213/levels-selected.png), нажали Exchange и [подтвердили выбор](screenshots/conquest-1213/levels-confirm.png). Клиент показал [один плащ](screenshots/conquest-1213/levels-cape.png). В [Bag → All](screenshots/conquest-1213/levels-stock.png) остались одна коробка и один новый плащ.
+- [После перезапуска](screenshots/conquest-1213/levels-restore.png) в сумке 30/40, осталась одна коробка и [один привязанный Starsight Cape](screenshots/conquest-1213/levels-card.png). Для плаща требуется уровень 22. При попытке надеть его на уровне 20 клиент показал Equipment level is too low.
+
+Это подтверждает источник выбора за уровень. У событийной Qixi S-Box другой источник. Календарный сброс по достижению уровня не проверяли.
+
 ### Сундуки Grand Opening после повторного входа
 
 Global 17990 / ASTC 3718, US-098 Conquest, гостевой персонаж 19-го уровня, 13 декабря 2026 года. В Benefits → Grand Opening действуют два разных условия. Внизу Total Sign-In считает дни входа. У Daily Draw свой счётчик попыток и своя [справка](screenshots/conquest-1213/opening-info.png). Розыгрыш не запускали.

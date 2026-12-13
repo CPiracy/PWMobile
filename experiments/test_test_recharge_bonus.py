@@ -1,9 +1,10 @@
 """Verify first-order bonuses on the local synthetic checkout endpoint."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Barrier, Thread
 import unittest
 
 from global_game import GlobalGameServer, Scene
@@ -78,6 +79,37 @@ class TestRechargeBonusTest(unittest.TestCase):
         if action == "start":
             body["product"] = "paper-pack"
         return request(world.server_port, "POST", f"/characters/{role}/wallet/test-recharges", token, body)
+
+    def test_concurrent_orders_share_one_bonus_and_refund_once_after_restart(self):
+        """Race two roles and duplicate requests for each order on the same account."""
+        with self.serve(PROFILE) as (world, game):
+            owner = self.token(world)
+            roles = [game.create_role("local", name, {2: 0, 3: 1}, ())["id"]
+                     for name in ("First", "Second")]
+            for role in roles:
+                self.assertEqual(self.order(world, owner, role, "start", "shared")[0], 200)
+
+        for action in ("confirm", "refund"):
+            with self.serve(PROFILE) as (world, _):
+                owner = self.token(world)
+                ready = Barrier(4, timeout=5)
+
+                def submit(role):
+                    ready.wait()
+                    return self.order(world, owner, role, action, "shared")
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(submit, roles * 2))
+                self.assertEqual(results[:2], results[2:])
+                self.assertEqual([status for status, _ in results], [200] * 4)
+                receipts = [receipt for _, receipt in results[:2]]
+                self.assertCountEqual([row["balance_after"] for row in receipts], [17, 26])
+                with closing(world.connect()) as database:
+                    for role, receipt in zip(roles, receipts):
+                        expected = receipt["balance_after"] if action == "confirm" else 0
+                        self.assertEqual(wallet_balance(database, role, BOUND_INGOTS, 0), expected)
+                        if action == "refund":
+                            self.assertEqual(receipt["balance_after_refund"], 0)
 
     def test_first_confirmation_is_account_wide_and_receipt_survives_restart(self):
         """Credit one account bonus and keep the original receipt when its catalog changes."""

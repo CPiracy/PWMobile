@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import dist, isfinite
 from sqlite3 import IntegrityError
 
-from global_inventory import Stack
+from global_inventory import KITBAG_SLOTS, Stack, reserve_bag_guids
 from global_item_data import read_selected_rows, require_rows
 from global_wire import scalar_fields
 
@@ -119,7 +119,8 @@ def _load_slots(database, table, owner_column, owner):
             """, (owner,))}
 
 
-def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, source_kitbag=False):
+def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, source_kitbag=False,
+               destination_kitbag_items=None):
     """Move a complete stack between a role's own bag and Depot.
 
     Args:
@@ -130,16 +131,25 @@ def move_depot(database, role_id, bag_profile, depot_profile, guid, *, deposit, 
         guid: Identifier of the stack to move.
         deposit: Whether to put the stack into the Depot.
         source_kitbag: Whether a deposit comes from the materials bag.
+        destination_kitbag_items: Eligible item IDs for a withdrawal to Knapsack, or None for Bag.
 
     Returns:
         Source slot, destination slot and stack, or None if the move is refused.
     """
-    bag = ("global_kitbag" if deposit and source_kitbag else "global_bag", "character_id", role_id)
+    kitbag = source_kitbag if deposit else destination_kitbag_items is not None
+    bag = ("global_kitbag" if kitbag else "global_bag", "character_id", role_id)
     depot = ("global_depot", "character_id", role_id)
     source, destination = (bag, depot) if deposit else (depot, bag)
-    capacity = depot_profile.slots if deposit else bag_profile.slots
-    return _move_stack(database, source, destination, guid, capacity,
-                       eligible=lambda stack: stack.item_id in depot_profile.storable_items)
+    bag_capacity = KITBAG_SLOTS if kitbag else bag_profile.slots
+    capacity = depot_profile.slots if deposit else bag_capacity
+    storable_items = depot_profile.storable_items
+    if not deposit and kitbag:
+        storable_items = storable_items.intersection(destination_kitbag_items)
+    moved = _move_stack(database, source, destination, guid, capacity,
+                        eligible=lambda stack: stack.item_id in storable_items)
+    if moved is not None and not deposit and kitbag:
+        reserve_bag_guids(database)
+    return moved
 
 
 def move_account_storage(database, account_id, role_id, bag_profile, storage_slots, guid, *, deposit):

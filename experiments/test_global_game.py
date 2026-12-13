@@ -10475,14 +10475,77 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(13032, position(scene.spawn))
                 client.send(12535, integer(1, crimson.guid))
                 read_stack(client, 3, 1, None)
-                read_stack(client, 0, 0, crimson)
+                read_stack(client, 0, 61, crimson)
                 client.send(12535, integer(1, healing.guid))
                 read_stack(client, 3, 0, None)
-                read_stack(client, 0, 3, healing)
+                read_stack(client, 0, 0, healing)
+                client.send(12535, integer(1, crimson.guid))
+                self.flush_commands(client)
                 with closing(web.connect()) as database:
-                    self.assertEqual(load_bag(database, role), ordinary | {0: crimson, 3: healing})
-                    self.assertEqual(load_bag(database, role, kitbag=True), materials)
+                    self.assertEqual(load_bag(database, role), ordinary | {0: healing})
+                    self.assertEqual(load_bag(database, role, kitbag=True), materials | {1: crimson})
                     self.assertEqual(load_depot(database, role), {})
+
+    def test_depot_withdrawal_respects_bag_and_knapsack_capacity(self):
+        """Keep a whole stored stack and prefer Knapsack when it fits."""
+        from global_depot import DepotProfile, load_depot
+        from global_inventory import KITBAG_SLOTS, Stack, add_items, load_bag, parse_bag
+
+        bank = SceneNpc(2000710, 3419, (188.43, 300.04, 182.04), 10, 1)
+        scene = Scene(6, (186.93, 300.01, 182.04), npcs=(bank,))
+        bag = parse_bag({"slots": 40, "items": {str(item): {"max_stack": 1, "bound": True}
+                                              for item in (5000, 5100, 6000)}})
+        depot = DepotProfile(1, frozenset({5000}), {3419: 2})
+        factory = partial(GlobalGameServer, depot=depot, kitbag_items={5000, 5100})
+        cases = ((False, False, bag.slots), (True, False, bag.slots), (False, True, 0), (True, True, None))
+        with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
+            for index, (full_bag, full_knapsack, wire_slot) in enumerate(cases):
+                with self.subTest(full_bag=full_bag, full_knapsack=full_knapsack):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, f"DepotCapacity{index}")
+                        self.read_scene(client, role, class_id=6, config={587: 0, 1946: 1})
+                        with closing(web.connect()) as database, database:
+                            stone = Stack(5000, 10_000 * (index + 1), True, 1)
+                            database.execute("""
+                                INSERT INTO global_depot (guid, character_id, slot, item_id, bound, quantity)
+                                VALUES (?, ?, 0, ?, 1, 1)
+                            """, (stone.guid, role, stone.item_id))
+                            if full_bag:
+                                self.assertTrue(add_items(database, role, bag, 6000, bag.slots))
+                            if full_knapsack:
+                                self.assertTrue(add_items(database, role, bag, 5100, KITBAG_SLOTS, kitbag=True))
+                            ordinary = load_bag(database, role)
+                            materials = load_bag(database, role, kitbag=True)
+                        client.send(10276, integer(1, 1))
+                        self.take(client, 10870)
+                        self.take(client, 11606)
+                        self.take(client, 11606)
+                        for _ in range(len(ordinary) + len(materials)):
+                            self.take(client, 10408)
+                        self.take(client, 11606)
+                        self.take(client, 10408)
+
+                        client.send(12535, integer(1, stone.guid))
+                        stored = {0: stone}
+                        if wire_slot is not None:
+                            cleared = self.take(client, 10408)
+                            placed = self.take(client, 10408)
+                            self.assertEqual((cleared[1], cleared[2], cleared[4]), (3, 0, 0))
+                            self.assertEqual((placed[1], placed[2], placed[4]), (0, wire_slot, 0))
+                            self.assertEqual(dict(scalar_fields(placed[3])),
+                                             {1: stone.item_id, 2: stone.guid, 3: 1, 4: stone.quantity})
+                            (materials if wire_slot == bag.slots else ordinary)[0] = stone
+                            stored = {}
+                        self.flush_commands(client)
+                    with closing(web.connect()) as database, database:
+                        self.assertEqual(load_depot(database, role), stored)
+                        self.assertEqual(load_bag(database, role), ordinary)
+                        self.assertEqual(load_bag(database, role, kitbag=True), materials)
+                        if not full_bag and not full_knapsack:
+                            next_stack = add_items(database, role, bag, 6000, 1)[0]
+                            self.assertGreater(next_stack.guid, stone.guid)
 
     def test_conflicting_knapsack_and_depot_guid_leaves_both_packs_and_connection_unchanged(self):
         from global_depot import DepotProfile, load_depot

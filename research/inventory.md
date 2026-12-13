@@ -854,7 +854,7 @@ python3 -B -m unittest -v test_global_game.GlobalGameTest.test_account_storage_w
 
 В Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader LabPotion открыл Depot через Bank Clerk в Archosaur City. После переключения Knapsack → Depot в правой панели появился один привязанный Crimson Stone. Штатный 10404 очистил pack 0 / slot 60 и положил 5000 в pack 3 / slot 0. GUID 7, привязка и количество сохранились. [Исходный Knapsack](screenshots/inventory/labpotion-depot-from-knapsack.png) · [После переноса](screenshots/inventory/labpotion-depot-knapsack-deposited.png)
 
-После остановки сервера и повторного входа тот же стак появился в Depot, а Knapsack был пуст. При выбранном представлении с пустым Knapsack нажатие на стак отправило 12535 с GUID 7. Текущий прототип поместил стак в обычную Bag, pack 0 / slot 3, с прежней привязкой и количеством. В SQLite Depot и Knapsack стали пусты. Правило назначения этого предмета на исходном сервере остаётся критерием #95. [Восстановленный Depot](screenshots/inventory/labpotion-depot-knapsack-reentry.png) · [Результат выдачи](screenshots/inventory/labpotion-depot-knapsack-withdraw-bag.png) · [Приёмка #95](https://github.com/CPiracy/PWMobile/issues/95)
+После остановки сервера и повторного входа тот же стак появился в Depot, а Knapsack был пуст. При выбранном представлении с пустым Knapsack нажатие на стак отправило 12535 с GUID 7. На том снимке сервер поместил стак в обычную Bag, pack 0 / slot 3, с прежней привязкой и количеством. В SQLite Depot и Knapsack стали пусты. Позднее [сравнение с Conquest](#возврат-crimson-stone-из-depot-в-knapsack) уточнило назначение. [Восстановленный Depot](screenshots/inventory/labpotion-depot-knapsack-reentry.png) · [Результат выдачи](screenshots/inventory/labpotion-depot-knapsack-withdraw-bag.png) · [Приёмка #95](https://github.com/CPiracy/PWMobile/issues/95)
 
 `CommonItem[5000]` разрешает хранить Lv.1 Crimson Stone (`IsCanStorage=1`) и задаёт привязку и предел стака 999. Предмет также включён в `KitBagItem` JD. `Item.CanStorage` (`0x4E06F20`) проверяет признак хранения независимо от уровня применения предмета.
 
@@ -868,11 +868,11 @@ TCP-тест проверяет перенос средних стаков из 
 
 Критерий для Crimson Stone (5000) в [#95](https://github.com/CPiracy/PWMobile/issues/95)
 требует подтвердить, куда идёт выдача 12535 при наличии места в Knapsack,
-при полном Knapsack и при полном Bag. Текущий перенос использует Bag 0 и
-личный Depot 3. TCP-проверка после повторного входа возвращает Crimson Stone
-5000 и контрольный предмет 6000 в свободные ячейки Bag. Оба стака сохраняют
-GUID, количество и привязку. Целевой исход для заполненных отсеков предстоит
-сверить в APK. [Смешанный профиль](../experiments/test_global_game.py)
+при полном Knapsack и при полном Bag. Перенос использует pack 0 для обоих
+отсеков и pack 3 для личного Depot. Теперь в TCP Crimson Stone 5000 идёт
+в Knapsack при наличии места, а контрольный 6000 — в Bag. Оба стака
+сохраняют GUID, количество и привязку. Исходное поведение при заполненных
+отсеках предстоит сверить. [Смешанный профиль](../experiments/test_global_game.py)
 · [Общий склад #48](https://github.com/CPiracy/PWMobile/issues/48).
 
 ##### Контроль обычного стака в исходном Global
@@ -906,24 +906,32 @@ Redeem (Hero’s Order), Paperclip for Villa и Guild Quest. В штатном
 Lv.1 Crimson Stone за 42 Silver Ingots. На этой роли баланс Silver Ingots
 был нулевым. В повторной попытке 11 декабря на выделенном RTX штатный
 гостевой вход остановился с `Your region is not supported (20024309)`.
-Предмет на исходном сервере ещё не получен, поэтому назначение `12535`
-для него остаётся открытым.
+В том прогоне предмет не получили. Позднее его сняли из оружия и
+[проверили вывод у Bank Clerk](#возврат-crimson-stone-из-depot-в-knapsack).
 [Список Soulstone](screenshots/inventory/original-depot-20261210/crimson-market.png)
 
-На локальном сервере четыре независимые SQLite проверены через настоящий
-TCP-запрос 12535 и повторный запуск с теми же данными. При свободной Bag
-Crimson Stone 5000 возвращается в Bag при любой заполненности Knapsack.
-При полной Bag запрос сохраняет оба отсека и Depot, включая случай,
-когда заняты все 60+40 позиций. Количество, GUID и привязка всех стаков
-совпали после повторного входа. Уровень и ёмкости в этом опыте заданы
-локальным профилем.
+В декабрьском локальном контроле до правки вывод выбирал только Bag.
+Четыре состояния SQLite подтвердили прежнее поведение при разной
+заполненности обоих отсеков. Уровень и ёмкости в этом опыте были заданы
+профилем стенда. Текущая [регрессия](#возврат-crimson-stone-из-depot-в-knapsack)
+использует приоритет Knapsack для подходящего материала.
 
 В сквозной регрессии роль после входа видит прежний Crimson Stone в Depot
 и отходит от того же Bank Clerk. Запрос `12535` по видимому GUID сохраняет
 Bag, Knapsack и оба места Depot. Тест сверяет сохранённую дальнюю позицию.
 Возврат к NPC и повторный запрос возвращают исходный стак без смены GUID,
-количества или привязки. Правило назначения выдачи исходного сервера
+количества или привязки. Для заполненных отсеков исходное поведение
 остаётся в [#95](https://github.com/CPiracy/PWMobile/issues/95).
+
+### Возврат Crimson Stone из Depot в Knapsack
+
+13 декабря на исходном Conquest 17990 / ASTC 3718 гостевая роль сняла полученный в заданиях **Lv.1 Crimson Stone** через **Enhance → Soulstone → занятый слот → Unequip**. Клиент показал **Soulstone extracted**. Слот освободился, счётчик камней изменился с 0 на 1, серебро осталось 20 634. Снятый камень появился в Knapsack. Из **Inventory → Depot → Go** штатный маршрут привёл из Celestial Vale в Archosaur City к Bank Clerk. [Снятие](screenshots/depot-guest-1213/soulstone-extracted.png) · [Камень в Knapsack](screenshots/depot-guest-1213/knapsack-after-extraction.png) · [Маршрут к банку](screenshots/depot-guest-1213/visit-banker.png)
+
+У банкира **Open the Depot** показал пустой личный склад. При правой панели Knapsack клиент переложил один Crimson Stone из Knapsack в Depot: 2/40 → 1/40 и 0/25 → 1/25. Выдачу повторили с правыми панелями **Knapsack** и **Bag**. В обоих случаях Depot стал 0/25, Knapsack вернулся к 2/40 с одним Crimson Stone, основной Bag остался 20/40. Другой камень оставался на своём месте. Выбранная вкладка назначения не изменила. [Помещение](screenshots/depot-guest-1213/stored.png) · [Вывод при открытом Knapsack](screenshots/depot-guest-1213/withdrawal-knapsack-panel.png) · [Вывод при открытой Bag](screenshots/depot-guest-1213/withdrawal-bag-panel.png) · [Knapsack после второго вывода](screenshots/depot-guest-1213/knapsack-after-second.png)
+
+Камень снова положили в Depot и завершили приложение. После нового запуска и входа на эту роль Bank Clerk открыл Depot 1 с тем же видимым камнем ×1. Третий вывод снова оставил Bag 20/40, опустошил Depot и вернул один красный камень в Knapsack. [Depot после перезапуска](screenshots/depot-guest-1213/depot-after-restart.png) · [Knapsack после вывода](screenshots/depot-guest-1213/knapsack-after-restart.png)
+
+Авторский сервер теперь выбирает целую свободную ячейку Knapsack для предмета из его каталога. Неподходящий предмет, отключённый или заполненный Knapsack оставляют прежний выбор Bag при наличии места. Перенос сохраняет количество, привязку и GUID. Сервер публикует очищенный слот Depot и фактическую ячейку получателя после записи. Синтетический TCP-прогон проверяет все четыре сочетания ёмкостей, отсутствие изменений при заполнении обоих отсеков, повтор снятия, прежний стак после перезапуска и отказ вне радиуса банкира. Матрица ёмкости и fallback при полном Knapsack проверены на авторском сервере. На исходном Conquest оба отсека были свободны. [Серверные тесты](../experiments/test_global_game.py) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
 
 ## Sack и состояние KitPack
 

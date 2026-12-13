@@ -4879,23 +4879,29 @@ class GameHandler(BaseRequestHandler):
         guid = depot_item_guid(payload)
         if guid is None or not self.server.depot.nearby(self.scene.npcs, self.position):
             return
-        source_kitbag = False
+        kitbag = False
+        result = None
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
-            result = move_depot(database, self.role_id, self.server.bag, self.server.depot, guid, deposit=deposit)
+            if not deposit and self.server.kitbag_items is not None:
+                result = move_depot(database, self.role_id, self.server.bag, self.server.depot, guid, deposit=False,
+                                    destination_kitbag_items=self.server.kitbag_items)
+                kitbag = result is not None
+            if result is None:
+                result = move_depot(database, self.role_id, self.server.bag, self.server.depot, guid, deposit=deposit)
             if result is None and deposit and self.server.kitbag_items is not None:
-                source_kitbag = True
                 result = move_depot(database, self.role_id, self.server.bag, self.server.depot, guid, deposit=True,
                                     source_kitbag=True)
+                kitbag = result is not None
         if result is None:
             return
         source, destination, stack = result
         if deposit:
-            self.publish_bag_slots({source: None}, kitbag=source_kitbag)
+            self.publish_bag_slots({source: None}, kitbag=kitbag)
             self.publish_depot_slot(destination, stack)
         else:
             self.publish_depot_slot(source, None)
-            self.publish_bag_slots({destination: stack})
+            self.publish_bag_slots({destination: stack}, kitbag=kitbag)
         record("game_depot_transfer", role_id=self.role_id, deposit=deposit, guid=guid, item_id=stack.item_id)
 
     def publish_buyback_slots(self, slots):

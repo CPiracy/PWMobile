@@ -2357,10 +2357,10 @@ class GameHandler(BaseRequestHandler):
                         self.enter_scene(role, destination=self.server.scenes[admission.scene_class])
             return
         if message == CULTIVATION_TRIAL_ENTER:
-            if self.server.cultivation is not None and self.scene_acknowledged and not self.role_selection_pending:
-                request, mission_id = self.server.cultivation
-                if transform(body, self.nonce) == request:
-                    self.enter_mission_copy_scene(mission_id)
+            if (self.server.cultivation_mission is not None and self.scene_acknowledged
+                    and not self.role_selection_pending
+                    and transform(body, self.nonce) == integer(1, self.server.cultivation_target)):
+                self.enter_mission_copy_scene(self.server.cultivation_mission)
             return
         if (message in (global_phoenix.OPEN, global_phoenix.ANSWER)
                 and self.server.phoenix_readiness is not None):
@@ -5119,8 +5119,7 @@ class GameHandler(BaseRequestHandler):
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if role is None:
                     return
-                xiu_zhen = self.server.practice_xiu_zhen
-                level = xiu_zhen[1] if xiu_zhen is not None and xiu_zhen[0] == self.role_id else 0
+                level = self.server.cultivation_level(self.role_id, database=database)
                 upgrade = self.server.artifacts.upgrade_sync(
                     database, role, *request, xiu_zhen=level, default_silver=self.server.wallet_defaults.get(SILVER_COIN, 0)
                 )
@@ -6116,7 +6115,7 @@ class GameHandler(BaseRequestHandler):
                     record("game_mission_turned_in" if commit else "game_mission_accepted",
                            role_id=self.role_id, mission_id=mission_id, **source)
         if not commit:
-            if result is not None and quest.copy_scene is not None and quest.copy_scene.events:
+            if isinstance(result, dict):
                 self.publish_mission_acceptance(quest, entering_copy=True)
                 self.enter_scene(result, destination=self.server.scenes[quest.copy_scene.scene_class],
                                  copy_mission_id=mission_id)
@@ -8497,7 +8496,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.missions = parse_missions(quest)
         self.mission_function_unlocks = tuple(mission for mission in self.missions.values()
                                               if mission.unlock_function is not None)
-        self.cultivation = None
+        self.cultivation_mission = None
+        self.cultivation_target = None
         if cultivation is not None:
             if (not isinstance(cultivation, dict) or cultivation.keys() != {"target_level", "mission_id"}
                     or not all(positive_item_integer(value) for value in cultivation.values())):
@@ -8506,7 +8506,8 @@ class GlobalGameServer(ThreadingTCPServer):
             mission = self.missions.get(mission_id)
             if mission is None or mission.copy_scene is None:
                 raise ValueError("Cultivation requires a configured mission with a copy scene")
-            self.cultivation = integer(1, cultivation["target_level"]), mission_id
+            self.cultivation_mission = mission_id
+            self.cultivation_target = cultivation["target_level"]
         self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
         self.has_copy_victories = any(mission.copy_scene is not None and mission.copy_scene.victory_exit_seconds
                                       for mission in self.missions.values())
@@ -11291,6 +11292,29 @@ class GlobalGameServer(ThreadingTCPServer):
                     effective = tuple(min(MAX_STAT, value + attack_bonus) for value in effective)
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
+    def cultivation_level(self, role_id, *, database=None):
+        """Read the highest configured or earned stage for a character.
+
+        Completing the trial promotes the character before the reward is
+        claimed. Both mission states retain the same stage after reconnect.
+
+        Args:
+            role_id: Character whose stage is requested.
+            database: Existing connection for checks inside a transaction.
+
+        Returns:
+            The stage number, or zero when no stage applies.
+        """
+        level = 0
+        if self.practice_xiu_zhen is not None and self.practice_xiu_zhen[0] == role_id:
+            level = self.practice_xiu_zhen[1]
+        if self.cultivation_mission is None or level >= self.cultivation_target:
+            return level
+        with (closing(self.world.connect()) if database is None else nullcontext(database)) as reader:
+            if mission_stage(reader, role_id, self.cultivation_mission) in (COMPLETED, TURNED_IN):
+                return self.cultivation_target
+        return level
+
     def role_live_attributes(self, role, *, attack=None):
         """Project effective role attributes by live wire tag.
 
@@ -11306,10 +11330,8 @@ class GlobalGameServer(ThreadingTCPServer):
             attributes = (attributes or {1: role["id"]}) | {
                 global_bigworld_chat.SERVER_LEVEL: self.bigworld_chat.server_level,
             }
-        if self.practice_xiu_zhen is not None:
-            role_id, level = self.practice_xiu_zhen
-            if role["id"] == role_id:
-                attributes = (attributes or {1: role_id}) | {global_practice.XIU_ZHEN_LEVEL_FIELD: level}
+        if level := self.cultivation_level(role["id"]):
+            attributes = (attributes or {1: role["id"]}) | {global_practice.XIU_ZHEN_LEVEL_FIELD: level}
         if self.has_fixed_weapon_attack:
             attack = attack or self.physical_attack_report(role["id"])
             return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack["effective"][0]}
@@ -11899,8 +11921,8 @@ class GlobalGameServer(ThreadingTCPServer):
             from_interaction: Whether the interaction completes and turns in the mission together.
 
         Returns:
-            Acceptance status, a tuple of committed rewards and follow-up
-            data, or None when the action cannot be applied.
+            True for acceptance, a role dictionary for immediate copy entry,
+            a tuple of rewards and follow-up data for hand-in, or None on refusal.
 
         Raises:
             sqlite3.Error: A database operation in the transaction failed.
@@ -11921,7 +11943,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                 if not quest.accept(database, role_id, now=self.world.clock()):
                     return None
-                if copy is not None and copy.events:
+                if copy is not None and copy.events and quest.mission_id != self.cultivation_mission:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
                 return True
             if quest.experience and (role["experience"] is None

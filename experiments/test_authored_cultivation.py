@@ -1,4 +1,4 @@
-"""Exercise the authored entry to a cultivation trial over TCP."""
+"""Exercise authored cultivation trials and their rewards over TCP."""
 
 from contextlib import closing
 from functools import partial
@@ -23,6 +23,76 @@ class AuthoredCultivationTest(unittest.TestCase):
     create = fixture.GlobalGameTest.create
     read_scene = fixture.GlobalGameTest.read_scene
     flush_commands = fixture.GlobalGameTest.flush_commands
+
+    def test_trial_completion_promotes_before_the_single_reward_and_survives_restart(self):
+        """Keep trial entry, promotion and the one-time hand-in separate."""
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+        source = Scene(9011, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        trial = Scene(9012, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True,
+                      exit_to=source.class_id, environment_id=-1)
+        mission = 7623
+        request = integer(1, mission)
+        event = integer(1, 1) + integer(2, 763)
+        profile = {"target_level": 2, "mission_id": mission}
+        quest = {"mission_id": mission, "scene_class": source.class_id, "silver": 2000,
+                 "npc": {"data_id": 96091, "position": list(source.spawn), "radius": 3},
+                 "action": {"copy_scene": {"scene_class": trial.class_id, "min_level": 1,
+                                          "profession": 1, "excluded_missions": [],
+                                          "return_position": list(source.spawn), "events": [{"trigger": [1, 763]}]}}}
+        serve = partial(self.serve, source, extra_scenes=(trial,), quest=quest,
+                        starting_stats=fixture.LAB_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, cultivation=profile))
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "StageReward")
+            self.read_scene(client, role, class_id=source.class_id)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 12432)[10], 0)
+            self.assertNotIn(43, self.take(client, 12432))
+            self.take(client, 11306)
+            client.send(11257, request)
+            self.assertEqual(self.take(client, 10482)[2], 1)
+            client.send(12895, request)
+            self.assertEqual(self.take(client, 12550), {1: mission, 2: 0})
+            client.send(12692, integer(1, 2))
+            self.read_scene(client, role, class_id=trial.class_id, include_config=False)
+            self.assertEqual(self.take(client, 11827)[3], 1)
+            client.send(10276, integer(1, 1))
+            self.take(client, 12908)
+            self.assertEqual(self.take(client, 12432)[10], 0)
+            self.assertNotIn(43, self.take(client, 12432))
+            client.send(11637, event)
+            self.assertEqual(self.take(client, 11827), {1: mission, 2: 0, 3: 2})
+            self.take(client, 10167)
+            self.read_scene(client, role, class_id=source.class_id, include_config=False)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 12432)[10], 0)
+            self.assertEqual(self.take(client, 12432).get(43), 2)
+            self.assertEqual(game.cultivation_level(role + 1), 0)
+            client.send(12692, integer(1, 2))
+            self.flush_commands(client)
+            client.send(12895, request)
+            self.assertEqual(self.take(client, 12550), {1: mission, 2: 1})
+            self.assertEqual(self.take(client, 12432)[10], 2000)
+
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.read_scene(client, role, class_id=source.class_id)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(self.take(client, 12432)[10], 2000)
+            self.assertEqual(self.take(client, 12432).get(43), 2)
+            self.take(client, 11306)
+            client.send(12692, integer(1, 2))
+            client.send(11637, event)
+            client.send(12895, request)
+            self.assertEqual(self.take(client, 12550), {1: mission, 2: 0})
+            with closing(web.connect()) as database:
+                self.assertEqual(game.cultivation_level(role, database=database), 2)
+                self.assertEqual(database.execute("SELECT balance FROM global_wallet WHERE character_id = ? "
+                                                  "AND currency_type = 0", (role,)).fetchone()[0], 2000)
 
     def test_trial_entry_uses_the_configured_accepted_mission_and_checked_copy(self):
         """Check refusals, normal scene assignment, and the saved return."""

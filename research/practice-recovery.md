@@ -116,6 +116,20 @@ PracticeProbe получила два ответных удара, её HP из�
 добычи нужна победа с выпадением, видимость у второго участника
 и результат подбора того же объекта. [#13](https://github.com/CPiracy/PWMobile/issues/13)
 
+## Четыре победы в исходном Tellus City
+
+13 декабря на исходном Conquest 17990 / ASTC 3718 ранее созданная гостевая Blade Soul 4-го уровня вошла в Tellus City, канал 1, с открытым заданием **Wine and Memory**. Штатный путь **карта → Monster → Lil Man-eater (Lv.1)** привёл к группе рядом с точкой `78 / 302 / 101` на карте. Номер серверного экземпляра по одному HUD установить нельзя. [Список целей](screenshots/tellus-guest-1213/monster-list.png)
+
+Ближайшую цель выбирали прицелом и поражали обычной серией Blade Soul. В четырёх боях из четырёх HUD показал **Get EXP 10**. Видимого предмета на земле или уведомления о получении предмета не появилось. Bag осталась 8/40 с теми же стаками, Knapsack — 0/40, серебро — 361. Роль получила ответный урон, здоровье после серии составило 454/470. [Bag до](screenshots/tellus-guest-1213/bag-before.png) · [Bag после](screenshots/tellus-guest-1213/bag-after.png) · [Knapsack до](screenshots/tellus-guest-1213/knapsack-before.png) · [Knapsack после](screenshots/tellus-guest-1213/knapsack-after.png)
+
+В архивном прогоне роли 2-го уровня было +7 EXP. Здесь подтверждено значение для этой роли и этих четырёх побед. Правило выбора размера опыта и право подбора конкретной добычи остаются открытыми. [#13](https://github.com/CPiracy/PWMobile/issues/13)
+
+## Reviving Spot после Ghostfire на исходном Conquest
+
+Та же роль 4-го уровня выбрала **Ghostfire (Lv.5)** из списка Monster. После одной серии Blade Soul перестала атаковать, а Ghostfire продолжил ответные удары. При поражении клиент показал **Reviving Spot** и **Novice Revive**. Выбор **Reviving Spot → Confirm** вернул роль к Aedra Guide в Tellus City, канал 1, в точку HUD `311 / 308 / 84`. После возврата HP и MP были 470/470 и 411/411. Серебро осталось 361, а Bag — 8/40 с теми же стаками. Novice Revive отдельно не проверяли. [Поражение](screenshots/tellus-guest-1213/defeat.png) · [Подтверждение](screenshots/tellus-guest-1213/reviving-spot.png) · [Координаты](screenshots/tellus-guest-1213/revived-map.png) · [Bag после возврата](screenshots/tellus-guest-1213/revived-bag.png)
+
+На RTX без эмулятора прошли четыре серверные регрессии. Покрыты сохранение поражения и откат при возрождении, возрождение на месте с одним списанием, однократное начисление опыта и повтор подбора после заполнения Bag и разрыва. Они используют собственные тестовые данные проекта. В [#13](https://github.com/CPiracy/PWMobile/issues/13) остаётся проверка фактического выпадения и права подбора в исходном мире. [Тесты](../experiments/test_global_game.py)
+
 ## Смена физической цели в Tellus
 
 10 декабря два Global AppGallery 17990 / ASTC 3715 вошли в авторский Tellus City `592/1` на RTX/KVM. Стенд поставил двух NPC в сохранённые координаты точек 6667 и 6671 из исходной фазы `592/0`. Урон 27 и стартовые 80/55 HP заданы в профиле.

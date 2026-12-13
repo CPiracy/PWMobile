@@ -32,6 +32,7 @@ def initialize(database):
             accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1)),
             can_invite INTEGER NOT NULL DEFAULT 0 CHECK (can_invite IN (0, 1) AND can_invite <= accepted),
             can_withdraw INTEGER NOT NULL DEFAULT 0 CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted),
+            storage_officer INTEGER NOT NULL DEFAULT 0 CHECK (storage_officer IN (0, 1) AND storage_officer <= accepted),
             membership_id TEXT,
             accepted_at INTEGER,
             PRIMARY KEY (guild_id, character_id)
@@ -72,6 +73,11 @@ def initialize(database):
                 ALTER TABLE local_guild_relationships ADD COLUMN can_withdraw INTEGER NOT NULL DEFAULT 0
                 CHECK (can_withdraw IN (0, 1) AND can_withdraw <= accepted)
             """)
+        if "storage_officer" not in columns:
+            database.execute("""
+                ALTER TABLE local_guild_relationships ADD COLUMN storage_officer INTEGER NOT NULL DEFAULT 0
+                CHECK (storage_officer IN (0, 1) AND storage_officer <= accepted)
+            """)
         if "membership_id" not in columns:
             database.execute("ALTER TABLE local_guild_relationships ADD COLUMN membership_id TEXT")
             database.execute("""
@@ -99,7 +105,8 @@ def membership(database, character_id):
         or None if the role has no accepted membership.
     """
     return database.execute("""
-        SELECT guild.id, guild.name, guild.leader_id, link.can_invite, link.can_withdraw, link.accepted_at
+        SELECT guild.id, guild.name, guild.leader_id, link.can_invite,
+               (link.can_withdraw OR link.storage_officer) AS can_withdraw, link.accepted_at
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
         WHERE link.character_id = ? AND link.accepted = 1
     """, (character_id,)).fetchone()
@@ -191,7 +198,8 @@ def members(database, guild_id):
         A cursor over accepted characters and their assigned permissions.
     """
     return database.execute("""
-        SELECT member.id, member.name, link.can_invite, link.can_withdraw
+        SELECT member.id, member.name, link.can_invite, link.storage_officer,
+               (link.can_withdraw OR link.storage_officer) AS can_withdraw
         FROM local_guild_relationships AS link JOIN characters AS member ON member.id = link.character_id
         WHERE link.guild_id = ? AND link.accepted = 1
         ORDER BY member.id
@@ -215,8 +223,9 @@ def snapshot(database, character_id):
         guild = {
             "id": current["id"], "name": current["name"], "leader_id": current["leader_id"],
             "members": [
-                dict(member, can_invite=bool(member["can_invite"]),
-                     can_withdraw=member["id"] == current["leader_id"] or bool(member["can_withdraw"]))
+                dict(id=member["id"], name=member["name"], can_invite=bool(member["can_invite"]),
+                     can_withdraw=member["id"] == current["leader_id"] or bool(member["can_withdraw"]),
+                     **({"storage_officer": True} if member["storage_officer"] else {}))
                 for member in roster
             ],
         }
@@ -395,7 +404,7 @@ def apply(database, character_id, account_id, body, *, clock=time):
     """
     action = body.get("action")
     require(action in ("create", "accept", "invite", "set_invite_permission", "set_withdraw_permission", "leave",
-                       *RELATION_ACTIONS),
+                       "set_storage_officer", *RELATION_ACTIONS),
             "invalid_guild_action", 400)
     current = membership(database, character_id)
     if action in ("create", "accept"):
@@ -421,11 +430,17 @@ def apply(database, character_id, account_id, body, *, clock=time):
     if action in RELATION_ACTIONS:
         change_relation(database, current["id"], action, target)
         return
-    permission = "withdraw" if action == "set_withdraw_permission" else "invite"
-    allowed = body.get("allowed")
-    require(type(allowed) is bool, f"invalid_{permission}_permission", 400)
+    if action == "set_storage_officer":
+        column = "storage_officer"
+        allowed = body.get("assigned")
+        require(type(allowed) is bool, "invalid_storage_officer", 400)
+    else:
+        permission = "withdraw" if action == "set_withdraw_permission" else "invite"
+        column = f"can_{permission}"
+        allowed = body.get("allowed")
+        require(type(allowed) is bool, f"invalid_{permission}_permission", 400)
     changed = database.execute(f"""
-        UPDATE local_guild_relationships SET can_{permission} = ?
+        UPDATE local_guild_relationships SET {column} = ?
         WHERE guild_id = ? AND character_id = ? AND accepted = 1 AND character_id <> ?
     """, (allowed, current["id"], target, character_id))
     require(changed.rowcount == 1, "guild_member_not_found", 404)

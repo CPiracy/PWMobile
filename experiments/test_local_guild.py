@@ -700,6 +700,44 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(self.guild("member"), revoked)
             self.assertEqual(self.guild("outsider"), EMPTY)
 
+    def test_storage_office_and_personal_grant_are_independent_across_memberships(self):
+        """Apply an office only to its current membership and keep personal grants separate."""
+        with self.serve():
+            leader = self.enter("leader")
+            member = self.enter("member")
+            target = member["id"]
+            group = self.act("leader", "create", name="Workshop")["guild"]["id"]
+            self.act("leader", "invite", target=target)
+            self.act("leader", "set_storage_officer", target=target, assigned=True, status=404)
+            self.act("member", "accept", guild_id=group)
+            self.act("member", "set_storage_officer", target=target, assigned=True, status=403)
+            self.act("leader", "set_storage_officer", target=target, assigned=1, status=400)
+            self.act("leader", "set_storage_officer", target=target, assigned=True)
+            self.storage_action("leader", leader, "guild_deposit", "stock")
+
+        with self.serve():
+            self.enter("leader", leader)
+            self.enter("member", member)
+            for viewer in ("leader", "member"):
+                roster = self.guild(viewer)["guild"]["members"]
+                officer, = [entry for entry in roster if entry.get("storage_officer")]
+                self.assertEqual(officer["id"], target)
+                self.assertTrue(officer["can_withdraw"])
+            self.act("leader", "set_withdraw_permission", target=target, allowed=False)
+            self.assertTrue(self.storage("member")["can_withdraw"])
+            self.storage_action("member", member, "guild_withdraw", "first")
+            self.act("leader", "set_withdraw_permission", target=target, allowed=True)
+            self.act("leader", "set_storage_officer", target=target, assigned=False)
+            self.assertTrue(self.storage("member")["can_withdraw"])
+            self.act("leader", "set_withdraw_permission", target=target, allowed=False)
+            self.assertFalse(self.storage("member")["can_withdraw"])
+            self.act("leader", "set_storage_officer", target=target, assigned=True)
+            self.act("member", "leave")
+            self.act("leader", "invite", target=target)
+            self.act("member", "accept", guild_id=group)
+            self.assertFalse(self.storage("member")["can_withdraw"])
+            self.assertFalse(any(row.get("storage_officer") for row in self.guild("leader")["guild"]["members"]))
+
     def test_withdrawal_permission_is_lost_on_leaving(self):
         """Recheck current membership before a fresh or repeated withdrawal after restart."""
         with self.serve():
@@ -753,8 +791,9 @@ class LocalGuildTest(unittest.TestCase):
             self.act("leader", "set_invite_permission", target=member["id"], allowed=True)
         with closing(sqlite3.connect(self.database)) as database, database:
             columns = {row[1] for row in database.execute("PRAGMA table_info(local_guild_relationships)")}
-            if "can_withdraw" in columns:
-                database.execute("ALTER TABLE local_guild_relationships DROP COLUMN can_withdraw")
+            for column in ("can_withdraw", "storage_officer"):
+                if column in columns:
+                    database.execute(f"ALTER TABLE local_guild_relationships DROP COLUMN {column}")
 
         with self.serve():
             self.enter("leader", leader)

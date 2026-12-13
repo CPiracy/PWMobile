@@ -238,7 +238,14 @@ HTTP. Штатный подбор в APK остаётся отдельной п�
 
 Текущий участник видит запас tonic своей гильдии через `GET /world/guild/storage`. Ответ содержит `guild_id`, `item`, `quantity` и `can_withdraw`. В `POST /world/action` передайте ID выбранного персонажа, `target=tonic`, уникальный `request_id` и `action=guild_deposit` или `action=guild_withdraw`. Каждое действие переносит одну единицу между сумкой роли и запасом.
 
-Лидер может передать право снятия действующему участнику через `POST /world/guild` с полями `action=set_withdraw_permission`, `target` с ID роли и `allowed=true`. `allowed=false` отзывает право сразу. Следующая попытка снятия и повтор прежней квитанции проверяют актуальное право. После выхода и нового вступления роль снова нуждается в выдаче права. [Тесты склада и прав](../experiments/test_local_guild.py) · [#59](https://github.com/CPiracy/PWMobile/issues/59)
+Лидер может передать право снятия действующему участнику через `POST /world/guild` с полями `action=set_withdraw_permission`, `target` с ID роли и `allowed=true`. `allowed=false` отзывает личное разрешение сразу. Следующая попытка снятия и повтор прежней квитанции проверяют актуальное право. После выхода и нового вступления роль снова нуждается в выдаче права. [Тесты склада и прав](../experiments/test_local_guild.py) · [#59](https://github.com/CPiracy/PWMobile/issues/59)
+
+В том же маршруте лидер назначает ответственного за склад действием
+`set_storage_officer` с полями `target` и `assigned=true`. Снять с должности
+можно через `assigned=false`. В составе признак `storage_officer` появляется
+только у назначенных участников. Поле `can_withdraw` учитывает должность,
+личное разрешение и полномочия лидера. Правило едино для запаса tonic
+и [целых стопок](../experiments/README.md#стопки-предметов-на-складе-гильдии).
 
 В [проверке после выхода и перезапуска](../experiments/test_local_guild.py)
 лидер и участник внесли по одной настойке. Участник снял одну и вышел.

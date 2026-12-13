@@ -25,7 +25,7 @@ from global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect,
 from global_game import NO_GUILD, GameHandler, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_inventory import add_items
 from global_mount_skins import MountSkin, collect_mount_skin, create_mount_skin_schema, load_mount_skins, mark_owned_mount
-from global_wire import HEADER, real, scalar_fields, send_frame, transform, varint, xor_with_mask
+from global_wire import HEADER, blob, real, scalar_fields, send_frame, transform, varint, xor_with_mask
 from local_world import LocalWorldServer, WorldHandler
 from test_local_world import TEST_KEY, request
 
@@ -31400,6 +31400,16 @@ class GlobalGameTest(unittest.TestCase):
                 b.send(10276, integer(1, 1))
                 self.flush_commands(b)
 
+                with closing(web.connect()) as database, database:
+                    database.execute("INSERT INTO local_chat_blocks VALUES (?, ?)", (role_b, role_a))
+                a.send(10879, text(1, "Hidden") + world)
+                self.assertEqual(self.take(a, 12560)[1], b"Hidden")
+                self.flush_commands(a)
+                self.flush_commands(b)
+                with closing(web.connect()) as database, database:
+                    database.execute("DELETE FROM local_chat_blocks WHERE recipient_id = ? AND sender_id = ?",
+                                     (role_b, role_a))
+
                 alpha = "Условный сигнал"
                 with web.account_for_session("second").lock:
                     a.send(10879, text(1, alpha) + world + integer(9, 41))
@@ -31429,6 +31439,57 @@ class GlobalGameTest(unittest.TestCase):
                         received[message[1]] = (actor[1], actor[2])
                     self.assertEqual(received, {b"Alpha": (role_a, b"CourierA"), b"Bravo": (role_b, b"CourierB")})
                     self.flush_commands(client)
+
+    def test_local_public_channels_respect_recipient_blocks_and_resume_after_unblocking(self):
+        """Keep blocked text and item links out of one reader's stream only."""
+        profile = {"server_level": 15, "minimum_server_level": 15, "minimum_role_level": 1,
+                   "cooldown_seconds": 0, "worlds": [{"id": 1, "name": "Lake"}]}
+        factory = partial(GlobalGameServer, world_id=1, scene_players=True, bigworld_chat=profile)
+        accounts = ACCOUNTS | {"third": "third-account-for-local-channel-check"}
+        bag = {"slots": 2, "items": {"6000": {"max_stack": 5, "bound": True}}}
+
+        def read_chat(client, expected):
+            client.send(1)
+            received = []
+            while (packet := client.receive()) != (2, b""):
+                self.assertIsNotNone(packet)
+                if packet[0] == 1:
+                    client.send(2)
+                elif packet[0] == 12560:
+                    fields = dict(scalar_fields(packet[1]))
+                    received.append((fields[1], fields[2]))
+            self.assertEqual(received, expected)
+
+        with self.serve(world_chat_cooldown=0, game_factory=factory, accounts=accounts,
+                        bag=bag) as (web, game), ExitStack() as stack:
+            players = []
+            for key, name in zip(accounts.values(), ("LakeSender", "LakeReader", "LakePeer"), strict=True):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.take(client, 12035)
+                self.take(client, 12508)
+                self.read_scene(client, role, include_config=False)
+                client.send(10276, integer(1, 1))
+                read_chat(client, [])
+                players.append((role, client))
+            (author, sender), (reader, muted), (_, witness) = players
+            with closing(web.connect()) as database, database:
+                guid = add_items(database, author, game.bag, 6000, 1)[0].guid
+                database.execute("INSERT INTO local_chat_blocks VALUES (?, ?)", (reader, author))
+            link = integer(1, 0) + integer(3, guid) + integer(4, 6000)
+            for blocked in (True, False):
+                if not blocked:
+                    with closing(web.connect()) as database, database:
+                        database.execute("DELETE FROM local_chat_blocks WHERE recipient_id = ? AND sender_id = ?",
+                                         (reader, author))
+                for content, channel, fields in (("Local", 1, b""), ("Across", 22, b""),
+                                                 ("<a^Item^a>", 1, blob(10, link))):
+                    sender.send(10879, text(1, content) + integer(2, channel) + fields)
+                    expected = [(content.encode(), channel)]
+                    read_chat(sender, expected)
+                    read_chat(witness, expected)
+                    read_chat(muted, [] if blocked else expected)
 
     def test_world_item_link_download_is_bag_owned_and_recipient_scoped(self):
         config = {223: 1, 587: 0, 592: 0, 733: 10}
@@ -31704,6 +31765,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.database = self.directory / f"world-{world_id}.sqlite3"
                 factory = partial(GlobalGameServer, world_id=world_id, scene_players=True, bigworld_chat=profile)
                 web, game = stack.enter_context(self.serve(world_chat_cooldown=0, game_factory=factory))
+                if world_id == 2:
+                    namesake = game.create_role("second", "HillLocal", {2: 0, 3: 1}, [])["id"]
                 _, ticket = self.ticket(web, TEST_KEY)
                 client = stack.enter_context(self.connect(game, ticket))
                 self.take(client, 10003)
@@ -31713,18 +31776,21 @@ class GlobalGameTest(unittest.TestCase):
                 self.read_scene(client, role, include_config=False)
                 client.send(10276, integer(1, 1))
                 self.take(client, 12432)
-                players.append(client)
+                players.append((role, client))
 
-            first, second = players
+            (remote_author, first), (local_reader, second) = players
+            self.assertEqual(namesake, remote_author)
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO local_chat_blocks VALUES (?, ?)", (local_reader, namesake))
             first.send(10879, text(1, "Local only") + integer(2, 1))
             self.assertEqual(self.take(first, 12560)[1], b"Local only")
             for sender, name, message in ((first, b"LakeWriter", "Across"), (second, b"HillReader", "Back")):
                 sender.send(10879, text(1, message) + integer(2, 22) + integer(9, 41))
-                for client in players:
+                for _, client in players:
                     result = self.take(client, 12560)
                     self.assertEqual((result[1], result[2], result[9]), (message.encode(), 22, 41))
                     self.assertEqual(dict(scalar_fields(result[5]))[2], name)
-            for client in players:
+            for _, client in players:
                 self.flush_commands(client)
         self.assertFalse(list(self.directory.glob("*.sock")))
 

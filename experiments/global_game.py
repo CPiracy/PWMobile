@@ -2277,7 +2277,7 @@ class GameHandler(BaseRequestHandler):
             elif isinstance(deferred, PreparedItemLinkChat):
                 self.server.broadcast_item_link_chat(deferred)
             elif deferred is not None:
-                self.server.broadcast_public_chat(deferred)
+                self.server.broadcast_public_chat(deferred, local_author_id=self.role_id)
 
     def dispatch(self, message, body, *, sequence=None):
         """Handle a game frame for the authenticated socket.
@@ -10344,7 +10344,7 @@ class GlobalGameServer(ThreadingTCPServer):
             peer, player = peers[recipient]
             peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
 
-    def broadcast_public_chat(self, payload):
+    def broadcast_public_chat(self, payload, *, local_author_id=None):
         """Send a public message to the roles currently receiving chat in this world.
 
         Bind queued messages to each recipient's confirmed scene so changing
@@ -10352,13 +10352,21 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Args:
             payload: Encoded public chat from the dispatching account.
+            local_author_id: Local sender, omitted when a peer world owns the ID.
         """
+        blocked = set()
+        if local_author_id is not None:
+            with closing(self.world.connect()) as database:
+                blocked = local_friends.blocked_chat_recipient_ids(database, local_author_id)
         if self.scene_players:
             recipients = self.team_peers().values()
         else:
             with self.connections_lock:
                 recipients = tuple((handler, None) for handler in self.connections)
         for handler, player in recipients:
+            recipient_id = player.role["id"] if player is not None else handler.role_id
+            if recipient_id in blocked:
+                continue
             try:
                 handler.reply(RECEIVE_WORLD_CHAT, payload, expected_player=player)
             except OSError:
@@ -10457,11 +10465,13 @@ class GlobalGameServer(ThreadingTCPServer):
         else:
             with self.connections_lock:
                 connections = tuple(self.connections)
+            with closing(self.world.connect()) as database:
+                blocked = local_friends.blocked_chat_recipient_ids(database, chat.sender_role_id)
             recipients = []
             for handler in connections:
                 role_id = handler.role_id
                 player = handler.scene_player
-                if (role_id is None or player is None or handler.role_selection_pending
+                if (role_id is None or role_id in blocked or player is None or handler.role_selection_pending
                         or not handler.scene_acknowledged or handler.account.game_socket is not handler.request):
                     continue
                 recipients.append((role_id, handler, player))

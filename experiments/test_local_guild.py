@@ -879,6 +879,37 @@ class LocalGuildTest(unittest.TestCase):
             self.assertEqual(self.call("GET", path, self.tokens["outsider"]), empty)
             self.assertEqual(self.call("GET", path, self.tokens["member"]), ready)
 
+    def test_guild_room_requires_fresh_listening_after_restart(self):
+        """Keep memberships across a restart without replaying sound from before consent."""
+        path = "/world/guild/signal"
+        listen = {"receive_only": True}
+        silent = {"enabled": False, "samples": []}
+        ready = {"enabled": True, "samples": []}
+        tone = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
+        with patch("local_world.monotonic", return_value=2_000), self.serve():
+            leader = self.enter("leader")
+            member = self.enter("member")
+            guild = self.act("leader", "create", name="Aster Workshop")["guild"]
+            self.act("leader", "invite", target=member["id"])
+            self.act("member", "accept", guild_id=guild["id"])
+            self.call("POST", path, self.tokens["leader"], {"enabled": True})
+            self.call("POST", path, self.tokens["member"], listen)
+            self.call("POST", path, self.tokens["leader"], tone, status=201)
+
+        with patch("local_world.monotonic", return_value=2_000), self.serve():
+            for account, role in (("leader", leader), ("member", member)):
+                self.enter(account, role)
+                self.assertEqual(self.guild(account)["guild"]["id"], guild["id"])
+                self.assertEqual(self.call("GET", path, self.tokens[account]), silent)
+            sender, listener = self.tokens["leader"], self.tokens["member"]
+            self.call("POST", path, sender, tone, status=409)
+            self.call("POST", path, sender, {"enabled": True})
+            self.call("POST", path, sender, tone, status=201)
+            self.assertEqual(self.call("POST", path, listener, listen), ready)
+            self.call("POST", path, sender, tone, status=201)
+            self.assertEqual(self.call("GET", path, listener),
+                             ready | {"samples": [tone | {"sender_id": leader["id"]}]})
+
     def test_guild_chat_checks_current_membership_and_separates_guild_histories(self):
         """Share the chat with accepted members until they leave the guild."""
         path = "/world/guild/chat"

@@ -1590,6 +1590,14 @@ Windows AVD, гостевая роль уровня 19. Проверили дв�
 [Справка](screenshots/conquest-1213/sign-rules.png) указывает 28 дней и обновление
 в 04:00. Саму смену суток и позднюю отметку на Conquest не наблюдали.
 
+### Сундуки Grand Opening после повторного входа
+
+Global 17990 / ASTC 3718, US-098 Conquest, гостевой персонаж 19-го уровня, 13 декабря 2026 года. В Benefits → Grand Opening действуют два разных условия. Внизу Total Sign-In считает дни входа. У Daily Draw свой счётчик попыток и своя [справка](screenshots/conquest-1213/opening-info.png). Розыгрыш не запускали.
+
+[До получения](screenshots/conquest-1213/opening-before.png) доступны два сундука из трёх. Нажатие на 1/1 дало [одну коробку](screenshots/conquest-1213/opening-first.png). В [сумке](screenshots/conquest-1213/opening-bag.png) занято 26 из 40 мест вместо 25. Повтор открыл [описание Grand Opening Box 1](screenshots/conquest-1213/opening-repeat.png), на 2/3 открылось [описание недоступной награды](screenshots/conquest-1213/opening-locked.png). Баланс серебра остался 126379.
+
+[После перезапуска клиента](screenshots/conquest-1213/opening-restart.png) у первого сундука сохранилась отметка Claimed, второй доступен, третий закрыт. Это подтверждает разовую выдачу за порог входов в действующем событии. Выдачу за завершение самого события, источник Qixi S-Box и переход суток этот прогон не проверяет.
+
 ### Смена дня в авторском календаре Daily Sign-In
 
 В Global 17990 метод `UIWelfareQianDao.SendGetAwardMessage` передаёт выбранный

@@ -833,6 +833,7 @@ class PracticeBattle:
     reward: dict[str, int] | None = None
     finish_on_target: bool = False
     home_safe_radius: float | None = None
+    spawn_at_home: bool = False
 
     def __post_init__(self):
         """Validate the battle schedule, sides and optional target finish.
@@ -851,6 +852,8 @@ class PracticeBattle:
             raise ValueError("A practice score target must be a positive actor ID")
         if type(self.finish_on_target) is not bool or (self.finish_on_target and self.score_target is None):
             raise ValueError("Finishing on target requires an explicit practice score target")
+        if type(self.spawn_at_home) is not bool:
+            raise ValueError("Practice spawn_at_home must be a boolean")
         if self.home_safe_radius is not None and (
             type(self.home_safe_radius) not in (int, float) or not 0 < self.home_safe_radius <= 1e7
         ):
@@ -8195,6 +8198,14 @@ class GameHandler(BaseRequestHandler):
             position_to_save = position
         elif aircraft is None and (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
                                    or (destination is not None and not already_at_destination)):
+            match = self.server.practice_battles.get(scene.class_id)
+            if match is not None and match.battle.spawn_at_home:
+                participant = practice_lobby is not None
+                if destination is None:
+                    with closing(self.server.world.connect()) as database:
+                        participant = self.server.practice_player(database, scene, match, role["id"])
+                if participant:
+                    arrival = match.battle.armies[match.role_ids.index(role["id"])].home
             position_to_save = arrival
             previous_position = position
             position = arrival
@@ -9232,6 +9243,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.cuju_lobby = None
         for origin, admission in admissions.items():
             arena = self.scenes[admission.scene_class]
+            if admission.battle is not None and admission.battle.spawn_at_home and any(
+                not arena.accepts_saved_position(army.home, arena.ground_profile) for army in admission.battle.armies
+            ):
+                raise ValueError("Practice army homes must be valid entry positions in the arena")
             if admission.use_active_round:
                 if (arena.ball_round_id is not None or arena.exit_to != origin or arena is scene
                         or sum(a.scene_class == CUJU_SCENE for a in admissions.values()) != 1):

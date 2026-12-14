@@ -747,7 +747,7 @@ class GlobalGameTest(unittest.TestCase):
                 {"id": army_b, "name": "Blue Orchard", "home": (20, 0, 31)},
             ], "score_target": target,
             **({"finish_on_target": True} if finish_on_target else {}),
-            **({"home_safe_radius": 1} if protect_homes else {}),
+            **({"home_safe_radius": 1, "spawn_at_home": True} if protect_homes else {}),
             **({"reward": {"item_id": reward_item, "quantity": 1}} if reward else {})},
         })
         combat = {
@@ -943,6 +943,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(scores(commands(second)), [])
 
                 if protect_homes:
+                    for account, role, expected in zip(accounts, roles, ((18, 0, 27), (20, 0, 31), match.spawn), strict=True):
+                        saved = game.role(account, role)
+                        self.assertEqual(tuple(saved[axis] for axis in "xyz"), expected)
                     for point in ((18, 0, 27), (17, 0, 27), (20, 0, 30)):
                         first.send(13032, position(point))
                         first.send(12890, attack)
@@ -1079,6 +1082,8 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(first, 12354), {1: 0, 2: roles[0]})
                 self.read_scene(first, roles[0], class_id=match.class_id)
                 verify_finished_entry(first, roles[0])
+                if protect_homes:
+                    self.assertAlmostEqual(game.role("local", roles[0])["x"], 16.99, places=4)
                 if has_winner_reward:
                     first.send(10449)
                     leaving = commands(first)

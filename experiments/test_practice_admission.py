@@ -1,7 +1,8 @@
 """Exercise authored match entry, return to the lobby and saved results over TCP."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from functools import partial
+import sqlite3
 import unittest
 
 from global_game import GlobalGameServer, Scene, SceneNpc
@@ -197,3 +198,46 @@ class PracticeAdmissionTest(unittest.TestCase):
                             client.send(11271, integer(1, 1))
                             assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
                             self.assertEqual((assignment[1], assignment[2]), (lobby_id, 1))
+
+    def test_restart_restores_admitted_role_to_its_home_when_saved_position_is_invalid(self):
+        """Restore the side-specific home after the ordinary invalid-position fallback."""
+        lobby_id, arena_id = 9470, 147
+        start = 2_000
+        homes = ((12, 0, 14), (28, 0, 31))
+        arena = Scene(arena_id, (4, 0, 6), instance=47, exit_to=lobby_id)
+        accounts = fixture.ACCOUNTS
+        lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
+            "scene_class": arena_id, "role_ids": [1, 2],
+            "battle": {"start_at": start, "spawn_at_home": True, "armies": [
+                {"id": 9471, "name": "Cedar", "home": homes[0]},
+                {"id": 9472, "name": "Birch", "home": homes[1]},
+            ]},
+        })
+        serve = partial(self.serve, lobby, accounts=accounts, extra_scenes=(arena,),
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+
+        with serve() as (web, game):
+            web.clock = lambda: start
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "HomeReturn")
+                self.read_scene(client, role, class_id=lobby_id)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(11449)
+                assigned = dict(scalar_fields(dict(self.replies(client))[10954]))
+                self.assertEqual((assigned[1], assigned[2]), (arena_id, arena.instance))
+
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute("UPDATE global_roles SET scene_instance = 46 WHERE character_id = ?", (role,))
+
+        with serve() as (web, game):
+            web.clock = lambda: start + 1
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.assertEqual(self.read_scene(client, role, class_id=arena_id), homes[0])
+                saved = game.role("local", role)
+                self.assertEqual(saved["scene_instance"], arena.instance)
+                self.assertEqual(tuple(saved[axis] for axis in "xyz"), homes[0])

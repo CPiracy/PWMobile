@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 import zlib
 
+import global_battle_standings
 import local_auction_bid
 import local_campaign
 import local_friends
@@ -952,6 +953,7 @@ class GlobalGameTest(unittest.TestCase):
                     first.send(12890, attack)
                     second.send(12890, attack)
                     first_packets, second_packets = commands(first), commands(second)
+                    first_packets.extend(commands(first))
                     with closing(web.connect()) as database:
                         outcome = database.execute("""
                             SELECT winner_id FROM global_practice_battle_results
@@ -1112,6 +1114,15 @@ class GlobalGameTest(unittest.TestCase):
                     verify_finished_entry(client, role)
                 if reward:
                     assert_reward(web, granted=has_winner_reward)
+
+                with closing(web.connect()) as database:
+                    leaders = global_battle_standings.leaders(database, scene_class=match.class_id)
+                    top, next_army = (army_b, army_a) if final_score[4] > final_score[2] else (army_a, army_b)
+                    self.assertEqual(leaders, [
+                        {"army_id": top, "rank": 1, "wins": int(not tie), "losses": 0, "draws": int(tie)},
+                        {"army_id": next_army, "rank": 1 if tie else 2, "wins": 0, "losses": int(not tie),
+                         "draws": int(tie)},
+                    ])
 
     def test_match_admission_request_has_no_effect_without_a_scene_profile(self):
         """Keep the request inactive in scenes with no authored admission."""

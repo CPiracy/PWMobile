@@ -17,6 +17,7 @@ from time import monotonic, time, time_ns
 
 import global_achievements
 import global_auction
+import global_battle_standings
 import global_bigworld_chat
 import global_card_formation
 import global_experience
@@ -9382,6 +9383,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(TOURNAMENT_LOTTERY_SCHEMA)
             if any(admission.battle.reward is not None for admission in self.practice_battles.values()):
                 database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)
+            if self.practice_scoring:
+                database.execute(global_battle_standings.SCHEMA)
             if any(admission.battle.finish_on_target for admission in self.practice_battles.values()):
                 database.execute(PRACTICE_BATTLE_RESULT_SCHEMA)
             if self.account_storage_slots is not None:
@@ -9793,6 +9796,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     winner_role = (target_result["winner_id"] if target_result is not None else
                                    role_a if points_a > points_b else role_b if points_b > points_a else None)
                     winner = army_a if winner_role == role_a else army_b if winner_role == role_b else None
+                    if finished:
+                        global_battle_standings.record(database, scene, admission.battle, winner)
                     if finished and winner is not None and admission.battle.reward is not None:
                         if listener is None or listener.role_id == winner_role:
                             reward_slots = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)

@@ -50,6 +50,46 @@ class SoloFloorTest(unittest.TestCase):
         self.assertEqual(dict(scalar_fields(fight)), {1: layer, 3: region})
         return packets
 
+    def test_season_uses_ranking_table_keys_for_the_current_level(self):
+        floor = SoloFloor(1, 3, season_id=10)
+        for level, rank in ((119, 2), (199, 2), (200, 3), (699, 7), (700, 8), (799, 8)):
+            with self.subTest(level=level):
+                self.assertEqual(dict(scalar_fields(floor.season_snapshot(level)))[5], rank)
+
+    def test_city_announces_only_a_unique_active_season_to_eligible_roles(self):
+        """Supply both empty records for a fresh Challenge without moving on the rank request."""
+        for index, (level, now, regions, visible) in enumerate((
+            (119, 1099, (3,), True), (118, 1099, (3,), False),
+            (119, 1100, (3,), False), (119, 1099, (2, 3), False),
+        )):
+            self.database = self.directory / f"season-{index}.sqlite3"
+            floors = [Scene(3550 + region, fixture.SPAWN, exit_to=6, instance=37, copy_deadline=1100,
+                            solo_floor={"layer": 1, "region": region, "season_id": 10}) for region in regions]
+            with (self.subTest(level=level, now=now, regions=regions),
+                  self.serve(Scene(6, fixture.SPAWN), extra_scenes=floors,
+                             starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                web.clock = lambda: now
+                self.take(client, 10003)
+                role = self.create(client, "Season")
+                self.read_scene(client, role, class_id=6)
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (level, role))
+                client.send(10276, integer(1, 1))
+                updates = [body for message, body in self.replies(client) if message == 10044]
+                if not visible:
+                    self.assertEqual(updates, [])
+                    continue
+                self.assertEqual(len(updates), 1)
+                self.assertEqual(dict(scalar_fields(updates[0])), {
+                    1: 18, 2: integer(1, 0), 3: integer(1, 0), 4: 10, 5: 2, 6: 0,
+                })
+                client.send(12933, integer(1, 8))
+                self.assertNotIn(10954, dict(self.replies(client)))
+                client.send(12933, integer(1, 0))
+                entry = dict(scalar_fields(dict(self.replies(client))[10954]))
+                self.assertEqual((entry[1], entry[2], entry[5]), (3553, 37, role))
+
     def test_enter_from_city_checks_level_deadline_and_personal_assignment(self):
         """Start at the authored first floor and reopen only while the event is active."""
         city = Scene(6, fixture.SPAWN)

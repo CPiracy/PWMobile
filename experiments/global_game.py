@@ -1269,7 +1269,7 @@ class Scene:
             if not isinstance(floor, global_solo_floor.SoloFloor):
                 floor = global_solo_floor.SoloFloor.parse(floor)
             if (self.exit_to is None or self.copy_progress or self.random_party_loot
-                    or (floor.doors and self.copy_deadline is None)
+                    or ((floor.doors or floor.season_id is not None) and self.copy_deadline is None)
                     or any(not valid_position(d.position) or (self.ground and not self.ground.on_surface(d.position))
                            or any(d.object_id == npc.server_id for npc in self.npcs) for d in floor.doors)):
                 raise ValueError("Invalid solo floor exit, deadline or door placement")
@@ -3262,6 +3262,10 @@ class GameHandler(BaseRequestHandler):
                             with closing(self.server.world.connect()) as database:
                                 if self.floor_cleared(database, role):
                                     self.publish_floor_doors(floor)
+                    elif role is not None and role["level"] >= global_solo_floor.MIN_LEVEL:
+                        destination = self.active_solo_floor()
+                        if destination and destination.solo_floor.season_id is not None:
+                            self.reply(global_solo_floor.SYNC, destination.solo_floor.season_snapshot(role["level"]))
                     if phase is not None and victory is None:
                         copy = copy_quest.copy_scene
                         early_announcement = phase == 0 and copy.announce_first_event_on_assignment
@@ -8203,6 +8207,14 @@ class GameHandler(BaseRequestHandler):
                 and role["scene_instance"] == scene.instance
                 and load_target_health(database, self.role_id, scene).get(scene.solo_floor.boss_id) == 0)
 
+    def active_solo_floor(self):
+        """Resolve the same unambiguous timed destination for the event card and entry."""
+        now = self.server.world.clock()
+        candidates = [scene for scene in self.server.scenes.values()
+                      if scene.solo_floor and scene.solo_floor.layer == 1 and (scene.copy_deadline or 0) > now
+                      and scene.exit_to == self.scene.class_id and 3551 <= scene.class_id <= 3557]
+        return candidates[0] if len(candidates) == 1 else None
+
     def enter_solo_floor(self):
         """Enter the only timed first floor assigned to this city.
 
@@ -8211,19 +8223,16 @@ class GameHandler(BaseRequestHandler):
         """
         if self.practice_aircraft is not None or self.airbus_ride is not None:
             return
-        now = self.server.world.clock()
-        candidates = [scene for scene in self.server.scenes.values()
-                      if scene.solo_floor and scene.solo_floor.layer == 1 and (scene.copy_deadline or 0) > now
-                      and scene.exit_to == self.scene.class_id and 3551 <= scene.class_id <= 3557]
-        if len(candidates) != 1:
+        destination = self.active_solo_floor()
+        if destination is None:
             return
-        destination = candidates[0]
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
                 if (role is None or role["scene_class"] != self.scene.class_id or not role["hp"]
-                        or role["level"] < 119 or self.server.world.clock() >= destination.copy_deadline):
+                        or role["level"] < global_solo_floor.MIN_LEVEL
+                        or self.server.world.clock() >= destination.copy_deadline):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
         except sqlite3.Error as error:

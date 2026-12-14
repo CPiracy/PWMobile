@@ -8,6 +8,7 @@ from global_wire import blob, integer, real
 REQUEST = 12933
 SYNC = 10044
 DOORS = 10358
+MIN_LEVEL = 119
 
 
 @dataclass(frozen=True)
@@ -34,11 +35,16 @@ class SoloFloor:
     region: int
     boss_id: int | None = None
     doors: tuple[Door, ...] = ()
+    season_id: int | None = None
 
     def __post_init__(self):
         if (type(self.layer) is not int or not 1 <= self.layer <= 50
                 or type(self.region) is not int or not 1 <= self.region <= 7):
             raise ValueError("Invalid solo floor layer or region")
+        if self.season_id is not None and (
+            self.layer != 1 or type(self.season_id) is not int or not 0 < self.season_id < 2**31
+        ):
+            raise ValueError("A season requires a positive ID on the first floor")
         if self.doors == () and self.boss_id is None:
             return
         if (self.layer == 50 or type(self.boss_id) is not int or not 0 < self.boss_id < 2**31
@@ -60,6 +66,13 @@ class SoloFloor:
             return cls(**(raw | {"doors": tuple(Door(**door) for door in raw["doors"])}))
         except TypeError as error:
             raise ValueError("Invalid solo floor fields") from error
+
+    def season_snapshot(self, level):
+        """Describe a fresh local challenge with empty current and best records."""
+        rank_group = min(level // 100 + 1, 8)
+        empty = integer(1, 0)
+        return (integer(1, 18) + blob(2, empty) + blob(3, empty)
+                + integer(4, self.season_id) + integer(5, rank_group) + integer(6, 0))
 
     def sync(self):
         """Encode the current layer and region on initial entry and reconnect."""

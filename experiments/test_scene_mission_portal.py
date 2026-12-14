@@ -195,7 +195,15 @@ class SceneMissionPortalTest(unittest.TestCase):
             victor, member, visitor = clients
             verify_door(member, 2, start)
             victor.send(12890, integer(1, skill) + integer(2, target))
-            self.assertIn(11977, [message for message, _ in self.replies(victor)])
+            for message, body in iter(victor.receive, None):
+                if message == 11977:
+                    remaining_ms = (copy.copy_deadline - web.clock()) * 1000
+                    self.assertEqual(dict(scalar_fields(body)), {1: 1, 2: scene_id, 11: remaining_ms})
+                    break
+                if message == 1:
+                    victor.send(2)
+            else:
+                self.fail("Disconnected before receiving the shared victory result")
             verify_door(visitor, 3, start)
             verify_door(visitor, 3, start, integer(1, portal_id + 1))
             verify_door(member, 2, start, integer(1, portal_id + 2))

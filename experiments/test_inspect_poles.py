@@ -102,6 +102,11 @@ class ReadPolesTest(unittest.TestCase):
                 self.assertTrue(grid.on_surface((0.25, limit, 0.25)))
                 self.assertTrue(grid.on_surface((0.25, edge, 0.25)))
                 self.assertFalse(grid.on_surface((0.25, outside, 0.25)))
+                self.assertEqual(grid.resolve_entry((0.25, edge, 0.25)), (0.25, surface / 100, 0.25))
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    grid.resolve_entry((0.25, outside, 0.25))
+                self.assertTrue(grid.allows_walk((0.25, edge, 0.25)))
+                self.assertEqual(grid.allows_walk((0.25, outside, 0.25)), direction > 0)
                 for swim in (True, False):
                     self.assertTrue(grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25),
                                                                 allow_swim=swim))

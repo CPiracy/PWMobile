@@ -168,7 +168,8 @@ class PoleGrid:
             if len(heights) != 1:
                 raise ValueError("Entry cell has multiple base surfaces without an exact height match")
         height, = heights
-        if abs(height - y) > self.step:
+        low, high = wire_interval(height - self.step, height + self.step)
+        if not low <= y <= high:
             raise ValueError("Entry hint differs from the base surface by more than one grid step")
         return x, height, z
 
@@ -180,7 +181,7 @@ class PoleGrid:
         """Allow positions at or above the lowest base surface, with one cell of tolerance."""
         x, y, z = position
         floor = self.base_surface(x, z)
-        return floor is not None and math.isfinite(y) and y + self.step >= floor
+        return floor is not None and math.isfinite(y) and y >= wire_interval(floor - self.step, floor)[0]
 
     def ground_layers(self, x, z):
         """Yield the supported height interval around each ground surface."""

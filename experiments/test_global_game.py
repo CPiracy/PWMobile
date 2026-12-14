@@ -26479,78 +26479,164 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
     def test_guard_clues_turn_in_credits_skill_soul_and_restores_it_after_restart(self):
-        """Use the Guard route to collect Clues and restore the imported reward."""
+        """Converge both authored branches on Clues and finish the scripted battle."""
+        import test_global_practice as practice_fixture
         from build_global_quest_reward_profile import quest_profile_with_rewards
+        from inspect_poles import PoleGrid
 
-        guard = {"data_id": 5658, "position": [80.29, 323.63, 168.15], "radius": 2}
-        track = {"position": [71.79, 321.86, 160.45], "radius": 2}
+        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + floor * 3)
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        spawn, return_position = (1.25, 2.5, 0.25), (0.75, 2.5, 0.25)
+        cutscene, target, skill = 9043, 9044, 9045
+        copy = Scene(191, spawn, ground=ground, require_ground_contact=True,
+                     exit_to=source.class_id, environment_id=9, npcs=(SceneNpc(target, 9050, spawn, 3, 1),))
+        guard = {"data_id": 5658, "position": list(source.spawn), "radius": 0.25}
+        tracks = {"position": list(return_position), "radius": 0.25}
+        ready = {"complete_on_accept": True}
         clues = quest_profile_with_rewards(
-            {"mission_id": 224, "scene_class": 11, "npc": guard, "turn_in_npc": track,
-             "action": track | {"requires_interaction": True}},
+            {"mission_id": 224, "scene_class": source.class_id, "npc": guard, "turn_in_npc": tracks,
+             "action": tracks | {"requires_interaction": True}},
             {224: {"m_BonusID": 224}},
             {224: {"m_Exp": 0, "m_Money": 75, "m_SkillSoul": 20, "m_ChoosedID": -1, "m_GoldIssueRandomId": 0,
                    "m_ProItemID": [-1], "m_ProNum": [-1], "m_ItemID": [-1], "m_ItemNum": [-1],
                    "m_ToolID": [-1], "m_ToolNum": [-1]}},
         )
+        common = {"scene_class": source.class_id}
         quests = [
-            {"mission_id": 916, "scene_class": 11, "auto_accept_next": 257,
-             "npc": {"data_id": 5657, "position": [120.64, 299.48, 72.14], "radius": 2},
-             "turn_in_npc": {"data_id": 5841, "position": [87.26, 300.42, 83.02], "radius": 2},
-             "action": {"complete_on_accept": True}},
-            {"mission_id": 257, "scene_class": 11, "npc": None, "turn_in_npc": guard,
-             "action": {"complete_on_accept": True}, "experience": 42, "silver": 60},
-            clues | {"prerequisite_id": 257},
+            dict(common, mission_id=256, npc=guard, prerequisite_id=None, action=ready),
+            dict(common, mission_id=916, npc=guard, prerequisite_id=None, auto_accept_next=257, action=ready),
+            dict(common, mission_id=257, npc=None, prerequisite_id=916, turn_in_npc=guard,
+                 action=ready, experience=42, silver=60),
+            clues | {"prerequisite_any_of": [256, 257]},
+            dict(common, mission_id=1977, npc=None, prerequisite_id=224, turn_in_npc=tracks,
+                 client_accept={"logic_id": 141, "min_level": 1, "profession": 4}, experience=11, silver=13,
+                 action={"copy_scene": {"scene_class": copy.class_id, "min_level": 1, "profession": 4,
+                                        "excluded_missions": [], "return_position": list(return_position),
+                                        "announce_first_event_on_assignment": True, "events": [{"cutscene": cutscene}],
+                                        "defeat_targets": [target], "victory_exit_seconds": 5}}),
         ]
-        serve = partial(self.serve, Scene(11, tuple(guard["position"])), quest=quests,
-                        starting_stats=EARLY_CONQUEST_STARTING_STATS)
-        commit_guard, accept_clues = integer(1, 257), integer(1, 224)
-        with serve() as (web, game):
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                role = self.create(client, "LabGuardClues", profession=4)
-                self.read_scene(client, role)
-                with closing(web.connect()) as database, database:
-                    database.executemany("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, ?, ?)",
-                                         [(role, 916, 3), (role, 257, 2)])
-                client.send(10276, integer(1, 1))
-                self.take(client, 12432)
-                self.take(client, 12432)
-                self.assert_mission_entry(self.take(client, 11306)[1], 257, 2)
-                client.send(11257, accept_clues)
-                self.assertEqual(self.take(client, 10482), {2: 0})
-                client.send(12895, commit_guard)
-                self.assertEqual(self.take(client, 12550), {1: 257, 2: 1})
-                self.assertEqual(self.take(client, 12432)[9], 42)
-                self.assertEqual(self.take(client, 11468), {1: 42})
-                self.assertEqual(self.take(client, 12432)[10], 60)
-                client.send(11257, accept_clues)
-                self.assert_mission_entry(self.take(client, 10482)[1], 224, 1)
-                client.send(13032, position(track["position"]))
-                client.send(12040, accept_clues + integer(2, 0) + integer(3, 2))
-                self.assertEqual(self.take(client, 11827), {1: 224, 2: 0, 3: 2})
-                client.send(12895, accept_clues)
-                self.assertEqual(self.take(client, 12550), {1: 224, 2: 1})
-                self.assertEqual(self.take(client, 12432), {1: role, 10: 135, 15: 20})
-                self.flush_commands(client)
+        combat = {"attacks": [{"profession": 4, "skill_id": skill, "min_level": 1,
+                               "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": copy.class_id, "server_id": target, "hp": 10, "requires_mission": 1977}]}
+        serve = partial(self.serve, source, quest=quests, extra_scenes=(copy,), combat=combat,
+                        starting_stats=EARLY_CONQUEST_STARTING_STATS,
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+        replies = partial(practice_fixture.GlobalPracticeTest.replies, self)
+        clues_request, battle_request = integer(1, 224), integer(1, 1977)
+        roles = {}
+
+        def scene_ready(client):
+            """Read the scene snapshot following its normal acknowledgment."""
+            client.send(10276, integer(1, 1))
+            return replies(client)
+
+        def verify_early_cutscene(packets):
+            """Require the scripted opening after assignment and before acknowledgment."""
+            scene, opening = [(opcode, dict(scalar_fields(body))) for opcode, body in packets
+                              if opcode in (10954, 11370)]
+            self.assertEqual((scene[0], scene[1][1]), (10954, copy.class_id))
+            self.assertEqual(opening, (11370, {1: cutscene}))
+
+        def accept(client, mission, *, allowed=True):
+            """Check the server response for one explicit mission request."""
+            client.send(11257, integer(1, mission))
+            packets = replies(client)
+            result = dict(scalar_fields(dict(packets)[10482]))
+            if allowed:
+                self.assertEqual(result[2], 1)
+                self.assert_mission_entry(result[1], mission, 1)
+            else:
+                self.assertEqual(result, {2: 0})
+            return packets
+
+        def turn_in(client, mission, *, allowed=True):
+            """Check one server-confirmed turn-in and return all reply frames."""
+            client.send(12895, integer(1, mission))
+            packets = replies(client)
+            self.assertEqual(dict(scalar_fields(dict(packets)[12550])), {1: mission, 2: int(allowed)})
+            return packets
+
+        def restore(client, role):
+            """Select the earlier character after restarting the local server."""
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            return replies(client)
 
         with serve() as (web, game):
-            _, ticket = self.ticket(web, TEST_KEY)
-            with self.connect(game, ticket) as client:
-                self.take(client, 10003)
-                client.send(11271, integer(1, role))
-                self.take(client, 12354)
-                self.read_scene(client, role)
-                client.send(10276, integer(1, 1))
-                self.assertEqual(self.take(client, 12432)[10], 135)
-                self.assertEqual(self.take(client, 12432)[15], 20)
-                done = [value for tag, value in self.take(client, 11306, repeated=True) if tag == 2]
-                self.assertTrue(done[224 // 32] & (1 << (224 % 32)))
-                client.send(12356)
-                self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[113], 20)
-                client.send(12895, accept_clues)
-                self.assertEqual(self.take(client, 12550), {1: 224, 2: 0})
-                self.flush_commands(client)
+            for branch in (256, 257):
+                with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client, self.subTest(branch=branch):
+                    self.take(client, 10003)
+                    role = roles[branch] = self.create(client, f"LabGuardClues{branch}", profession=4)
+                    self.assertEqual(self.read_scene(client, role), source.spawn)
+                    self.assertNotIn(1, dict(scalar_fields(dict(scene_ready(client))[11306])))
+                    accept(client, 224, allowed=False)
+                    accept(client, 1977, allowed=False)
+                    if branch == 257:
+                        accept(client, 916)
+                        follow_up = dict(scalar_fields(dict(turn_in(client, 916))[10482]))
+                        self.assert_mission_entry(follow_up[1], 257, 1)
+                    else:
+                        accept(client, 256)
+                    accept(client, 224, allowed=False)
+                    payout = turn_in(client, branch)
+                    if branch == 257:
+                        self.assertEqual(dict(scalar_fields(dict(payout)[11468])), {1: 42})
+
+                    accept(client, 224)
+                    client.send(13032, position(return_position))
+                    self.assertNotIn(11827, dict(replies(client)))
+                    client.send(12040, clues_request + integer(2, 0) + integer(3, 2))
+                    self.assertEqual(dict(scalar_fields(dict(replies(client))[11827])), {1: 224, 2: 0, 3: 2})
+                    accept(client, 1977, allowed=False)
+                    expected_silver = 135 if branch == 257 else 75
+                    reward = dict(scalar_fields(dict(turn_in(client, 224))[12432]))
+                    self.assertEqual(reward, {1: role, 10: expected_silver, 15: 20})
+                    verify_early_cutscene(accept(client, 1977))
+
+        with serve() as (web, game):
+            web.clock = lambda: 10_000
+            for branch, role in roles.items():
+                with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client, self.subTest(branch=branch):
+                    verify_early_cutscene(restore(client, role))
+                    initial = dict(scene_ready(client))
+                    self.assertNotIn(10870, initial)
+                    self.assert_mission_entry(dict(scalar_fields(initial[11306]))[1], 1977, 1)
+                    client.send(11841, integer(1, cutscene + 1))
+                    client.send(12890, integer(1, skill) + integer(2, target))
+                    self.assertTrue({10870, 10672}.isdisjoint(dict(replies(client))))
+                    client.send(11841, integer(1, cutscene))
+                    actor = dict(scalar_fields(dict(scalar_fields(dict(replies(client))[10870]))[1]))
+                    self.assertEqual((actor[1], actor[12]), (target, 10))
+                    client.send(12890, integer(1, skill) + integer(2, target))
+                    victory = dict(replies(client))
+                    self.assertEqual(dict(scalar_fields(victory[10672])), {1: target, 2: 0})
+                    self.assertEqual(dict(scalar_fields(victory[11461])), {1: 10_005})
+                    self.assertEqual(dict(scalar_fields(victory[11977])), {1: 1, 2: copy.class_id, 11: 5000})
+                    self.assertNotIn(10954, victory)
+
+        with serve() as (web, game):
+            web.clock = lambda: 10_005
+            for branch, role in roles.items():
+                with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client, self.subTest(branch=branch):
+                    assignment = dict(scalar_fields(dict(restore(client, role))[10954]))
+                    self.assertEqual((assignment[1], assignment[5]), (source.class_id, role))
+                    self.assertEqual(tuple(struct.unpack("<f", assignment[field])[0] for field in (6, 7, 8)),
+                                     return_position)
+                    snapshot = list(scalar_fields(dict(scene_ready(client))[11306]))
+                    self.assert_mission_entry(snapshot[0][1], 1977, 2)
+                    done = [mask for field, mask in snapshot if field == 2]
+                    for mission in (branch, 224):
+                        self.assertTrue(done[mission // 32] & (1 << (mission % 32)))
+                    other = 257 if branch == 256 else 256
+                    self.assertFalse(done[other // 32] & (1 << (other % 32)))
+                    client.send(12356)
+                    self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[113], 20)
+                    turn_in(client, 224, allowed=False)
+                    reward = dict(scalar_fields(dict(turn_in(client, 1977))[12432]))
+                    self.assertEqual(reward[10], 148 if branch == 257 else 88)
+                    turn_in(client, 1977, allowed=False)
 
     def test_lost_sword_follow_up_and_mirage_stone_survive_restart(self):
         """Finish the Lost Sword lab chain over TCP and restore its single reward."""

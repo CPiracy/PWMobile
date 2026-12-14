@@ -3,6 +3,8 @@
 import json
 from sqlite3 import IntegrityError
 
+from global_wire import blob, integer
+
 
 MATCH_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_battle_matches (
@@ -124,3 +126,35 @@ def save_health(database, match, role_id, target, hp):
     """, (*match, role_id, target, hp))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save practice battle target")
+
+
+def member_results(database, admission, players, scorers):
+    """Build Guild League rows for the admitted participants in side order.
+
+    An objective gives a point without counting as a player kill. The practice
+    match has no player deaths, rune awards or MVP selection.
+
+    Args:
+        database: Connection holding the match settlement snapshot.
+        admission: Assigned roles and their corresponding armies.
+        players: Admitted role IDs, excluding observers.
+        scorers: Roles that completed the objective.
+
+    Returns:
+        Encoded member rows to send before the result window opens.
+    """
+    profiles = {row["id"]: row for row in database.execute("""
+        SELECT c.id, c.name, g.sex, g.profession
+        FROM characters AS c JOIN global_roles AS g ON g.character_id = c.id
+        WHERE c.id IN (?, ?)
+    """, admission.role_ids)}
+    rows = []
+    for role_id, army in zip(admission.role_ids, admission.battle.armies, strict=True):
+        if role_id not in players or role_id not in profiles:
+            continue
+        role = profiles[role_id]
+        rows.append(integer(1, role_id) + integer(2, 0) + integer(3, 0)
+                    + integer(4, int(role_id in scorers)) + integer(5, 0)
+                    + integer(6, role["profession"]) + blob(7, role["name"].encode())
+                    + integer(8, army.id) + integer(9, 0) + integer(10, role["sex"]))
+    return rows

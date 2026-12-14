@@ -120,7 +120,10 @@ class PracticeBattleDeadlineTest(unittest.TestCase):
                             self.assertTrue(finished.wait(3))
                     self.assertEqual(busy.is_set(), times_out)
                     game.service_actions()
-                    settled = dict(self.replies(client))
+                    packets = self.replies(client)
+                    members = [dict(scalar_fields(body)) for code, body in packets if code == 12487]
+                    self.assertEqual([(row[1], row[7], row[8]) for row in members], [(1, b"DeadlineStrike", 9485)])
+                    settled = dict(packets)
                     self.assertNotIn(10672, settled)
                     self.assertEqual(dict(scalar_fields(settled[10943])), {1: 2**64 - 1})
                     with closing(web.connect()) as database:

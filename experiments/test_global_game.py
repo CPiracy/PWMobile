@@ -765,6 +765,26 @@ class GlobalGameTest(unittest.TestCase):
         final_score = zero | {2: tied_points, 4: tied_points} if tie else one
         result_body = b"\x08" + b"\xff" * 9 + b"\x01" if tie else integer(1, army_a)
 
+        def expected_members():
+            """Return the two standings rows in assigned army order."""
+            return [
+                {1: role, 2: 0, 3: 0, 4: points, 5: 0, 6: 1, 7: name, 8: army, 9: 0, 10: 0}
+                for role, name, army, points in (
+                    (roles[0], b"CedarFencer", army_a, tied_points if tie else 1),
+                    (roles[1], b"OrchardFencer", army_b, tied_points if tie else 0),
+                )
+            ]
+
+        def check_deadline_result(client):
+            """Check all roster rows before the timed result.
+
+            Args:
+                client: Participant receiving the deadline settlement.
+            """
+            if scene_class == 147:
+                self.assertEqual([self.take(client, 12487) for _ in range(2)], expected_members())
+            self.assertEqual(self.take_body(client, 10943), result_body)
+
         def relative_score(role, score):
             """Return the expected score packet for an invited role.
 
@@ -994,7 +1014,15 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(scores(second_packets), [relative_score(roles[1], one)])
                     if early_target:
                         self.assertEqual([body for message, body in second_packets if message == 10943], [result_body])
-                    self.assertEqual(scores(commands(visitor)), [])
+                    visitor_packets = commands(visitor)
+                    self.assertEqual(scores(visitor_packets), [])
+                    self.assertNotIn(12487, dict(visitor_packets))
+                    if early_target and scene_class == 147:
+                        for packets in (finishing_hit, second_packets):
+                            board = [(opcode, dict(scalar_fields(body))) for opcode, body in packets
+                                     if opcode in (12487, 10943)]
+                            self.assertEqual([opcode for opcode, _ in board], [12487, 12487, 10943])
+                            self.assertEqual([row for _, row in board[:2]], expected_members())
                     if early_target and has_winner_reward:
                         reward_packets = [body for message, body in finishing_hit if message == 10408]
                         self.assertEqual(len(reward_packets), 1)
@@ -1049,7 +1077,7 @@ class GlobalGameTest(unittest.TestCase):
 
                 now = initial + 900
                 if has_winner_reward and not early_target:
-                    self.assertEqual(self.take(second, 10943), {1: army_a})
+                    check_deadline_result(second)
                     assert_reward(web, granted=False)
                     with closing(web.connect()) as database, database:
                         database.execute("""
@@ -1065,12 +1093,12 @@ class GlobalGameTest(unittest.TestCase):
                 result_clients = (first, second) if early_target or not has_winner_reward else (first,)
                 for client in result_clients:
                     if not early_target:
-                        self.assertEqual(self.take_body(client, 10943), result_body)
+                        check_deadline_result(client)
                         if has_winner_reward:
                             item = dict(scalar_fields(self.take(client, 10408)[3]))
                             self.assertEqual((item[1], item[4]), (reward_item, 1))
                     client.send(10276, integer(1, 1))
-                    self.assertFalse(any(message in (10408, 11155, 13057, 10943) for message, _ in commands(client)))
+                    self.assertFalse(any(message in (10408, 11155, 13057, 12487, 10943) for message, _ in commands(client)))
                 if reward:
                     assert_reward(web, granted=has_winner_reward)
                 self.assertFalse(any(message in (11155, 13057, 10943) for message, _ in commands(visitor)))

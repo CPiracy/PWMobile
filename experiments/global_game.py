@@ -283,6 +283,7 @@ CUJU_SIGNUP = 10120
 CUJU_SCORE = 13041
 CUJU_RESULT = 10068
 PRACTICE_BATTLE_START = 11155
+GUILD_LEAGUE_MEMBER = 12487
 PRACTICE_BATTLE_SCORE = 13057
 PRACTICE_BATTLE_RESULT = 10943
 PRACTICE_BATTLE_NO_WINNER = -1
@@ -2085,7 +2086,7 @@ class GameHandler(BaseRequestHandler):
                                         COPY_SCENE_PROGRESS, COPY_SCENE_RESULT,
                                         SCENE_BUILDING_UPDATE,
                                         PET_BASE_INFO, PET_TAME_NOTICE, FLIGHT_DATA, global_jump.NOTIFY,
-                                        PRACTICE_BATTLE_START,
+                                        PRACTICE_BATTLE_START, GUILD_LEAGUE_MEMBER,
                                         PRACTICE_BATTLE_SCORE, PRACTICE_BATTLE_RESULT, CUJU_SCORE, CUJU_RESULT,
                                         global_pet_feeding.HUNGER_UPDATE, global_pet_feeding.FEED_RESULT,
                                         UPDATE_ITEM,
@@ -10103,6 +10104,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     if finished:
                         global_practice_battle.remember(database, match, admission.battle_entry_key(scene))
                         global_battle_standings.record(database, scene, admission.battle, winner)
+                    member_rows = ()
+                    if finished and scene.class_id == GUILD_LEAGUE_SCENE:
+                        member_rows = global_practice_battle.member_results(database, admission, players, scorers)
                     if finished and winner is not None and admission.battle.reward is not None:
                         if listener is None or listener.role_id == winner_role:
                             reward_slots = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)
@@ -10126,6 +10130,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)
                 if finished and peer.practice_result_player is not player:
                     result = PRACTICE_BATTLE_NO_WINNER if winner is None else winner.id
+                    for row in member_rows:
+                        peer.write_reply(GUILD_LEAGUE_MEMBER, row, expected_player=player)
                     peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, result), expected_player=player)
                     peer.practice_result_player = player
                 if reward_slots is not None and role_id == winner_role:

@@ -695,6 +695,87 @@ class PartyTest(unittest.TestCase):
             self.enter("east")
             self.assertEqual(self.call("east", "GET", path), {"status": "idle"})
 
+    def test_matchmaking_waits_for_required_professions_without_reordering_waiters(self):
+        """Keep incorrect compositions waiting until the required profession joins."""
+        path = "/world/matchmaking"
+        accounts = ACCOUNTS | {"east": "fourth-account-only-for-profession-match"}
+        join = {"action": "join", "destination": "lab-vault", "require_ready": True}
+        vault = CONTENT["scenes"]["lab-vault"]
+        with patch.dict(vault, party_min_members=3, party_match_professions={"2": 1, "4": 1}), self.serve(accounts=accounts):
+            for player in accounts:
+                self.enter(player)
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY, profession INTEGER)")
+                database.executemany("INSERT INTO global_roles VALUES (?, ?)", [
+                    (self.roles[player], profession)
+                    for player, profession in (("north", 2), ("west", 6), ("south", 6), ("east", 4))
+                ])
+
+            waiting = {}
+            for player in ("north", "west", "south"):
+                waiting[player] = self.call(player, "POST", path, join)
+                self.assertEqual(waiting[player]["status"], "waiting")
+                self.now += 1
+            self.assertEqual(self.call("south", "POST", path, join), waiting["south"])
+            proposal = self.call("east", "POST", path, join)
+            self.assertEqual(proposal["status"], "confirming")
+            self.assertEqual(self.call("south", "GET", path), waiting["south"])
+            ready = {"action": "ready", "proposal_id": proposal["proposal_id"]}
+            self.call("north", "POST", path, ready)
+            self.call("west", "POST", path, ready)
+            party = self.call("east", "POST", path, ready)["party"]
+            self.assertEqual(party["leader_id"], self.roles["north"])
+            self.assertCountEqual([member["id"] for member in party["members"]],
+                                  [self.roles[player] for player in ("north", "west", "east")])
+            self.assertEqual(self.call("south", "GET", path), waiting["south"])
+
+    def test_matchmaking_can_take_a_qualified_alternate_from_a_waiting_account(self):
+        """Fill each required profession using at most one character per account."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "destination": "lab-vault"}
+        vault = CONTENT["scenes"]["lab-vault"]
+        with patch.dict(vault, party_min_members=3, party_match_professions={"2": 1, "4": 1}), self.serve():
+            for player in ACCOUNTS:
+                self.enter(player)
+            alternate = self.call("west", "POST", "/characters", {"name": "westhealer"}, status=201)["id"]
+            with closing(sqlite3.connect(self.database)) as database, database:
+                database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY, profession INTEGER)")
+                database.executemany("INSERT INTO global_roles VALUES (?, ?)", [
+                    (self.roles["north"], 2), (self.roles["west"], 6), (alternate, 4), (self.roles["south"], 2),
+                ])
+
+            self.assertEqual(self.call("north", "POST", path, join)["status"], "waiting")
+            first_west = self.call("west", "POST", path, join)
+            self.call("west", "POST", "/world/enter", {"character_id": alternate, "locale": "EN"})
+            self.assertEqual(self.call("west", "POST", path, join)["status"], "waiting")
+            party = self.call("south", "POST", path, join)["party"]
+            self.assertCountEqual([member["id"] for member in party["members"]],
+                                  [self.roles["north"], alternate, self.roles["south"]])
+            self.enter("west")
+            self.assertEqual(self.call("west", "GET", path), first_west)
+
+    def test_matchmaking_rejects_bad_authored_profession_minima(self):
+        """Fail to load an invalid profession or an impossible party size."""
+        vault = CONTENT["scenes"]["lab-vault"]
+        for minima, size in (({"invalid": 1}, 3), ({"2": True}, 3),
+                             ({"2": 2, "4": 2}, 3), ({"2": 2, "4": 1}, None)):
+            profile = {"party_match_professions": minima}
+            if size is not None:
+                profile["party_max_members"] = size
+            with (self.subTest(profile=profile), patch.dict(vault, profile),
+                  self.assertRaisesRegex(ValueError, "matchmaking profession"), self.serve()):
+                self.fail("Server started with invalid matchmaking profession minima")
+
+    def test_matchmaking_prefers_an_earlier_qualified_prefix_to_a_later_alternate(self):
+        """Keep an earlier suitable applicant ahead of a later alternate."""
+        from local_party import _profession_roster
+
+        candidates = [(1, "north"), (2, "west"), (3, "south"), (4, "north")]
+        with closing(sqlite3.connect(":memory:")) as database:
+            database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY, profession INTEGER)")
+            database.executemany("INSERT INTO global_roles VALUES (?, ?)", [(1, 6), (2, 6), (3, 2), (4, 2), (5, 4)])
+            self.assertEqual(_profession_roster(database, candidates, 5, 3, {"2": 1, "4": 1}), [1, 3, 5])
+
     def test_last_match_member_failure_preserves_the_entire_proposal_for_retry(self):
         """Keep both earlier confirmations if the final membership write is skipped."""
         path = "/world/matchmaking"

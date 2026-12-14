@@ -10,6 +10,7 @@ from sqlite3 import IntegrityError
 from global_inventory import Stack, consume_item_stack
 import local_guild as guild
 from local_party import members as party_members, party_for, rally_location
+from local_party import validate_matchmaking_profiles
 from local_rules import RuleError, require
 import local_shared_instance as shared_instance
 import local_skill_bar as skill_bar
@@ -2353,6 +2354,7 @@ def initialize(database):
     Raises:
         ValueError: A movement, training, crafting, skill, or reward rule is invalid.
     """
+    validate_matchmaking_profiles(CONTENT["scenes"])
     if "chat_emotes" in CONTENT:
         emotes = CONTENT["chat_emotes"]
         if (not isinstance(emotes, list)

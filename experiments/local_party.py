@@ -1,7 +1,9 @@
 """Manage local campaign parties and their matchmaking queue."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from itertools import count
+import json
 import re
 import secrets
 import sqlite3
@@ -301,6 +303,110 @@ def _create_matched_party(database, queue, roster, destination):
         del queue[role]
 
 
+def validate_matchmaking_profiles(scenes):
+    """Validate opt-in minimums for persisted character professions.
+
+    Args:
+        scenes: Authored scene profiles indexed by destination ID.
+
+    Raises:
+        ValueError: A profession minimum is malformed or cannot fit in the party.
+    """
+    for destination, scene in scenes.items():
+        if "party_match_professions" not in scene:
+            continue
+        minima = scene["party_match_professions"]
+        if not isinstance(minima, dict) or any(
+            not isinstance(key, str) or re.fullmatch(r"0|[1-9][0-9]{0,9}", key) is None
+            or int(key) >= 2**31 or type(quantity) is not int or quantity < 1
+            for key, quantity in minima.items()
+        ):
+            raise ValueError(f"{destination}: matchmaking profession minimums require numeric IDs and positive counts")
+        minimum = max(2, scene.get("party_min_members", 2))
+        if max(minimum, sum(minima.values())) > scene.get("party_max_members", minimum):
+            raise ValueError(f"{destination}: matchmaking profession minimums exceed the party size limit")
+
+
+def _matchmaking_professions(database, roles):
+    """Read persisted professions for roles created by the native server.
+
+    Args:
+        database: Campaign connection with an active transaction.
+        roles: Iterable of selected role IDs.
+
+    Returns:
+        Professions indexed by role ID. Roles without a native profile are omitted.
+    """
+    if database.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'global_roles'").fetchone() is None:
+        return {}
+    return dict(database.execute("""
+        SELECT character_id, profession FROM global_roles
+        WHERE character_id IN (SELECT value FROM json_each(?))
+    """, (json.dumps(list(roles)),)))
+
+
+def _profession_roster(database, candidates, character_id, size, minima):
+    """Find a roster that fills the configured professions with distinct accounts.
+
+    Stop at the first viable prefix of the queue. An augmenting path can move
+    an account to a different seat and use its other character without
+    counting it twice. A new option on a placed account can make room for an
+    earlier waiter.
+
+    Args:
+        database: Campaign connection with an active transaction.
+        candidates: Eligible earlier role and account IDs in queue order.
+        character_id: Newly queued role that participates in the match.
+        size: Total size of the proposed party.
+        minima: Required counts keyed by profession ID as a string.
+
+    Returns:
+        Selected role IDs in arrival order, or an empty list if no roster fits.
+    """
+    if len({account for _, account in candidates}) < size - 1:
+        return []
+    professions = _matchmaking_professions(database, [*(role for role, _ in candidates), character_id])
+    seats = [int(profession) for profession, count in minima.items() for _ in range(count)]
+    own_profession = professions.get(character_id)
+    if own_profession in seats:
+        seats.remove(own_profession)
+    if len(seats) >= size:
+        return []
+    seats.extend([None] * (size - 1 - len(seats)))
+    choices = {}
+    assignments = {}
+    placed = set()
+
+    def place(account, seen):
+        """Find a free seat by moving existing assignments when necessary."""
+        for index in choices[account]:
+            if index in seen:
+                continue
+            seen.add(index)
+            if index not in assignments or place(assignments[index], seen):
+                assignments[index] = account
+                return True
+        return False
+
+    for role, account in candidates:
+        options = choices.setdefault(account, {})
+        previous_count = len(options)
+        for index, required in enumerate(seats):
+            if required is None or professions.get(role) == required:
+                options.setdefault(index, role)
+        if len(options) == previous_count:
+            continue
+        waiting = choices if account in placed else (account,)
+        for candidate in waiting:
+            if candidate not in placed and place(candidate, set()):
+                placed.add(candidate)
+                break
+        if len(assignments) == len(seats):
+            selected = {choices[account][index] for index, account in assignments.items()}
+            return [role for role, _ in candidates if role in selected] + [character_id]
+    return []
+
+
 def update_matchmaking(database, queue, character_id, account_id, now, body, *, scenes):
     """Stage a queue change alongside the membership transaction.
 
@@ -338,6 +444,11 @@ def update_matchmaking(database, queue, character_id, account_id, now, body, *, 
         queue[character_id] = replace(entry, confirmed=True)
         roster = [role for role, candidate in queue.items() if candidate.proposal_id == proposal_id]
         if all(queue[role].confirmed for role in roster):
+            minima = scenes[entry.destination or DEFAULT_MATCH_DESTINATION].get("party_match_professions", {})
+            if minima:
+                counts = Counter(_matchmaking_professions(database, roster).values())
+                require(all(counts[int(profession)] >= minimum for profession, minimum in minima.items()),
+                        "match_proposal_unavailable")
             _create_matched_party(database, queue, roster, entry.destination)
         return
     if action == "cancel":
@@ -363,24 +474,29 @@ def update_matchmaking(database, queue, character_id, account_id, now, body, *, 
         require(entry.proposal_id is None, "match_proposal_destination_locked")
     cancel_matchmaking(queue, character_id)
     scene = scenes[effective_destination]
-    size = max(2, scene.get("party_min_members", 2))
-    require(size <= scene.get("party_max_members", size), "party_too_large")
+    minima = scene.get("party_match_professions", {})
+    minimum = max(2, scene.get("party_min_members", 2))
+    size = max(minimum, sum(minima.values()))
+    require(size <= scene.get("party_max_members", minimum), "party_too_large")
+    candidates = [
+        (role, candidate.account_id) for role, candidate in queue.items()
+        if (candidate.expires_at > now and candidate.account_id != account_id and candidate.proposal_id is None
+            and candidate.require_ready == require_ready
+            and (candidate.destination or DEFAULT_MATCH_DESTINATION) == effective_destination)
+    ]
+    if minima:
+        roster = _profession_roster(database, candidates, character_id, size, minima)
+    else:
+        first_by_account = {}
+        for role, account in candidates:
+            first_by_account.setdefault(account, role)
+            if len(first_by_account) == size - 1:
+                break
+        roster = [*first_by_account.values(), character_id]
     queue[character_id] = MatchEntry(account_id, now + MATCH_WAIT_SECONDS, require_ready, destination)
-    accounts = {account_id}
-    roster = []
-    for role, candidate in queue.items():
-        if (candidate.expires_at <= now or candidate.account_id in accounts or candidate.proposal_id is not None
-                or candidate.require_ready != require_ready
-                or (candidate.destination or DEFAULT_MATCH_DESTINATION) != effective_destination):
-            continue
-        roster.append(role)
-        accounts.add(candidate.account_id)
-        destination = destination or candidate.destination
-        if len(roster) == size - 1:
-            break
-    if len(roster) < size - 1:
+    if len(roster) < size:
         return
-    roster.append(character_id)
+    destination = next((queue[role].destination for role in roster if queue[role].destination is not None), None)
     if not require_ready:
         _create_matched_party(database, queue, roster, destination)
         return

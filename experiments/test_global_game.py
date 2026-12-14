@@ -29166,6 +29166,84 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 expect_formation(client, 0)
 
+    def test_authored_card_formation_restores_two_ordinary_cards_in_one_array(self):
+        """Keep both ordinary cards and the other preset independent across restart."""
+        first, second = 410001, 410002
+        profile = {
+            "role_id": 1, "guid": first, "card_id": 501, "slots": [0, 4], "array_count": 2,
+            "additional_cards": [{"guid": second, "card_id": 502, "slots": [0, 2, 3]}],
+        }
+        factory = partial(GlobalGameServer, card_formations=profile)
+        serve = partial(self.serve, game_factory=factory, starting_stats=LAB_STARTING_STATS)
+
+        def change(client, operation, guid, array_idx, slot):
+            """Send a card operation with its unchanged array and slot fields.
+
+            Args:
+                client: Connected TCP client for the formation owner.
+                operation: Equip or unequip operation number.
+                guid: Prepared card instance identifier.
+                array_idx: Index of the selected formation.
+                slot: Index of the ordinary slot in that formation.
+            """
+            client.send(10498, integer(1, operation) + integer(2, guid)
+                        + integer(4, array_idx) + integer(4, slot))
+
+        def expect(client, sync, *slots):
+            """Check all card records, both arrays, and the unchanged bonus field.
+
+            Args:
+                client: Connected TCP client receiving the formation snapshot.
+                sync: Expected snapshot operation code.
+                *slots: Expected mapping from slot index to GUID for each formation.
+            """
+            fields = self.take(client, 11656, repeated=True)
+            cards = [dict(scalar_fields(value)) for tag, value in fields if tag == 1]
+            self.assertCountEqual(cards, [{1: guid, 2: card_id, 3: 1, 4: 1, 6: 1}
+                                         for guid, card_id in ((first, 501), (second, 502))])
+            arrays = [list(scalar_fields(value)) for tag, value in fields if tag == 2]
+            self.assertEqual(arrays, [[(1, placement.get(index, 0)) for index in range(6)]
+                                      for placement in slots])
+            self.assertEqual({tag: value for tag, value in fields if tag >= 3}, {3: 0, 4: 0, 5: sync})
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TwoCardFormation")
+                self.read_scene(client, role, config={587: 0, 1306: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                expect(client, 0, {}, {})
+
+                change(client, 0, first, 0, 0)
+                expect(client, 4, {0: first}, {})
+                change(client, 0, second, 0, 2)
+                expect(client, 4, {0: first, 2: second}, {})
+                change(client, 0, first, 1, 4)
+                expect(client, 4, {0: first, 2: second}, {4: first})
+                change(client, 0, second, 0, 0)
+                self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    slots = database.execute("""
+                        SELECT array_idx, slot, card_guid FROM global_card_formation_slot
+                        WHERE character_id = ? ORDER BY array_idx, slot
+                    """, (role,)).fetchall()
+                self.assertEqual(list(map(tuple, slots)), [(0, 0, first), (0, 2, second), (1, 4, first)])
+                change(client, 0, second, 0, 3)
+                expect(client, 4, {0: first, 3: second}, {4: first})
+
+        with serve() as (web, game):
+            with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config={587: 0, 1306: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 12432)
+                expect(client, 0, {0: first, 3: second}, {4: first})
+                change(client, 1, first, 0, 0)
+                expect(client, 5, {3: second}, {4: first})
+
     def test_authored_card_battle_array_switches_between_two_configured_presets(self):
         """Migrate one saved array, then persist separate positions in two arrays."""
         guid, card_id = 74091031, 74091

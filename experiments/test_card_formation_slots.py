@@ -1,0 +1,95 @@
+"""Verify migration and uniqueness rules for card formation slots."""
+
+from contextlib import closing
+import sqlite3
+import unittest
+
+from global_card_formation import CardFormation, initialize
+
+
+class CardFormationSlotsTest(unittest.TestCase):
+    def setUp(self):
+        self.database = sqlite3.connect(":memory:")
+        self.enterContext(closing(self.database))
+        self.database.execute("PRAGMA foreign_keys = ON")
+        self.database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        self.database.executemany("INSERT INTO global_roles VALUES (?)", ((1,), (2,)))
+        self.database.execute("""
+            CREATE TABLE global_card_formation_slot (
+                character_id INTEGER NOT NULL REFERENCES global_roles(character_id) ON DELETE CASCADE,
+                array_idx INTEGER NOT NULL CHECK (array_idx IN (0, 1)),
+                card_guid INTEGER NOT NULL,
+                slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 4),
+                PRIMARY KEY (character_id, array_idx)
+            )
+        """)
+        self.database.executemany(
+            "INSERT INTO global_card_formation_slot VALUES (?, ?, ?, ?)",
+            ((1, 0, 100, 2), (1, 1, 101, 4), (2, 0, 102, 3)),
+        )
+
+    def test_rejects_duplicate_guids_materials_and_invalid_slot_rules(self):
+        profile = {"role_id": 1, "guid": 10, "card_id": 101, "slots": [1], "rank_material_guid": 20}
+        card = {"guid": 30, "card_id": 102, "slots": [2]}
+        for extra in (None, {}, [card, card], [card | {"guid": 10}], [card | {"guid": 20}],
+                      [card | {"slots": [5]}], [card | {"slots": [1, 1]}], [card | {"card_id": 0}]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "card|slot"):
+                CardFormation.parse(profile | {"additional_cards": extra})
+        formation = CardFormation.parse(profile | {"additional_cards": [card]})
+        self.assertEqual(formation.rank_material_guid, 20)
+
+    def test_only_explicit_placement_replaces_a_hidden_card_in_that_slot(self):
+        initialize(self.database)
+        profile = CardFormation.parse({"role_id": 1, "guid": 200, "card_id": 501, "slots": [1, 2]})
+        profile.snapshot(self.database)
+        query = "SELECT card_guid FROM global_card_formation_slot WHERE character_id = 1 ORDER BY array_idx"
+        self.assertEqual(self.database.execute(query).fetchall(), [(100,), (101,)])
+        self.assertIsNotNone(profile.snapshot(self.database, change=(0, 200, 0, 1)))
+        self.assertIsNotNone(profile.snapshot(self.database, change=(0, 200, 0, 2)))
+        self.assertEqual(self.database.execute(query).fetchall(), [(200,), (101,)])
+
+    def test_migration_preserves_both_formations_and_is_repeatable(self):
+        initialize(self.database)
+        rows = self.database.execute("""
+            SELECT character_id, array_idx, card_guid, slot
+            FROM global_card_formation_slot ORDER BY character_id, array_idx, slot
+        """).fetchall()
+        self.assertEqual(rows, [(1, 0, 100, 2), (1, 1, 101, 4), (2, 0, 102, 3)])
+
+        self.database.executemany(
+            "INSERT INTO global_card_formation_slot VALUES (?, ?, ?, ?)",
+            ((1, 0, 200, 0), (1, 0, 201, 1)),
+        )
+        initialize(self.database)
+        rows = self.database.execute("""
+            SELECT character_id, array_idx, card_guid, slot
+            FROM global_card_formation_slot ORDER BY character_id, array_idx, slot
+        """).fetchall()
+        self.assertEqual(rows, [
+            (1, 0, 200, 0), (1, 0, 201, 1), (1, 0, 100, 2),
+            (1, 1, 101, 4), (2, 0, 102, 3),
+        ])
+
+    def test_prevents_duplicate_slot_and_card_but_isolates_roles(self):
+        initialize(self.database)
+        self.database.executemany(
+            "INSERT INTO global_card_formation_slot VALUES (?, ?, ?, ?)",
+            ((1, 0, 200, 0), (1, 0, 201, 1)),
+        )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.execute("INSERT INTO global_card_formation_slot VALUES (1, 0, 202, 0)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.database.execute("INSERT INTO global_card_formation_slot VALUES (1, 0, 200, 3)")
+
+        self.database.execute("INSERT INTO global_card_formation_slot VALUES (2, 0, 200, 0)")
+        rows = self.database.execute("""
+            SELECT character_id, array_idx, card_guid, slot
+            FROM global_card_formation_slot WHERE card_guid = 200
+            ORDER BY character_id, array_idx
+        """).fetchall()
+        self.assertEqual(rows, [(1, 0, 200, 0), (2, 0, 200, 0)])
+
+
+if __name__ == "__main__":
+    unittest.main()

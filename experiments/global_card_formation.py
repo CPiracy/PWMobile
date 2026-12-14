@@ -1,4 +1,4 @@
-"""Maintain a prepared card across configured local formations."""
+"""Maintain prepared cards across configured local formations."""
 
 from dataclasses import dataclass
 import sqlite3
@@ -29,7 +29,8 @@ SCHEMA = """
         array_idx INTEGER NOT NULL CHECK (array_idx IN (0, 1)),
         card_guid INTEGER NOT NULL,
         slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 4),
-        PRIMARY KEY (character_id, array_idx)
+        PRIMARY KEY (character_id, array_idx, card_guid),
+        UNIQUE (character_id, array_idx, slot)
     )
 """
 RANK_SCHEMA = """
@@ -49,7 +50,7 @@ ACTIVE_SCHEMA = """
 
 
 def initialize(database):
-    """Create card state tables and migrate saved single-array state.
+    """Create card state tables and migrate both older single-card schemas.
 
     Args:
         database: Open SQLite connection inside the server startup transaction.
@@ -60,13 +61,14 @@ def initialize(database):
     Raises:
         sqlite3.Error: A schema migration or table creation fails.
     """
-    slot_columns = {row[1] for row in database.execute("PRAGMA table_info(global_card_formation_slot)")}
-    if slot_columns and "array_idx" not in slot_columns:
+    slot_columns = {row[1]: row[5] for row in database.execute("PRAGMA table_info(global_card_formation_slot)")}
+    if slot_columns and not slot_columns.get("card_guid"):
         database.execute("ALTER TABLE global_card_formation_slot RENAME TO global_card_formation_slot_legacy")
         database.execute(SCHEMA)
-        database.execute("""
+        array_index = "array_idx" if "array_idx" in slot_columns else "0"
+        database.execute(f"""
             INSERT INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
-            SELECT character_id, 0, card_guid, slot FROM global_card_formation_slot_legacy
+            SELECT character_id, {array_index}, card_guid, slot FROM global_card_formation_slot_legacy
         """)
         database.execute("DROP TABLE global_card_formation_slot_legacy")
     else:
@@ -91,13 +93,36 @@ def initialize(database):
 
 
 @dataclass(frozen=True)
-class CardFormation:
-    """Define one role's authored card and its available position in each array."""
+class PreparedCard:
+    """Describe the slots allowed for one card instance."""
 
-    role_id: int
     guid: int
     card_id: int
     slots: frozenset[int]
+
+    @classmethod
+    def parse(cls, config):
+        """Validate one ordinary card without assigning an equipment slot."""
+        if not isinstance(config, dict) or config.keys() != {"guid", "card_id", "slots"}:
+            raise ValueError("Expected card GUID, ID and slots")
+        if (type(config["guid"]) is not int or not 0 < config["guid"] < 2**63
+                or not positive_item_integer(config["card_id"])):
+            raise ValueError("Invalid card identifier")
+        slots = config["slots"]
+        if not isinstance(slots, list) or not slots or any(
+            type(slot) is not int or slot not in range(ORDINARY_SLOT_COUNT) for slot in slots
+        ) or len(set(slots)) != len(slots):
+            raise ValueError("Card formation requires distinct ordinary slots")
+        return cls(config["guid"], config["card_id"], frozenset(slots))
+
+
+@dataclass(frozen=True)
+class CardFormation:
+    """Group one role's primary upgradeable card and optional ordinary companions."""
+
+    role_id: int
+    primary: PreparedCard
+    additional_cards: tuple[PreparedCard, ...]
     array_count: int = 1
     upgrade_material_id: int | None = None
     upgrade_material_quantity: int = 0
@@ -109,7 +134,7 @@ class CardFormation:
         """Validate the authored card and permitted positions before listening.
 
         Args:
-            config: JSON object for a single prepared card, or None to disable it.
+            config: JSON formation profile, or None to disable it.
 
         Returns:
             The configured formation, or None if disabled.
@@ -119,18 +144,19 @@ class CardFormation:
         """
         if config is None:
             return None
-        optional = {"upgrade", "array_count", "rank_material_guid", "reward_mission_id"}
+        optional = {"upgrade", "array_count", "rank_material_guid", "reward_mission_id", "additional_cards"}
         if not isinstance(config, dict) or config.keys() - optional != {"role_id", "guid", "card_id", "slots"}:
             raise ValueError("Card formation requires role_id, guid, card_id and slots")
-        for field in ("role_id", "guid", "card_id"):
-            limit = 2**31 if field == "card_id" else 2**63
-            if type(config[field]) is not int or not 0 < config[field] < limit:
-                raise ValueError(f"Invalid card formation {field}")
-        slots = config["slots"]
-        if not isinstance(slots, list) or not slots or any(
-            type(slot) is not int or slot not in range(ORDINARY_SLOT_COUNT) for slot in slots
-        ) or len(set(slots)) != len(slots):
-            raise ValueError("Card formation requires distinct ordinary slots")
+        if type(config["role_id"]) is not int or not 0 < config["role_id"] < 2**63:
+            raise ValueError("Invalid card formation role_id")
+        primary = PreparedCard.parse({key: config[key] for key in ("guid", "card_id", "slots")})
+        extra = config.get("additional_cards", [])
+        if not isinstance(extra, list):
+            raise ValueError("Expected a list of additional cards")
+        additional = tuple(PreparedCard.parse(card) for card in extra)
+        guids = {primary.guid, *(card.guid for card in additional)}
+        if len(guids) != 1 + len(additional):
+            raise ValueError("Duplicate card GUID")
         array_count = config.get("array_count", 1)
         if type(array_count) is not int or array_count not in (1, 2):
             raise ValueError("Card formation array_count must be one or two")
@@ -140,7 +166,7 @@ class CardFormation:
         rank_material_guid = config.get("rank_material_guid")
         if "rank_material_guid" in config and (
             upgrade is not None or type(rank_material_guid) is not int
-            or not 0 < rank_material_guid < 2**63 or rank_material_guid == config["guid"]
+            or not 0 < rank_material_guid < 2**63 or rank_material_guid in guids
         ):
             raise ValueError("Rune rank requires a distinct material card GUID")
         if upgrade is None:
@@ -151,9 +177,19 @@ class CardFormation:
         else:
             material_id, quantity = upgrade["item_id"], upgrade["quantity"]
         return cls(
-            config["role_id"], config["guid"], config["card_id"], frozenset(slots), array_count,
+            config["role_id"], primary, additional, array_count,
             material_id, quantity, rank_material_guid, config.get("reward_mission_id"),
         )
+
+    @property
+    def guid(self):
+        """Return the single card eligible for upgrades."""
+        return self.primary.guid
+
+    @property
+    def card_id(self):
+        """Return the template used for the primary and rank material cards."""
+        return self.primary.card_id
 
     def available(self, database):
         """Check ownership against the committed quest reward.
@@ -173,7 +209,7 @@ class CardFormation:
             payload: Encoded client operation and formation coordinates.
 
         Returns:
-            The operation, array index and slot, or None for a refusal.
+            The operation, card GUID, array index and slot, or None for a refusal.
         """
         try:
             fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 0}))
@@ -181,10 +217,11 @@ class CardFormation:
             return None
         values = dict(fields)
         coordinates = [value for tag, value in fields if tag == 4]
-        if (len(fields) == 4 and values.get(1) in (EQUIP, UNEQUIP) and values.get(2) == self.guid
+        card = next((entry for entry in (self.primary, *self.additional_cards) if entry.guid == values.get(2)), None)
+        if (len(fields) == 4 and values.get(1) in (EQUIP, UNEQUIP) and card is not None
                 and len(coordinates) == 2 and coordinates[0] in range(self.array_count)
-                and coordinates[1] in self.slots):
-            return values[1], coordinates[0], coordinates[1]
+                and coordinates[1] in card.slots):
+            return values[1], card.guid, coordinates[0], coordinates[1]
         return None
 
     def requested_active_array(self, payload):
@@ -268,7 +305,10 @@ class CardFormation:
         return row[0] if row is not None else 0
 
     def snapshot(self, database, *, change=None, active_change=None, rank_up=False):
-        """Encode the current formation after committing any requested change.
+        """Encode the formation after applying a requested change in the caller's transaction.
+
+        Only an explicit placement can replace a hidden occupant left by a
+        different profile. Reading or switching arrays preserves that state.
 
         Args:
             database: World database in the caller's transaction.
@@ -307,40 +347,43 @@ class CardFormation:
                     return None
             active_idx = next_active_idx
             sync_type = BATTLEARRAY
+        prepared = (self.primary, *self.additional_cards)
+        allowed = {entry.guid: entry.slots for entry in prepared}
         if change is not None:
-            operation, array_idx, slot = change
+            operation, guid, array_idx, slot = change
             if operation == EQUIP:
-                database.execute("""
-                    INSERT INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
+                occupant = database.execute("""
+                    SELECT card_guid FROM global_card_formation_slot
+                    WHERE character_id = ? AND array_idx = ? AND slot = ?
+                """, (self.role_id, array_idx, slot)).fetchone()
+                if occupant and occupant[0] != guid and slot in allowed.get(occupant[0], ()):
+                    return None
+                saved = database.execute("""
+                    INSERT OR REPLACE INTO global_card_formation_slot (character_id, array_idx, card_guid, slot)
                     VALUES (?, ?, ?, ?)
-                    ON CONFLICT(character_id, array_idx) DO UPDATE
-                    SET card_guid = excluded.card_guid, slot = excluded.slot
-                    WHERE card_guid <> excluded.card_guid OR slot <> excluded.slot
-                """, (self.role_id, array_idx, self.guid, slot))
+                """, (self.role_id, array_idx, guid, slot))
                 sync_type = EQUIPPED
             else:
-                removed = database.execute("""
+                saved = database.execute("""
                     DELETE FROM global_card_formation_slot
                     WHERE character_id = ? AND array_idx = ? AND card_guid = ? AND slot = ?
-                """, (self.role_id, array_idx, self.guid, slot))
-                if removed.rowcount != 1:
-                    return None
+                """, (self.role_id, array_idx, guid, slot))
                 sync_type = UNEQUIPPED
+            if saved.rowcount != 1:
+                return None
         rows = database.execute("""
-            SELECT array_idx, slot FROM global_card_formation_slot
-            WHERE character_id = ? AND card_guid = ?
-        """, (self.role_id, self.guid)).fetchall()
-        selected_slots = {array_idx: slot for array_idx, slot in rows if slot in self.slots}
-        card = (integer(1, self.guid) + integer(2, self.card_id) + integer(3, rank)
-                + integer(4, 1) + integer(6, 1))
+            SELECT array_idx, slot, card_guid FROM global_card_formation_slot WHERE character_id = ?
+        """, (self.role_id,))
+        equipped = {(idx, slot): guid for idx, slot, guid in rows if slot in allowed.get(guid, ())}
         arrays = b"".join(
-            blob(2, b"".join(integer(1, self.guid if index == selected_slots.get(array_idx) else 0)
-                              for index in range(SLOT_COUNT)))
-            for array_idx in range(self.array_count)
+            blob(2, b"".join(integer(1, equipped.get((idx, slot), 0)) for slot in range(SLOT_COUNT)))
+            for idx in range(self.array_count)
         )
-        cards = blob(1, card)
+        records = [(entry.guid, entry.card_id, rank if entry is self.primary else 1) for entry in prepared]
         if self.rank_material_guid is not None and not rank:
-            material = (integer(1, self.rank_material_guid) + integer(2, self.card_id) + integer(3, 0)
-                        + integer(4, 1) + integer(6, 1))
-            cards += blob(1, material)
+            records.append((self.rank_material_guid, self.card_id, 0))
+        cards = b"".join(
+            blob(1, integer(1, guid) + integer(2, template) + integer(3, level) + integer(4, 1) + integer(6, 1))
+            for guid, template, level in records
+        )
         return cards + arrays + integer(3, active_idx) + integer(4, 0) + integer(5, sync_type)

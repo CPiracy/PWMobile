@@ -60,6 +60,28 @@ class TcpInstanceSignalTest(unittest.TestCase):
         """Restrict instance voice to the native Phoenix roster without profiled doors."""
         self.check_instance_voice(victory=False, check_visitor=True)
 
+    def check_voice_block_in_both_rooms(self, clients, signal, received):
+        """Keep both rooms audible to a third participant across a TCP block and unblock."""
+        listen = {"receive_only": True}
+        self.assertEqual(signal(2, path=PARTY_SIGNAL, body=listen), ENABLED)
+        for path in (SIGNAL, PARTY_SIGNAL):
+            self.assertEqual(signal(3, path=path, body=listen), ENABLED)
+            signal(1, path=path, body=SAMPLE, status=201)
+        clients[2].send(10707, integer(1, 1))
+        self.assertIn(11112, dict(self.replies(clients[2])))
+        during_block = {"samples": [110] * 64}
+        for path in (SIGNAL, PARTY_SIGNAL):
+            signal(1, path=path, body=during_block, status=201)
+        clients[2].send(12099, integer(1, 1))
+        self.assertIn(10141, dict(self.replies(clients[2])))
+        for path in (SIGNAL, PARTY_SIGNAL):
+            self.assertEqual(signal(2, path=path), ENABLED)
+            self.assertEqual(signal(3, path=path)["samples"], [
+                SAMPLE | {"sender_id": 1}, during_block | {"sender_id": 1},
+            ])
+            signal(1, path=path, body=SAMPLE, status=201)
+            self.assertEqual(signal(2, path=path), received)
+
     def check_instance_voice(self, *, victory, check_visitor=False):
         """Deliver frames only to newly opted-in roles in a confirmed native copy.
 
@@ -150,6 +172,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 self.assertEqual(signal(visitor, status=409), INACTIVE)
                 self.assertEqual(signal(visitor, body={"enabled": True}, status=409), INACTIVE)
                 self.assertEqual(signal(visitor, body=SAMPLE, status=409), INACTIVE)
+
+                self.check_voice_block_in_both_rooms(clients, signal, received)
                 return
 
             for client in clients.values():

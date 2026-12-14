@@ -8980,7 +8980,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if fate_charms is not None:
             if not self.fate_presets:
                 raise ValueError("Fate charms require enabled presets")
-            self.fate_charms = global_fate_charms.CharmProfile.parse(fate_charms, self.bag)
+            self.fate_charms = global_fate_charms.CharmProfile.parse(
+                fate_charms, self.bag, self.eidolon_missions)
             if any(mission not in self.missions for mission in self.fate_charms.slot_missions.values()):
                 raise ValueError("A dependent Fate slot requires a configured mission")
         if guild_horn_item_id is not None and (
@@ -9756,6 +9757,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_fate_presets.SCHEMA)
                 if self.fate_charms is not None:
                     global_fate_presets.create_slot_schema(database)
+                    if self.fate_charms.slot_companions:
+                        database.execute(global_fate_charms.DEPLOYMENT_SCHEMA)
             if self.fate_charms is not None or database.execute("""
                 SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_fate_item_upgrades'
             """).fetchone():

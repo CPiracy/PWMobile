@@ -42,6 +42,43 @@ class FateDependentSlotTest(unittest.TestCase):
             "9002": {"max_stack": 2, "bound": True},
         }}))
 
+    def test_companions_are_exclusive_to_one_position_and_rechecked_after_profile_changes(self):
+        """Keep ordinary bonuses separate from companion deployment and mutation rates."""
+        self.database.execute(global_fate_charms.DEPLOYMENT_SCHEMA)
+        config = {"slots": {"1": [9001], "2": [9001], "3": [9001]},
+                  "slot_companions": {"2": 1, "3": 3}, "companion_rates": {"9201": 30, "9202": 80},
+                  "strength": 10, "resonance_strength": 10,
+                  "upgrade": {"item_id": 9002, "quantity": 1, "strength": 5}}
+        bag = parse_bag({"slots": 3, "items": {"9001": {"max_stack": 1, "bound": True},
+                                              "9002": {"max_stack": 2, "bound": True}}})
+        missions = {9201: 7001, 9202: 7001}
+        profile = global_fate_charms.CharmProfile.parse(config, bag, missions)
+        for settings in ({"slot_companions": {"2": 4}}, {"slot_companions": {}},
+                         {"companion_rates": {"9203": 30}}, {"companion_rates": {"9201": True}},
+                         {"companion_rates": {"9201": 101}}, {"companion_rates": {}}):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                global_fate_charms.CharmProfile.parse(config | settings, bag, missions)
+        self.database.execute("INSERT INTO global_missions (character_id, mission_id, stage) VALUES (11, 7001, ?)",
+                              (global_missions.TURNED_IN,))
+        deploy = {"action": "deploy", "position": 1, "guid": 9201}
+        equip = {"action": "equip", "slot": 2, "guid": 101, "preset": 0}
+        for change in (equip, deploy | {"position": 2}, deploy | {"position": True},
+                       deploy | {"guid": 9203}, deploy | {"guid": True}):
+            with self.subTest(change=change), self.assertRaises(RuleError):
+                profile.state(self.database, 11, change)
+        with self.assertRaises(RuleError):
+            profile.state(self.database, 22, deploy)
+        profile.state(self.database, 11, deploy)
+        with self.assertRaises(RuleError):
+            profile.state(self.database, 11, deploy | {"position": 3})
+        self.assertEqual(profile.state(self.database, 11, equip)["strength_bonus"], 6)
+        replacement = deploy | {"guid": 9202}
+        self.assertEqual(profile.state(self.database, 11, replacement)["strength_bonus"], 16)
+        changed = global_fate_charms.CharmProfile.parse(config, bag, missions | {9202: 7002})
+        self.assertEqual(changed.state(self.database, 11)["strength_bonus"], 0)
+        self.assertEqual(profile.state(self.database, 11, deploy | {"guid": None})["slots"], {})
+        self.assertEqual(profile.state(self.database, 11, deploy)["slots"], {2: 101})
+
     def test_gate_is_role_specific_and_persists_across_preset_changes_and_relogin(self):
         with self.database:
             base = self.profile.state(self.database, 11, {"action": "equip", "slot": 1,

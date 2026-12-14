@@ -25,6 +25,7 @@ JOIN_REQUEST_QUEUE_SIZE = 16
 INVITE_SECONDS = 30
 INVITE_QUEUE_SIZE = 16
 TEAM_SIZE = 6
+ARMY_SIZE = 6 * TEAM_SIZE
 NO_TARGET = -1
 NO_ARMY = -1
 NO_TEAM = -1
@@ -247,9 +248,14 @@ def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_gu
     army_id = NO_ARMY
     if members and members[0]["is_group"]:
         army_id = team_id
-        body += integer(25, 0) * len(members)
+        body += b"".join(integer(25, index // TEAM_SIZE) for index in range(len(members)))
     partners = b"".join(integer(40, guid) for guid in partner_guids)
     return body + TEAM_ORIENTATIONS + integer(26, army_id) + partners
+
+
+def capacity(membership):
+    """Return the roster limit for a party or an army formed by its leader."""
+    return ARMY_SIZE if membership["is_group"] else TEAM_SIZE
 
 
 def inviting_team(database, inviter_id, invitee_id):
@@ -268,7 +274,8 @@ def inviting_team(database, inviter_id, invitee_id):
     if current is None:
         local_party.create(database, inviter_id)
         current = local_party.party_for(database, inviter_id)
-    if current["leader_id"] != inviter_id or len(local_party.members(database, current["id"])) >= TEAM_SIZE:
+    if (current["leader_id"] != inviter_id
+            or len(local_party.members(database, current["id"])) >= capacity(current)):
         return None
     return current["id"], current["membership_id"], current["leadership_revision"]
 
@@ -289,7 +296,7 @@ def can_honor_invite(database, inviter_id, team_id, membership_id, leadership_re
     return (current is not None and current["id"] == team_id and current["leader_id"] == inviter_id
             and current["membership_id"] == membership_id
             and current["leadership_revision"] == leadership_revision
-            and len(local_party.members(database, team_id)) < TEAM_SIZE)
+            and len(local_party.members(database, team_id)) < capacity(current))
 
 
 def accept_invite(database, invitee_id, inviter_id, team_id, membership_id, leadership_revision):

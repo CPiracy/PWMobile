@@ -10509,7 +10509,7 @@ class GlobalGameServer(ThreadingTCPServer):
             Role IDs paired with packet IDs and serialized payloads.
         """
         members = global_party.team_members(database, team_id)
-        if not members or len(members) > global_party.TEAM_SIZE:
+        if not members or len(members) > global_party.capacity(members[0]):
             return []
         rooms = {role_id: player.assignment for role_id, (_, player) in peers.items()}
         partner_guids = ()

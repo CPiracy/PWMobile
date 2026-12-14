@@ -28742,6 +28742,67 @@ class GlobalGameTest(unittest.TestCase):
                             SELECT hp, experience FROM global_role_stats WHERE character_id = ?
                         """, (role,)).fetchone()), (49, 0))
 
+    def test_native_group_can_fill_six_squads_without_overbooking_the_last_slot(self):
+        """Grow an ordinary party through conversion and race two valid final invitations."""
+        accounts = {f"player{i}": f"raid-roster-native-test-account-{i}" for i in range(37)}
+        factory = partial(GlobalGameServer, scene_players=True)
+        clients = []
+
+        def until(client, expected):
+            while (packet := client.receive()) is not None:
+                message, payload = packet
+                if message == expected:
+                    return list(scalar_fields(payload))
+                self.assertIn(message, (1, 10615, 10716, 10936, 12261, 12507))
+                if message == 1:
+                    client.send(2)
+            self.fail(f"Disconnected while waiting for {expected}")
+
+        def invite(role):
+            leader.send(11649, integer(1, role))
+            sign = dict(until(clients[role - 1], 11422))[3]
+            return integer(1, 1) + integer(3, 1) + integer(5, sign)
+
+        def check_rosters(size, converted):
+            for peer in clients[:size]:
+                roster = until(peer, 11665)
+                self.assertEqual([v for k, v in roster if k == 5], list(range(1, size + 1)))
+                self.assertEqual([v for k, v in roster if k == 25],
+                                 [i // 6 for i in range(size)] if converted else [])
+                self.assertEqual(dict(roster)[26], dict(roster)[1] if converted else 2**64 - 1)
+
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            for index, key in enumerate(accounts.values()):
+                name = "Raid" + chr(65 + index // 26) + chr(65 + index % 26)
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                clients.append(client)
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                client.send(1)
+                until(client, 2)
+            leader = clients[0]
+            for role in range(2, 36):
+                if role == 7:
+                    leader.send(12485, integer(1, 2**64 - 1) + integer(2, 1) + integer(3, 259))
+                    check_rosters(6, True)
+                clients[role - 1].send(12720, invite(role))
+                check_rosters(role, role >= 7)
+            first, second = invite(36), invite(37)
+            clients[35].send(12720, first)
+            check_rosters(36, True)
+            clients[36].send(12720, second)
+            clients[36].send(1)
+            until(clients[36], 2)
+            leader.send(11649, integer(1, 37))
+            leader.send(1)
+            until(leader, 2)
+            with closing(web.connect()) as database:
+                self.assertIsNone(local_party.party_for(database, 37))
+            self.assertNotIn(37, game.team_invites)
+
     def test_native_party_leader_converts_existing_party_to_one_group(self):
         """Keep the original party together through promotion and roster refresh."""
         factory = partial(GlobalGameServer, scene_players=True)

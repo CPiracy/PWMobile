@@ -39,6 +39,7 @@ import global_guild_training
 import global_jump
 import global_meridians
 import global_party
+import global_party_matches
 import global_pet_feeding
 import global_phoenix
 import global_practice
@@ -928,9 +929,12 @@ class PracticeAdmission:
     battle: PracticeBattle | dict[str, object] | None = None
     guild_ids: tuple[int, int] | None = None
     use_active_round: bool = False
+    match_parties: bool = False
 
     def __post_init__(self):
         """Validate the destination, invited roles and optional battle."""
+        if type(self.match_parties) is not bool or (self.match_parties and not self.use_active_round):
+            raise ValueError("Party signup requires active round routing")
         if type(self.use_active_round) is not bool:
             raise ValueError("Invalid active round setting")
         if self.use_active_round:
@@ -2530,6 +2534,8 @@ class GameHandler(BaseRequestHandler):
                 deferred = self.dispatch(message, body, sequence=sequence)
             if isinstance(deferred, global_phoenix.Admission):
                 self.server.phoenix_readiness.admit(self.server, deferred)
+            elif isinstance(deferred, global_party_matches.PartyMatches):
+                deferred.signup(self.server, self)
             elif isinstance(deferred, PreparedLoudspeakerChat):
                 try:
                     self.publish_bag_slots(deferred.bag_slots)
@@ -2644,6 +2650,8 @@ class GameHandler(BaseRequestHandler):
                 if admission.use_active_round:
                     if message != CUJU_SIGNUP:
                         return
+                    if admission.match_parties:
+                        return self.server.party_matches
                     try:
                         with closing(self.server.world.connect()) as database:
                             match = local_round.active_ball_round(database, self.role_id, self.server.world.clock())
@@ -3885,25 +3893,26 @@ class GameHandler(BaseRequestHandler):
                         row = local_round.owned_round(database, self.role_id, round_id)
                     _, red, blue = local_round.ball_scores(row)
                     scores = red, blue
-                    finished = bool(row["finished"] and row["left_by"] is None)
+                    finished = bool(row["finished"] and (row["left_by"] is None or row["ball_holder_id"] is not None))
                     deadline = None if row["finished"] else row["deadline"]
                     if previous is not None and previous[1:] == (scores, finished, deadline):
                         return
-                    ids = row["first_id"], row["second_id"]
-                    roles = {role["id"]: role for role in database.execute("""
+                    roster = local_round.ball_roster(database, row)
+                    ids = [role_id for role_id, _, _ in roster]
+                    roles = {role["id"]: role for role in database.execute(f"""
                         SELECT c.id, c.name, g.sex, g.profession
                         FROM characters AS c JOIN global_roles AS g ON g.character_id = c.id
-                        WHERE c.id IN (?, ?)
+                        WHERE c.id IN ({",".join("?" for _ in ids)})
                     """, ids)}
             except (RuleError, sqlite3.Error):
                 return
-            if len(roles) != 2:
+            if len(roles) != len(roster):
                 return
-            for index, role_id in enumerate(ids):
-                if previous is None or scores[index] != previous[1][index]:
+            for role_id, side, goals in roster:
+                if previous is None or scores[side - 1] != previous[1][side - 1]:
                     role = roles[role_id]
                     packet = (integer(1, role_id) + integer(2, role["profession"]) + blob(3, role["name"].encode())
-                              + integer(4, scores[index]) + integer(5, index + 1)
+                              + integer(4, goals) + integer(5, side)
                               + integer(6, red) + integer(7, blue) + integer(8, role["sex"]))
                     self.write_reply(CUJU_SCORE, packet, expected_player=player)
             if finished and (previous is None or not previous[2]):
@@ -8825,6 +8834,16 @@ PRACTICE_TAME_SCHEMA = """
 """
 
 
+def save_cuju_entry(database, role_id, round_id, lobby_class):
+    """Bind the character's next reconnect to this exact round and source lobby."""
+    saved = database.execute("""
+        INSERT INTO global_cuju_entries (character_id, round_id, lobby_class) VALUES (?, ?, ?)
+        ON CONFLICT (character_id) DO UPDATE SET round_id = excluded.round_id, lobby_class = excluded.lobby_class
+    """, (role_id, round_id, lobby_class))
+    if saved.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save Cuju entry")
+
+
 def update_role_position(database, account_id, role_id, position, scene, ground_profile):
     """Save the position and instance of a character owned by the account.
 
@@ -9397,6 +9416,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Practice admission requires a different registered destination scene")
         self.match_lobbies = {}
         self.cuju_lobby = None
+        self.party_matches = None
         for origin, admission in admissions.items():
             arena = self.scenes[admission.scene_class]
             if admission.battle is not None and admission.battle.spawn_at_home and any(
@@ -9407,6 +9427,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (arena.ball_round_id is not None or arena.exit_to != origin or arena is scene
                         or sum(a.scene_class == CUJU_SCENE for a in admissions.values()) != 1):
                     raise ValueError("Active Cuju rounds require a dedicated arena returning to its lobby")
+                if admission.match_parties:
+                    if not self.scene_players:
+                        raise ValueError("Party matches require visible scene players")
+                    self.party_matches = global_party_matches.PartyMatches()
                 self.cuju_lobby = self.scenes[origin]
                 self.has_cuju_round = True
             if (admission.use_active_round or admission.battle is not None
@@ -12073,7 +12097,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if arena.class_id == CUJU_SCENE and self.cuju_lobby is not None:
                 saved = database.execute("""
                     SELECT r.id FROM global_cuju_entries e JOIN local_rounds r ON r.id = e.round_id
-                    WHERE e.character_id = ? AND e.lobby_class = ? AND e.character_id IN (r.first_id, r.second_id)
+                    LEFT JOIN local_round_members m ON m.round_id = r.id AND m.character_id = e.character_id
+                    WHERE e.character_id = ? AND e.lobby_class = ?
+                      AND (m.departed = 0 OR (m.character_id IS NULL AND e.character_id IN (r.first_id, r.second_id)))
                       AND r.ball_version IS NOT NULL AND r.deadline IS NOT NULL AND r.id BETWEEN 1 AND 2147483647
                 """, (role_id, self.cuju_lobby.class_id)).fetchone()
                 if saved is None:
@@ -12144,13 +12170,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 practice_lobby = next(iter(self.match_lobbies[scene.class_id].values()))
             if practice_lobby is not None:
                 if scene.class_id == CUJU_SCENE and scene.ball_round_id is not None:
-                    saved = database.execute("""
-                        INSERT INTO global_cuju_entries (character_id, round_id, lobby_class) VALUES (?, ?, ?)
-                        ON CONFLICT (character_id) DO UPDATE SET round_id = excluded.round_id,
-                                                                lobby_class = excluded.lobby_class
-                    """, (role["id"], scene.ball_round_id, practice_lobby.class_id))
-                    if saved.rowcount != 1:
-                        raise sqlite3.IntegrityError("Could not save Cuju entry")
+                    save_cuju_entry(database, role["id"], scene.ball_round_id, practice_lobby.class_id)
                 elif admission.battle is not None:
                     saved = database.execute("""
                         INSERT INTO global_practice_match_entries
@@ -12167,7 +12187,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     "SELECT round_id FROM global_cuju_entries WHERE character_id = ?", (role["id"],),
                 ).fetchone()
                 if entry is not None:
-                    if explicit_leave:
+                    if explicit_leave and not database.execute("""
+                        SELECT 1 FROM local_round_members WHERE round_id = ? AND character_id = ? AND departed = 1
+                    """, (entry[0], role["id"])).fetchone():
                         leaving_cuju_round_id = entry[0]
                         local_round.apply(database, role["id"], account_id, int(self.world.clock()),
                                           {"action": "leave", "round_id": leaving_cuju_round_id})
@@ -13115,6 +13137,30 @@ class GlobalGameServer(ThreadingTCPServer):
         self.restore_mount(database, role, scene)
         return dict(role, scene_class=scene.class_id, scene_instance=scene.instance,
                     ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
+
+    def save_party_match(self, database, handlers, destination):
+        """Save every participant in the transaction that creates the team round.
+
+        Args:
+            database: Connection holding the match write transaction.
+            handlers: Locked connections in roster order.
+            destination: Arena instance shared by both parties.
+
+        Returns:
+            Updated role records for publication after commit.
+
+        Raises:
+            sqlite3.IntegrityError: A participant is no longer eligible or cannot be saved.
+        """
+        roles = []
+        for handler in handlers:
+            account_id = handler.account.id
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, handler.role_id)).fetchone()
+            if role is None or role["scene_class"] != self.cuju_lobby.class_id or role["hp"] == 0:
+                raise sqlite3.IntegrityError("Party member unavailable for admission")
+            save_cuju_entry(database, role["id"], destination.ball_round_id, self.cuju_lobby.class_id)
+            roles.append(self.save_copy_position(database, account_id, role, destination))
+        return roles
 
     def persist_phoenix_admission(self, entries, destination, *, ready_deadline):
         """Write every consenting member's copy destination in one transaction.

@@ -1,8 +1,13 @@
 """Route native Cuju signups through a role's single active local round."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from functools import partial
+from threading import Barrier
 import unittest
+from unittest.mock import patch
+
+import local_party
 
 from global_game import GlobalGameServer, Scene
 from global_wire import integer, real, scalar_fields
@@ -39,19 +44,19 @@ class CujuRoundRoutingTest(unittest.TestCase):
         arena = Scene(ARENA, SPAWN, exit_to=LOBBY, shoot_at_opposing_goal=True)
         return lobby, arena
 
-    def create_roles(self, game):
+    def create_roles(self, game, accounts=ACCOUNTS):
         """Create one local role for each synthetic account."""
         return {
             account: game.create_role(account, f"CujuRoute{index}",
                                       {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
-            for index, account in enumerate(ACCOUNTS, 1)
+            for index, account in enumerate(accounts, 1)
         }
 
-    def connect_roles(self, web, game, roles, stack):
+    def connect_roles(self, web, game, roles, stack, accounts=ACCOUNTS):
         """Select each account's role in the lobby and return its credentials and socket."""
         connected = {}
         for account, role_id in roles.items():
-            token, ticket = self.ticket(web, ACCOUNTS[account])
+            token, ticket = self.ticket(web, accounts[account])
             client = stack.enter_context(self.connect(game, ticket))
             self.take(client, 10003)
             client.send(11271, integer(1, role_id))
@@ -93,6 +98,220 @@ class CujuRoundRoutingTest(unittest.TestCase):
             (players[0], 1, 0, 0, 0), (players[1], 2, 0, 0, 0),
         ])
         self.assertNotIn(10068, dict(packets))
+
+    def trios(self):
+        """Connect two local parties, leaving the round table empty."""
+        accounts = ACCOUNTS | {"sixth": "sixth-cuju-match-local-test-account-key"}
+        lobby = Scene(LOBBY, (0, 0, 0), practice_admission={
+            "scene_class": ARENA, "use_active_round": True, "match_parties": True,
+        })
+        _, arena = self.scenes()
+        factory = partial(GlobalGameServer, scene_players=True)
+        stack = self.enterContext(ExitStack())
+        web, game = stack.enter_context(self.serve(lobby, accounts=accounts, extra_scenes=(arena,), game_factory=factory))
+        web.clock = lambda: 1_000
+        roles = self.create_roles(game, accounts)
+        connected = self.connect_roles(web, game, roles, stack, accounts)
+        self.listener_token = connected["second"]["token"]
+        players = [entry["client"] for entry in connected.values()]
+        ids = list(roles.values())
+        with closing(web.connect()) as database, database:
+            for start in (0, 3):
+                team = local_party.create(database, ids[start])
+                for member in ids[start + 1:start + 3]:
+                    local_party.join(database, member, team)
+        return web, game, ids, players
+
+    def test_leaders_match_two_complete_trios_without_a_prearranged_round(self):
+        """Keep the first party waiting until another eligible leader signs up."""
+        web, game, ids, players = self.trios()
+        arena = game.scenes[ARENA]
+        for i in (1, 3, 3):
+            players[i].send(10120)
+            self.assertNotIn(10954, dict(self.replies(players[i])))
+        with closing(web.connect()) as database:
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM local_rounds").fetchone()[0], 0)
+        players[0].send(10120)
+        assignments = {}
+        for i in range(len(players)):
+            entries = [dict(scalar_fields(body)) for opcode, body in self.replies(players[i]) if opcode == 10954]
+            self.assertEqual(len(entries), 1)
+            self.assertEqual((entries[0][1], entries[0][5]), (ARENA, ids[i]))
+            assignments[ids[i]] = entries[0][2]
+        self.assertEqual(len(set(assignments.values())), 1)
+        for client in players:
+            client.send(10276, integer(1, 1))
+            board = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 13041]
+            self.assertEqual([(entry[1], entry[5], entry[4]) for entry in board],
+                             [(role, 1, 0) for role in ids[3:]] + [(role, 2, 0) for role in ids[:3]])
+        for role in ids:
+            self.assertEqual(game.restore_match_scene(role, arena).instance, assignments[role])
+
+        _, ticket = self.ticket(web, ACCOUNTS["second"])
+        with self.connect(game, ticket) as resumed:
+            self.take(resumed, 10003)
+            resumed.send(11271, integer(1, ids[1]))
+            self.take(resumed, 12354)
+            self.take(resumed, 12035)
+            scene = self.take(resumed, 10954)
+            self.assertEqual((scene[1], scene[2], scene[5]), (ARENA, assignments[ids[1]], ids[1]))
+            self.take(resumed, 12507)
+            resumed.send(10276, integer(1, 1))
+            self.assertEqual(sum(code == 13041 for code, _ in self.replies(resumed)), 6)
+
+    def test_party_in_another_round_does_not_consume_a_waiting_opponent(self):
+        """Remove an ineligible party while keeping the other leader's request."""
+        web, _, ids, players = self.trios()
+        players[0].send(10120)
+        self.replies(players[0])
+        with closing(web.connect()) as database, database:
+            database.execute("INSERT INTO local_rounds(first_id, second_id, deadline) VALUES (?, ?, ?)",
+                             (ids[1], ids[2], 1005))
+        players[3].send(10120)
+        self.assertNotIn(10954, dict(self.replies(players[3])))
+        web.clock = lambda: 1006
+        players[0].send(10120)
+        self.assertIn(10954, dict(self.replies(players[0])))
+        self.assertIn(10954, dict(self.replies(players[3])))
+
+    def test_deadline_is_checked_again_after_waiting_for_the_write_transaction(self):
+        """Keep both parties in the lobby if waiting for storage exhausts the signup."""
+        web, _, _, players = self.trios()
+        with patch("global_party_matches.monotonic", side_effect=[100, 219, 220]):
+            for slot in (0, 3):
+                players[slot].send(10120)
+                self.assertNotIn(10954, dict(self.replies(players[slot])))
+        with closing(web.connect()) as database:
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM local_rounds").fetchone()[0], 0)
+
+    def test_reentering_the_lobby_requires_a_new_leader_offer(self):
+        """Keep a fresh connection from being carried away by an old signup."""
+        web, game, ids, players = self.trios()
+        players[0].send(10120)
+        self.replies(players[0])
+        _, ticket = self.ticket(web, ACCOUNTS["second"])
+        with self.connect(game, ticket) as resumed:
+            self.take(resumed, 10003)
+            resumed.send(11271, integer(1, ids[1]))
+            self.replies(resumed)
+            resumed.send(10276, integer(1, 1))
+            self.replies(resumed)
+            players[3].send(10120)
+            self.assertNotIn(10954, dict(self.replies(players[3])))
+            players[0].send(10120)
+            self.assertIn(10954, dict(self.replies(players[0])))
+            self.assertIn(10954, dict(self.replies(resumed)))
+
+    def test_http_departure_then_lobby_exit_does_not_repeat_the_forfeit(self):
+        """Let the scene exit remove the assignment after an earlier HTTP withdrawal."""
+        web, _, ids, players = self.trios()
+        for leader in (0, 3):
+            players[leader].send(10120)
+            self.replies(players[leader])
+        client = players[1]
+        entry = dict(scalar_fields(dict(self.replies(client))[10954]))
+        client.send(10276, integer(1, 1))
+        self.replies(client)
+        status, response = request(web.server_port, "POST", "/world/round", self.listener_token,
+                                   {"action": "leave", "round_id": entry[2]})
+        self.assertEqual(status, 200, response)
+        client.send(10449)
+        self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], LOBBY)
+        with closing(web.connect()) as database:
+            self.assertIsNone(database.execute("SELECT 1 FROM global_cuju_entries WHERE character_id = ?",
+                                               (ids[1],)).fetchone())
+            self.assertEqual(database.execute("SELECT finished FROM local_rounds").fetchone()[0], 0)
+
+    def test_simultaneous_leaders_create_one_match_and_timeout_once(self):
+        """Serialize concurrent requests and settle the shared timer on every connection."""
+        web, game, ids, players = self.trios()
+        gate = Barrier(2)
+
+        def signup(client):
+            """Send both signups together, then drain this connection's replies."""
+            gate.wait(timeout=5)
+            client.send(10120)
+            return self.replies(client)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(signup, [players[0], players[3]]))
+        for index, client in enumerate(players):
+            packets = self.replies(client)
+            if index in (0, 3):
+                packets += responses[index // 3]
+            self.assertEqual(sum(opcode == 10954 for opcode, _ in packets), 1)
+            client.send(10276, integer(1, 1))
+            self.assertEqual(sum(opcode == 13041 for opcode, _ in self.replies(client)), 6)
+        with closing(web.connect()) as database:
+            match, = database.execute("SELECT id, deadline FROM local_rounds").fetchall()
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM global_cuju_entries").fetchone()[0], len(ids))
+        web.clock = lambda: match["deadline"]
+        game.publish_cuju_score(match["id"])
+        game.publish_cuju_score(match["id"])
+        for client in players:
+            self.assertEqual(sum(code == 10068 for code, _ in self.replies(client)), 1)
+
+    def test_teammate_goal_is_personal_and_last_departure_ends_the_match(self):
+        """Show one scorer to all participants and let the rest play after a leader exits."""
+        web, _, ids, players = self.trios()
+        players[0].send(10120)
+        self.replies(players[0])
+        players[3].send(10120)
+        self.replies(players[3])
+        for client in players:
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+        scorer = players[4]
+        now = 1_000
+        web.clock = lambda: now
+        for shot in range(3):
+            for skill in (912101, 911901):
+                scorer.send(12890, integer(1, skill) + b"".join(real(tag, 0.0) for tag in range(3, 13)))
+                received = self.replies(scorer)
+                now += 1
+            if shot < 2:
+                self.assertNotIn(13041, dict(received))
+                now += 9
+        for client in players:
+            updates = received if client is scorer else self.replies(client)
+            board = [dict(scalar_fields(body)) for opcode, body in updates if opcode == 13041]
+            self.assertEqual([(entry[1], entry[4], entry[6], entry[7]) for entry in board],
+                             [(role, int(role == ids[4]), 0, 1) for role in ids[3:]])
+        for i in range(3):
+            players[i].send(10449)
+            self.assertEqual(dict(scalar_fields(dict(self.replies(players[i]))[10954]))[1], LOBBY)
+            for listener in players[3:]:
+                self.assertEqual(sum(opcode == 10068 for opcode, _ in self.replies(listener)), int(i == 2))
+
+    def test_leadership_change_invalidates_signup_and_partial_commit_can_retry(self):
+        """Keep assignments atomic and drop the stale revision even if the leader returns."""
+        web, game, ids, players = self.trios()
+        players[0].send(10120)
+        self.assertNotIn(10954, dict(self.replies(players[0])))
+        with closing(web.connect()) as database, database:
+            party = local_party.party_for(database, ids[0])["id"]
+            local_party.change_leader(database, party, ids[1])
+            local_party.change_leader(database, party, ids[0])
+        players[3].send(10120)
+        self.assertNotIn(10954, dict(self.replies(players[3])))
+        with closing(web.connect()) as database, database:
+            database.execute("""
+                CREATE TRIGGER reject_last BEFORE INSERT ON global_cuju_entries
+                WHEN (SELECT count(*) FROM global_cuju_entries) = 5
+                BEGIN SELECT RAISE(ABORT, 'last assignment failed'); END
+            """)
+        players[0].send(10120)
+        for client in players:
+            self.assertNotIn(10954, dict(self.replies(client)))
+        with closing(web.connect()) as database, database:
+            for table in ("local_rounds", "local_round_members", "global_cuju_entries"):
+                self.assertEqual(database.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+            self.assertEqual(database.execute("SELECT count(*) FROM global_roles WHERE scene_class = ?",
+                                              (LOBBY,)).fetchone()[0], 6)
+            database.execute("DROP TRIGGER reject_last")
+        players[0].send(10120)
+        for client in players:
+            self.assertEqual(sum(opcode == 10954 for opcode, _ in self.replies(client)), 1)
 
     def test_pairs_route_to_separate_instances_and_restore_after_reconnect(self):
         lobby, arena = self.scenes()

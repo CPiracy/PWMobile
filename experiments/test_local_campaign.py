@@ -80,6 +80,16 @@ class CampaignTest(unittest.TestCase):
             self.command("move", [x, 0, 0])
 
     def finish_field(self):
+        self.prepare_field_study()
+        rewarded = self.command("turn_in", "field-study", key="field-reward")
+        self.assertEqual(rewarded["quests"]["field-study"]["status"], "complete")
+        self.assertEqual(rewarded["items"]["copper-tool"], 1)
+        self.assertNotIn("reed", self.command("turn_in", "field-log")["items"])
+        self.command("equip", "copper-tool")
+        return rewarded
+
+    def prepare_field_study(self):
+        """Complete the authored Field Study goals and return to its quest giver."""
         self.command("talk", "lab-guide")
         self.command("accept", "field-study")
         self.command("accept", "field-log")
@@ -98,12 +108,6 @@ class CampaignTest(unittest.TestCase):
         self.walk(2, 1, 0)
         self.command("travel", "entry-path")
         self.walk(3, 2)
-        rewarded = self.command("turn_in", "field-study", key="field-reward")
-        self.assertEqual(rewarded["quests"]["field-study"]["status"], "complete")
-        self.assertEqual(rewarded["items"]["copper-tool"], 1)
-        self.assertNotIn("reed", self.command("turn_in", "field-log")["items"])
-        self.command("equip", "copper-tool")
-        return rewarded
 
     def reach_vault(self):
         self.command("accept", "vault-trial")
@@ -1323,6 +1327,76 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(self.command("summon_companion", companion)["companion"], active)
             self.enter(other)
             self.assertEqual(companion_state(), locked | {"claimable": True})
+
+    def test_quest_turn_in_grants_field_scout_atomically_and_survives_restart(self):
+        """Grant the authored Field Scout once with the completing quest receipt."""
+        quest_id = "field-study"
+        companion = "field-scout"
+        profile = CONTENT["quests"][quest_id]
+        quest = profile | {"reward": profile["reward"] | {"companion": companion}}
+        with patch.dict(CONTENT["quests"], {quest_id: quest}):
+            with self.serve():
+                owner = self.create("Quest Companion Keeper")
+                self.enter(owner)
+                self.prepare_field_study()
+                ready = self.enter(owner)
+
+                with closing(sqlite3.connect(self.database)) as database:
+                    database.execute("""
+                        CREATE TRIGGER skip_companion_quest_receipt BEFORE INSERT ON campaign_requests
+                        WHEN NEW.request_id = 'field-scout-reward'
+                        BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                self.assertEqual(self.command("turn_in", quest_id, status=503, key="field-scout-reward"),
+                                 {"error": "storage_unavailable"})
+                self.assertEqual(self.enter(owner), ready)
+                with closing(sqlite3.connect(self.database)) as database:
+                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
+                                              (owner,)).fetchone()
+                    database.execute("DROP TRIGGER skip_companion_quest_receipt")
+                self.assertNotIn("companion_activations", json.loads(saved))
+
+                awarded = self.command("turn_in", quest_id, key="field-scout-reward")
+                self.assertEqual(awarded["companion"], {
+                    "id": companion, "name": "Field Scout", "requires": "lab-meet-guide",
+                    "claimable": False, "owned": True, "active": False,
+                })
+                self.assertEqual(self.command("turn_in", quest_id, key="field-scout-reward"), awarded)
+                self.assertEqual(self.command("claim_companion", companion, status=409),
+                                 {"error": "companion_already_claimed"})
+                with closing(sqlite3.connect(self.database)) as database:
+                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
+                                              (owner,)).fetchone()
+                self.assertEqual(json.loads(saved)["companion_activations"], {companion: False})
+
+            with self.serve():
+                restored = self.enter(owner)
+                self.assertEqual(restored["companion"], awarded["companion"])
+
+    def test_quest_companion_reward_keeps_an_already_active_field_scout(self):
+        """Keep the existing companion and its active state when the quest is turned in."""
+        quest_id = "field-study"
+        companion = "field-scout"
+        profile = CONTENT["quests"][quest_id]
+        quest = profile | {"reward": profile["reward"] | {"companion": companion}}
+        with patch.dict(CONTENT["quests"], {quest_id: quest}):
+            with self.serve():
+                owner = self.create("Existing Companion Keeper")
+                self.enter(owner)
+                self.command("talk", "lab-guide")
+                self.command("claim_companion", companion)
+                self.command("summon_companion", companion)
+                self.prepare_field_study()
+                awarded = self.command("turn_in", quest_id)
+
+                self.assertEqual(awarded["companion"], {
+                    "id": companion, "name": "Field Scout", "requires": "lab-meet-guide",
+                    "claimable": False, "owned": True, "active": True,
+                })
+                with closing(sqlite3.connect(self.database)) as database:
+                    saved, = database.execute("SELECT state FROM campaign_state WHERE character_id = ?",
+                                              (owner,)).fetchone()
+                self.assertEqual(json.loads(saved)["companion_activations"], {companion: True})
 
     def test_companion_training_changes_gather_reach_only_while_active(self):
         """Spend one earned material and restore the effect on resummoning after restart."""

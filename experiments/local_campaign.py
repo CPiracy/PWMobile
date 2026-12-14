@@ -478,13 +478,13 @@ class Campaign:
         return None
 
     def turn_in(self, target):
-        """Complete a ready quest and grant its fixed and selected rewards.
+        """Complete a ready quest and grant its authored rewards.
 
         Args:
             target: Quest identifier, or the quest and selected item identifiers.
 
         Raises:
-            RuleError: The quest is not ready or the reward choice is invalid.
+            RuleError: The quest is not ready, the reward choice is invalid, or its companion reward is unknown.
         """
         target, choice = target if isinstance(target, tuple) else (target, None)
         quest = self.quest_at_npc(target)
@@ -497,6 +497,9 @@ class Campaign:
             require(choice in choices, "quest_reward_option_not_found", 404)
         else:
             require(choice is None, "unexpected_quest_reward_choice", 400)
+        companion_reward = reward.get("companion")
+        if companion_reward is not None:
+            require(companion_reward == COMPANION["id"], "companion_reward_not_found", 404)
         for item, amount in quest.get("delivery", {}).items():
             self.change_item(item, -amount)
         state = self.data["quests"][target]
@@ -507,6 +510,8 @@ class Campaign:
             self.data["station_credits"] = self.station_credits + credits
         for item, amount in reward["items"].items():
             self.change_item(item, amount)
+        if companion_reward is not None and self.saved_companion_activation is None:
+            self.saved_companion_activation = False
         if choice is not None:
             self.change_item(choice, choices[choice])
             state["reward_choice"] = choice
@@ -2445,6 +2450,9 @@ def initialize(database):
                        for item, count in choices.items())):
             raise ValueError(f"Event {event_id}: rewards require a scheduled quest and positive catalog quantities")
     for quest_id, quest in CONTENT["quests"].items():
+        companion_reward = quest["reward"].get("companion")
+        if companion_reward is not None and companion_reward != COMPANION["id"]:
+            raise ValueError(f"Quest {quest_id}: companion reward must match the configured companion")
         if "choices" in quest["reward"]:
             choices = quest["reward"]["choices"]
             if ("window" in quest or not isinstance(choices, dict) or not choices

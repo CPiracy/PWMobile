@@ -11532,6 +11532,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if actor.server_id == blocked_score_target:
                     return 0
                 if actor.server_id in shared:
+                    roster = self.copy_portal_roles.get(scene.class_id)
+                    if roster is not None and role_id not in roster:
+                        return 0
                     state = shared_health.get(actor.server_id)
                     return state.hp if state is not None else 0
                 return self.combat_target_hp(database, role_id, scene, actor, health)

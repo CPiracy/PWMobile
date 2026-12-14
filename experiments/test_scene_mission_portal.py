@@ -175,6 +175,7 @@ class SceneMissionPortalTest(unittest.TestCase):
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
         actors = (target,) if after_victory else (target, target + 1)
+        personal, area_skill = target + 5, 73101
         gate = {"requires_clear": True} if after_victory else {"active_defeats": 1}
         route = {"portal_id": portal_id, "mission_id": mission_id, "source": list(start),
                  "radius": 0.2, "destination": list(arrival), **gate}
@@ -186,7 +187,7 @@ class SceneMissionPortalTest(unittest.TestCase):
         copy = Scene(scene_id, start, ground=ground, require_ground_contact=True,
                      exit_to=exit_id, copy_progress=True, copy_deadline=1100, mission_portal=[route, alternate],
                      copy_reward={"role_ids": [1, 2], "item_id": reward, "quantity": 1},
-                     npcs=tuple(SceneNpc(actor, actor + 10, other, 1, 2) for actor in actors))
+                     npcs=tuple(SceneNpc(actor, actor + 10, other, 1, 2) for actor in (*actors, personal)))
         quest = {"scene_class": scene_id, "mission_id": mission_id,
                  "npc": {"data_id": 602, "position": list(start), "radius": 0.2},
                  "action": {"position": list(arrival), "radius": 0.2, "requires_interaction": True},
@@ -196,7 +197,11 @@ class SceneMissionPortalTest(unittest.TestCase):
                          "damage": 1, "radius": 3, "cooldown_ms": 1000}],
             "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 1,
                          "shared_respawn_ms": 60_000} for actor in actors],
+            "skill_bar": [{"profession": 1, "known_skills": [area_skill], "editable_slots": [1],
+                           "attack_skills": {str(area_skill): {"damage": 1, "radius": 3, "cooldown_ms": 1000,
+                                                               "area_radius": 1}}}],
         }
+        combat["targets"].append({"scene_class": scene_id, "server_id": personal, "hp": 1})
         accounts = fixture.ACCOUNTS | {"visitor": "copy-portal-outsider-synthetic-test-key"}
         serve = partial(self.serve, copy, extra_scenes=(Scene(exit_id, start),),
                         game_factory=partial(GlobalGameServer, scene_players=True),
@@ -234,8 +239,16 @@ class SceneMissionPortalTest(unittest.TestCase):
                 accepted = dict(self.replies(client))[10482]
                 self.assertEqual(dict(scalar_fields(accepted))[2], 1)
             victor, member, visitor = clients
+            attack = integer(1, skill) + integer(2, target)
             verify_door(member, 2, start)
-            victor.send(12890, integer(1, skill) + integer(2, target))
+            visitor.send(12890, integer(1, area_skill) + integer(2, personal))
+            self.assertIn(10672, dict(self.replies(visitor)))
+            self.assertEqual(game.group_copy_result("local", 1)["cleared"], 0)
+            visitor.send(12890, attack)
+            self.replies(visitor)
+            verify_door(member, 2, start)
+            self.assertEqual(game.group_copy_result("local", 1)["cleared"], 0)
+            victor.send(12890, attack)
             for message, body in iter(victor.receive, None):
                 if not after_victory and message == COPY_SCENE_PROGRESS:
                     self.assertEqual(dict(scalar_fields(body)), {1: 1, 2: 2, 3: scene_id, 4: 1100, 5: 0})

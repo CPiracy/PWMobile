@@ -262,6 +262,7 @@ PRACTICE_ADMISSION_REQUEST = 11449
 PRACTICE_ADMISSION_DENIED = object()
 GUILD_LEAGUE_SCENE = 147
 CUJU_SCENE = 464
+CUJU_SIGNUP = 10120
 CUJU_SCORE = 13041
 CUJU_RESULT = 10068
 PRACTICE_BATTLE_START = 11155
@@ -910,6 +911,14 @@ class PracticeAdmission:
         """Check an invited role against the match state in the write transaction."""
         if role_id not in self.role_ids:
             return False
+        if scene.class_id == CUJU_SCENE and scene.ball_round_id is not None:
+            try:
+                row = local_round.owned_round(database, role_id, scene.ball_round_id)
+                return (row["ball_version"] is not None
+                        and {row["first_id"], row["second_id"]} == set(self.role_ids)
+                        and local_round.active(database, row, now))
+            except RuleError:
+                return False
         if self.guild_ids is not None:
             membership = local_guild.membership(database, role_id)
             if membership is None or membership["id"] != self.guild_ids[self.role_ids.index(role_id)]:
@@ -2465,14 +2474,17 @@ class GameHandler(BaseRequestHandler):
                     except sqlite3.Error as error:
                         record("game_preset_save_failed", role_id=self.role_id, reason=type(error).__name__)
             return
-        if message == PRACTICE_ADMISSION_REQUEST:
+        if message in (PRACTICE_ADMISSION_REQUEST, CUJU_SIGNUP):
             if (not body and self.scene_acknowledged and not self.role_selection_pending
                     and (admission := self.scene.practice_admission) is not None
                     and self.role_id in admission.role_ids):
+                destination = self.server.scenes[admission.scene_class]
+                cuju = destination.class_id == CUJU_SCENE and destination.ball_round_id is not None
+                if (message == CUJU_SIGNUP) != cuju:
+                    return
                 role = self.server.role(self.account.id, self.role_id)
                 if role is not None and role["scene_class"] == self.scene.class_id:
-                    self.enter_scene(role, destination=self.server.scenes[admission.scene_class],
-                                     practice_lobby=self.scene)
+                    self.enter_scene(role, destination=destination, practice_lobby=self.scene)
             return
         if message == CULTIVATION_TRIAL_ENTER:
             if (self.server.cultivation_mission is not None and self.scene_acknowledged

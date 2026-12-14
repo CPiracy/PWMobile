@@ -483,8 +483,9 @@ def move_ball(database, row, character_id, now, body):
 def contest_ball(database, row, character_id, now, action, version, *, native_cooldown=False):
     """Protect the ball or transfer control to the opposing participant.
 
-    Protection belongs to the current turn. Repeating an active protection
-    leaves its deadline in place, and a snatch advances the turn without a move.
+    An HTTP protection request can set the deadline once per ball version.
+    Native casts can renew expired protection after their cooldown.
+    A snatch advances the turn without a move.
 
     Args:
         database: SQLite connection in the caller's immediate transaction.
@@ -511,7 +512,7 @@ def contest_ball(database, row, character_id, now, action, version, *, native_co
     protected = until is not None and now < until
     if action == "protect_ball":
         require(controls_ball, "round_ball_not_your_turn")
-        if protected:
+        if protected or (until is not None and not native_cooldown):
             return True
         next_version, next_until = version, now + BALL_PROTECTION_SECONDS
     else:

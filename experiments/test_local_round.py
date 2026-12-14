@@ -352,6 +352,8 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.rounds("first"), [before])
             self.now = start + 5
             self.assertEqual(self.rounds("second")[0]["ball"], started["ball"])
+            replayed = self.act("first", "protect_ball", **request)["round"]
+            self.assertEqual(replayed["ball"], started["ball"])
             snatched = self.act("second", "snatch_ball", **request)["round"]
             self.assertEqual(snatched["ball"], {"position": 0, "version": 1, "turn_id": second})
             self.assertEqual(snatched["players"], before["players"])

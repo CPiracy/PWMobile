@@ -184,7 +184,7 @@ def invite_message(inviter, sign, room):
 def team_members(database, team_id):
     """Read Global character details in the roster order expected by the client."""
     return database.execute("""
-        SELECT p.is_group, c.id, c.name, g.sex, g.profession, g.scene_class, g.x, g.y, g.z,
+        SELECT p.is_group, m.membership_id, c.id, c.name, g.sex, g.profession, g.scene_class, g.x, g.y, g.z,
                COALESCE(s.level, 1) AS level, COALESCE(s.hp, 1) AS hp, COALESCE(s.max_hp, 1) AS max_hp
         FROM party_members m JOIN parties p ON m.party_id = p.id
         JOIN characters c ON m.character_id = c.id

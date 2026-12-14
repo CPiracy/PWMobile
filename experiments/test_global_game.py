@@ -32292,6 +32292,56 @@ class GlobalGameTest(unittest.TestCase):
         self.assertEqual(actual, status, result)
         return result
 
+    def test_party_voice_reference_follows_the_original_listeners_membership(self):
+        """Keep the original Party audience even after a listener leaves and rejoins."""
+        accounts = ACCOUNTS | {"third": "third-account-test-key-for-native-protocol"}
+        factory = partial(GlobalGameServer, scene_players=True, voice_input=True)
+        with self.serve(accounts=accounts, game_factory=factory) as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for key, name in zip((TEST_KEY, OTHER_KEY, accounts["third"]), ("Speaker", "Listener", "Onlooker")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, config={587: 0, 626: 1})
+                client.send(10276, integer(1, 1))
+                for peer, peer_id in zip(clients, roles, strict=True):
+                    self.assertEqual(self.take(client, 12507)[4], peer_id)
+                    self.assertEqual(self.take(peer, 12507)[4], role)
+                self.flush_commands(client)
+                clients.append(client)
+                roles.append(role)
+            sender, listener, observer = clients
+            with closing(web.connect()) as database, database:
+                team = local_party.create(database, roles[0])
+                local_party.join(database, roles[1], team)
+            clip = integer(2, 2) + text(3, "party-clip") + integer(4, 3) + integer(7, 2**64 - 1)
+            observer.send(10879, clip)
+            self.flush_commands(observer)
+            sender.send(10879, clip)
+            received = self.take(listener, 12560)
+            self.assertEqual(self.take(sender, 12560), received)
+            self.assertEqual((received[1], received[2], received[4]), (b"[Voice]", 2, 3))
+            self.flush_commands(observer)
+            index = received[3]
+            request = integer(1, index) + integer(2, 2) + integer(3, roles[0]) + integer(4, 0)
+            observer.send(10212, request)
+            self.flush_commands(observer)
+            listener.send(10212, integer(1, index) + integer(2, 1) + integer(3, roles[0]))
+            self.flush_commands(listener)
+            listener.send(10212, request)
+            self.assertEqual(self.take(listener, 12415), {1: index, 2: b"party-clip"})
+            with closing(web.connect()) as database, database:
+                member = local_party.party_for(database, roles[1])
+                local_party.leave(database, roles[1], team, member["membership_id"])
+                local_party.join(database, roles[1], team)
+            listener.send(10212, request)
+            self.flush_commands(listener)
+            sender.send(10879, text(1, "Back") + clip)
+            self.assertEqual(self.take(listener, 12560)[1], b"Back")
+            self.take(sender, 12560)
+
     def test_team_chat_follows_membership_through_leave_and_reentry(self):
         """Keep chat scoped to the roster through party leave and reconnect.
 

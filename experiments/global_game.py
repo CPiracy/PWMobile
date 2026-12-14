@@ -3,6 +3,7 @@
 from collections import Counter, deque
 from contextlib import closing, nullcontext, suppress
 from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 from hashlib import sha256
 from itertools import chain, count
 import json
@@ -363,8 +364,8 @@ OPEN_SILVER_COIN_EXCHANGE = 229
 WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
 SEND_WORLD_CHAT = 10879
-REQUEST_WORLD_VOICE = 10212
-RECEIVE_WORLD_VOICE = 12415
+REQUEST_CHAT_VOICE = 10212
+RECEIVE_CHAT_VOICE = 12415
 RECEIVE_WORLD_CHAT = 12560
 USE_LOUDSPEAKER = 11284
 REQUEST_CHAT_PLAYER_INFO = 11926
@@ -576,9 +577,10 @@ def chat_fields(payload, channel, wire_types):
     return values
 
 
-def world_voice_request(payload):
+def voice_chat_request(payload, channel):
     """Read an optional caption and opaque recording reference without fetching any file."""
-    values = chat_fields(payload, WORLD_CHAT_CHANNEL, WORLD_CHAT_WIRE_TYPES | {3: 2, 4: 0})
+    types = TEAM_CHAT_WIRE_TYPES if channel == TEAM_CHAT_CHANNEL else WORLD_CHAT_WIRE_TYPES
+    values = chat_fields(payload, channel, types | {3: 2, 4: 0})
     if not values:
         return None
     file_id = values.get(3, b"")
@@ -1743,6 +1745,18 @@ class PreparedGuildHornChat:
 
 
 @dataclass(frozen=True)
+class VoiceReceipt:
+    """Bind a delivered voice index to the original audience and channel."""
+
+    index: int
+    author: int
+    channel: int
+    file_id: bytes
+    expiry: float
+    membership_id: str | None = None
+
+
+@dataclass(frozen=True)
 class PreparedWorldVoice:
     """Hold the file reference separately from the visible World message."""
 
@@ -1847,7 +1861,7 @@ class GameHandler(BaseRequestHandler):
         self.weekly_recharge_start = None
         self.copy_mount = None
         self.send_lock = Lock()
-        self.world_voice_receipts = deque(maxlen=MAX_WORLD_CHAT_LINKS)
+        self.voice_receipts = deque(maxlen=MAX_WORLD_CHAT_LINKS)
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
         try:
@@ -2761,6 +2775,10 @@ class GameHandler(BaseRequestHandler):
                 self.deliver_addressed_chat(*tell, message=RECEIVE_WORLD_CHAT)
             elif self.server.scene_players and (team_chat := plain_chat_request(payload, TEAM_CHAT_CHANNEL)) is not None:
                 self.server.send_team_chat(self, team_chat[0])
+            elif (self.server.scene_players and self.server.voice_input
+                  and (voice := voice_chat_request(payload, TEAM_CHAT_CHANNEL)) is not None):
+                (content, _), file_id, duration = voice
+                self.server.send_team_chat(self, content, recording=(file_id, duration))
             elif self.server.scene_players and (guild_chat := plain_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None:
                 self.server.send_guild_chat(self, guild_chat[0])
             elif self.server.guild_horn and (horn := plain_chat_request(
@@ -2789,16 +2807,16 @@ class GameHandler(BaseRequestHandler):
                   and (chat := plain_chat_request(payload, WORLD_CHAT_CHANNEL)) is not None):
                 return self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
             elif (self.server.voice_input and self.server.world_chat_cooldown is not None
-                  and (voice := world_voice_request(payload)) is not None):
+                  and (voice := voice_chat_request(payload, WORLD_CHAT_CHANNEL)) is not None):
                 chat, file_id, duration = voice
                 message_body = self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
                 if message_body is not None:
-                    index = next(self.server.world_voice_indices)
+                    index = next(self.server.voice_indices)
                     return PreparedWorldVoice(message_body + integer(3, index) + integer(4, duration),
                                               index, file_id)
             return
-        if message == REQUEST_WORLD_VOICE and self.server.voice_input:
-            self.send_world_voice_reference(transform(body, self.nonce))
+        if message == REQUEST_CHAT_VOICE and self.server.voice_input:
+            self.send_voice_reference(transform(body, self.nonce))
             return
         if message == CHATLINK_DOWNLOAD and self.server.scene_players:
             if (self.scene_acknowledged and not self.role_selection_pending
@@ -7112,27 +7130,34 @@ class GameHandler(BaseRequestHandler):
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
-    def send_world_voice_reference(self, payload):
+    def send_voice_reference(self, payload):
         """Return a delivered recording reference while the recipient can still hear its author."""
         try:
             fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
         except (IndexError, ValueError):
             return
         values = dict(fields)
-        if (len(fields) != len(values) or values.get(2) != WORLD_CHAT_CHANNEL
+        channel = values.get(2)
+        if (len(fields) != len(values) or channel not in (WORLD_CHAT_CHANNEL, TEAM_CHAT_CHANNEL)
                 or values.get(4, 0) not in (0, 2**64 - 1) or not self.scene_acknowledged
                 or self.role_selection_pending):
             return
         index, author = values.get(1), values.get(3)
+        now = monotonic()
         with self.send_lock:
-            file_id = next((file_id for key, sender, file_id, expiry in reversed(self.world_voice_receipts)
-                            if key == index and sender == author and expiry > monotonic()), None)
-        if file_id is None:
+            receipt = next((entry for entry in reversed(self.voice_receipts)
+                            if entry.index == index and entry.author == author
+                            and entry.channel == channel and entry.expiry > now), None)
+        if receipt is None:
             return
         with closing(self.server.world.connect()) as database:
             if local_friends.blocks_private_chat(database, self.role_id, author):
                 return
-        self.reply(RECEIVE_WORLD_VOICE, integer(1, index) + blob(2, file_id), expected_player=self.scene_player)
+            if receipt.membership_id is not None:
+                member = local_party.party_for(database, self.role_id)
+                if member is None or member["membership_id"] != receipt.membership_id:
+                    return
+        self.reply(RECEIVE_CHAT_VOICE, integer(1, index) + blob(2, receipt.file_id), expected_player=self.scene_player)
 
     def prepare_item_link_chat(self, chat, channel):
         """Prepare one owned item link for Nearby, Guild or World chat.
@@ -7768,7 +7793,7 @@ class GameHandler(BaseRequestHandler):
             self.star_shift_draft = None
             self.entry_friend_list = None
             self.role_id = None
-            self.world_voice_receipts.clear()
+            self.voice_receipts.clear()
             self.world_chat_author = None
             self.selected_mount_skin = None
             self.costume_visual = None
@@ -8376,7 +8401,7 @@ class GameHandler(BaseRequestHandler):
             self.weekly_recharge_start = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None
-                self.world_voice_receipts.clear()
+                self.voice_receipts.clear()
                 self.mail_expirations.clear()
         self.set_scene_player(None)
         if leaving_cuju_round_id is not None:
@@ -9540,7 +9565,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world_chat_links_lock = Lock()
         self.world_chat_links = {}
         self.next_world_chat_link_index = 1
-        self.world_voice_indices = count(1)
+        self.voice_indices = count(1)
         self.partnership_divorce_requests = {}
         self.partnership_divorce_lock = Lock()
         self.practice_score_lock = Lock()
@@ -10352,7 +10377,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 updates = self.team_updates(database, membership["id"], peers, include_attributes=False)
             self.send_team_updates(peers, updates)
 
-    def send_team_chat(self, handler, content):
+    def send_team_chat(self, handler, content, *, recording=None):
         role_id = handler.role_id
         with self.team_lock:
             peers = self.team_peers()
@@ -10369,8 +10394,20 @@ class GlobalGameServer(ThreadingTCPServer):
             if author is None:
                 return
             body = blob(1, content) + integer(2, TEAM_CHAT_CHANNEL) + blob(5, chat_actor(author))
-            updates = ((member["id"], RECEIVE_WORLD_CHAT, body) for member in members if member["id"] not in blocked)
-            self.send_team_updates(peers, updates)
+            if recording is not None:
+                file_id, duration = recording
+                index = next(self.voice_indices)
+                body += integer(3, index) + integer(4, duration)
+            for member in members:
+                if member["id"] in blocked or member["id"] not in peers:
+                    continue
+                peer, player = peers[member["id"]]
+                on_sent = None
+                if recording is not None:
+                    receipt = VoiceReceipt(index, role_id, TEAM_CHAT_CHANNEL, file_id,
+                                           monotonic() + WORLD_CHAT_LINK_TTL, member["membership_id"])
+                    on_sent = partial(peer.voice_receipts.append, receipt)
+                peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, on_sent=on_sent)
 
     def next_team_invitation(self, role_id, peers):
         """Reserve the oldest eligible offer for this entry's writer.
@@ -10972,7 +11009,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 recipients = tuple((handler, None) for handler in self.connections)
         receipt = None
         if isinstance(payload, PreparedWorldVoice):
-            receipt = (payload.index, local_author_id, payload.file_id, monotonic() + WORLD_CHAT_LINK_TTL)
+            receipt = VoiceReceipt(payload.index, local_author_id, WORLD_CHAT_CHANNEL, payload.file_id,
+                                   monotonic() + WORLD_CHAT_LINK_TTL)
             payload = payload.payload
         for handler, player in recipients:
             recipient_id = player.role["id"] if player is not None else handler.role_id
@@ -10981,7 +11019,7 @@ class GlobalGameServer(ThreadingTCPServer):
             try:
                 on_sent = None
                 if receipt is not None:
-                    on_sent = lambda peer=handler: peer.world_voice_receipts.append(receipt)
+                    on_sent = partial(handler.voice_receipts.append, receipt)
                 handler.reply(RECEIVE_WORLD_CHAT, payload, expected_player=player, on_sent=on_sent)
             except OSError:
                 pass

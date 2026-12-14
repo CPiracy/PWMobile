@@ -51,6 +51,20 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 Подтверждено сохранение выбора после перезапуска. Для проверки автоматического
 и ручного воспроизведения нужен второй участник с голосовым сообщением.
 
+### Автозапрос записи Party
+
+14 декабря два штатных APK Global на RTX получили три сообщения от третьего участника по локальному TCP. Время в таблице московское. Переключали только Voice Auto-play → Party. Real-time Party/Group MSG оставался включён.
+
+| Запись и настройки | Наблюдения на сервере |
+|---|---|
+| First · [A вкл.](screenshots/party-voice-20261214/a-initial.png) · [B выкл.](screenshots/party-voice-20261214/b-initial.png) | [A](screenshots/party-voice-20261214/a-first.png) запросил ID в 16:47:57 автоматически. [B](screenshots/party-voice-20261214/b-first.png) запросил его в 16:48:16 после [касания](screenshots/party-voice-20261214/b-manual.png). |
+| Second · [A выкл.](screenshots/party-voice-20261214/a-swapped.png) · [B вкл.](screenshots/party-voice-20261214/b-swapped.png) | Запись видна на [A](screenshots/party-voice-20261214/a-second.png) и [B](screenshots/party-voice-20261214/b-second.png). Только B прислал запрос в 16:48:44. |
+| Third после перезапуска обоих приложений · [A выкл.](screenshots/party-voice-20261214/a-restart.png) · [B вкл.](screenshots/party-voice-20261214/b-restart.png) | [B](screenshots/party-voice-20261214/b-third.png) запросил ID в 16:52:32 автоматически. [A](screenshots/party-voice-20261214/a-third.png) прислал запрос в 16:52:52 после [касания](screenshots/party-voice-20261214/a-manualthird.png). |
+
+На каждый запрос 10212 сервер вернул 12415. Для проверки использовали условные идентификаторы без реального файла. Клиент показал ошибку воспроизведения. Автоматический запрос и сохранение настройки подтверждены. Звук остаётся открытым критерием [#65](https://github.com/CPiracy/PWMobile/issues/65). Исходные значения восстановлены на [A](screenshots/party-voice-20261214/a-restored.png) и [B](screenshots/party-voice-20261214/b-restored.png).
+
+[Тест TCP](../experiments/test_global_game.py) проверяет получателя, канал и повторное вступление в группу. Сервер хранит ссылки в памяти до 120 секунд, не более 256 на соединение суммарно по World и Party. После выхода и возвращения старая запись недоступна. При запросе сервер повторно проверяет блокировку автора.
+
 ## Голосовой ввод и распознавание
 
 | Участок | Опора в клиенте и граница проверки |

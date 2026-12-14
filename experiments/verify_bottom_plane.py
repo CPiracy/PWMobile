@@ -1,0 +1,133 @@
+"""Replay two measured Bottom Plane walks on the local server with user-supplied terrain."""
+
+import argparse
+from contextlib import closing
+from functools import partial
+import json
+from pathlib import Path
+import struct
+import unittest
+
+from global_game import Scene
+from global_wire import integer, scalar_fields
+from inspect_poles import PoleGrid
+import test_global_game as fixture
+import test_global_practice as practice
+
+
+TRACE = (Path(__file__).resolve().parents[1] / "research/screenshots/map-acceptance"
+         / "rtx-20261211-bottom-plane/native-events.ndjson")
+ORIGIN = (193.39, 499.66, 212.15)
+
+
+class BottomPlaneReplay(unittest.TestCase):
+    """Check configured assignments separately from the original destination policy."""
+
+    setUp = fixture.GlobalGameTest.setUp
+    serve = fixture.GlobalGameTest.serve
+    ticket = fixture.GlobalGameTest.ticket
+    connect = fixture.GlobalGameTest.connect
+    take_body = fixture.GlobalGameTest.take_body
+    take = fixture.GlobalGameTest.take
+    read_scene = fixture.GlobalGameTest.read_scene
+    create = fixture.GlobalGameTest.create
+    replies = practice.GlobalPracticeTest.replies
+    terrain: Path
+
+    def assert_point(self, actual, expected):
+        """Compare a position after the wire float conversion."""
+        for value, reference in zip(actual, expected, strict=True):
+            self.assertAlmostEqual(value, reference, delta=0.0001)
+
+    def test_manual_entry(self):
+        """Enter the configured safe point and replay the recorded walk."""
+        self.replay(450, "fb_piaomiaoju", 4205, 4169, automatic=False)
+
+    def test_automatic_entry(self):
+        """Wait for assignment after automatic acceptance and restore the upper layer."""
+        self.replay(451, "fb_ronghuoxin", 4170, 4171, automatic=True)
+
+    def replay(self, scene_id, terrain, previous, mission, *, automatic):
+        """Exercise an authored approach, admission, walk and return.
+
+        Args:
+            scene_id: Destination in the recorded diagnostic run.
+            terrain: Local destination grid name without extension.
+            previous: Predecessor represented by a short test dialogue.
+            mission: Copy mission under test.
+            automatic: Whether turning in the predecessor grants the mission directly.
+        """
+        records = [json.loads(line) for line in TRACE.read_text(encoding="utf-8").splitlines()]
+        start, = [tuple(row["position"]) for row in records
+                  if row["event"] == "game_scene_assigned" and row["scene"] == scene_id]
+        steps = [tuple(row["position"]) for row in records
+                 if row["event"] == "game_position_saved" and row["scene"] == scene_id]
+        self.assertTrue(steps)
+        source = Scene(4, ORIGIN, ground=PoleGrid((self.terrain / "yw_tongtianhu.poles").read_bytes()),
+                       require_ground_contact=True)
+        target = Scene(scene_id, start, ground=PoleGrid((self.terrain / f"{terrain}.poles").read_bytes()),
+                       require_ground_contact=True, exit_to=4)
+        guide = {"data_id": 9030, "position": list(ORIGIN), "radius": 2}
+        before = {"mission_id": previous, "npc": guide, "scene_class": 4, "action": {"complete_on_accept": True}}
+        if automatic:
+            before["auto_accept_next"] = mission
+        route = {"scene_class": scene_id, "min_level": 238, "profession": 1, "excluded_missions": [],
+                 "return_position": list(ORIGIN)}
+        follow = {"mission_id": mission, "scene_class": 4, "npc": None if automatic else guide,
+                  "turn_in_npc": guide, "action": {"copy_scene": route}}
+        serve = partial(self.serve, source, extra_scenes=(target,), quest=[before, follow],
+                        starting_stats=fixture.LAB_STARTING_STATS)
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "LakeWalker")
+            self.assert_point(self.read_scene(client, role, class_id=4), ORIGIN)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 237 WHERE character_id = ?", (role,))
+            client.send(11257, integer(1, previous))
+            self.replies(client)
+            client.send(12895, integer(1, previous))
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12550]))[2], 1)
+            request = integer(1, mission)
+            if not automatic:
+                client.send(11257, request)
+                self.assertEqual(self.take(client, 10482)[2], 0)
+            client.send(11385, request)
+            self.assertNotIn(10954, dict(self.replies(client)))
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 238 WHERE character_id = ?", (role,))
+            if not automatic:
+                client.send(11257, request)
+                self.assertEqual(self.take(client, 10482)[2], 1)
+            client.send(11385, request)
+            self.take(client, 11827)
+            self.assert_point(self.read_scene(client, role, 238, class_id=scene_id, include_config=False), start)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            for point in steps:
+                client.send(13032, fixture.position(point))
+                self.replies(client)
+                saved = game.role("local", role)
+                self.assert_point(tuple(saved[axis] for axis in "xyz"), point)
+
+        for expected, point in ((scene_id, steps[-1]), (4, ORIGIN)):
+            with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assert_point(self.read_scene(client, role, 238, class_id=expected), point)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                if expected == scene_id:
+                    client.send(10449)
+                    destination = dict(scalar_fields(dict(self.replies(client))[10954]))
+                    self.assertEqual(destination[1], 4)
+                    self.assert_point([struct.unpack("<f", destination[n])[0] for n in (6, 7, 8)], ORIGIN)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--terrain", type=Path, required=True, help="Local Map directory containing the POLE files")
+    BottomPlaneReplay.terrain = parser.parse_args().terrain
+    unittest.main(argv=[__file__], verbosity=2)

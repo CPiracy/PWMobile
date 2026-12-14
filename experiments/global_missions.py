@@ -246,6 +246,7 @@ class MissionProfile:
     unlock_function: int | None = None
     unlock_function_min_level: int = 1
     turn_in_on_interaction: bool = False
+    enter_scene_on_turn_in: int | None = None
     prerequisite_any_of: tuple[int, ...] = ()
 
     @property
@@ -526,7 +527,7 @@ def parse_mission(profile, previous_mission_id):
     """
     optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "prerequisite_any_of",
                 "auto_accept_next", "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul",
-                "unlock_function", "unlock_function_min_level", "turn_in_on_interaction"}
+                "unlock_function", "unlock_function_min_level", "turn_in_on_interaction", "enter_scene_on_turn_in"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
@@ -575,6 +576,11 @@ def parse_mission(profile, previous_mission_id):
     turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
     if type(turn_in_on_interaction) is not bool:
         raise ValueError("Mission turn_in_on_interaction must be a boolean")
+    arrival_scene = profile.get("enter_scene_on_turn_in")
+    if "enter_scene_on_turn_in" in profile and (
+            not turn_in_on_interaction or type(arrival_scene) is not int or not 0 < arrival_scene < 2**31
+            or arrival_scene == scene_class):
+        raise ValueError("enter_scene_on_turn_in requires an interaction and a different scene")
     if turn_in_npc is None and not turn_in_on_interaction:
         raise ValueError("A mission requires a turn-in NPC")
     if not isinstance(action, dict):
@@ -689,4 +695,5 @@ def parse_mission(profile, previous_mission_id):
                           start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
                           title_id=title_id, client_accept=client_accept, can_abandon=can_abandon,
                           unlock_function=unlock_function, unlock_function_min_level=unlock_function_min_level,
-                          turn_in_on_interaction=turn_in_on_interaction, prerequisite_any_of=tuple(alternatives))
+                          turn_in_on_interaction=turn_in_on_interaction, enter_scene_on_turn_in=arrival_scene,
+                          prerequisite_any_of=tuple(alternatives))

@@ -76,6 +76,52 @@ class FirstJumpInteractionTest(unittest.TestCase):
                 packets.append(packet)
         self.fail("TCP listener disconnected before acknowledging the heartbeat")
 
+    def test_interaction_commits_the_destination_with_the_quest(self):
+        """Keep the original quest retryable until its returnable scene assignment commits."""
+        source = Scene(734, fixture.SPAWN)
+        target = Scene(735, (202.26, 265.78, 216.96), instance=37, exit_to=734)
+        quest = {"mission_id": 2174, "scene_class": 734, "start_professions": [1], "npc": None,
+                 "action": {"position": list(fixture.SPAWN), "radius": 2, "requires_interaction": True},
+                 "turn_in_on_interaction": True, "enter_scene_on_turn_in": 735}
+        interaction = integer(1, 2174) + integer(2, 0) + integer(3, 2)
+        for destination in (734, True, 736, None):
+            with self.subTest(destination=destination), self.assertRaisesRegex(ValueError, "scene"):
+                with self.serve(source, extra_scenes=(target,), quest=dict(quest, enter_scene_on_turn_in=destination)):
+                    self.fail("Unexpected scene route")
+        with self.serve(source, extra_scenes=(target,), quest=quest) as (web, game):
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client, closing(web.connect()) as db:
+                self.take(client, 10003)
+                role = self.create(client, "FateGate")
+                initial = dict(self.replies(client))
+                self.assertEqual(dict(scalar_fields(initial[10954]))[1], 734)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                db.execute("""CREATE TRIGGER blocked BEFORE UPDATE OF scene_class ON global_roles
+                              WHEN NEW.scene_class = 735 BEGIN SELECT RAISE(ABORT, 'busy'); END""")
+                client.send(12040, interaction)
+                self.assertEqual(self.replies(client), [])
+                self.assertEqual(db.execute("SELECT stage FROM global_missions WHERE mission_id=2174").fetchone()[0], 1)
+                db.execute("DROP TRIGGER blocked")
+                client.send(12040, interaction)
+                reply = dict(self.replies(client))
+                fields = dict(scalar_fields(reply[10954]))
+                self.assertEqual((fields[1], fields[2], fields[5]), (735, 37, role))
+                self.assertEqual(db.execute("SELECT stage FROM global_missions WHERE mission_id=2174").fetchone()[0], 3)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(12040, interaction)
+                self.assertEqual(self.replies(client), [])
+        with self.serve(source, extra_scenes=(target,), quest=quest) as (web, game):
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                restored = dict(scalar_fields(dict(self.replies(client))[10954]))
+                self.assertEqual((restored[1], restored[2], restored[5]), (735, 37, role))
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(10449, b"")
+                self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 734)
+
     def test_native_interaction_turns_in_311_accepts_312_and_awards_once(self):
         """Apply 311 at the box, restore 312, and prevent duplicate rewards."""
         scene = Scene(11, fixture.SPAWN)

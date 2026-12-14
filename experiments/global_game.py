@@ -7144,12 +7144,18 @@ class GameHandler(BaseRequestHandler):
                 or not quest.action.contains(self.position, inclusive=False)):
             return
         if quest.turn_in_on_interaction:
-            result = self.server.change_mission(self.account.id, self.role_id, quest, commit=True,
-                                                from_interaction=True)
+            try:
+                result = self.server.change_mission(self.account.id, self.role_id, quest, commit=True,
+                                                    from_interaction=True)
+            except sqlite3.Error as error:
+                record("game_mission_interaction_failed", role_id=self.role_id, reason=type(error).__name__)
+                return
             if result is not None:
                 self.publish_completed_mission(quest.mission_id)
                 record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
                 self.publish_mission_turn_in(quest, result)
+                if quest.enter_scene_on_turn_in is not None:
+                    self.enter_scene(result[0], destination=self.server.scenes[quest.enter_scene_on_turn_in])
             return
         with closing(self.server.world.connect()) as database, database:
             updated = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
@@ -9731,6 +9737,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 profile.validate_exit(self.scenes[profile.exit_to])
                 self.copy_leave_positions[profile.class_id] = profile.exit_position
         for quest in self.missions.values():
+            if quest.enter_scene_on_turn_in is not None:
+                destination = self.scenes.get(quest.enter_scene_on_turn_in)
+                if destination is None or destination.exit_to != quest.scene_class:
+                    raise ValueError("Interaction destination must return to the mission scene")
             if quest.copy_scene is not None:
                 copy = quest.copy_scene
                 source = self.scenes.get(quest.copy_source_scene_class)
@@ -13308,6 +13318,9 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None:
                 return None
+            if quest.enter_scene_on_turn_in is not None and commit and (
+                    not from_interaction or role["scene_class"] != quest.scene_class):
+                return None
             if quest.mission_id == self.mount_spirit_mission and role["level"] < spirit.MIN_LEVEL:
                 return None
             if not commit:
@@ -13368,6 +13381,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 follow_up = None
+            if quest.enter_scene_on_turn_in is not None:
+                role = self.save_copy_position(database, account_id, role, self.scenes[quest.enter_scene_on_turn_in])
             return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at
 
     def automatic_level_rule(self, role):

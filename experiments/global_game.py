@@ -989,6 +989,7 @@ class Scene:
     home_workshop: bool = False
     home_grid_origin: tuple[float, float, float] | None = None
     ball_round_id: int | None = None
+    shoot_at_opposing_goal: bool = False
     scene_activation: tuple[int, ...] = ()
     open_dynamic_level: int | None = None
     allow_pole_swim: bool = False
@@ -1018,6 +1019,10 @@ class Scene:
             type(self.ball_round_id) is not int or not 0 < self.ball_round_id < 2**63
         ):
             raise ValueError("A Cuju scene requires a positive authored round ID")
+        if type(self.shoot_at_opposing_goal) is not bool or (
+            self.shoot_at_opposing_goal and (self.class_id != CUJU_SCENE or self.ball_round_id is None)
+        ):
+            raise ValueError("Assisted shots require an authored Cuju match")
         if self.wedding_scene_class is not None and (
             not positive_item_integer(self.wedding_scene_class) or self.wedding_scene_class == self.class_id
         ):
@@ -3678,8 +3683,15 @@ class GameHandler(BaseRequestHandler):
                 database.execute("BEGIN IMMEDIATE")
                 row = local_round.owned_round(database, self.role_id, self.scene.ball_round_id)
                 now = int(self.server.world.clock())
-                local_round.contest_ball(database, row, self.role_id, now, action, row["ball_version"],
-                                         native_cooldown=True)
+                if action == "shoot_ball":
+                    if not self.scene.shoot_at_opposing_goal:
+                        return
+                    local_round.shoot_ball(database, row, self.role_id, now)
+                else:
+                    local_round.contest_ball(database, row, self.role_id, now, action, row["ball_version"],
+                                             native_cooldown=True)
+            if action == "shoot_ball":
+                self.server.publish_cuju_score(self.scene.ball_round_id)
         except RuleError:
             return
         except sqlite3.Error:

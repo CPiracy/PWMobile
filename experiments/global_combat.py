@@ -717,7 +717,7 @@ def ball_skill_action(payload):
     Returns:
         The authored round action, or None for any other skill request.
     """
-    return {912001: "protect_ball", 912101: "snatch_ball"}.get(target_free_skill_id(payload))
+    return {911901: "shoot_ball", 912001: "protect_ball", 912101: "snatch_ball"}.get(target_free_skill_id(payload))
 
 
 def known_skill_message(skill_id, index, level=1):

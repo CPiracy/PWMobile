@@ -6,7 +6,7 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 from global_game import GameHandler, GlobalGameServer, Scene
-from global_wire import integer, scalar_fields
+from global_wire import integer, real, scalar_fields
 from local_round import ROUND_SECONDS, move_ball
 import test_global_game as fixture
 from test_global_game import ACCOUNTS, OTHER_KEY, SPAWN, TEST_KEY, request
@@ -31,6 +31,64 @@ class CujuBoardTest(TestCase):
     connect = fixture.GlobalGameTest.connect
     take = fixture.GlobalGameTest.take
     take_body = fixture.GlobalGameTest.take_body
+
+    def test_authored_shot_needs_possession_and_publishes_one_goal_to_both_roles(self):
+        """Alternate target-free shots and tackles, including a rejected early shot."""
+        arena = Scene(464, (51.25, 50.06, 32.16), ball_round_id=1, shoot_at_opposing_goal=True)
+        now = 1_800_000_000
+        route = "/world/round"
+        with self.serve(arena, game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):
+            web.clock = lambda: now
+            red = game.create_role("local", "RedTeam", {2: 0, 3: 4}, ())["id"]
+            blue = game.create_role("second", "BlueTeam", {2: 1, 3: 1}, ())["id"]
+            token_a, ticket_a = self.ticket(web, TEST_KEY)
+            token_b, ticket_b = self.ticket(web, OTHER_KEY)
+            for token, role in ((token_a, red), (token_b, blue)):
+                self.assertEqual(request(web.server_port, "POST", "/world/enter", token,
+                                         {"character_id": role, "locale": "EN"})[0], 200)
+            self.assertEqual(request(web.server_port, "POST", route, token_a,
+                                     {"action": "invite", "target": blue, "mode": "ball"})[0], 201)
+            self.assertEqual(request(web.server_port, "POST", route, token_b,
+                                     {"action": "accept", "round_id": 1})[0], 200)
+
+            def ball():
+                return request(web.server_port, "GET", route, token_b)[1]["rounds"][0]["ball"]
+
+            def cast(client, skill):
+                client.send(12890, integer(1, skill) + b"".join(real(tag, 0.0) for tag in range(3, 13)))
+                return collect(client)
+
+            with self.connect(game, ticket_a) as a, self.connect(game, ticket_b) as b:
+                for client, role in ((a, red), (b, blue)):
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    collect(client)
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(len(collect(client)[13041]), 2)
+                shoot, snatch = 911901, 912101
+                cast(b, shoot)
+                self.assertEqual(ball()["version"], 0)
+                cast(a, shoot)
+                self.assertEqual(ball()["position"], 1)
+                cast(b, shoot)
+                self.assertEqual(ball()["position"], 0)
+                cast(a, shoot)
+                self.assertEqual(ball()["version"], 2)
+                now += 1
+                cast(a, shoot)
+                cast(a, snatch)
+                now += 1
+                cast(a, shoot)
+                self.assertEqual(ball()["position"], 2)
+                now += 9
+                cast(a, snatch)
+                for frames in (cast(a, shoot), collect(b)):
+                    self.assertEqual(len(frames[13041]), 1)
+                    score = dict(scalar_fields(frames[13041][0]))
+                    self.assertEqual((score[1], score[6], score[7]), (red, 1, 0))
+                    self.assertEqual(frames[10068], [b""])
+                self.assertEqual(ball(), {"position": 0, "version": 7, "turn_id": None})
+                self.assertNotIn(10068, cast(a, shoot))
 
     def test_idle_deadline_finishes_the_same_round_for_both_seats(self):
         """Settle a due ball round and deliver its result without a web request."""
@@ -67,6 +125,10 @@ class CujuBoardTest(TestCase):
                 collect(b)
                 b.send(10276, integer(1, 1))
                 self.assertEqual(len(collect(b)[13041]), 2)
+                a.send(12890, integer(1, 911901) + b"".join(real(tag, 0.0) for tag in range(3, 13)))
+                self.assertNotIn(13041, collect(a))
+                state = request(web.server_port, "GET", route, red_token)[1]["rounds"][0]
+                self.assertEqual(state["ball"]["version"], 0)
                 now += ROUND_SECONDS - 1
                 for client in (a, b):
                     self.assertNotIn(10068, collect(client))

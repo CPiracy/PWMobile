@@ -480,6 +480,26 @@ def move_ball(database, row, character_id, now, body):
     return True
 
 
+def reserve_ball_cast(database, row, character_id, action, now, seconds):
+    """Reserve an independent cooldown in the same transaction as the action."""
+    reserved = database.execute("""
+        INSERT INTO local_round_ball_casts (round_id, character_id, action, ready_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (round_id, character_id, action) DO UPDATE SET ready_at = excluded.ready_at
+        WHERE local_round_ball_casts.ready_at <= ?
+    """, (row["id"], character_id, action, now + seconds, now))
+    require(reserved.rowcount == 1, "round_ball_cooldown")
+
+
+def shoot_ball(database, row, character_id, now):
+    """Aim one authored move toward the opposing goal for a target-free shot."""
+    direction = 1 if character_id == row["first_id"] else -1
+    if move_ball(database, row, character_id, now, {
+        "action": "move_ball", "round_id": row["id"], "version": row["ball_version"], "direction": direction,
+    }):
+        reserve_ball_cast(database, row, character_id, "shoot_ball", now, 1)
+
+
 def contest_ball(database, row, character_id, now, action, version, *, native_cooldown=False):
     """Protect the ball or transfer control to the opposing participant.
 
@@ -520,13 +540,7 @@ def contest_ball(database, row, character_id, now, action, version, *, native_co
         require(not protected, "round_ball_protected")
         next_version, next_until = version + 1, None
     if native_cooldown:
-        reserved = database.execute("""
-            INSERT INTO local_round_ball_casts (round_id, character_id, action, ready_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT (round_id, character_id, action) DO UPDATE SET ready_at = excluded.ready_at
-            WHERE local_round_ball_casts.ready_at <= ?
-        """, (row["id"], character_id, action, now + BALL_CAST_COOLDOWN_SECONDS, now))
-        require(reserved.rowcount == 1, "round_ball_cooldown")
+        reserve_ball_cast(database, row, character_id, action, now, BALL_CAST_COOLDOWN_SECONDS)
     saved = database.execute("""
         UPDATE local_rounds SET ball_version = ?, ball_protected_until = ?
         WHERE id = ? AND ball_version = ? AND finished = 0

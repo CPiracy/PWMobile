@@ -476,6 +476,16 @@ JD и HJ связывают `SceneClass[43]`, `SceneResource[14]` и
 
 ## Контроль состава на Crypt of Shadows
 
+14 декабря 2026 года по Москве, Global 17990 / ASTC 3718, Conquest, персонаж 44-го уровня без группы. В Event → Daily → Cultivation Run проверены три карточки. Во всех трёх указано шесть мест и рекомендованы один танк, четыре бойца и один персонаж поддержки.
+
+| Цель | Уровень и культивация | Что произошло |
+| --- | --- | --- |
+| [Crypt of Shadows](screenshots/conquest-1214/crypt-of-shadows-recommended.png) | 29, Attuned | Go to Dungeon [запросила группу из трёх игроков](screenshots/conquest-1214/crypt-solo-guest.png). Cancel вернула в карточку. |
+| [Apocalypse Valley](screenshots/conquest-1214/apocalypse-valley-recommended.png) | 35, Blessed | Вместо кнопки входа показана подсказка о стадии Blessed. |
+| [Gate of Wraiths](screenshots/conquest-1214/wraiths-locked.png) | 49, Savvy | Карточка сообщает об открытии на 49-м уровне. |
+
+Проверен отказ одиночке в интерфейсе. Приём тройки и шестёрки, обязательность ролей и результат автоматического подбора остаются открытыми.
+
 Global AppGallery 17990, таблицы JD из `assets/ResData/common/table.data` и словарь EN из ASTC 3715. Crypt of Shadows представляет обычный групповой Cultivation Run. `SceneClass[5]` — единственный класс, привязанный к `CopyScene[2]`.
 
 | Источник | Наблюдение |

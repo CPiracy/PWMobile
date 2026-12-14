@@ -11067,6 +11067,38 @@ class GlobalGameServer(ThreadingTCPServer):
                 targets.append((npc, entry.wire_id(npc.server_id, state.generation), state))
         return targets
 
+    def copy_signal_members(self, database, peers, character_id, party_id):
+        """Match a live room to committed party membership and copy progress.
+
+        An acknowledged scene player identifies a single visit. Returning to
+        the same room requires fresh consent even if party membership survived.
+
+        Args:
+            database: Current signal transaction.
+            peers: Acknowledged players sampled before the transaction.
+            character_id: Party member requesting the signal.
+            party_id: Current party of the requester.
+
+        Returns:
+            Membership and visit identities for live participants in the copy.
+        """
+        visitor = peers[character_id][1]
+        if self._group_copy_progress(database, visitor.scene)["status"] != "active":
+            return {}
+        admitted = {}
+        for role_id, membership_id in database.execute("""
+                SELECT p.character_id, p.membership_id FROM party_members AS p
+                JOIN global_roles AS g ON g.character_id = p.character_id
+                LEFT JOIN global_role_stats AS s ON s.character_id = p.character_id
+                WHERE p.party_id = ? AND g.scene_class = ? AND g.scene_instance = ?
+                AND COALESCE(s.hp, 1) > 0
+        """, (party_id, *visitor.room)):
+            if role_id in peers:
+                handler, player = peers[role_id]
+                if player.room == visitor.room and handler.owns_scene_player(player):
+                    admitted[role_id] = (membership_id, player)
+        return admitted
+
     def group_copy_result(self, account_id, role_id):
         """Read the outcome of the role's assigned authored group copy.
 

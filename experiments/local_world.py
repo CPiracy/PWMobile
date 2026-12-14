@@ -1340,6 +1340,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             try:
                 campaign.require(account.character_id is not None, "enter_world_first")
+                peers = (self.server.game.team_peers()
+                         if self.path == INSTANCE_SIGNAL_ROUTE and self.server.game is not None else {})
                 with closing(self.server.connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE")
                     self.owned_character(database, account, account.character_id)
@@ -1351,7 +1353,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                         campaign.require(membership is not None, "party_membership_required", 403)
                     result = self.server.exchange_group_signal(database, account, membership, self.path,
                                                                enabled, samples, receive_only=receive_only,
-                                                               after=after)
+                                                               after=after, peers=peers)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1900,7 +1902,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         campaign.require(character_id in admitted, "active_party_instance_required")
         return admitted
 
-    def exchange_group_signal(self, database, account, membership, route, enabled, samples, *, receive_only, after):
+    def exchange_group_signal(self, database, account, membership, route, enabled, samples, *, receive_only, after, peers):
         """Scope a temporary signal to the current members and opt-in sessions.
 
         Recheck the recorded audience on read. A changed membership or opt-in
@@ -1921,6 +1923,7 @@ class LocalWorldServer(ThreadingHTTPServer):
             samples: Validated PCM samples to publish, or None to read.
             receive_only: When enabling, subscribe without permission to send.
             after: Last played frame ID, empty to start, or None for the legacy snapshot.
+            peers: Live game connections sampled before taking the database lock.
 
         Returns:
             The send acknowledgement or the caller's opt-in and buffered signals.
@@ -1934,12 +1937,16 @@ class LocalWorldServer(ThreadingHTTPServer):
                 WHERE guild_id = ? AND accepted = 1 AND membership_id IS NOT NULL
             """, (membership["id"],)))
             campaign.require(account.character_id in members, "guild_membership_required", 403)
+        elif (route == INSTANCE_SIGNAL_ROUTE and account.character_id in peers
+              and peers[account.character_id][1].scene.copy_progress):
+            members = self.game.copy_signal_members(database, peers, account.character_id, membership["id"])
+            campaign.require(account.character_id in members, "active_party_instance_required")
         else:
             members = dict(database.execute(
                 "SELECT character_id, membership_id FROM party_members WHERE party_id = ?", (membership["id"],),
             ))
-        if route == INSTANCE_SIGNAL_ROUTE:
-            members = self.instance_signal_members(database, account.character_id, membership["id"], members)
+            if route == INSTANCE_SIGNAL_ROUTE:
+                members = self.instance_signal_members(database, account.character_id, membership["id"], members)
         if samples is not None:
             blocked_by = friends.blocked_chat_recipient_ids(database, account.character_id)
         else:

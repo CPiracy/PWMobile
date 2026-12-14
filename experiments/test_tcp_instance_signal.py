@@ -1,0 +1,145 @@
+"""Verify the instance voice route from a native party admission."""
+
+from contextlib import ExitStack, closing
+from functools import partial
+import unittest
+
+from global_game import GlobalGameServer, Scene, SceneNpc
+from global_phoenix import ANSWER, DESTINATION, OPEN, OPEN_PAYLOAD, RETRY_BUFFER_SECONDS, SOURCE, WINDOW_SECONDS
+from global_wire import integer, scalar_fields
+import local_party
+import test_global_game as fixture
+import test_global_practice as practice_fixture
+from test_local_world import request
+
+
+SIGNAL = "/world/party/instance/signal"
+INACTIVE = {"error": "active_party_instance_required"}
+MUTED = {"enabled": False, "samples": []}
+ENABLED = MUTED | {"enabled": True}
+SAMPLE = {"samples": [128, 138, 148, 138, 128, 118, 108, 118] * 8}
+
+
+class TcpInstanceSignalTest(unittest.TestCase):
+    """Use one real TCP roster and the corresponding HTTP sessions."""
+
+    setUp = fixture.GlobalGameTest.setUp
+    serve = fixture.GlobalGameTest.serve
+    ticket = fixture.GlobalGameTest.ticket
+    connect = fixture.GlobalGameTest.connect
+    take_body = fixture.GlobalGameTest.take_body
+    take = fixture.GlobalGameTest.take
+    create = fixture.GlobalGameTest.create
+    read_scene = fixture.GlobalGameTest.read_scene
+    replies = practice_fixture.GlobalPracticeTest.replies
+
+    def wait_fields(self, client, expected):
+        """Wait for the asynchronous assignment or outcome across heartbeats."""
+        for opcode, payload in iter(client.receive, None):
+            if opcode == expected:
+                return dict(scalar_fields(payload))
+            if opcode == 1:
+                client.send(2)
+        self.fail(f"TCP connection closed before {expected}")
+
+    def assign(self, client, scene):
+        """Wait for the registered TCP room and confirm scene readiness."""
+        fields = self.wait_fields(client, 10954)
+        self.assertEqual((fields[1], fields[2]), (scene.class_id, scene.instance))
+        client.send(10276, integer(1, 1))
+        self.replies(client)
+
+    def test_native_copy_voice_stops_at_the_deadline(self):
+        self.check_instance_voice(victory=False)
+
+    def test_native_copy_voice_stops_on_victory(self):
+        self.check_instance_voice(victory=True)
+
+    def check_instance_voice(self, *, victory):
+        """Deliver frames only to newly opted-in roles in a confirmed native copy."""
+        roster = (1, 2, 3)
+        source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
+        target, deadline = 9310, 1100
+        copy = Scene(DESTINATION, source.spawn, instance=37, exit_to=SOURCE,
+                     copy_progress=True, copy_deadline=deadline, npcs=(SceneNpc(target, 9311, source.spawn, 1, 2),))
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 9312, "min_level": 1,
+                         "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}],
+        }
+        accounts = fixture.ACCOUNTS | {"third": "third-tcp-instance-signal-test-key"}
+        factory = partial(GlobalGameServer, scene_players=True)
+        with (self.serve(source, extra_scenes=(copy,), combat=combat, accounts=accounts,
+                         starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
+              ExitStack() as stack):
+            now = 1000
+            web.clock = lambda: now
+            clients, tokens = {}, {}
+
+            def signal(role, *, body=None, status=200):
+                """Call the voice route as the matching HTTP session."""
+                result, reply = request(web.server_port, "GET" if body is None else "POST", SIGNAL, tokens[role], body)
+                self.assertEqual(result, status, reply)
+                return reply
+
+            def admit():
+                """Complete the authored native ready check and acknowledge every arrival."""
+                for role, opcode in zip(roster, (OPEN, ANSWER, ANSWER), strict=True):
+                    clients[role].send(opcode, OPEN_PAYLOAD)
+                    if role != roster[-1]:
+                        self.assertIn(11354, dict(self.replies(clients[role])))
+                for client in clients.values():
+                    self.assign(client, copy)
+
+            for role, key in zip(roster, accounts.values(), strict=True):
+                token, ticket = self.ticket(web, key)
+                tokens[role] = token
+                client = clients[role] = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                self.assertEqual(self.create(client, f"NativeVoice{role}"), role)
+                self.read_scene(client, role, class_id=SOURCE)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                self.assertEqual(signal(role, status=409), {"error": "enter_world_first"})
+                status, selected = request(web.server_port, "POST", "/world/enter", token,
+                                           {"character_id": role, "locale": "EN"})
+                self.assertEqual(status, 200, selected)
+            with closing(web.connect()) as database, database:
+                party = local_party.create(database, roster[0])
+                for role in roster[1:]:
+                    local_party.join(database, role, party)
+
+            self.assertEqual(signal(1, status=409), INACTIVE)
+            admit()
+            for role in roster:
+                self.assertEqual(signal(role), MUTED)
+            self.assertEqual(signal(1, body={"enabled": True}), ENABLED)
+            self.assertEqual(signal(2, body={"receive_only": True}), ENABLED)
+            self.assertEqual(signal(1, body=SAMPLE, status=201), {"status": "sent"})
+            received = ENABLED | {"samples": [SAMPLE | {"sender_id": 1}]}
+            self.assertEqual(signal(2), received)
+            self.assertEqual(signal(3), MUTED)
+
+            for client in clients.values():
+                client.send(10449)
+                self.assign(client, source)
+            self.assertEqual(signal(1, status=409), INACTIVE)
+            now += WINDOW_SECONDS + RETRY_BUFFER_SECONDS
+            admit()
+            for role in (1, 2):
+                self.assertEqual(signal(role), MUTED)
+            self.assertEqual(signal(1, body=SAMPLE, status=409), {"error": "group_signal_disabled"})
+            self.assertEqual(signal(1, body={"enabled": True}), ENABLED)
+            self.assertEqual(signal(2, body={"receive_only": True}), ENABLED)
+
+            now = deadline - 1
+            self.assertEqual(signal(1, body=SAMPLE, status=201), {"status": "sent"})
+            self.assertEqual(signal(2), received)
+            if victory:
+                clients[1].send(12890, integer(1, 9312) + integer(2, target))
+                self.assertEqual(self.wait_fields(clients[1], 11977)[1], 1)
+            else:
+                now = deadline
+            for role in (1, 2):
+                self.assertEqual(signal(role, status=409), INACTIVE)
+            self.assertEqual(signal(1, body=SAMPLE, status=409), INACTIVE)

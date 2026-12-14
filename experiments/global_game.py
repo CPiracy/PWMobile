@@ -8091,13 +8091,17 @@ class GameHandler(BaseRequestHandler):
                         scene = replace(home_scene, instance=owner)
         arrival = entry_position or scene.spawn
         position = tuple(role[axis] for axis in "xyz")
-        aircraft, clear_flight = self.server.scene_entry_flight(role, scene, transfer=destination is not None)
-        wrong_scene = saved_class is not None and saved_class != scene.class_id
+        wrong_scene = saved_class is not None and (
+            saved_class != scene.class_id or role["scene_instance"] not in (None, scene.instance)
+        )
+        aircraft, clear_flight = self.server.scene_entry_flight(
+            role, scene, transfer=destination is not None or wrong_scene,
+        )
         already_at_destination = (saved_class == scene.class_id and role["scene_instance"] == scene.instance
                                   and position == tuple(arrival))
         position_to_save = None
         previous_position = None
-        if (destination is None and saved_class == scene.class_id and role["ground_profile"] is None
+        if (destination is None and not wrong_scene and saved_class is not None and role["ground_profile"] is None
                 and scene.accepts_legacy_saved_position(position)):
             position_to_save = position
         elif aircraft is None and (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])

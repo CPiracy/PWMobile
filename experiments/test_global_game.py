@@ -16136,6 +16136,35 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual((row["scene_class"], *(row[axis] for axis in "xyz")), (11, *landed))
                 self.assertEqual(row["ground_profile"], scene.ground_profile)
 
+    def test_reassigned_instance_does_not_restore_coordinates_from_the_old_room(self):
+        """Keep the saved instance aligned with the assignment before the first move."""
+        old = Scene(3552, (12, 4, 6), instance=21, environment_id=231)
+        current = Scene(3552, (2, 4, 6), instance=22, environment_id=231)
+        with self.serve(old) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ZoneVisitor")
+                self.assertEqual(self.read_scene(client, role, class_id=old.class_id), old.spawn)
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12908), {1: 231})
+                client.send(13032, position((13, 4, 6)))
+                self.flush_commands(client)
+                saved = game.role("local", role)
+                self.assertEqual((saved["scene_instance"], saved["x"]), (21, 13))
+        for _ in range(2):
+            with self.serve(current) as (web, game):
+                _, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    assigned = self.read_scene(client, role, class_id=current.class_id)
+                    saved = game.role("local", role)
+                    self.assertEqual((assigned, saved["scene_instance"], saved["x"]), (current.spawn, 22, 2))
+                    client.send(10276, integer(1, 1))
+                    self.assertEqual(self.take(client, 12908), {1: 231})
+
     def test_leaves_the_instance_and_reconnects_to_the_destination(self):
         source = Scene(12, (218.25, 353.0, 265.5), exit_to=11)
         destination = Scene(11, (206.5, 323.5, 201.0))

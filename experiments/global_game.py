@@ -2718,8 +2718,12 @@ class GameHandler(BaseRequestHandler):
                 and self.server.phoenix_readiness is not None):
             return self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
         if message == global_solo_floor.REQUEST:
-            if self.scene_acknowledged and not self.role_selection_pending and self.scene.solo_floor:
-                self.choose_floor_door(transform(body, self.nonce))
+            if self.scene_acknowledged and not self.role_selection_pending:
+                payload = transform(body, self.nonce)
+                if self.scene.solo_floor:
+                    self.choose_floor_door(payload)
+                elif payload == integer(1, 0):
+                    self.enter_solo_floor()
             return
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
@@ -8090,6 +8094,34 @@ class GameHandler(BaseRequestHandler):
         return (role is not None and role["hp"] > 0 and role["scene_class"] == scene.class_id
                 and role["scene_instance"] == scene.instance
                 and load_target_health(database, self.role_id, scene).get(scene.solo_floor.boss_id) == 0)
+
+    def enter_solo_floor(self):
+        """Enter the only timed first floor assigned to this city.
+
+        A request does not name the destination. Ambiguous profiles and
+        expired events must never select an arbitrary floor.
+        """
+        if self.practice_aircraft is not None or self.airbus_ride is not None:
+            return
+        now = self.server.world.clock()
+        candidates = [scene for scene in self.server.scenes.values()
+                      if scene.solo_floor and scene.solo_floor.layer == 1 and (scene.copy_deadline or 0) > now
+                      and scene.exit_to == self.scene.class_id and 3551 <= scene.class_id <= 3557]
+        if len(candidates) != 1:
+            return
+        destination = candidates[0]
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if (role is None or role["scene_class"] != self.scene.class_id or not role["hp"]
+                        or role["level"] < 119 or self.server.world.clock() >= destination.copy_deadline):
+                    return
+                role = self.server.save_copy_position(database, self.account.id, role, destination)
+        except sqlite3.Error as error:
+            record("game_floor_entry_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
+        self.enter_scene(role, destination=destination)
 
     def choose_floor_door(self, payload):
         """Commit a personal route after checking the active instance and boss in one transaction."""

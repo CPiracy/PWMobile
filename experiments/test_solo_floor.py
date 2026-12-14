@@ -50,6 +50,84 @@ class SoloFloorTest(unittest.TestCase):
         self.assertEqual(dict(scalar_fields(fight)), {1: layer, 3: region})
         return packets
 
+    def test_enter_from_city_checks_level_deadline_and_personal_assignment(self):
+        """Start at the authored first floor and reopen only while the event is active."""
+        city = Scene(6, fixture.SPAWN)
+        water = Scene(3553, fixture.SPAWN, instance=37, exit_to=6, copy_deadline=1100,
+                      solo_floor={"layer": 1, "region": 3})
+        now = 1000
+        with (self.serve(city, extra_scenes=(water,), starting_stats=fixture.LAB_STARTING_STATS,
+                         game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            web.clock = lambda: now
+            self.take(client, 10003)
+            role = self.create(client, "Brook")
+            self.read_scene(client, role, class_id=6)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+
+            def request(payload):
+                """Return only the scene assigned by this event request."""
+                client.send(12933, payload)
+                return dict(self.replies(client)).get(10954)
+
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level = 118")
+            start = integer(1, 0)
+            self.assertIsNone(request(start))
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level = 119")
+            for invalid in (b"", start + start, start + integer(2, 1), integer(1, 1) + integer(2, 0)):
+                self.assertIsNone(request(invalid))
+            with closing(web.connect()) as db, db:
+                db.execute("""CREATE TRIGGER reject_start BEFORE UPDATE OF scene_class ON global_roles
+                              WHEN NEW.scene_class = 3553 BEGIN SELECT RAISE(ABORT, 'busy'); END""")
+            self.assertIsNone(request(start))
+            self.assertEqual(game.role("local", role)["scene_class"], 6)
+            with closing(web.connect()) as db, db:
+                db.execute("DROP TRIGGER reject_start")
+            scene = dict(scalar_fields(request(start)))
+            self.assertEqual((scene[1], scene[2], scene[5]), (3553, 37, role))
+            self.acknowledge(client, 1, 3)
+            self.assertIsNone(request(start))
+            client.send(10449, b"")
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            now = 1100
+            self.assertIsNone(request(start))
+            self.assertEqual(game.role("local", role)["scene_class"], 6)
+
+    def test_event_routes_each_configured_region_and_refuses_ambiguous_starts(self):
+        """Check every first-floor mapping without letting dictionary order choose the region."""
+        city = Scene(6, fixture.SPAWN)
+        floors = [Scene(3550 + region, fixture.SPAWN, instance=37, exit_to=6, copy_deadline=1100,
+                        solo_floor={"layer": 1, "region": region}) for region in range(1, 8)]
+        expired = Scene(3552, fixture.SPAWN, exit_to=6, copy_deadline=1000, solo_floor={"layer": 1, "region": 2})
+        cases = [((floor,), floor) for floor in floors] + [(tuple(floors), None), ((expired, floors[0]), floors[0])]
+        for index, (choices, expected) in enumerate(cases):
+            self.database = self.directory / f"region-{index}.sqlite3"
+            with (self.subTest(choices=[floor.class_id for floor in choices]),
+                  self.serve(city, extra_scenes=choices, starting_stats=fixture.LAB_STARTING_STATS,
+                             game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game),
+                  self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+                web.clock = lambda: 1000
+                self.take(client, 10003)
+                role = self.create(client, "Lake")
+                self.read_scene(client, role, class_id=6)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                with closing(web.connect()) as db, db:
+                    db.execute("UPDATE global_role_stats SET level = 119")
+                client.send(12933, integer(1, 0))
+                packets = dict(self.replies(client))
+                if expected is None:
+                    self.assertNotIn(10954, packets)
+                    self.assertEqual(game.role("local", role)["scene_class"], 6)
+                else:
+                    self.assertEqual(dict(scalar_fields(packets[10954]))[1], expected.class_id)
+                    self.acknowledge(client, 1, expected.solo_floor.region)
+
     def test_choice_is_personal_and_restored_after_restart(self):
         """Gate both routes, reject malformed selections and persist only the chosen one."""
         choose = integer(1, 1)

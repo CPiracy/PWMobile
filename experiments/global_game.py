@@ -102,7 +102,7 @@ from global_equipment import (
 from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
 from global_ground_items import (
     DROP_ITEM_INFO, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, initialize_ground_drops, load_ground_drops,
-    pickup_object_id, place_ground_drop,
+    initialize_contributions, pickup_object_id, place_ground_drop, record_contribution,
 )
 from global_homestead import (
     DECORATION_COUNT_LIMIT_FIELD, DECORATION_OPENED, DECORATION_TYPE_LIMIT_FIELD, ENTER_HOME, FREE_SETTLEMENT,
@@ -3660,7 +3660,7 @@ class GameHandler(BaseRequestHandler):
         """Publish the attack's committed damage, resources and rewards.
 
         Shared authored targets publish committed health to their scene.
-        Personal victory drops and other personal rewards are sent to the attacker.
+        Private drops follow their owner. Experience still goes to the attacker.
         Keep a counter buff before publication so a disconnect can restore its time.
 
         Args:
@@ -3728,7 +3728,16 @@ class GameHandler(BaseRequestHandler):
                 and any(hp == 0 and npc.server_id == admission.battle.score_target for npc, hp, _, _ in impacts)):
             self.server.publish_practice_score(self.scene)
         for drop in drops:
-            self.reply(DROP_ITEM_INFO, drop.packet())
+            if drop.role_id == self.role_id:
+                self.reply(DROP_ITEM_INFO, drop.packet())
+                continue
+            room = self.scene.class_id, self.scene.instance
+            with self.server.connections_lock:
+                recipients = [(peer, player) for peer in self.server.connections
+                              if (player := peer.scene_player) is not None and player.room == room
+                              and player.role["id"] == drop.role_id and peer.owns_scene_player(player)]
+            for peer, player in recipients:
+                peer.write_reply(DROP_ITEM_INFO, drop.packet(), expected_player=player)
         if isinstance(return_route, CopyVictory):
             self.publish_copy_victory(return_route)
         elif return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
@@ -9133,6 +9142,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(GROUPED_COMBAT_COOLDOWN_SCHEMA)
             if self.shared_targets:
                 initialize_shared_spawns(database)
+                if any(profile.party_ground_loot for profile in self.scenes.values()):
+                    initialize_contributions(database)
             if any(profile.copy_reward is not None for profile in self.scenes.values()):
                 database.execute(GROUP_COPY_REWARD_SCHEMA)
             if self.skill_bars:
@@ -11019,6 +11030,15 @@ class GlobalGameServer(ThreadingTCPServer):
                                    shared=shared_hits, shared_now=shared_now)
             if not impacts:
                 return None
+            owners = {}
+            if scene.party_ground_loot:
+                for actor, hp, damage in impacts:
+                    target = shared.get(actor.server_id)
+                    if target is not None and target.victory_drop is not None:
+                        owners[actor.server_id] = record_contribution(
+                            database, role_id, scene, actor.server_id, shared_health[actor.server_id].generation,
+                            damage, final=not hp,
+                        )
             defeated = [actor for actor, hp, _ in impacts if not hp]
             remaining_hp = role["hp"]
             buff = None
@@ -11051,10 +11071,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (shared_target := shared.get(actor.server_id)) is not None:
                     if (reward := shared_target.victory_drop) is not None:
                         item = self.bag.items[reward.item_id]
-                        party = local_party.party_for(database, role_id) if scene.party_ground_loot else None
-                        drop = place_ground_drop(database, role_id, scene, reward.item_id, item.pickup_bound,
-                                                 reward.quantity, actor.position,
-                                                 party_id=party["id"] if party is not None else None)
+                        owner, party_id = owners.get(actor.server_id, (role_id, None))
+                        drop = place_ground_drop(database, owner, scene, reward.item_id, item.pickup_bound,
+                                                 reward.quantity, actor.position, party_id=party_id)
                         if drop is None:
                             raise sqlite3.IntegrityError("Could not allocate a victory drop object ID")
                         if drop.party_id is None:

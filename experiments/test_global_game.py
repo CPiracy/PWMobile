@@ -21154,12 +21154,25 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
 
     def test_shared_victory_personal_drop_can_only_be_claimed_once_by_the_finisher(self):
-        """Keep a shared target's personal reward private and durable through TCP."""
+        """Keep the original personal-drop behavior when party loot is disabled."""
+        self.check_shared_victory_personal_drop(party_ground_loot=False)
+
+    def test_party_ground_loot_personal_drop_goes_to_highest_contributor(self):
+        """Give the personal drop to the solo role with the larger share of effective damage."""
+        self.check_shared_victory_personal_drop(party_ground_loot=True)
+
+    def check_shared_victory_personal_drop(self, *, party_ground_loot):
+        """Check personal-drop ownership through combat, pickup and restart.
+
+        Args:
+            party_ground_loot: Whether the scene opts into shared ground loot.
+        """
         from global_inventory import BagItem, BagProfile
 
         actor_id, skill_id, item_id = 84301, 84302, 84303
         target_position = (1, 0, 0)
-        scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor_id, 84305, target_position, 1, 2),))
+        scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor_id, 84305, target_position, 1, 2),),
+                      party_ground_loot=party_ground_loot)
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
                          "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
@@ -21251,63 +21264,68 @@ class GlobalGameTest(unittest.TestCase):
                 second.send(12890, attack)
                 winner_frames = through(second)
                 self.assertIn((11468, {1: 7}), winner_frames)
-                drops = [body for message, body in winner_frames if message == 11292]
+                first_frames = through(first)
+                if party_ground_loot:
+                    owner, other = contributor, winner
+                    owner_key, other_key = TEST_KEY, OTHER_KEY
+                    owner_frames, other_frames = first_frames, winner_frames
+                else:
+                    owner, other = winner, contributor
+                    owner_key, other_key = OTHER_KEY, TEST_KEY
+                    owner_frames, other_frames = winner_frames, first_frames
+                drops = [body for message, body in owner_frames if message == 11292]
                 self.assertEqual(len(drops), 1)
                 drop = drops[0]
                 drop_id = drop[1]
-                self.assertEqual((drop[2], drop[3], drop[7], drop[8]), (winner, item_id, 1, 2))
+                self.assertEqual((drop[2], drop[3], drop[7], drop[8]), (owner, item_id, 1, 2))
                 self.assertEqual(tuple(struct.unpack("<f", drop[field])[0] for field in (4, 5, 6)), target_position)
-                self.assertNotIn(11292, dict(through(first, 10528) + through(first)))
-
-                first.send(10483, integer(1, drop_id))
-                denied = through(first)
-                self.assertIn((12749, {1: drop_id, 2: 1}), denied)
-                self.assertNotIn(10408, dict(denied))
+                self.assertNotIn(11292, dict(other_frames))
                 with closing(web.connect()) as database:
                     rows = database.execute("""
                         SELECT obj_id, character_id, scene_class, scene_instance, item_id, bound, quantity
                         FROM global_ground_drops
                     """)
                     self.assertEqual([tuple(row) for row in rows],
-                                     [(drop_id, winner, scene.class_id, scene.instance, item_id, 1, 2)])
+                                     [(drop_id, owner, scene.class_id, scene.instance, item_id, 1, 2)])
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 0)
                     self.assertEqual(database.execute("SELECT hp FROM global_shared_combat_spawns").fetchone()[0], 0)
 
             now += 1
             with serve() as (web, game), ExitStack() as stack:
-                first = stack.enter_context(self.connect(game, self.ticket(web, TEST_KEY)[1]))
-                self.assertNotIn(11292, dict(enter(first, contributor, None)[1]))
-                second = stack.enter_context(self.connect(game, self.ticket(web, OTHER_KEY)[1]))
-                _, frames = enter(second, winner, None)
-                self.assertEqual([body for message, body in frames if message == 11292], [drop])
-                self.assertNotIn(10870, dict(frames))
-                second.send(12890, attack)
-                self.assertFalse({10639, 11292, 11468} & dict(through(second)).keys())
-                first.send(10483, integer(1, drop_id))
-                second.send(10483, integer(1, drop_id))
-                denied = through(first)
+                owner_client = stack.enter_context(self.connect(game, self.ticket(web, owner_key)[1]))
+                _, owner_entry = enter(owner_client, owner, None)
+                self.assertEqual([body for message, body in owner_entry if message == 11292], [drop])
+                other_client = stack.enter_context(self.connect(game, self.ticket(web, other_key)[1]))
+                _, other_entry = enter(other_client, other, None)
+                self.assertNotIn(11292, dict(other_entry))
+                self.assertNotIn(10870, dict(other_entry))
+                other_client.send(12890, attack)
+                self.assertFalse({10639, 11292, 11468} & dict(through(other_client)).keys())
+                other_client.send(10483, integer(1, drop_id))
+                denied = through(other_client)
                 self.assertIn((12749, {1: drop_id, 2: 1}), denied)
                 self.assertNotIn(10408, dict(denied))
-                picked = through(second)
+                owner_client.send(10483, integer(1, drop_id))
+                picked = through(owner_client)
                 self.assertIn((12749, {1: drop_id, 2: 0}), picked)
                 update, = [body for message, body in picked if message == 10408]
                 stack_item = dict(scalar_fields(update[3]))
                 self.assertGreater(stack_item.pop(2), 0)
                 self.assertEqual(stack_item, {1: item_id, 3: 1, 4: 2})
-                second.send(10483, integer(1, drop_id))
-                repeated = through(second)
+                owner_client.send(10483, integer(1, drop_id))
+                repeated = through(owner_client)
                 self.assertIn((12749, {1: drop_id, 2: 1}), repeated)
                 self.assertNotIn(10408, dict(repeated))
 
-            with serve() as (web, game), self.connect(game, self.ticket(web, OTHER_KEY)[1]) as second:
-                _, frames = enter(second, winner, None)
+            with serve() as (web, game), self.connect(game, self.ticket(web, owner_key)[1]) as owner_client:
+                _, frames = enter(owner_client, owner, None)
                 self.assertNotIn(11292, dict(frames))
                 self.assertEqual([body for message, body in frames if message == 10408], [update])
-                second.send(10483, integer(1, drop_id))
-                self.assertIn((12749, {1: drop_id, 2: 1}), through(second))
+                owner_client.send(10483, integer(1, drop_id))
+                self.assertIn((12749, {1: drop_id, 2: 1}), through(owner_client))
                 with closing(web.connect()) as database:
                     items = database.execute("SELECT character_id, item_id, bound, quantity FROM global_bag")
-                    self.assertEqual([tuple(row) for row in items], [(winner, item_id, 1, 2)])
+                    self.assertEqual([tuple(row) for row in items], [(owner, item_id, 1, 2)])
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
                     experience = database.execute("SELECT character_id, experience FROM global_role_stats")
                     self.assertEqual(dict(experience), {contributor: 0, winner: 7})

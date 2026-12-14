@@ -67,6 +67,72 @@ def initialize_ground_drops(database):
                          "REFERENCES parties (id) ON DELETE CASCADE")
 
 
+def initialize_contributions(database):
+    """Keep contribution totals for the current lifetime of each shared target."""
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS global_drop_contributions (
+            id INTEGER PRIMARY KEY,
+            scene_class INTEGER NOT NULL,
+            scene_instance INTEGER NOT NULL,
+            actor_id INTEGER NOT NULL,
+            generation INTEGER NOT NULL,
+            character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+            party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE,
+            amount INTEGER NOT NULL CHECK (amount > 0),
+            FOREIGN KEY (scene_class, scene_instance, actor_id)
+                REFERENCES global_shared_combat_spawns ON DELETE CASCADE
+        )
+    """)
+    database.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS global_drop_contributor
+        ON global_drop_contributions (scene_class, scene_instance, actor_id, generation, character_id, IFNULL(party_id, 0))
+    """)
+
+
+def record_contribution(database, role_id, scene, actor_id, generation, amount, *, final):
+    """Credit effective damage to the membership held at the time of the hit.
+
+    On defeat, combine party members and rank solo contributors separately.
+    Break ties by the first effective hit. Consume the ledger in the same
+    transaction as the reward so a failed grant restores the previous scores.
+
+    Args:
+        database: World connection in the combat transaction.
+        role_id: Attacking character.
+        scene: Active scene and instance.
+        actor_id: Stable target identifier.
+        generation: Current lifetime of the target.
+        amount: Damage limited to remaining health.
+        final: Whether this hit ended the encounter.
+
+    Returns:
+        Winning character and optional party on defeat, otherwise None.
+    """
+    key = scene.class_id, scene.instance, actor_id, generation
+    saved = database.execute("""
+        INSERT INTO global_drop_contributions
+            (scene_class, scene_instance, actor_id, generation, character_id, party_id, amount)
+        VALUES (?, ?, ?, ?, ?, (SELECT party_id FROM party_members WHERE character_id = ?), ?)
+        ON CONFLICT DO UPDATE SET amount = amount + excluded.amount
+    """, (*key, role_id, role_id, amount))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save the contribution")
+    if not final:
+        return None
+    winner = database.execute("""
+        SELECT MIN(character_id), party_id FROM global_drop_contributions
+        WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?
+        GROUP BY party_id, CASE WHEN party_id IS NULL THEN character_id END
+        ORDER BY SUM(amount) DESC, MIN(id)
+        LIMIT 1
+    """, key).fetchone()
+    database.execute("""
+        DELETE FROM global_drop_contributions
+        WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?
+    """, key)
+    return tuple(winner)
+
+
 def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False):
     """Read private drops or the current party's drops for this recipient."""
     rows = database.execute("""

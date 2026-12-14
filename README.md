@@ -32,6 +32,7 @@
 ## Исследования
 
 - [Архитектурный контекст будущего выпуска](research/server-architecture.md)
+- [Прогресс игровой логики по тикетам и критериям](research/gameplay-progress.md)
 - [Журнал проекта и шкала паритета](research/progress.md)
 - [Карты, точки прибытия и критерии проверки](research/map-acceptance.md)
 - [Скриншоты карт до и после исправлений](research/map-gallery.md)

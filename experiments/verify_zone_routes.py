@@ -13,7 +13,7 @@ import test_global_practice as practice
 
 
 class ZoneReplay(unittest.TestCase):
-    """Keep the seven assignments distinct even when entry coordinates coincide."""
+    """Keep assignments distinct even when coordinates coincide or a cell has multiple layers."""
 
     setUp = fixture.GlobalGameTest.setUp
     serve = fixture.GlobalGameTest.serve
@@ -27,15 +27,20 @@ class ZoneReplay(unittest.TestCase):
     terrain: Path
     catalog: Path
 
-    def test_return_after_zone_walk(self):
-        """Check each environment, walk, reconnect, leave and reconnect outside."""
-        grid = PoleGrid((self.terrain / "fb_anyingkuangchao.poles").read_bytes())
+    def route_inputs(self, classes):
+        """Read the selected class hints and require a complete local survey."""
         city = Scene(11, (206.42, 323.463, 201.0), require_ground_contact=True,
                      ground=PoleGrid((self.terrain / "Zc_jianxiancheng.poles").read_bytes()))
         with self.catalog.open(encoding="utf-8-sig") as stream:
             entries = {row["scene_id"]: row["navigation"]["entry_xyz"] for row in map(json.loads, stream)
-                       if 3551 <= row["scene_id"] <= 3557}
-        self.assertEqual(set(entries), set(range(3551, 3558)))
+                       if row["scene_id"] in classes}
+        self.assertEqual(set(entries), set(classes))
+        return city, entries
+
+    def test_return_after_zone_walk(self):
+        """Check each environment, walk, reconnect, leave and reconnect outside."""
+        grid = PoleGrid((self.terrain / "fb_anyingkuangchao.poles").read_bytes())
+        city, entries = self.route_inputs(range(3551, 3558))
         for environment, scene_id in enumerate(sorted(entries), 230):
             with self.subTest(scene=scene_id):
                 x, hint, z = entries[scene_id]
@@ -45,8 +50,22 @@ class ZoneReplay(unittest.TestCase):
                 self.database = self.directory / f"zone-{scene_id}.sqlite3"
                 self.replay(zone, city)
 
+    def test_return_from_each_abyssal_layer(self):
+        """Check each surface independently without choosing the official entry layer."""
+        grid = PoleGrid((self.terrain / "fb_hongmengjing.poles").read_bytes())
+        city, entries = self.route_inputs(range(3501, 3507))
+        for scene_id, (x, _, z) in sorted(entries.items()):
+            layers = grid.surfaces_at(x, z)
+            self.assertEqual(len(layers), 2 if scene_id in (3501, 3502) else 1)
+            for y in layers:
+                with self.subTest(scene=scene_id, layer=y):
+                    zone = Scene(scene_id, (x, y, z), ground=grid, require_ground_contact=True,
+                                 exit_to=city.class_id, exit_position=(121.64, 299.48, 72.14))
+                    self.database = self.directory / f"zone-{scene_id}-{y}.sqlite3"
+                    self.replay(zone, city)
+
     def replay(self, zone, city):
-        """Use the nearest height as a diagnostic candidate only.
+        """Walk and restore the specified diagnostic layer before returning to the city.
 
         Args:
             zone: Assigned room with a ground grid and environment.
@@ -72,11 +91,14 @@ class ZoneReplay(unittest.TestCase):
                     if expected is city:
                         self.assertNotIn(12908, packets)
                         continue
-                    self.assertEqual(dict(scalar_fields(packets[12908])), {1: zone.environment_id})
+                    if zone.environment_id is None:
+                        self.assertNotIn(12908, packets)
+                    else:
+                        self.assertEqual(dict(scalar_fields(packets[12908])), {1: zone.environment_id})
                     if not fresh:
                         client.send(10449)
                         exit_frames = dict(self.replies(client))
-                        self.assertIn(10167, exit_frames)
+                        self.assertEqual(10167 in exit_frames, zone.environment_id is not None)
                         self.assertEqual(dict(scalar_fields(exit_frames[10954]))[1], city.class_id)
                         point = zone.exit_position
                         continue

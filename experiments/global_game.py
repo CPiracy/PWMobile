@@ -9173,7 +9173,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 continue
             if not self.scene_players or scene_class in self.copy_event_quests:
                 raise ValueError("Shared combat targets require an authored scene with scene observers and no script")
-            if (drop := target.victory_drop) is not None:
+            for drop in target.victory_drop_options():
                 item = self.bag.items.get(drop.item_id) if self.bag is not None else None
                 if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
@@ -11240,7 +11240,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 target = shared.get(actor.server_id)
                 if target is None:
                     continue
-                track_drop = scene.party_ground_loot and target.victory_drop is not None
+                track_drop = scene.party_ground_loot and (target.victory_drop is not None
+                                                         or target.victory_drop_pool is not None)
                 track_exp = scene.share_experience and target.experience > 0
                 if track_exp or track_drop:
                     ledger = [] if track_exp and not hp else None
@@ -11294,7 +11295,7 @@ class GlobalGameServer(ThreadingTCPServer):
             drops = []
             for actor in defeated:
                 if (shared_target := shared.get(actor.server_id)) is not None:
-                    if (reward := shared_target.victory_drop) is not None:
+                    if (reward := shared_target.pick_victory_drop()) is not None:
                         item = self.bag.items[reward.item_id]
                         owner, party_id = owners.get(actor.server_id, (role_id, None))
                         drop = place_ground_drop(database, owner, scene, reward.item_id, item.pickup_bound,

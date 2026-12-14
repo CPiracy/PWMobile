@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
+from random import randrange
 from sqlite3 import IntegrityError, ProgrammingError
 
 from global_inventory import MAX_ITEM_INTEGER, consume_item_stack, load_bag, positive_item_integer
@@ -151,10 +152,44 @@ class PracticeCounterBuff:
 
 @dataclass(frozen=True)
 class VictoryDrop:
-    """Define the personal ground reward for defeating a shared target."""
+    """Describe one stack of ground loot for defeating a shared target."""
 
     item_id: int
     quantity: int
+
+
+@dataclass(frozen=True)
+class VictoryDropPool:
+    """Select at most one authored ground reward for a defeated target."""
+
+    entries: tuple[tuple[int, VictoryDrop], ...]
+    no_drop_weight: int
+
+    @classmethod
+    def parse(cls, profile):
+        """Validate the weighted item entries and optional empty outcome."""
+        if (not isinstance(profile, dict) or profile.keys() - {"no_drop_weight"} != {"entries"}
+                or not isinstance(profile["entries"], list) or not profile["entries"]):
+            raise ValueError("A victory drop pool requires item entries")
+        no_drop_weight = profile.get("no_drop_weight", 0)
+        if type(no_drop_weight) is not int or not 0 <= no_drop_weight <= MAX_ITEM_INTEGER:
+            raise ValueError("Invalid empty victory drop weight")
+        entries = []
+        for entry in profile["entries"]:
+            if (not isinstance(entry, dict) or entry.keys() != {"item_id", "quantity", "weight"}
+                    or not all(map(positive_item_integer, entry.values()))):
+                raise ValueError("A victory drop pool entry requires a positive item, quantity and weight")
+            entries.append((entry["weight"], VictoryDrop(entry["item_id"], entry["quantity"])))
+        return cls(tuple(entries), no_drop_weight)
+
+    def pick(self):
+        """Draw one item, with any remaining weight reserved for no reward."""
+        roll = randrange(sum(weight for weight, _ in self.entries) + self.no_drop_weight)
+        for weight, drop in self.entries:
+            if roll < weight:
+                return drop
+            roll -= weight
+        return None
 
 
 @dataclass(frozen=True)
@@ -169,6 +204,17 @@ class CombatTarget:
     shared_corpse_ms: int = 0
     victory_drop: VictoryDrop | None = None
     shared_respawn_ids: range | None = None
+    victory_drop_pool: VictoryDropPool | None = None
+
+    def victory_drop_options(self):
+        """List the possible item rewards for validation at startup."""
+        if self.victory_drop_pool is not None:
+            return tuple(drop for _, drop in self.victory_drop_pool.entries)
+        return (self.victory_drop,) if self.victory_drop is not None else ()
+
+    def pick_victory_drop(self):
+        """Resolve the item outcome for a single victory."""
+        return self.victory_drop_pool.pick() if self.victory_drop_pool is not None else self.victory_drop
 
     def wire_id(self, actor_id, generation):
         """Return the outward ID of one life without reusing IDs in this slot.
@@ -323,7 +369,7 @@ def parse_combat(profile, scenes, missions):
     respawn_ranges = {}
     optional = {"requires_mission", "requires_defeated", "experience", "practice_counter_damage",
                 "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms", "victory_drop",
-                "shared_respawn_ids"}
+                "shared_respawn_ids", "victory_drop_pool"}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
                 or entry.keys() - optional != {"scene_class", "server_id", "hp"}
@@ -380,15 +426,23 @@ def parse_combat(profile, scenes, missions):
                 raise ValueError("Shared respawn IDs overlap another scene actor or range")
             ranges.append(respawn_ids)
         victory_drop = None
+        victory_drop_pool = None
+        if entry.keys() & {"victory_drop", "victory_drop_pool"} and (
+            respawn_ms is None or not scene.accepts_saved_position(npc.position, scene.ground_profile)
+        ):
+            raise ValueError("A victory drop requires a shared target and a ground position")
         if "victory_drop" in entry:
             fields = entry["victory_drop"]
-            if (respawn_ms is None or not isinstance(fields, dict) or fields.keys() != {"item_id", "quantity"}
-                    or not all(map(positive_item_integer, fields.values()))
-                    or not scene.accepts_saved_position(npc.position, scene.ground_profile)):
-                raise ValueError("A victory drop requires a shared target, a ground position, and a valid item")
+            if (not isinstance(fields, dict) or fields.keys() != {"item_id", "quantity"}
+                    or not all(map(positive_item_integer, fields.values()))):
+                raise ValueError("A victory drop requires a valid item and quantity")
             victory_drop = VictoryDrop(**fields)
+        if "victory_drop_pool" in entry:
+            if victory_drop is not None:
+                raise ValueError("A target cannot use a victory drop and a victory drop pool together")
+            victory_drop_pool = VictoryDropPool.parse(entry["victory_drop_pool"])
         targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter,
-                                    respawn_ms, buff, corpse_ms, victory_drop, respawn_ids)
+                                    respawn_ms, buff, corpse_ms, victory_drop, respawn_ids, victory_drop_pool)
     phases = {}
     for (scene_class, server_id), target in targets.items():
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]

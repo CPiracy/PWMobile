@@ -1,6 +1,6 @@
 """Exercise an authored mission portal over the ordinary Global TCP listener."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing
 from functools import partial
 import json
 import struct
@@ -8,9 +8,10 @@ import unittest
 from time import monotonic
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, load_scene
+from global_game import GlobalGameServer, Scene, SceneNpc, load_scene
 from global_jump import departure_supported
 from global_missions import MissionArea
+from global_phoenix import DESTINATION, SOURCE
 from global_wire import blob, integer, scalar_fields
 from inspect_poles import PoleGrid
 import test_global_game as fixture
@@ -125,6 +126,121 @@ class SceneMissionPortalTest(unittest.TestCase):
                     client.send(11271, integer(1, role_id))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role_id})
                     self.assertEqual(self.read_scene(client, role_id, class_id=scene_class), destination)
+
+    def test_mission_portal_requires_shared_victory_and_copy_membership(self):
+        """The second participant can use the door after another role wins the fight."""
+        scene_id, exit_id, mission_id, portal_id = 9011, 9012, 7622, 17
+        target, skill, reward = 8007010, 8007011, 8007012
+        start, arrival = (0.25, 2.5, 0.25), (1.25, 2.5, 0.25)
+        request = integer(1, portal_id)
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        route = {"portal_id": portal_id, "mission_id": mission_id, "source": list(start),
+                 "radius": 0.2, "destination": list(arrival), "requires_clear": True}
+        copy = Scene(scene_id, start, ground=ground, require_ground_contact=True,
+                     exit_to=exit_id, copy_progress=True, copy_deadline=1100, mission_portal=route,
+                     copy_reward={"role_ids": [1, 2], "item_id": reward, "quantity": 1},
+                     npcs=(SceneNpc(target, target + 10, (0.75, 2.5, 0.25), 1, 2),))
+        quest = {"scene_class": scene_id, "mission_id": mission_id,
+                 "npc": {"data_id": 602, "position": list(start), "radius": 0.2},
+                 "action": {"position": list(arrival), "radius": 0.2, "requires_interaction": True},
+                 "turn_in_on_interaction": True}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
+                         "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": target, "hp": 1,
+                         "shared_respawn_ms": 60_000}],
+        }
+        accounts = fixture.ACCOUNTS | {"visitor": "copy-portal-outsider-synthetic-test-key"}
+        serve = partial(self.serve, copy, extra_scenes=(Scene(exit_id, start),),
+                        game_factory=partial(GlobalGameServer, scene_players=True),
+                        quest=quest, combat=combat, starting_stats=fixture.LAB_STARTING_STATS,
+                        accounts=accounts, bag={"slots": 1, "items": {str(reward): {"max_stack": 1, "bound": False}}})
+
+        def verify_door(client, role_id, expected):
+            client.send(11800, request)
+            packets = [(message, payload) for message, payload in self.replies(client)
+                       if message in (12856, 11804)]
+            if expected == arrival:
+                coordinates = fixture.position(expected, 2)
+                forced = integer(1, role_id) + coordinates + integer(5, 0) + integer(6, -1)
+                self.assertEqual(packets, [(12856, forced), (11804, integer(1, 2))])
+            else:
+                self.assertEqual(packets, [])
+            with closing(web.connect()) as database:
+                saved = database.execute("""
+                    SELECT scene_class, scene_instance, x, y, z FROM global_roles WHERE character_id = ?
+                """, (role_id,)).fetchone()
+                self.assertEqual(tuple(saved), (scene_id, copy.instance, *expected))
+
+        with serve() as (web, game), ExitStack() as stack:
+            web.clock = lambda: 1000
+            clients = []
+            for role_id, key in enumerate(accounts.values(), start=1):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                clients.append(client)
+                self.take(client, 10003)
+                self.assertEqual(self.create(client, f"CopyPortal{role_id}"), role_id)
+                self.assertEqual(self.read_scene(client, role_id, class_id=scene_id), start)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(11257, integer(1, mission_id))
+                accepted = dict(self.replies(client))[10482]
+                self.assertEqual(dict(scalar_fields(accepted))[2], 1)
+            victor, member, visitor = clients
+            verify_door(member, 2, start)
+            victor.send(12890, integer(1, skill) + integer(2, target))
+            self.assertIn(11977, [message for message, _ in self.replies(victor)])
+            verify_door(visitor, 3, start)
+            verify_door(member, 2, arrival)
+
+        with serve() as (web, game):
+            web.clock = lambda: 1000
+            with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, 2))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: 2})
+                self.assertEqual(self.read_scene(client, 2, class_id=scene_id), arrival)
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, 1))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: 1})
+                self.assertEqual(self.read_scene(client, 1, class_id=scene_id), start)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                verify_door(client, 1, arrival)
+
+    def test_shared_victory_portal_needs_an_explicit_roster_but_no_reward(self):
+        """Use the authored readiness roster when the copy has no item reward."""
+        start, arrival = (0.25, 2.5, 0.25), (0.75, 2.5, 0.25)
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
+        route = {"portal_id": 17, "mission_id": 7622, "source": list(start),
+                 "radius": 0.2, "destination": list(arrival), "requires_clear": True}
+        target = 8007010
+        fields = dict(ground=ground, exit_to=SOURCE, mission_portal=route,
+                      npcs=(SceneNpc(target, target + 10, start, 1, 2),))
+        with self.assertRaises(ValueError):
+            Scene(DESTINATION, start, **fields)
+        with self.assertRaises(ValueError):
+            Scene(DESTINATION, start, **(fields | {"mission_portal": route | {"requires_clear": 1}}),
+                  copy_progress=True, copy_deadline=1100)
+        copy = Scene(DESTINATION, start, **fields, copy_progress=True, copy_deadline=1100)
+        combat = {"attacks": [{"profession": 1, "skill_id": 8007011, "min_level": 1,
+                               "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1,
+                               "shared_respawn_ms": 60_000}]}
+        quest = {"scene_class": DESTINATION, "mission_id": route["mission_id"],
+                 "npc": {"data_id": 602, "position": list(start), "radius": 0.2},
+                 "action": {"position": list(arrival), "radius": 0.2}}
+        options = dict(extra_scenes=(copy,), combat=combat, quest=quest,
+                       game_factory=partial(GlobalGameServer, scene_players=True))
+        with self.assertRaisesRegex(ValueError, "roster"):
+            with self.serve(Scene(SOURCE, start, phoenix_readiness=True), **options):
+                self.fail("The shared victory portal accepted an unspecified roster")
+        source = Scene(SOURCE, start, phoenix_readiness=True, phoenix_admission_roles=(1, 2, 3))
+        with self.serve(source, **options) as (_, game):
+            self.assertEqual(game.scenes[DESTINATION].mission_portal.destination, arrival)
 
     def test_ledge_departure_needs_unique_grounded_contact(self):
         """Reject reports that cannot identify the saved role's ledge surface."""

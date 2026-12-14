@@ -26690,10 +26690,14 @@ class GlobalGameTest(unittest.TestCase):
 
         with serve() as (web, game), login(web, game, role) as (client, _, missions, _):
             self.assert_mission_entry(missions[1], 2449, 1)
+            client.send(12918, reward)
+            self.assertEqual(self.take(client, 11347), {1: 2449, 2: 0})
             client.send(12895, reward)
             self.assertEqual(self.take(client, 12550), {1: 2449, 2: 0})
             client.send(13032, position(ford))
             self.assertEqual(self.take(client, 11827), {1: 2449, 2: 0, 3: 2})
+            client.send(12918, reward)
+            self.assertEqual(self.take(client, 11347), {1: 2449, 2: 0})
             client.send(12895, reward)
             self.assertEqual(self.take(client, 12550), {1: 2449, 2: 1})
             award = self.take(client, 10408)

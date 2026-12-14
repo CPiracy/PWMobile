@@ -22,7 +22,6 @@
     "scene_class": 11,
     "mission_id": 2449,
     "prerequisite_id": 2448,
-    "can_abandon": true,
     "npc": null,
     "turn_in_npc": {"data_id": 6387, "position": [108.4000015258789, 299.17999267578125, 43.189998626708984], "radius": 2},
     "action": {"position": [108.4000015258789, 299.17999267578125, 43.189998626708984], "radius": 3},

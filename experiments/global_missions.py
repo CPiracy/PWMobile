@@ -403,6 +403,20 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
 
 
 def parse_missions(profile):
+    """Parse a profile and validate its prerequisite and acceptance routes.
+
+    Each prerequisite of a mission available only as an automatic follow-up
+    must point to it because turning in any one prerequisite can open the route.
+
+    Args:
+        profile: A mission configuration, an ordered list, or None.
+
+    Returns:
+        The validated missions keyed by mission ID.
+
+    Raises:
+        ValueError: A mission or its prerequisite and acceptance routes are invalid.
+    """
     if profile is None:
         return {}
     entries = profile if isinstance(profile, list) else [profile]
@@ -427,9 +441,11 @@ def parse_missions(profile):
             if target is None or mission.mission_id not in target.prerequisites or target.client_accept is not None:
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
         if mission.npc is None and not mission.start_professions and mission.client_accept is None:
-            if not any(missions[prerequisite].auto_accept_next == mission.mission_id
-                       for prerequisite in mission.prerequisites):
-                raise ValueError("A mission without an acceptance NPC requires an automatic predecessor")
+            if not mission.prerequisites or any(
+                missions[prerequisite].auto_accept_next != mission.mission_id
+                for prerequisite in mission.prerequisites
+            ):
+                raise ValueError(f"Mission {mission.mission_id} requires an automatic predecessor for every route")
     return missions
 
 

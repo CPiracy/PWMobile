@@ -64,6 +64,25 @@ class MissionPrerequisiteTest(unittest.TestCase):
                     dict(GUIDE, mission_id=2448),
                 ])
 
+    def test_auto_only_follow_up_requires_a_route_from_each_alternative(self):
+        """Reject unreachable branches while preserving explicit NPC acceptance."""
+        first, second, follow_up = 7010, 7011, 7020
+        first_branch = dict(GUIDE, mission_id=first, auto_accept_next=follow_up)
+        second_branch = dict(GUIDE, mission_id=second, prerequisite_id=None)
+        target = dict(GUIDE, mission_id=follow_up, npc=None, turn_in_npc=GUIDE["npc"],
+                      prerequisite_any_of=[first, second])
+
+        with self.assertRaisesRegex(ValueError, "automatic predecessor"):
+            parse_missions([first_branch, second_branch, target])
+
+        with self.assertRaisesRegex(ValueError, "automatic predecessor"):
+            parse_missions([dict(GUIDE, mission_id=follow_up, npc=None, turn_in_npc=GUIDE["npc"])])
+
+        missions = parse_missions([first_branch, dict(second_branch, auto_accept_next=follow_up), target])
+        self.assertEqual(missions[follow_up].prerequisites, (first, second))
+        missions = parse_missions([first_branch, second_branch, dict(target, npc=GUIDE["npc"])])
+        self.assertIsNotNone(missions[follow_up].npc)
+
     def test_story_time_limit_only_applies_to_timed_event_routes(self):
         """Reject ambiguous deadline profiles before serving a character."""
         route = {"scene_class": 185, "min_level": 2, "profession": 4, "excluded_missions": [],

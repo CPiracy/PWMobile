@@ -5181,10 +5181,17 @@ class GameHandler(BaseRequestHandler):
             change: Validated placement or removal, or None when restoring state.
             active_change: Validated open or close operation for the authored array.
         """
-        with closing(self.server.world.connect()) as database, database:
-            if change is not None or active_change is not None:
-                database.execute("BEGIN IMMEDIATE")
-            snapshot = self.server.card_formation.snapshot(database, change=change, active_change=active_change)
+        writing = change is not None or active_change is not None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                if writing:
+                    database.execute("BEGIN IMMEDIATE")
+                snapshot = self.server.card_formation.snapshot(database, change=change, active_change=active_change)
+        except sqlite3.Error as error:
+            if not writing:
+                raise
+            record("game_card_formation_save_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
         if snapshot is not None:
             self.reply(global_card_formation.SYNC_CARD, snapshot)
 

@@ -29235,18 +29235,20 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10498, close)
                 client.send(10498, integer(1, 7) + integer(4, 1))
                 self.flush_commands(client)
-                with closing(web.connect()) as database:
-                    database.execute("""
-                        CREATE TRIGGER skip_card_array_update BEFORE UPDATE ON global_card_formation_active
-                        BEGIN SELECT RAISE(IGNORE); END
-                    """)
-                client.send(10498, open_)
-                self.flush_commands(client)
-                with closing(web.connect()) as database:
-                    self.assertEqual(database.execute(
-                        "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?", (role,),
-                    ).fetchone()[0], -1)
-                    database.execute("DROP TRIGGER skip_card_array_update")
+                for action in ("IGNORE", "ABORT, 'unavailable'"):
+                    with self.subTest(action=action):
+                        with closing(web.connect()) as database:
+                            database.execute(f"""
+                                CREATE TRIGGER skip_card_array_update BEFORE UPDATE ON global_card_formation_active
+                                BEGIN SELECT RAISE({action}); END
+                            """)
+                        client.send(10498, open_)
+                        self.flush_commands(client)
+                        with closing(web.connect()) as database:
+                            self.assertEqual(database.execute(
+                                "SELECT active_idx FROM global_card_formation_active WHERE character_id = ?", (role,),
+                            ).fetchone()[0], -1)
+                            database.execute("DROP TRIGGER skip_card_array_update")
                 client.send(10498, open_)
                 verify(client, 0, 6, first_slot=guid)
                 client.send(10498, close)

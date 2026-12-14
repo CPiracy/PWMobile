@@ -8161,13 +8161,13 @@ class GameHandler(BaseRequestHandler):
         elif scene.copy_progress and role["scene_instance"] != scene.instance:
             position_to_save = position
         try:
-            selected_mount_skin = self.server.persist_scene_entry(
+            scene_entry = self.server.persist_scene_entry(
                 self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
                 reset_story=self.server.copy_event_quests.get(saved_class) if waiting_missions else None,
                 clear_maze_phase=(self.server.maze_phase_checkpoint is not None
                                   and getattr(self, "scene", None) is not None
                                   and self.scene.class_id == MAZE_SCENE_CLASS and scene.practice_maze),
-                practice_lobby=practice_lobby, observe_match=observe_match,
+                practice_lobby=practice_lobby, observe_match=observe_match, explicit_leave=explicit_leave,
             )
         except sqlite3.Error as error:
             if explicit_leave:
@@ -8177,8 +8177,9 @@ class GameHandler(BaseRequestHandler):
                 raise
             record("game_airbus_transfer_write_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
-        if selected_mount_skin is PRACTICE_ADMISSION_DENIED:
+        if scene_entry is PRACTICE_ADMISSION_DENIED:
             return
+        selected_mount_skin, leaving_cuju_round_id = scene_entry
         self.clear_pending_cast()
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
@@ -8205,6 +8206,8 @@ class GameHandler(BaseRequestHandler):
                 self.world_chat_author = None
                 self.mail_expirations.clear()
         self.set_scene_player(None)
+        if leaving_cuju_round_id is not None:
+            self.server.publish_cuju_score(leaving_cuju_round_id)
         if destination is None and previous_position is not None:
             record("game_position_restored", role_id=role["id"], previous=previous_position, position=position)
         if destination is not None:
@@ -11712,7 +11715,8 @@ class GlobalGameServer(ThreadingTCPServer):
         return lobbies.get(arena.exit_to) or next(iter(lobbies.values()))
 
     def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False,
-                            clear_maze_phase=False, reset_story=None, practice_lobby=None, observe_match=False):
+                            clear_maze_phase=False, reset_story=None, practice_lobby=None, observe_match=False,
+                            explicit_leave=False):
         """Save the destination and reconcile travel state before sending scene packets.
 
         Args:
@@ -11725,9 +11729,11 @@ class GlobalGameServer(ThreadingTCPServer):
             reset_story: Accepted story to reset when leaving a timed attempt.
             practice_lobby: Source profile whose admission applies to a new match entry.
             observe_match: Whether a server transfer records entry to the current timed match.
+            explicit_leave: Whether to apply the existing round leave action during native Leave.
 
         Returns:
-            The selected mount appearance if available, or PRACTICE_ADMISSION_DENIED for a refused match entry.
+            The selected mount appearance and Cuju round to publish after explicit Leave, or
+            PRACTICE_ADMISSION_DENIED for a refused match entry.
 
         Raises:
             sqlite3.Error: The scene or mount update could not be committed.
@@ -11736,7 +11742,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if (position is None and not clear_flight and not clear_maze_phase and reset_story is None
                 and practice_lobby is None and not observe_match and not leaving_cuju
                 and (self.bag is None or not self.bag.mount_skins_enabled)):
-            return None
+            return None, None
+        leaving_cuju_round_id = None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             if practice_lobby is not None:
@@ -11770,6 +11777,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     if saved.rowcount != 1:
                         raise sqlite3.IntegrityError("Could not save practice match entry")
             if leaving_cuju:
+                if explicit_leave:
+                    entry = database.execute(
+                        "SELECT round_id FROM global_cuju_entries WHERE character_id = ?", (role["id"],),
+                    ).fetchone()
+                    if entry is not None:
+                        leaving_cuju_round_id = entry[0]
+                        local_round.apply(database, role["id"], account_id, int(self.world.clock()),
+                                          {"action": "leave", "round_id": leaving_cuju_round_id})
                 database.execute("DELETE FROM global_cuju_entries WHERE character_id = ?", (role["id"],))
             if role["scene_class"] != scene.class_id:
                 database.execute("""
@@ -11794,7 +11809,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise sqlite3.IntegrityError("Could not reset the timed story attempt")
             if clear_maze_phase:
                 database.execute("DELETE FROM global_maze_phase WHERE character_id = ?", (role["id"],))
-            return self.restore_mount(database, role, scene)
+            selected_mount_skin = self.restore_mount(database, role, scene)
+        return selected_mount_skin, leaving_cuju_round_id
 
     def restore_mount(self, database, role, scene):
         """Restore the selected mount and clear riding if the scene disallows it.

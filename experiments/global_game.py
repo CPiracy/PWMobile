@@ -36,6 +36,7 @@ import global_daily_sign_in
 import global_new_server_gift as gifts
 import global_duels
 import global_fate_presets
+import global_guild_signup
 import global_guild_training
 import global_jump
 import global_meridians
@@ -2572,6 +2573,8 @@ class GameHandler(BaseRequestHandler):
                 deferred = self.dispatch(message, body, sequence=sequence)
             if isinstance(deferred, global_phoenix.Admission):
                 self.server.phoenix_readiness.admit(self.server, deferred)
+            elif isinstance(deferred, global_guild_signup.Signup):
+                global_guild_signup.admit(self.server, deferred)
             elif isinstance(deferred, global_party_matches.PartyMatches):
                 deferred.signup(self.server, self)
             elif isinstance(deferred, PreparedLoudspeakerChat):
@@ -2901,6 +2904,9 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
             return
+        if (message in (global_guild_signup.REQUEST, global_guild_signup.AGREE, global_guild_signup.REFUSE)
+                and self.server.scene_players and self.scene_acknowledged and not self.role_selection_pending):
+            return global_guild_signup.handle(self.server, self, message, transform(body, self.nonce))
         if (message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE, global_party.KICK_MEMBER,
                         global_party.CHANGE_LEADER, global_party.REQUEST_JOIN, global_party.ACCEPT_JOIN_REQUEST,
                         global_party.AUTO_TEAM_REQUEST, global_party.CONVERT_TO_GROUP)
@@ -9746,6 +9752,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.duels = global_duels.Duels()
         self.team_lock = self.world.team_lock
         self.team_invites = {}
+        self.guild_signups = {}
         self.team_join_requests = {}
         self.team_invite_signs = count(secrets.randbelow(global_party.INT32_MAX) + 1)
         self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
@@ -11340,6 +11347,7 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.connections_lock:
             if self.duels.pairs:
                 self.advance_duels_locked(self.world.clock())
+        global_guild_signup.expire(self)
         if self.phoenix_readiness is not None:
             self.phoenix_readiness.advance(self)
         if self.shared_targets:
@@ -13285,6 +13293,29 @@ class GlobalGameServer(ThreadingTCPServer):
         self.restore_mount(database, role, scene)
         return dict(role, scene_class=scene.class_id, scene_instance=scene.instance,
                     ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
+
+    def save_league_entry(self, database, handlers, destination):
+        """Save every confirmed Guild League participant in the same transaction.
+
+        Args:
+            database: Connection holding the membership write transaction.
+            handlers: Current participants locked in account order.
+            destination: Configured lounge with a route back to Patriot.
+
+        Returns:
+            Updated role records in roster order.
+
+        Raises:
+            sqlite3.IntegrityError: A role lost eligibility before admission.
+        """
+        roles = []
+        for handler in handlers:
+            account = handler.account.id
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account, handler.role_id)).fetchone()
+            if role is None or role["scene_class"] != destination.exit_to or not role["hp"]:
+                raise sqlite3.IntegrityError("Guild League participant unavailable")
+            roles.append(self.save_copy_position(database, account, role, destination))
+        return roles
 
     def save_party_match(self, database, handlers, destination):
         """Save every participant in the transaction that creates the team round.

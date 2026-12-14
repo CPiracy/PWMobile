@@ -1,0 +1,163 @@
+"""Exercise Guild League readiness separately from the authored training match."""
+
+from contextlib import closing, ExitStack
+from functools import partial
+import unittest
+
+from global_game import GlobalGameServer, Scene, SceneNpc
+from global_wire import integer, scalar_fields
+import local_guild
+import local_party
+import test_global_game as fixture
+import test_global_practice as practice
+
+
+class GuildSignupTest(unittest.TestCase):
+    """Use real role connections, accepted memberships and the Patriot interaction."""
+
+    setUp = fixture.GlobalGameTest.setUp
+    serve = fixture.GlobalGameTest.serve
+    ticket = fixture.GlobalGameTest.ticket
+    connect = fixture.GlobalGameTest.connect
+    take_body = fixture.GlobalGameTest.take_body
+    take = fixture.GlobalGameTest.take
+    create = fixture.GlobalGameTest.create
+    read_scene = fixture.GlobalGameTest.read_scene
+    replies = practice.GlobalPracticeTest.replies
+
+    def test_league_checks_every_member_and_collects_only_live_replies(self):
+        """Check size, eligibility, refusal, expiry and unanimous response over TCP."""
+        accounts = {f"player{i}": f"guild-league-signup-test-account-{i}" for i in range(25)}
+        factory = partial(GlobalGameServer, scene_players=True)
+        city = Scene(6, fixture.SPAWN, npcs=(SceneNpc(99101, 3415, fixture.SPAWN, 1, 0),))
+        clients = []
+
+        assignments = {}
+
+        def states(peer):
+            """Read all signup updates already sent to a participant."""
+            packets = self.replies(peer)
+            for message, body in packets:
+                if message == 10954:
+                    fields = dict(scalar_fields(body))
+                    self.assertNotIn(peer, assignments)
+                    assignments[peer] = fields[1], fields[2], fields[5]
+            return [list(scalar_fields(body)) for message, body in packets if message == 12110]
+
+        def send(role, message=12674, payload=integer(1, 1)):
+            """Resolve a command before inspecting other participants."""
+            peer = clients[role - 1]
+            peer.send(message, payload)
+            return states(peer)
+
+        def expected(values, *, new=False):
+            """List the actual role identifiers before their corresponding readiness states."""
+            return ([(1, i) for i in range(1, len(values) + 1)]
+                    + [(2, value) for value in values] + [(3, int(new))])
+
+        lounge = Scene(517, fixture.SPAWN, instance=37, exit_to=6)
+        with self.serve(city, accounts=accounts, game_factory=factory, extra_scenes=(lounge,),
+                        starting_stats=fixture.LAB_STARTING_STATS) as (web, game), ExitStack() as stack:
+            now = 1000
+            web.clock = lambda: now
+            for index, key in enumerate(accounts.values()):
+                _, ticket = self.ticket(web, key)
+                peer = stack.enter_context(self.connect(game, ticket))
+                clients.append(peer)
+                self.take(peer, 10003)
+                role = self.create(peer, "League" + chr(65 + index))
+                self.read_scene(peer, role, class_id=6)
+                peer.send(10276, integer(1, 1))
+                self.assertEqual(states(peer), [])
+            with closing(web.connect()) as db, db:
+                team = local_party.create(db, 1)
+                local_guild.create(db, 1, "Cedar")
+                founder = local_guild.membership(db, 1)
+                for role in range(2, 26):
+                    local_guild.invite(db, founder, "player0", role)
+                    if role != 18:
+                        local_guild.accept(db, role, founder["id"])
+                    if role <= 17:
+                        local_party.join(db, role, team)
+                db.execute("UPDATE parties SET is_group = 1 WHERE id = ?", (team,))
+                db.execute("UPDATE global_role_stats SET level = 55")
+            self.assertEqual(send(1), [])
+            with closing(web.connect()) as db, db:
+                local_party.join(db, 18, team)
+            self.assertEqual(send(1), [])
+            with closing(web.connect()) as db, db:
+                local_guild.accept(db, 18, founder["id"])
+                db.execute("UPDATE global_role_stats SET level = 54 WHERE character_id = 18")
+            self.assertEqual(send(1), [])
+            with closing(web.connect()) as db, db:
+                db.execute("UPDATE global_role_stats SET level = 55 WHERE character_id = 18")
+            self.assertEqual(send(2), [])
+            self.assertEqual(send(1, 12674, integer(1, 0)), [])
+            initial = expected([1] + [0] * 17, new=True)
+            self.assertEqual(send(1), [initial])
+            for peer in clients[1:18]:
+                self.assertEqual(states(peer), [initial])
+            self.assertEqual(send(1), [])
+            self.assertEqual(send(19, 10422, b""), [])
+            self.assertEqual(send(2, 10422, integer(1, 1)), [])
+            self.assertEqual(send(2, 11646, b""), [expected([1, 2] + [0] * 16)])
+            self.assertEqual(states(clients[0]), [expected([1, 2] + [0] * 16)])
+            self.assertEqual(send(2, 10422, b""), [])
+            self.assertEqual(send(1), [initial])
+            now += 60
+            self.assertEqual(send(2, 10422, b""), [initial])
+            self.assertEqual(send(1), [initial])
+            with closing(web.connect()) as db, db:
+                local_guild.leave(db, local_guild.membership(db, 18), 18)
+                local_guild.invite(db, founder, "player0", 18)
+                local_guild.accept(db, 18, founder["id"])
+            self.assertEqual(send(2, 10422, b""), [initial])
+            with closing(web.connect()) as db, db:
+                db.execute("""
+                    CREATE TRIGGER reject_last BEFORE UPDATE OF scene_class ON global_roles
+                    WHEN NEW.character_id = 18 AND NEW.scene_class = 517
+                    BEGIN SELECT RAISE(ABORT, 'last slot unavailable'); END
+                """)
+            self.assertEqual(send(1), [initial])
+            for role in range(2, 19):
+                self.assertEqual(send(role, 10422, b"")[-1], expected([1] * role + [0] * (18 - role)))
+            self.assertFalse(assignments)
+            with closing(web.connect()) as db, db:
+                count = db.execute("SELECT COUNT(*) FROM global_roles WHERE scene_class = 6").fetchone()[0]
+                self.assertEqual(count, 25)
+                db.execute("DROP TRIGGER reject_last")
+                for role in range(19, 26):
+                    local_party.join(db, role, team)
+            for peer in clients[:18]:
+                states(peer)
+            self.assertFalse(assignments)
+            self.assertEqual(send(1), [])
+            with closing(web.connect()) as db, db:
+                db.execute("DELETE FROM party_members WHERE character_id = 25")
+            self.assertEqual(send(1), [expected([1] + [0] * 23, new=True)])
+            for peer in clients[1:24]:
+                states(peer)
+            for role in range(2, 25):
+                self.assertEqual(send(role, 10422, b"")[-1], expected([1] * role + [0] * (24 - role)))
+            self.assertEqual(states(clients[0])[-1], expected([1] * 24))
+            self.assertEqual(states(clients[24]), [])
+            self.assertEqual(send(24, 10422, b""), [])
+            for peer in clients[1:23]:
+                states(peer)
+            self.assertEqual(assignments, {peer: (517, 37, i) for i, peer in enumerate(clients[:24], 1)})
+            with closing(web.connect()) as db, db:
+                rooms = db.execute("SELECT character_id, scene_class, scene_instance FROM global_roles").fetchall()
+            self.assertEqual({tuple(row) for row in rooms}, {(i, 517, 37) for i in range(1, 25)} | {(25, 6, None)})
+            _, ticket = self.ticket(web, accounts["player0"])
+            with self.connect(game, ticket) as returning:
+                self.take(returning, 10003)
+                returning.send(11271, integer(1, 1))
+                states(returning)
+                self.assertEqual(assignments.pop(returning), (517, 37, 1))
+                returning.send(10276, integer(1, 1))
+                returning.send(10449, b"")
+                states(returning)
+                self.assertEqual(assignments[returning], (6, 1, 1))
+            with closing(web.connect()) as db:
+                count = db.execute("SELECT COUNT(*) FROM global_roles WHERE scene_class = 517").fetchone()[0]
+                self.assertEqual(count, 23)

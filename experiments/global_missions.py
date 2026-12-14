@@ -246,6 +246,12 @@ class MissionProfile:
     unlock_function: int | None = None
     unlock_function_min_level: int = 1
     turn_in_on_interaction: bool = False
+    prerequisite_any_of: tuple[int, ...] = ()
+
+    @property
+    def prerequisites(self):
+        """Return the missions that can independently satisfy the prerequisite."""
+        return (self.prerequisite_id,) if self.prerequisite_id is not None else self.prerequisite_any_of
 
     @property
     def copy_source_scene_class(self):
@@ -260,7 +266,9 @@ class MissionProfile:
         return integer(1, self.mission_id) + integer(2, 1) + active + unused * 2
 
     def prerequisite_met(self, database, role_id):
-        return self.prerequisite_id is None or mission_is_turned_in(database, role_id, self.prerequisite_id)
+        prerequisites = self.prerequisites
+        return not prerequisites or any(mission_is_turned_in(database, role_id, mission_id)
+                                        for mission_id in prerequisites)
 
     def accept(self, database, role_id, *, now=None):
         if not self.prerequisite_met(database, role_id):
@@ -406,7 +414,7 @@ def parse_missions(profile):
         mission = parse_mission(entry, prerequisite_id)
         if mission.mission_id in missions:
             raise ValueError("Duplicate mission ID")
-        if mission.prerequisite_id is not None and mission.prerequisite_id not in missions:
+        if any(prerequisite not in missions for prerequisite in mission.prerequisites):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
         missions[mission.mission_id] = mission
         prerequisite_id = mission.mission_id
@@ -416,11 +424,11 @@ def parse_missions(profile):
     for mission in missions.values():
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
-            if target is None or target.prerequisite_id != mission.mission_id or target.client_accept is not None:
+            if target is None or mission.mission_id not in target.prerequisites or target.client_accept is not None:
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
         if mission.npc is None and not mission.start_professions and mission.client_accept is None:
-            previous = missions.get(mission.prerequisite_id)
-            if previous is None or previous.auto_accept_next != mission.mission_id:
+            if not any(missions[prerequisite].auto_accept_next == mission.mission_id
+                       for prerequisite in mission.prerequisites):
                 raise ValueError("A mission without an acceptance NPC requires an automatic predecessor")
     return missions
 
@@ -488,6 +496,7 @@ def parse_mission(profile, previous_mission_id):
     early, because there is no acceptance NPC. A regular copy can specify a
     return position for its Leave action. A scripted copy can announce a first
     event that has a start message as soon as the server assigns the scene.
+    A prerequisite_any_of list replaces the single or default predecessor.
 
     Args:
         profile: Mission configuration loaded from the server profile.
@@ -499,17 +508,25 @@ def parse_mission(profile, previous_mission_id):
     Raises:
         ValueError: The profile is inconsistent or uses unsupported settings.
     """
-    optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "auto_accept_next",
-                "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul", "unlock_function",
-                "unlock_function_min_level", "turn_in_on_interaction"}
+    optional = {"experience", "items", "turn_in_npc", "silver", "prerequisite_id", "prerequisite_any_of",
+                "auto_accept_next", "start_professions", "title_id", "client_accept", "can_abandon", "skill_soul",
+                "unlock_function", "unlock_function_min_level", "turn_in_on_interaction"}
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
     scene_class, mission_id = profile["scene_class"], profile["mission_id"]
-    prerequisite_id = profile.get("prerequisite_id", previous_mission_id)
+    alternatives = profile.get("prerequisite_any_of", [])
+    if "prerequisite_any_of" in profile and (
+        "prerequisite_id" in profile or not isinstance(alternatives, list) or not alternatives
+        or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in alternatives)
+        or len(alternatives) != len(set(alternatives))
+    ):
+        raise ValueError("Mission prerequisite alternatives require distinct mission IDs and no single prerequisite")
+    prerequisite_id = profile.get("prerequisite_id", None if alternatives else previous_mission_id)
     if prerequisite_id is not None and (
         type(prerequisite_id) is not int or not 1 <= prerequisite_id <= MAX_MISSION_ID
     ):
         raise ValueError("Invalid mission prerequisite ID")
+    prerequisites = (prerequisite_id,) if prerequisite_id is not None else tuple(alternatives)
     can_abandon = profile.get("can_abandon", False)
     if type(can_abandon) is not bool:
         raise ValueError("Mission can_abandon must be a boolean")
@@ -536,7 +553,7 @@ def parse_mission(profile, previous_mission_id):
     start_professions = profile.get("start_professions", [])
     if (not isinstance(start_professions, list) or not all(map(positive_item_integer, start_professions))
             or len(start_professions) != len(set(start_professions))
-            or (start_professions and (npc is not None or prerequisite_id is not None))):
+            or (start_professions and (npc is not None or prerequisites))):
         raise ValueError("An automatic starting mission requires unique professions and no acceptance NPC or prerequisite")
     turn_in_npc = parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
     turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
@@ -572,7 +589,7 @@ def parse_mission(profile, previous_mission_id):
         if (not all(map(positive_item_integer, (destination, level, profession))) or destination == scene_class
                 or not isinstance(excluded, list)
                 or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in excluded)
-                or len(excluded) != len(set(excluded)) or {mission_id, prerequisite_id}.intersection(excluded)):
+                or len(excluded) != len(set(excluded)) or {mission_id, *prerequisites}.intersection(excluded)):
             raise ValueError("Invalid mission copy scene requirements")
         defeat_targets = values.get("defeat_targets", [])
         if (not isinstance(defeat_targets, list) or not all(map(positive_item_integer, defeat_targets))
@@ -625,12 +642,12 @@ def parse_mission(profile, previous_mission_id):
     if "client_accept" in profile:
         values = profile["client_accept"]
         scripted_copy = copy_scene is not None and bool(copy_scene.events)
-        if (npc is not None or prerequisite_id is None or not (requires_interaction or scripted_copy)
+        if (npc is not None or not prerequisites or not (requires_interaction or scripted_copy)
                 or not isinstance(values, dict) or values.keys() != {"logic_id", "min_level", "profession"}
                 or not all(map(positive_item_integer, values.values()))):
             raise ValueError("A client acceptance requires a prerequisite and an interaction or scripted copy")
         client_accept = MissionClientAccept(**values)
-    elif copy_scene is not None and npc is None and prerequisite_id is None:
+    elif copy_scene is not None and npc is None and not prerequisites:
         raise ValueError("A mission copy requires an acceptance NPC, client acceptance or an automatic predecessor")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
@@ -656,4 +673,4 @@ def parse_mission(profile, previous_mission_id):
                           start_professions=tuple(start_professions), countdown_seconds=countdown_seconds,
                           title_id=title_id, client_accept=client_accept, can_abandon=can_abandon,
                           unlock_function=unlock_function, unlock_function_min_level=unlock_function_min_level,
-                          turn_in_on_interaction=turn_in_on_interaction)
+                          turn_in_on_interaction=turn_in_on_interaction, prerequisite_any_of=tuple(alternatives))

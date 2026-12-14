@@ -11921,14 +11921,14 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(database.execute("SELECT balance FROM global_wallet").fetchone()[0], 9)
 
     def mount_skin_items_from_tables(self, *, selection=None, enabled=True, mount_profile=None,
-                                    auto_item=20136, fashion_id=91):
+                                    auto_item=20136, fashion_id=91, manual_minutes=10080):
         from global_item_data import backpack_from_tables
 
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
                   "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tBindType\tIsCanBatchUse\n")
         usable = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tUseParamC\tUseParamD\t"
                   "UseParamE\tUseParamF\tCoolDownId\n")
-        items = {auto_item: (1, 0, -1, 1), 20135: (999, 0, 10080, 1), 20137: (999, 1, 10080, 0),
+        items = {auto_item: (1, 0, -1, 1), 20135: (999, 0, 10080, 1), 20137: (999, 1, manual_minutes, 0),
                  20138: (1, 1, -1, 0), 20140: (1, 2, -1, 0)}
         for item, (stack, color_index, duration, flag) in items.items():
             common += f"{item}\t{stack}\t1\t1\t999\t-1\t0\t-1\t-1\t8\t1\t1\t0\n"
@@ -11938,6 +11938,22 @@ class GlobalGameTest(unittest.TestCase):
         bag = {"slots": 4, "items": {str(item): {"bound": True} for item in (selection or items)}}
         profiles = {str(fashion_id): [22, 7, 1, -1, -1] if mount_profile is None else mount_profile}
         return backpack_from_tables(self.directory, bag, mount_skins=profiles if enabled else None)
+
+    def test_manual_mount_voucher_uses_minutes_only_with_a_known_mount(self):
+        profile = {"colors": [22, 7, 1, -1, -1], "mount_id": 14, "charm_value": 10,
+                   "color_charm_values": [4, 8, 4, 0, 0]}
+        bag = self.mount_skin_items_from_tables(mount_profile=profile)
+        voucher = bag.items[20137]
+        self.assertEqual(voucher.mount_skin_duration_seconds, 7 * 86400)
+        self.assertEqual(voucher.mount_skin.auto_mount_id, 0)
+        self.assertEqual(voucher.mount_skin.color_id, 7)
+        self.assertEqual(bag.items[20138].mount_skin_duration_seconds, 0)
+        self.assertIsNone(bag.items[20135].mount_skin)
+        self.assertIsNone(self.mount_skin_items_from_tables().items[20137].mount_skin)
+        for minutes in (0, -2, "invalid", 2**31 // 60 + 1):
+            with self.subTest(minutes=minutes):
+                invalid = self.mount_skin_items_from_tables(mount_profile=profile, manual_minutes=minutes)
+                self.assertIsNone(invalid.items[20137].mount_skin)
 
     def test_scene_entry_opens_fashion_only_for_mount_skin_profiles(self):
         for name, bag, flags in (

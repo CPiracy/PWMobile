@@ -307,6 +307,24 @@ TCP-проверка одной Blade Soul использует штатное �
 в обоих состояниях. Смена облика и остальные типы спутников
 остаются в приёмке. [Исходный цикл](#ручная-посадка-на-gale-и-спешивание) · [#23](https://github.com/CPiracy/PWMobile/issues/23)
 
+#### Семидневный Lionlord на двух клиентах
+
+На локальном сервере в Etherblade у роли уровня 3 уже был выбран постоянный Gale.
+В сумку стенд выдал [Lionlord-Gold 20105](screenshots/lionlord-20261214/a-voucher.png).
+Use списал один предмет и сохранил облик 81 с цветом 12 без смены Gale.
+В таблице срок равен 10 080 минутам. Время применения 1797248183, окончание 1797852983.
+Игрок вручную нажал [Equip](screenshots/lionlord-20261214/a-equip.png) в Skins → Mount и сел на Lionlord.
+
+После Characters → Enter [владелец](screenshots/lionlord-20261214/a-reentry.png)
+и [наблюдатель](screenshots/lionlord-20261214/b-reentry.png) видели всадника.
+Владелец получил 12336 с обоими ID 1. Срок в базе остался прежним.
+Только часы тестового мира сдвинули на семь суток вперёд без повторного входа.
+[Владелец](screenshots/lionlord-20261214/a-expiry.png) и
+[наблюдатель](screenshots/lionlord-20261214/b-expiry.png) увидели спешивание.
+[В списке](screenshots/lionlord-20261214/a-expired-list.png) сохранился Gale, Lionlord исчез из доступных.
+Это проверка истечения срока, без покупки и ожидания семи реальных суток.
+[Тест граничного момента и повторного применения](../experiments/test_authored_mount_cosmetic.py).
+
 #### Charisma в Stats → Other
 
 После штатной выдачи и применения Amber в лабораторном APK LabMint

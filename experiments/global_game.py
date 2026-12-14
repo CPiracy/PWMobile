@@ -45,6 +45,7 @@ import global_party
 import global_party_matches
 import global_pet_feeding
 import global_phoenix
+import global_pneuma
 import global_solo_floor
 import global_practice
 import global_practice_battle
@@ -3394,6 +3395,10 @@ class GameHandler(BaseRequestHandler):
                 self.sync_missions(send_list=not self.mission_list_sent)
             if first_ack and role is not None and self.server.mission_function_unlocks:
                 self.sync_mission_function_unlocks(role, snapshot=True)
+                if self.server.pneuma:
+                    with closing(self.server.world.connect()) as database:
+                        if update := global_pneuma.snowfox_update(database, role):
+                            self.reply(global_pneuma.SYNC_PNEUMA, update)
             if first_ack and role is not None:
                 if self.server.scene_players:
                     visual = self.server.weapon_visual(self.role_id)
@@ -6658,6 +6663,10 @@ class GameHandler(BaseRequestHandler):
         if "reward_box_guid" in role.keys():
             self.reply(OPEN_REWARD_BOX, integer(1, role["reward_box_guid"]))
             return
+        if "pneuma_update" in role.keys():
+            self.publish_bag_slots(slots)
+            self.reply(global_pneuma.SYNC_PNEUMA, role["pneuma_update"])
+            return
         if "acquired_artifact" in role.keys():
             record("game_artifact_acquired", role_id=self.role_id, data_id=role["acquired_artifact"])
             self.publish_bag_slots(slots)
@@ -8809,6 +8818,8 @@ class GameHandler(BaseRequestHandler):
                 config += integer(OPEN_CURRENCY_EXCHANGE, 1) + integer(OPEN_SILVER_COIN_EXCHANGE, 1)
             if self.server.chat_frame:
                 config += integer(global_chat_frames.OPEN_CHAT_FRAME, 1)
+            if self.server.pneuma:
+                config += integer(global_pneuma.OPEN_PNEUMA, 1)
             if (gate := self.server.level_gate) is not None:
                 config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
             if (shop := self.server.token_shop) is not None:
@@ -9378,6 +9389,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and self.bigworld_chat.server_level != self.level_limits.server_level):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        self.pneuma = global_pneuma.enabled(self.missions, self.bag)
         self.fate_charms = None
         if fate_charms is not None:
             if not self.fate_presets:
@@ -9984,6 +9996,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.artifacts is not None:
                 for schema in ARTIFACT_SCHEMA:
                     database.execute(schema)
+            if self.pneuma:
+                database.execute(global_pneuma.SCHEMA)
             database.execute(TITLE_SCHEMA)
             database.execute(TITLE_SELECTION_SCHEMA)
             if self.chat_frame:
@@ -14313,6 +14327,8 @@ class GlobalGameServer(ThreadingTCPServer):
             box = self.bag.reward_box
             if box is not None:
                 additional_items = additional_items | {box.item_id}
+            if self.pneuma:
+                additional_items = additional_items | {global_pneuma.SNOWFOX_ITEM}
             prepared = item_for_use(database, role, self.bag, guid, count, additional_item_ids=additional_items)
             if prepared is None:
                 return None
@@ -14321,6 +14337,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 if stack.quantity == 1:
                     return dict(role, reward_box_guid=guid), {}, item, {}
                 return None
+            if self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM:
+                try:
+                    if not (update := global_pneuma.snowfox_update(database, role, acquire=True)):
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                except sqlite3.IntegrityError:
+                    database.rollback()
+                    return None
+                return dict(role, pneuma_update=update), slots, item, {}
             if stack.item_id == reward_item:
                 if (not role["hp"] or role["profession"] != flight.profession
                         or not flight_tutorial_claimed(database, role_id)):

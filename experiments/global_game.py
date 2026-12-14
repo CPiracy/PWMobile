@@ -4315,9 +4315,9 @@ class GameHandler(BaseRequestHandler):
         reward = activity.claim_for_payload(payload)
         if reward is None:
             return
-        day = activity.day(time())
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
+            day = activity.day(time())
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
             if role is None:
                 return

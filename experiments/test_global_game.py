@@ -19687,9 +19687,23 @@ class GlobalGameTest(unittest.TestCase):
                     defeat(client, targets[0], 1)
                     defeat(client, targets[1], 2)
 
-                    clock.return_value = boundary
-                    client.send(11174, claim)
-                    self.flush_commands(client)
+                    connect = web.connect
+
+                    def rollover_connection():
+                        """Cross the reward boundary while the claim acquires its write transaction."""
+                        database = connect()
+                        database.set_trace_callback(advance_day)
+                        return database
+
+                    def advance_day(statement):
+                        """Switch days only as the server starts the claim transaction."""
+                        if statement == "BEGIN IMMEDIATE":
+                            clock.return_value = boundary
+
+                    with patch.object(web, "connect", side_effect=rollover_connection):
+                        client.send(11174, claim)
+                        self.flush_commands(client)
+                    self.assertEqual(clock.return_value, boundary)
                     client.send(10147)
                     state(client, 0, 0)
                     defeat(client, targets[2], 1)

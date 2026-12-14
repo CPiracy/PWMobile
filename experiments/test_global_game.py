@@ -21062,16 +21062,26 @@ class GlobalGameTest(unittest.TestCase):
         """Keep the drop for another member when the finisher has no room."""
         self.check_shared_victory_pickup(prefilled=True)
 
-    def check_shared_victory_pickup(self, *, prefilled):
+    def test_party_victory_can_deliver_to_another_member(self):
+        """Draw once and announce the item only to the recipient."""
+        self.check_shared_victory_pickup(prefilled=False, draw=True)
+
+    def test_party_victory_reserves_a_full_recipients_share(self):
+        """Keep the entire lot private when a selected teammate has no space."""
+        self.check_shared_victory_pickup(prefilled=True, draw=True)
+
+    def check_shared_victory_pickup(self, *, prefilled, draw=False):
         """Check delivery to the non-finisher without duplicating a shared grant.
 
         Args:
             prefilled: Start pickup with a full bag and a matching partial stack on the other role.
+            draw: Select the second member even when the first requests pickup.
         """
         from global_inventory import BagItem, BagProfile
 
         actor, skill, item = 84301, 84302, 84303
-        scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor, 84305, (1, 0, 0), 1, 2),), party_ground_loot=True)
+        scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor, 84305, (1, 0, 0), 1, 2),),
+                      party_ground_loot=True, random_party_loot=draw)
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
                          "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
@@ -21139,6 +21149,28 @@ class GlobalGameTest(unittest.TestCase):
                 with closing(web.connect()) as database:
                     self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id = ?",
                                                       (row["obj_id"],)).fetchone()[0], 2)
+            if draw:
+                with patch("global_ground_items.choice", return_value=member) as select:
+                    first.send(10483, integer(1, row["obj_id"]))
+                    received = until(first, 12749)
+                    self.assertEqual(received[-1][1][2], 0)
+                    self.assertNotIn(10408, dict(received))
+                    delivered = until(second, 11292 if prefilled else 10408)[-1][1]
+                    if prefilled:
+                        self.assertEqual((delivered[2], delivered[3], delivered[8]), (member, item, 2))
+                        self.assertNotEqual(delivered[1], row["obj_id"])
+                    else:
+                        self.assertEqual(dict(scalar_fields(delivered[3]))[4], 2)
+                    second.send(10483, integer(1, row["obj_id"]))
+                    self.assertEqual(until(second, 12749)[-1][1][2], 1)
+                    select.assert_called_once()
+                    self.assertCountEqual(select.call_args.args[0], [leader, member])
+                with closing(web.connect()) as database:
+                    rows = database.execute("SELECT character_id, party_id, quantity FROM global_ground_drops")
+                    self.assertEqual([tuple(r) for r in rows], [(member, None, 2)] if prefilled else [])
+                    totals = database.execute("SELECT character_id, SUM(quantity) FROM global_bag GROUP BY character_id")
+                    self.assertEqual(dict(totals), {leader: 9, member: 20} if prefilled else {member: 2})
+                return
             first.send(10483, integer(1, row["obj_id"]))
             received = until(first, 12749)
             self.assertEqual(received[-1][1][2], 0)

@@ -950,6 +950,7 @@ class Scene:
     phoenix_min_level: int = 1
     maze_phase_checkpoint: tuple[float, float, float] | None = None
     party_ground_loot: bool = False
+    random_party_loot: bool = False
     copy_deadline: int | None = None
     copy_progress: bool = False
     copy_reward: dict[str, object] | None = None
@@ -1004,6 +1005,8 @@ class Scene:
             raise ValueError("Duplicate NPC ID in scene profile")
         if type(self.party_ground_loot) is not bool:
             raise ValueError("Party ground loot must be explicitly enabled")
+        if type(self.random_party_loot) is not bool or (self.random_party_loot and not self.party_ground_loot):
+            raise ValueError("A party draw requires shared ground loot")
         if type(self.phoenix_readiness) is not bool or (self.phoenix_readiness and self.class_id != global_phoenix.SOURCE):
             raise ValueError("Phoenix readiness requires explicit opt-in on scene 6")
         if (not positive_item_integer(self.phoenix_min_level)
@@ -5881,20 +5884,38 @@ class GameHandler(BaseRequestHandler):
         if (obj_id := pickup_object_id(payload)) is None:
             return
         pickup = None
+        peers = {}
+        positions = None
         with closing(self.server.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if self.scene.random_party_loot:
+                with self.server.connections_lock:
+                    peers = {player.role["id"]: (peer, player) for peer in self.server.connections
+                             if (player := peer.scene_player) is not None and player.scene is self.scene
+                             and peer.owns_scene_player(player)}
+                    positions = {key: peer.position for key, (peer, _) in peers.items()}
             if role is not None and not (self.scene.practice_recovery and role["hp"] == 0):
                 pickup = claim_ground_drop(database, self.role_id, self.scene, self.position, self.server.bag,
-                                           obj_id, kitbag_items=self.server.kitbag_items)
-        if pickup is not None:
-            slots, kitbag, party, remainder = pickup
-            record("game_bag_drop_picked_up", role_id=self.role_id, obj_id=obj_id, slots=sorted(slots), kitbag=kitbag)
+                                           obj_id, kitbag_items=self.server.kitbag_items, positions=positions)
+        if pickup is None:
+            self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, 1))
+            return
+        owner, slots, kitbag, party, remainder = pickup
+        record("game_bag_drop_picked_up", role_id=owner, picker=self.role_id, obj_id=obj_id,
+               slots=sorted(slots), kitbag=kitbag)
+        if owner == self.role_id:
             self.publish_bag_slots(slots, kitbag=kitbag)
-        self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, pickup is None))
-        if pickup is not None and party:
-            self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
+        else:
+            peer, player = peers[owner]
+            if slots:
+                peer.publish_bag_slots(slots, kitbag=kitbag, recipient_id=owner)
             if remainder is not None:
+                peer.write_reply(DROP_ITEM_INFO, remainder.packet(), expected_player=player)
+        self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, 0))
+        if party:
+            self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
+            if remainder is not None and owner == self.role_id:
                 self.reply(DROP_ITEM_INFO, remainder.packet())
 
     def sync_mount_wardrobe(self, now):

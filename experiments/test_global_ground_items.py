@@ -4,8 +4,14 @@ from contextlib import closing
 import sqlite3
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from global_ground_items import initialize_contributions, record_contribution
+from global_ground_items import (
+    GroundDrop,
+    initialize_contributions,
+    record_contribution,
+    select_recipient,
+)
 
 
 class RecordContributionTest(unittest.TestCase):
@@ -15,6 +21,7 @@ class RecordContributionTest(unittest.TestCase):
         self.database.execute("PRAGMA foreign_keys = ON")
         self.database.executescript("""
             CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY);
+            CREATE TABLE global_role_stats (character_id INTEGER PRIMARY KEY, hp INTEGER);
             CREATE TABLE parties (id INTEGER PRIMARY KEY);
             CREATE TABLE party_members (
                 character_id INTEGER PRIMARY KEY REFERENCES global_roles ON DELETE CASCADE,
@@ -28,6 +35,10 @@ class RecordContributionTest(unittest.TestCase):
             );
         """)
         self.database.executemany("INSERT INTO global_roles VALUES (?)", ((role,) for role in (10, 20, 30, 40, 50)))
+        self.database.executemany(
+            "INSERT INTO global_role_stats VALUES (?, ?)",
+            ((role, 1) for role in (10, 20, 30, 40, 50)),
+        )
         self.database.executemany("INSERT INTO parties VALUES (?)", ((party,) for party in (1, 2)))
         self.database.executemany("INSERT INTO party_members VALUES (?, ?)", ((10, 1), (20, 1), (30, 2), (40, 2)))
         self.database.execute("INSERT INTO global_shared_combat_spawns VALUES (100, 1, 900)")
@@ -36,6 +47,45 @@ class RecordContributionTest(unittest.TestCase):
 
     def contribute(self, role, amount, *, generation=1, final=False):
         return record_contribution(self.database, role, self.scene, 900, generation, amount, final=final)
+
+    def test_select_recipient_uses_only_alive_party_members_within_strict_range(self):
+        self.database.execute("UPDATE global_role_stats SET hp = 0 WHERE character_id = 20")
+        drop = GroundDrop(1, 10, 700, True, 1, (0, 0, 0), party_id=1)
+        positions = {
+            10: (99.999, 0, 0),
+            20: (1, 0, 0),
+            30: (1, 0, 0),
+            40: (1, 0, 0),
+            50: (1, 0, 0),
+        }
+
+        def choose_one(candidates):
+            self.assertEqual(set(candidates), {10})
+            return candidates[0]
+
+        with patch("global_ground_items.choice", side_effect=choose_one):
+            self.assertEqual(select_recipient(self.database, drop, positions), 10)
+
+        positions[10] = (100, 0, 0)
+        with patch("global_ground_items.choice") as choose:
+            self.assertIsNone(select_recipient(self.database, drop, positions))
+            choose.assert_not_called()
+
+    def test_select_recipient_candidate_set_does_not_depend_on_position_order(self):
+        drop = GroundDrop(2, 10, 700, True, 1, (0, 0, 0), party_id=1)
+        positions = {10: (2, 0, 0), 20: (3, 0, 0)}
+        expected = {10, 20}
+
+        for ordered_positions in (positions, dict(reversed(tuple(positions.items())))):
+            def choose_one(candidates):
+                self.assertEqual(set(candidates), expected)
+                return candidates[0]
+
+            with self.subTest(order=tuple(ordered_positions)), patch(
+                "global_ground_items.choice",
+                side_effect=choose_one,
+            ):
+                self.assertIn(select_recipient(self.database, drop, ordered_positions), expected)
 
     def test_sums_party_members_against_an_individual_solo(self):
         self.assertIsNone(self.contribute(10, 3))

@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from math import dist
+from random import choice
 from sqlite3 import IntegrityError
 
-from global_inventory import add_items, positive_item_integer, store_items
+from global_inventory import add_items, load_bag, positive_item_integer, store_items
 from global_wire import integer, real, scalar_fields
 
 
@@ -183,8 +184,28 @@ def place_ground_drop(database, role_id, scene, item_id, bound, quantity, positi
     return GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id)
 
 
-def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, kitbag_items=None):
-    """Move a nearby eligible drop into the claiming role's inventory.
+def select_recipient(database, drop, positions):
+    """Choose one living member of the owning party near the shared item.
+
+    Args:
+        database: Connection holding the pickup transaction.
+        drop: Shared ground object.
+        positions: Online role positions in the same scene instance.
+
+    Returns:
+        Selected role ID or None when no member qualifies.
+    """
+    members = database.execute("""
+        SELECT m.character_id FROM party_members AS m
+        JOIN global_role_stats AS s ON s.character_id = m.character_id
+        WHERE m.party_id = ? AND s.hp > 0
+    """, (drop.party_id,))
+    eligible = [role for role, in members if role in positions and dist(positions[role], drop.position) < 100]
+    return choice(eligible) if eligible else None
+
+
+def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, kitbag_items=None, positions=None):
+    """Move a nearby eligible drop into the selected recipient's inventory.
 
     Assign a complete drop to Knapsack when it fits, then try the Bag.
     Only a shared grant can leave a private remainder. The original source
@@ -198,9 +219,10 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
         profile: Bag capacity and item data for the current client profile.
         obj_id: Scene object identifier of the drop.
         kitbag_items: Optional set of item IDs eligible for Knapsack.
+        positions: Current room positions for a party draw, or None for free pickup.
 
     Returns:
-        The changed slots, whether they belong to Knapsack and whether the
+        The recipient, changed slots, whether they belong to Knapsack and whether the
         drop belongs to a party, and an optional private remainder. Return
         None when it cannot be picked up.
 
@@ -215,6 +237,20 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     drop = drops[0]
     if drop.item_id not in profile.items or dist(position, drop.position) > PICKUP_RADIUS:
         return None
+    picker = role_id
+    if drop.party_id is not None and scene.random_party_loot:
+        if not positions or picker not in positions:
+            return None
+        bag = load_bag(database, picker)
+        limit = profile.items[drop.item_id].max_stack
+        if not any((stack := bag.get(slot)) is None or
+                   (stack.item_id == drop.item_id and stack.bound == drop.bound and stack.quantity < limit)
+                   for slot in range(profile.slots)):
+            return None
+        recipient = select_recipient(database, drop, positions)
+        if recipient is None:
+            return None
+        role_id, position = recipient, positions[recipient]
     slots = None
     if kitbag_items is not None and drop.item_id in kitbag_items:
         slots = add_items(database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound, kitbag=True)
@@ -223,9 +259,9 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     if not in_kitbag:
         result = store_items(database, role_id, profile, drop.item_id, drop.quantity,
                              bound=drop.bound, partial=drop.party_id is not None)
-        if result is None:
+        if result is None and role_id == picker:
             return None
-        slots, excess = result
+        slots, excess = result if result is not None else ({}, drop.quantity)
         if excess:
             remainder = place_ground_drop(database, role_id, scene, drop.item_id, drop.bound, excess, position)
             if remainder is None:
@@ -233,4 +269,4 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     removed = database.execute("DELETE FROM global_ground_drops WHERE obj_id = ?", (obj_id,))
     if removed.rowcount != 1:
         raise IntegrityError("Could not remove the picked-up ground item")
-    return slots, in_kitbag, drop.party_id is not None, remainder
+    return role_id, slots, in_kitbag, drop.party_id is not None, remainder

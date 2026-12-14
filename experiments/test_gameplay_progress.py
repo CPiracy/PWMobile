@@ -15,6 +15,18 @@ class GameplayProgressTest(unittest.TestCase):
         """Keep the ticket actionable while a separate check needs the owner."""
         self.assertEqual(check_progress(self.row, [self.issue]), {5: "⚪🟠🟢"})
 
+    def test_release_filter_keeps_other_milestones_under_review(self):
+        """Keep deferred criteria open and detect drift outside the selected milestone."""
+        second = self.row.replace("#5", "#6").replace("issues/5", "issues/6")
+        table = f"### v0.1\n{self.row}\n### v0.2\n{second}"
+        issues = [self.issue | dict(number=n, milestone={"title": f"v0.{n-4} — Test"}) for n in (5, 6)]
+        self.assertEqual(check_progress(table, issues, release="v0.1"), {5: "⚪🟠🟢"})
+        self.assertEqual(check_progress(table, issues, release="v0.2"), {6: "⚪🟠🟢"})
+        self.assertEqual(check_progress(table, issues), {5: "⚪🟠🟢", 6: "⚪🟠🟢"})
+        issues[1]["milestone"] = issues[0]["milestone"]
+        with self.assertRaisesRegex(ValueError, "#6"):
+            check_progress(table, issues, release="v0.1")
+
     def test_rejects_drift(self):
         """Report changes in the title, state or checklist."""
         for change in (dict(title="⚪ Run"), dict(title="🟠 🟡 Run"), dict(state="closed"),

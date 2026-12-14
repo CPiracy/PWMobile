@@ -76,6 +76,31 @@ class ReadPolesTest(unittest.TestCase):
                         self.assertEqual(grid.supports_grounded_move(a, b, allow_swim=True),
                                          touches_corner or sector == water)
 
+    def test_diagonal_skips_the_cell_touched_only_by_a_corner(self):
+        """Neither direction of a descending diagonal visits the side cell."""
+        header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 10.0, 2, 2)
+        empty = struct.pack("<IBB", 0, 0, 0)
+        high = struct.pack("<IBBHH", 0, 1, 0, 320, 200)
+        low = struct.pack("<IBBHH", 0, 1, 0, 280, 200)
+        grid = PoleGrid(header + empty + low + high + empty)
+        start, end = (0.75, 3.2, 0.25), (0.25, 2.8, 0.75)
+        for a, b in ((start, end), (end, start)):
+            self.assertTrue(grid.supports_grounded_move(a, b))
+            self.assertFalse(grid.supports_grounded_move(a, (b[0], b[1], b[2] + 0.01)))
+
+    def test_vertical_swimming_requires_continuous_support_across_layers(self):
+        """A narrow dry gap between layers blocks both ascent and descent."""
+        start, end = (0.25, 2.0, 0.25), (0.25, 3.0, 0.25)
+        for bed, allowed in ((249, True), (250, True), (251, False)):
+            upper = struct.pack("<HH", 310, bed)
+            for lower in (struct.pack("<IBBHH", 0, 1, 1, 200, 150),
+                          struct.pack("<IBBHH", 0, 0, 2, 250, 150)):
+                cell = lower + upper
+                grid = PoleGrid(HEADER + cell * 2)
+                for a, b in ((start, end), (end, start)):
+                    with self.subTest(bed=bed, start=a, lower=lower):
+                        self.assertEqual(grid.supports_grounded_move(a, b, allow_swim=True), allowed)
+
     def test_swimming_stays_between_the_surface_and_solid_bed(self):
         wet = struct.pack("<IBBHHHH", 0, 1, 1, 200, 150, 390, 175)
         dry = struct.pack("<IBBHH", 0, 1, 0, 200, 150)

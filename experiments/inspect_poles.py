@@ -111,11 +111,15 @@ class PoleGrid:
                      for index in range(main))
 
     def in_water(self, position):
-        """Check the water intervals, raising their beds above overlapping solid intervals."""
+        """Check whether the position lies in a supported water layer."""
         x, y, z = position
+        return any(bed <= y <= surface for bed, surface in self.water_layers(x, z))
+
+    def water_layers(self, x, z):
+        """Yield water ranges with their beds raised above overlapping solids."""
         cell = self.cell_at(x, z)
         if cell is None:
-            return False
+            return
         ix, iz = cell
         header = self.offsets[ix * self.nz + iz]
         main, water = CELL.unpack_from(self.payload, header)
@@ -124,14 +128,11 @@ class PoleGrid:
                        for index in range(main)) if water else ()
         for index in range(main, main + water):
             surface, bed = INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)
-            if y > surface / 100:
-                continue
             for top, bottom in solids:
                 if bottom <= bed <= top:
                     bed = top
-            if bed / 100 <= y:
-                return True
-        return False
+            if bed <= surface:
+                yield bed / 100, surface / 100
 
     def on_ground_or_water(self, position):
         """Accept a position supported by the ground or a water interval."""
@@ -190,7 +191,6 @@ class PoleGrid:
         if abs(dy) > self.step * steps:
             return False
         x, y, z = start
-        fractions = {index / steps for index in range(1, steps)}
         boundaries = {0.0, 1.0}
         for origin, delta in ((x, dx), (z, dz)):
             if not delta:
@@ -203,9 +203,22 @@ class PoleGrid:
                 if 0 < fraction < 1:
                     boundaries.add(fraction)
         ordered = sorted(boundaries)
-        fractions.update((left + right) / 2 for left, right in zip(ordered, ordered[1:]))
-        return all(supported((x + dx * fraction, y + dy * fraction, z + dz * fraction))
-                   for fraction in fractions)
+        for left, right in zip(ordered, ordered[1:]):
+            middle = (left + right) / 2
+            cx, cz = x + dx * middle, z + dz * middle
+            low, high = sorted((y + dy * left, y + dy * right))
+            layers = [(h - self.step, h + self.step) for h in self.surfaces_at(cx, cz)]
+            if allow_swim:
+                layers.extend(self.water_layers(cx, cz))
+            for bottom, top in sorted(layers):
+                if bottom > low:
+                    return False
+                if top >= high:
+                    break
+                low = max(low, top)
+            else:
+                return False
+        return True
 
 
 def record_poles(entries, payloads, name, payload):

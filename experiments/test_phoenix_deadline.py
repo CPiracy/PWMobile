@@ -152,24 +152,27 @@ class PhoenixDeadlineTest(unittest.TestCase):
                 for role in roster[1:]:
                     local_party.join(database, role, party)
 
+            def until(client, expected):
+                """Wait across heartbeats without allowing an early room assignment."""
+                while packet := client.receive():
+                    opcode, body = packet
+                    if opcode == expected:
+                        return list(scalar_fields(body))
+                    self.assertNotEqual(opcode, 10954)
+                    if opcode == 1:
+                        client.send(2)
+                self.fail(f"Disconnected before packet {expected}")
+
             def verify_round(states, *, assigned=False, members=roster):
                 """Check the ready states and assignments on each original connection."""
                 for client in clients:
-                    while packet := client.receive():
-                        opcode, body = packet
-                        if opcode == 11354:
-                            ready = list(scalar_fields(body))
-                            break
-                        self.assertNotEqual(opcode, 10954)
-                        if opcode == 1:
-                            client.send(2)
-                    else:
-                        self.fail("Disconnected before the ready view")
+                    ready = until(client, 11354)
                     self.assertEqual([value for field, value in ready if field == 1], list(members))
                     self.assertEqual([value for field, value in ready if field == 2], states)
-                    rooms = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 10954]
-                    self.assertEqual([(fields[1], fields[2]) for fields in rooms],
-                                     [(DESTINATION, 37)] if assigned else [])
+                    if assigned:
+                        room = dict(until(client, 10954))
+                        self.assertEqual((room[1], room[2]), (DESTINATION, 37))
+                    self.assertNotIn(10954, dict(self.replies(client)))
 
             leader, member, last = clients
             leader.send(OPEN, OPEN_PAYLOAD)

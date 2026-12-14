@@ -44,13 +44,8 @@ UPGRADE_SCHEMA = """
         rank INTEGER NOT NULL CHECK (rank = 1)
     )
 """
-DELETE_UPGRADE_ON_ITEM_DELETE = """
-    CREATE TRIGGER IF NOT EXISTS delete_fate_item_upgrade_on_item_delete
-    AFTER DELETE ON global_bag
-    BEGIN
-        DELETE FROM global_fate_item_upgrades WHERE guid = OLD.guid;
-    END
-"""
+ITEM_CONTAINERS = ("global_bag", "global_depot", "global_kitbag", "global_account_storage",
+                   "global_guild_storage", "global_shop_buyback")
 DELETE_UPGRADE_ON_ITEM_CHANGE = """
     CREATE TRIGGER IF NOT EXISTS delete_fate_item_upgrade_on_item_change
     AFTER UPDATE OF item_id ON global_bag
@@ -214,13 +209,29 @@ def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slo
 
 
 def create_upgrade_schema(database):
-    """Create item-owned Fate upgrade state and remove it when an item is lost.
+    """Remove a rank only when its item leaves the last enabled container.
+
+    Transfers insert the destination before deleting the source. Refresh the
+    triggers on startup because a later profile can enable additional stores.
 
     Args:
         database: World database in the caller's schema transaction.
     """
     database.execute(UPGRADE_SCHEMA)
-    database.execute(DELETE_UPGRADE_ON_ITEM_DELETE)
+    database.execute("DROP TRIGGER IF EXISTS delete_fate_item_upgrade_on_item_delete")
+    tables = {row[0] for row in database.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    containers = [table for table in ITEM_CONTAINERS if table in tables]
+    locations = " UNION ALL ".join(
+        f"SELECT 1 FROM {table} WHERE guid = OLD.guid AND item_id = OLD.item_id" for table in containers
+    )
+    for table in containers:
+        database.execute(f"DROP TRIGGER IF EXISTS delete_fate_upgrade_from_{table}")
+        database.execute(f"""
+            CREATE TRIGGER delete_fate_upgrade_from_{table} AFTER DELETE ON {table}
+            BEGIN
+                DELETE FROM global_fate_item_upgrades WHERE guid = OLD.guid AND NOT EXISTS ({locations});
+            END
+        """)
     database.execute(DELETE_UPGRADE_ON_ITEM_CHANGE)
 
 

@@ -4080,18 +4080,22 @@ class GameHandler(BaseRequestHandler):
             return
         operation = {SHOP_BUY: "buy", SHOP_SELL: "sell", SHOP_BUYBACK: "buyback"}[message]
         shop_id = shop.shop_id if message == SHOP_SELL else arguments[0]
-        with closing(self.server.world.connect()) as database, database:
-            database.execute("BEGIN IMMEDIATE")
-            if message == SHOP_BUY:
-                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
-                if role is None:
-                    return
-                result = shop.buy(database, role, self.server.bag, *arguments,
-                                  account_id=self.account.id, clock=self.server.world.clock)
-            elif message == SHOP_SELL:
-                result = shop.sell(database, self.role_id, *arguments)
-            else:
-                result = shop.repurchase(database, self.role_id, self.server.bag, *arguments)
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                if message == SHOP_BUY:
+                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                    if role is None:
+                        return
+                    result = shop.buy(database, role, self.server.bag, *arguments,
+                                      account_id=self.account.id, clock=self.server.world.clock)
+                elif message == SHOP_SELL:
+                    result = shop.sell(database, self.role_id, *arguments)
+                else:
+                    result = shop.repurchase(database, self.role_id, self.server.bag, *arguments)
+        except sqlite3.Error as error:
+            record("game_shop_trade_failed", role_id=self.role_id, operation=operation, reason=type(error).__name__)
+            return
         if result is not None:
             record("game_shop_trade", role_id=self.role_id, shop_id=shop_id,
                    operation=operation, slots=list(result.bag_slots))
@@ -9725,7 +9729,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_fate_presets.SCHEMA)
                 if self.fate_charms is not None:
                     global_fate_presets.create_slot_schema(database)
-                    global_fate_presets.create_upgrade_schema(database)
+            if self.fate_charms is not None or database.execute("""
+                SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_fate_item_upgrades'
+            """).fetchone():
+                global_fate_presets.create_upgrade_schema(database)
             if self.card_formation is not None:
                 global_card_formation.initialize(database)
                 if (self.card_formation.upgrade_material_id is not None

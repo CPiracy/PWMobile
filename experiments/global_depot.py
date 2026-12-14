@@ -244,14 +244,14 @@ def _move_stack(database, source, destination, guid, capacity, *, eligible):
     if destination_slot is None:
         return None
 
-    removed = database.execute(f"DELETE FROM {source_table} WHERE {source_column} = ? AND guid = ?",
-                               (source_owner, guid))
-    if removed.rowcount != 1:
-        raise IntegrityError("Could not remove the storage transfer source stack")
     inserted = database.execute(f"""
         INSERT INTO {target_table} (guid, {target_column}, slot, item_id, bound, quantity)
         VALUES (?, ?, ?, ?, ?, ?)
     """, (guid, target_owner, destination_slot, item_id, bound, quantity))
     if inserted.rowcount != 1:
         raise IntegrityError("Could not store the transfer destination stack")
+    removed = database.execute(f"DELETE FROM {source_table} WHERE {source_column} = ? AND guid = ?",
+                               (source_owner, guid))
+    if removed.rowcount != 1:
+        raise IntegrityError("Could not remove the storage transfer source stack")
     return source_slot, destination_slot, stack

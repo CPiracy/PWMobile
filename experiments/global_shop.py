@@ -242,23 +242,46 @@ class Shop:
         balance += payment
         if balance > CURRENCY_BALANCE_LIMITS.get(currency, MAX_BALANCE):
             return None
-        database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, guid))
-        save_wallet_balance(database, role_id, currency, balance)
         updates = None
         if self.buyback and positive_item_integer(payment):
-            recent = list(load_buyback(database, role_id).values())
-            recent.append(Stack(item_id, guid, bool(bound), quantity))
-            recent = recent[-BUYBACK_CAPACITY:]
-            occupied = dict(enumerate(recent, BUYBACK_CAPACITY - len(recent)))
-            database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
-            database.executemany("""
-                INSERT INTO global_shop_buyback (character_id, slot, guid, item_id, bound, quantity)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, ((role_id, index, stack.guid, stack.item_id, stack.bound, stack.quantity)
-                  for index, stack in occupied.items()))
-            updates = dict.fromkeys(range(BUYBACK_CAPACITY))
-            updates.update(occupied)
+            updates = self.record_sale(database, role_id, Stack(item_id, guid, bool(bound), quantity))
+        removed = database.execute("DELETE FROM global_bag WHERE character_id = ? AND guid = ?", (role_id, guid))
+        if removed.rowcount != 1:
+            raise IntegrityError("Could not remove the sold item")
+        save_wallet_balance(database, role_id, currency, balance)
         return Trade({slot: None}, currency, balance, updates)
+
+    @staticmethod
+    def record_sale(database, role_id, stack):
+        """Right-align sales without deleting items that are still redeemable.
+
+        Move leftward rows from the beginning and rightward rows from the end
+        to preserve unique slot numbers even after several repurchases.
+        """
+        history = load_buyback(database, role_id)
+        if len(history) == BUYBACK_CAPACITY:
+            oldest = history.pop(next(iter(history)))
+            if database.execute("DELETE FROM global_shop_buyback WHERE guid = ?", (oldest.guid,)).rowcount != 1:
+                raise IntegrityError("Could not evict the oldest sale")
+        last = BUYBACK_CAPACITY - 1
+        moves = list(zip(history, range(last - len(history), last), strict=True))
+        shifts = [(dst, role_id, src) for src, dst in moves if dst < src]
+        shifts.extend((dst, role_id, src) for src, dst in reversed(moves) if dst > src)
+        moved = database.executemany(
+            "UPDATE global_shop_buyback SET slot = ? WHERE character_id = ? AND slot = ?", shifts,
+        )
+        if moved.rowcount != len(shifts):
+            raise IntegrityError("Could not compact the buyback history")
+        inserted = database.execute("""
+            INSERT INTO global_shop_buyback (character_id, slot, guid, item_id, bound, quantity)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (role_id, last, stack.guid, stack.item_id, stack.bound, stack.quantity))
+        if inserted.rowcount != 1:
+            raise IntegrityError("Could not record the sold item")
+        updates = dict.fromkeys(range(BUYBACK_CAPACITY))
+        updates.update(enumerate(history.values(), last - len(history)))
+        updates[last] = stack
+        return updates
 
     def repurchase(self, database, role_id, bag, shop_id, guid):
         """Restore the sold stack and debit its resale value within the caller's transaction."""
@@ -280,10 +303,13 @@ class Shop:
         slot = next((index for index in range(bag.slots) if index not in occupied), None)
         if balance < 0 or slot is None:
             return None
-        database.execute("""
+        inserted = database.execute("""
             INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, ?, ?, ?)
         """, (guid, role_id, slot, item_id, bound, quantity))
-        database.execute("DELETE FROM global_shop_buyback WHERE character_id = ? AND guid = ?", (role_id, guid))
+        removed = database.execute("DELETE FROM global_shop_buyback WHERE character_id = ? AND guid = ?",
+                                   (role_id, guid))
+        if inserted.rowcount != 1 or removed.rowcount != 1:
+            raise IntegrityError("Could not return the repurchased item")
         save_wallet_balance(database, role_id, currency, balance)
         return Trade({slot: Stack(item_id, guid, bool(bound), quantity)}, currency, balance, {buyback_slot: None})
 

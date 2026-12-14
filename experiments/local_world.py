@@ -1239,6 +1239,7 @@ class WorldHandler(BaseHTTPRequestHandler):
 
         Guild history is shared by current members. Party messages belong to
         the memberships present at send time, even across a leadership change.
+        Each reader's current block list filters both text and recordings.
 
         Args:
             publish: Whether to read a message from the request and publish it.
@@ -1298,7 +1299,9 @@ class WorldHandler(BaseHTTPRequestHandler):
                         history.append((audience, message))
                         result = {"message": message}
                     else:
-                        result = {"messages": [message for audience, message in history if reader in audience]}
+                        blocked = friends.blocked_chat_sender_ids(database, character_id)
+                        result = {"messages": [message for audience, message in history
+                                               if reader in audience and message["author"]["id"] not in blocked]}
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1906,6 +1909,8 @@ class LocalWorldServer(ThreadingHTTPServer):
         evict a recent sample. Drop idle buffers when any group next polls.
         Frames expire in order, so a missing cursor precedes every retained
         frame. Equal PCM payloads still represent distinct points in time.
+        Exclude listeners blocking the speaker at send time. An unread frame
+        hidden at playback is discarded for that listener alone.
 
         Args:
             database: Connection holding the current membership transaction.
@@ -1935,6 +1940,10 @@ class LocalWorldServer(ThreadingHTTPServer):
             ))
         if route == INSTANCE_SIGNAL_ROUTE:
             members = self.instance_signal_members(database, account.character_id, membership["id"], members)
+        if samples is not None:
+            blocked_by = friends.blocked_chat_recipient_ids(database, account.character_id)
+        else:
+            blocked = friends.blocked_chat_sender_ids(database, account.character_id)
         with self.accounts_lock:
             now = monotonic()
             identity = members[account.character_id]
@@ -1948,7 +1957,7 @@ class LocalWorldServer(ThreadingHTTPServer):
                     account.signal_selections[route] = selection
                 selection["receive_only"] = receive_only
             token = selection["token"] if selection is not None else None
-            active = {entry["token"] for peer in self.accounts.values()
+            active = {entry["token"]: peer.character_id for peer in self.accounts.values()
                       if (entry := peer.signal_selections.get(route)) is not None and now < peer.deadline
                       and members.get(peer.character_id) == entry["identity"]}
             for key, history in tuple(self.signal_histories.items()):
@@ -1962,7 +1971,8 @@ class LocalWorldServer(ThreadingHTTPServer):
                 campaign.require(not selection["receive_only"], "group_signal_receive_only")
                 message = {"sender_id": account.character_id, "samples": samples}
                 history = self.signal_histories.setdefault(group, deque(maxlen=GROUP_SIGNAL_LIMIT))
-                history.append((now + GROUP_SIGNAL_SECONDS, token, active - {token}, message, secrets.token_hex(16)))
+                audience = {listener for listener, role in active.items() if listener != token and role not in blocked_by}
+                history.append((now + GROUP_SIGNAL_SECONDS, token, audience, message, secrets.token_hex(16)))
                 return {"status": "sent"}
             frames = []
             cursor = after
@@ -1971,6 +1981,9 @@ class LocalWorldServer(ThreadingHTTPServer):
                     frames.clear()
                     cursor = after
                 elif token in audience and source in active:
+                    if message["sender_id"] in blocked:
+                        audience.discard(token)
+                        continue
                     frames.append(message)
                     cursor = frame_id
             result = {"enabled": selection is not None, "samples": frames}

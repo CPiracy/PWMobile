@@ -19,6 +19,7 @@ import global_achievements
 import global_auction
 import global_bigworld_chat
 import global_card_formation
+import global_experience
 import global_fate_charms
 import global_character_names
 import global_chat_frames
@@ -967,6 +968,7 @@ class Scene:
     maze_phase_checkpoint: tuple[float, float, float] | None = None
     party_ground_loot: bool = False
     random_party_loot: bool = False
+    share_experience: bool = False
     copy_deadline: int | None = None
     copy_progress: bool = False
     copy_reward: dict[str, object] | None = None
@@ -1020,6 +1022,8 @@ class Scene:
             raise ValueError("Free wedding booking requires a wedding route and a configured guest role")
         if len({npc.server_id for npc in self.npcs}) != len(self.npcs):
             raise ValueError("Duplicate NPC ID in scene profile")
+        if type(self.share_experience) is not bool:
+            raise ValueError("Invalid shared experience flag")
         if type(self.party_ground_loot) is not bool:
             raise ValueError("Party ground loot must be explicitly enabled")
         if type(self.random_party_loot) is not bool or (self.random_party_loot and not self.party_ground_loot):
@@ -1938,7 +1942,7 @@ class GameHandler(BaseRequestHandler):
                                                    global_party.JOIN_APPLICANT_STATE)
                                     or (expected_player is not None and message in (
                                         CREATE_NPC, CREATE_PET, TARGET_HP, DELETE_OBJECT, RECEIVE_WORLD_CHAT,
-                                        BROADCAST_ATTRIBUTES,
+                                        BROADCAST_ATTRIBUTES, SYNC_ATTRIBUTES, GET_EXPERIENCE,
                                         DROP_ITEM_INFO,
                                         COPY_SCENE_PROGRESS, COPY_SCENE_RESULT,
                                         SCENE_BUILDING_UPDATE,
@@ -3726,7 +3730,7 @@ class GameHandler(BaseRequestHandler):
         """Publish the attack's committed damage, resources and rewards.
 
         Shared authored targets publish committed health to their scene.
-        Private drops follow their owner. Experience still goes to the attacker.
+        Private drops follow their owner. Shared awards follow the eligible recipients.
         Keep a counter buff before publication so a disconnect can restore its time.
 
         Args:
@@ -3736,7 +3740,7 @@ class GameHandler(BaseRequestHandler):
             announced: Whether the preparation already sent the animation start.
         """
         (impacts, direction, position, progress, activeness, unlocked,
-         return_route, award, changed_role, effect, buff, drops) = result
+         return_route, award, changed_role, effect, buff, drops, peer_awards) = result
         shared = self.server.shared_targets.get(self.scene.class_id, {})
         buff_start_ms = None
         if buff is not None:
@@ -3788,6 +3792,14 @@ class GameHandler(BaseRequestHandler):
             self.sync_attributes(changed_role)
             if changed_role["hp"] == 0:
                 self.sync_practice_life_state(changed_role)
+        for peer, player, updated, gained, advanced in peer_awards:
+            attributes = self.server.role_live_attributes(updated)
+            if attributes:
+                peer.write_reply(SYNC_ATTRIBUTES, encode_attributes(attributes), expected_player=player)
+            if advanced:
+                level = integer(1, updated["id"]) + integer(20, updated["level"])
+                peer.write_reply(BROADCAST_ATTRIBUTES, level, expected_player=player)
+            peer.write_reply(GET_EXPERIENCE, integer(1, gained), expected_player=player)
         if buff_start_ms is not None:
             self.sync_practice_counter_buff(buff_start_ms)
         if ((admission := self.server.practice_scoring.get(self.scene.class_id)) is not None
@@ -8914,6 +8926,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.has_group_copy_results = any(profile.copy_progress for profile in profiles)
         self.has_cuju_round = any(profile.class_id == CUJU_SCENE and profile.ball_round_id is not None
                                   for profile in profiles)
+        if not scene_players and any(profile.share_experience for profile in profiles):
+            raise ValueError("Shared experience requires scene players")
         if any(profile.party_ground_loot for profile in profiles) and (self.bag is None or not scene_players):
             raise ValueError("Party ground loot requires a Bag and scene players")
         self.has_duels = any(profile.duel is not None for profile in profiles)
@@ -9254,7 +9268,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(GROUPED_COMBAT_COOLDOWN_SCHEMA)
             if self.shared_targets:
                 initialize_shared_spawns(database)
-                if any(profile.party_ground_loot for profile in self.scenes.values()):
+                if any(profile.party_ground_loot or profile.share_experience for profile in self.scenes.values()):
                     initialize_contributions(database)
             if any(profile.copy_reward is not None for profile in self.scenes.values()):
                 database.execute(GROUP_COPY_REWARD_SCHEMA)
@@ -11178,14 +11192,23 @@ class GlobalGameServer(ThreadingTCPServer):
                 if saved.rowcount != 1:
                     raise sqlite3.IntegrityError("Could not save practice target result")
             owners = {}
-            if scene.party_ground_loot:
-                for actor, hp, damage in impacts:
-                    target = shared.get(actor.server_id)
-                    if target is not None and target.victory_drop is not None:
-                        owners[actor.server_id] = record_contribution(
-                            database, role_id, scene, actor.server_id, shared_health[actor.server_id].generation,
-                            damage, final=not hp,
-                        )
+            pools = {}
+            for actor, hp, damage in impacts:
+                target = shared.get(actor.server_id)
+                if target is None:
+                    continue
+                track_drop = scene.party_ground_loot and target.victory_drop is not None
+                track_exp = scene.share_experience and target.experience > 0
+                if track_exp or track_drop:
+                    ledger = [] if track_exp and not hp else None
+                    owner = record_contribution(
+                        database, role_id, scene, actor.server_id, shared_health[actor.server_id].generation,
+                        damage, final=not hp, contributions=ledger,
+                    )
+                    if track_drop and not hp:
+                        owners[actor.server_id] = owner
+                    if ledger is not None:
+                        pools[actor.server_id] = (target.experience, target.hp, actor.position, ledger)
             defeated = [actor for actor, hp, _ in impacts if not hp]
             remaining_hp = role["hp"]
             buff = None
@@ -11201,7 +11224,19 @@ class GlobalGameServer(ThreadingTCPServer):
                                          (role["hp"], role["mp"], role_id))
                 if saved.rowcount != 1:
                     raise sqlite3.IntegrityError("Could not save the role's combat resources")
-            amount = sum(self.combat_targets[scene.class_id, actor.server_id].experience for actor in defeated)
+            peer_awards = []
+            amount = sum(self.combat_targets[scene.class_id, actor.server_id].experience
+                         for actor in defeated if actor.server_id not in pools)
+            if pools:
+                shares, recipients = self.defeat_experience(database, scene, pools.values())
+                amount += shares.pop(role_id, 0)
+                for recipient, gained in shares.items():
+                    peer, player, member = recipients[recipient]
+                    if member["experience"] > MAX_EXPERIENCE - gained:
+                        database.rollback()
+                        return None
+                    updated = self.credit_experience(database, member, gained)
+                    peer_awards.append((peer, player, updated, gained, updated["level"] != member["level"]))
             award = None
             if amount:
                 if role["experience"] is None or role["experience"] > MAX_EXPERIENCE - amount:
@@ -11271,7 +11306,38 @@ class GlobalGameServer(ThreadingTCPServer):
             published_impacts = [(actor, hp, damage, shared_wire_ids.get(actor.server_id, actor.server_id))
                                  for actor, hp, damage in impacts]
             return (published_impacts, direction, npc.position, progress, activeness, unlocked,
-                    return_route, award, changed_role, effect, buff, drops)
+                    return_route, award, changed_role, effect, buff, drops, peer_awards)
+
+    def defeat_experience(self, database, scene, pools):
+        """Allocate shared rewards from one snapshot of party and room membership.
+
+        Args:
+            database: Open combat transaction containing the target defeat.
+            scene: Current instance containing the targets.
+            pools: Experience, health, position and contribution rows per target.
+
+        Returns:
+            Total per role and the scene entries eligible for notifications.
+        """
+        recipients = {}
+        positions = {}
+        parties = {}
+        for role_id, (peer, player) in self.team_peers().items():
+            if player.scene is not scene:
+                continue
+            member = database.execute(ROLE_COLUMNS + " AND c.id = ?", (peer.account.id, role_id)).fetchone()
+            if member is None or member["experience"] is None:
+                continue
+            party = local_party.party_for(database, role_id)
+            parties[role_id] = (party["id"] if party else None, member["level"])
+            recipients[role_id] = (peer, player, member)
+            positions[role_id] = peer.position
+        amounts = Counter()
+        for pool, hp, position, ledger in pools:
+            nearby = {role_id: parties[role_id] for role_id, point in positions.items()
+                      if math.dist(position, point) <= 100}
+            amounts.update(global_experience.shares(pool, hp, ledger, nearby))
+        return amounts, recipients
 
     def scene_entry_flight(self, role, scene, *, transfer):
         """Return the aircraft to restore and whether to discard an invalid flight."""

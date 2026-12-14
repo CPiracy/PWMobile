@@ -90,7 +90,7 @@ def initialize_contributions(database):
     """)
 
 
-def record_contribution(database, role_id, scene, actor_id, generation, amount, *, final):
+def record_contribution(database, role_id, scene, actor_id, generation, amount, *, final, contributions=None):
     """Credit effective damage to the membership held at the time of the hit.
 
     On defeat, combine party members and rank solo contributors separately.
@@ -105,6 +105,7 @@ def record_contribution(database, role_id, scene, actor_id, generation, amount, 
         generation: Current lifetime of the target.
         amount: Damage limited to remaining health.
         final: Whether this hit ended the encounter.
+        contributions: Optional list for the completed damage ledger before removal.
 
     Returns:
         Winning character and optional party on defeat, otherwise None.
@@ -120,6 +121,11 @@ def record_contribution(database, role_id, scene, actor_id, generation, amount, 
         raise IntegrityError("Could not save the contribution")
     if not final:
         return None
+    if contributions is not None:
+        contributions.extend(database.execute("""
+            SELECT character_id, party_id, amount FROM global_drop_contributions
+            WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?
+        """, key))
     winner = database.execute("""
         SELECT MIN(character_id), party_id FROM global_drop_contributions
         WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?

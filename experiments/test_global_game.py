@@ -21191,18 +21191,23 @@ class GlobalGameTest(unittest.TestCase):
         """Keep the entire lot private when a selected teammate has no space."""
         self.check_shared_victory_pickup(prefilled=True, draw=True)
 
-    def check_shared_victory_pickup(self, *, prefilled, draw=False):
+    def test_party_experience_is_split_between_current_nearby_members(self):
+        """Share the party award independently of the character picking up the item."""
+        self.check_shared_victory_pickup(prefilled=False, share_experience=True)
+
+    def check_shared_victory_pickup(self, *, prefilled, draw=False, share_experience=False):
         """Check delivery to the non-finisher without duplicating a shared grant.
 
         Args:
             prefilled: Start pickup with a full bag and a matching partial stack on the other role.
             draw: Select the second member even when the first requests pickup.
+            share_experience: Split experience using current party membership.
         """
         from global_inventory import BagItem, BagProfile
 
         actor, skill, item = 84301, 84302, 84303
         scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor, 84305, (1, 0, 0), 1, 2),),
-                      party_ground_loot=True, random_party_loot=draw)
+                      party_ground_loot=True, random_party_loot=draw, share_experience=share_experience)
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
                          "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
@@ -21249,6 +21254,10 @@ class GlobalGameTest(unittest.TestCase):
             second.send(12890, attack)
             result = until(second, 11468)
             with closing(web.connect()) as database:
+                if share_experience:
+                    self.assertIn((11468, {1: 4}), result)
+                    awards = database.execute("SELECT character_id, experience FROM global_role_stats")
+                    self.assertEqual(dict(awards), {leader: 4, member: 4})
                 row, = database.execute("SELECT obj_id, party_id FROM global_ground_drops")
                 self.assertEqual(row["party_id"], local_party.party_for(database, leader)["id"])
             for client, role in players:
@@ -21314,18 +21323,53 @@ class GlobalGameTest(unittest.TestCase):
         """Give the personal drop to the solo role with the larger share of effective damage."""
         self.check_shared_victory_personal_drop(party_ground_loot=True)
 
-    def check_shared_victory_personal_drop(self, *, party_ground_loot):
+    def test_shared_experience_includes_the_radius_boundary_without_an_item_drop(self):
+        """Keep out-of-range damage in the denominator after its contributor leaves."""
+        actor, skill = 771201, 771202
+        scene = Scene(771200, (0, 0, 0), npcs=(SceneNpc(actor, 771203, (1, 0, 0), 1, 2),),
+                      share_experience=True)
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1, "damage": 3,
+                         "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene.class_id, "server_id": actor, "hp": 5,
+                         "experience": 10, "shared_respawn_ms": 60_000}],
+        }
+        factory = partial(GlobalGameServer, scene_players=True)
+        for offset, expected in ((100, 6), (100.01, 0)):
+            self.database = self.directory / f"encounter-{offset}.sqlite3"
+            with self.subTest(offset=offset), self.serve(
+                scene, game_factory=factory, combat=combat, starting_stats=LAB_STARTING_STATS,
+            ) as (web, game):
+                roles, peers = [], {}
+                for account, name in (("local", "First"), ("second", "Last")):
+                    player = game.create_role(account, name + str(expected), {2: 0, 3: 1}, ())
+                    roles.append(player["id"])
+                    peers[player["id"]] = (Mock(account=Mock(id=account), position=(0, 0, 0)), Mock(scene=scene))
+                first, last = roles
+                with patch.object(game, "team_peers", return_value=peers):
+                    self.assertIsNotNone(game.attack("local", first, scene, skill, actor, visible_shared={actor: 1}))
+                    peers[first][0].position = (1 + offset, 0, 0)
+                    self.assertIsNotNone(game.attack("second", last, scene, skill, actor, visible_shared={actor: 1}))
+                self.assertEqual(game.role("local", first)["experience"], expected)
+                self.assertEqual(game.role("second", last)["experience"], 4)
+
+    def test_defeat_distributes_experience_separately_from_ground_ownership(self):
+        """Share experience by effective damage even after a rolled back defeat."""
+        self.check_shared_victory_personal_drop(party_ground_loot=True, share_experience=True)
+
+    def check_shared_victory_personal_drop(self, *, party_ground_loot, share_experience=False):
         """Check personal-drop ownership through combat, pickup and restart.
 
         Args:
             party_ground_loot: Whether the scene opts into shared ground loot.
+            share_experience: Whether to distribute experience by effective damage.
         """
         from global_inventory import BagItem, BagProfile
 
         actor_id, skill_id, item_id = 84301, 84302, 84303
         target_position = (1, 0, 0)
         scene = Scene(84304, (0, 0, 0), npcs=(SceneNpc(actor_id, 84305, target_position, 1, 2),),
-                      party_ground_loot=party_ground_loot)
+                      party_ground_loot=party_ground_loot, share_experience=share_experience)
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill_id, "min_level": 1,
                          "damage": 3, "radius": 2.5, "cooldown_ms": 1000}],
@@ -21416,8 +21460,10 @@ class GlobalGameTest(unittest.TestCase):
                 enter(second, winner, None)
                 second.send(12890, attack)
                 winner_frames = through(second)
-                self.assertIn((11468, {1: 7}), winner_frames)
+                self.assertIn((11468, {1: 3 if share_experience else 7}), winner_frames)
                 first_frames = through(first)
+                if share_experience:
+                    self.assertIn((11468, {1: 4}), first_frames)
                 if party_ground_loot:
                     owner, other = contributor, winner
                     owner_key, other_key = TEST_KEY, OTHER_KEY
@@ -21481,7 +21527,8 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual([tuple(row) for row in items], [(owner, item_id, 1, 2)])
                     self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
                     experience = database.execute("SELECT character_id, experience FROM global_role_stats")
-                    self.assertEqual(dict(experience), {contributor: 0, winner: 7})
+                    self.assertEqual(dict(experience), {contributor: 4, winner: 3} if share_experience else
+                                     {contributor: 0, winner: 7})
 
     def test_shared_target_snapshot_is_isolated_across_active_scene_transfers(self):
         scene_id, actor_id, skill_id = 1201, 77021, 77022

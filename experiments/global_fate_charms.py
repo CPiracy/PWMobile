@@ -72,13 +72,14 @@ class CharmProfile:
                 if slot_id not in self.slot_missions
                 or global_missions.mission_is_turned_in(database, role_id, self.slot_missions[slot_id])}
 
-    def state(self, database, role_id, change=None):
+    def state(self, database, role_id, change=None, *, changed_slots=None):
         """Apply one owned item action and derive the bonus from the current set.
 
         Args:
             database: Connection in the caller's transaction.
             role_id: Owned character that passed the feature level gate.
             change: Optional action for the currently selected preset.
+            changed_slots: Optional output for material changes to publish after commit.
 
         Returns:
             The active set, upgraded items and total strength contribution.
@@ -91,10 +92,14 @@ class CharmProfile:
             action = change.get("action")
             if action == "upgrade" and change.keys() == {"action", "guid"}:
                 guid = change["guid"]
-                if (type(guid) is not int or guid not in presets.slots(database, role_id, allowed_slots=allowed_slots).values()
-                        or not presets.upgrade(database, role_id, guid, item_ids=set().union(*allowed_slots.values()),
-                                               material_id=self.material_id, quantity=self.quantity)):
+                if type(guid) is not int or guid not in presets.slots(database, role_id, allowed_slots=allowed_slots).values():
                     raise RuleError("fate_upgrade_unavailable", 409)
+                spent = presets.upgrade(database, role_id, guid, item_ids=set().union(*allowed_slots.values()),
+                                        material_id=self.material_id, quantity=self.quantity)
+                if spent is None:
+                    raise RuleError("fate_upgrade_unavailable", 409)
+                if changed_slots is not None:
+                    changed_slots.update(spent)
             elif ((action == "equip" and change.keys() == {"action", "slot", "preset", "guid"}
                    and change["guid"] is not None)
                   or (action == "remove" and change.keys() == {"action", "slot", "preset"})):

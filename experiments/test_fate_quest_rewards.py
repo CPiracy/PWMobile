@@ -4,6 +4,7 @@ from functools import partial
 import unittest
 
 from global_game import GlobalGameServer
+from global_inventory import item_message
 from global_wire import integer, scalar_fields
 import test_global_game as fixture
 import test_global_practice as practice
@@ -56,13 +57,18 @@ class FateQuestRewardTest(unittest.TestCase):
                 self.assertNotEqual(first, second)
                 client.send(12895, integer(1, mission))
                 self.assertNotIn(10408, dict(self.replies(client)))
-            path = f"/characters/{role}/fate-charms"
-            for slot, guid in enumerate((first, second), 1):
-                change = {"action": "equip", "slot": slot, "preset": 0, "guid": guid}
-                self.assertEqual(request(web.server_port, "POST", path, token, change)[0], 200)
-            upgrade = {"action": "upgrade", "guid": first}
-            self.assertEqual(request(web.server_port, "POST", path, token, upgrade)[0], 200)
-            self.assertEqual(request(web.server_port, "POST", path, token, upgrade | {"guid": second})[0], 409)
+                path = f"/characters/{role}/fate-charms"
+                for slot, guid in enumerate((first, second), 1):
+                    change = {"action": "equip", "slot": slot, "preset": 0, "guid": guid}
+                    self.assertEqual(request(web.server_port, "POST", path, token, change)[0], 200)
+                upgrade = {"action": "upgrade", "guid": first}
+                self.assertEqual(request(web.server_port, "POST", path, token, upgrade)[0], 200)
+                dust_slot, = [dict(scalar_fields(body))[2] for message, body in rewards
+                              if message == 10408 and dict(scalar_fields(dict(scalar_fields(body))[3]))[1] == dust]
+                self.assertEqual([body for message, body in self.replies(client) if message == 10408],
+                                 [item_message(dust_slot, None)])
+                self.assertEqual(request(web.server_port, "POST", path, token, upgrade | {"guid": second})[0], 409)
+                self.assertNotIn(10408, dict(self.replies(client)))
         with serve() as (web, game):
             token, _ = self.ticket(web, TEST_KEY)
             self.assertEqual(request(web.server_port, "GET", path, token), (200, {

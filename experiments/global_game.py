@@ -12882,11 +12882,11 @@ class GlobalGameServer(ThreadingTCPServer):
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id
 
-    def fate_charm_state(self, account_id, role_id, change=None):
+    def fate_charm_state(self, account, role_id, change=None):
         """Read or edit the owner's selected set in a single transaction.
 
         Args:
-            account_id: Authenticated account.
+            account: Authenticated account.
             role_id: Selected character.
             change: Optional slot or rank request.
 
@@ -12899,14 +12899,19 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if self.fate_charms is None:
             raise RuleError("fate_charms_unavailable", 404)
+        changed_slots = {}
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE" if change is not None else "BEGIN")
-            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
             if role is None:
                 raise RuleError("character_not_found", 404)
             if role["level"] < (self.fate_min_level or 1):
                 raise RuleError("fate_level_required", 409)
-            return self.fate_charms.state(database, role_id, change)
+            state = self.fate_charms.state(database, role_id, change, changed_slots=changed_slots)
+        if changed_slots and (handler := self.active_handler(account, role_id)):
+            with suppress(OSError):
+                handler.publish_bag_slots(changed_slots, recipient_id=role_id)
+        return state
 
     def card_formation_state(self, account_id, role_id, *, upgrade=False):
         """Read or raise the authenticated role's authored card rank.

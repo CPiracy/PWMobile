@@ -416,7 +416,7 @@ class WorldHandler(BaseHTTPRequestHandler):
             if update and body is None:
                 return
             try:
-                state = game.fate_charm_state(account.id, role_id, body)
+                state = game.fate_charm_state(account, role_id, body)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
             except sqlite3.Error:

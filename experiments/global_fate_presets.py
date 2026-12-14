@@ -234,29 +234,30 @@ def upgrade(database, role_id, guid, *, item_ids, material_id, quantity):
         quantity: Positive quantity of material required.
 
     Returns:
-        Whether the upgrade was applied.
+        Changed backpack slots, or None when the upgrade was refused.
     """
     if (type(guid) is not int or not 0 < guid <= 2**63 - 1
             or type(material_id) is not int or material_id <= 0
             or type(quantity) is not int or quantity <= 0 or material_id in item_ids):
-        return False
+        return None
     if database.execute("SELECT 1 FROM global_roles WHERE character_id = ?", (role_id,)).fetchone() is None:
-        return False
+        return None
     item = database.execute("""
         SELECT item_id FROM global_bag WHERE guid = ? AND character_id = ? AND quantity = 1
     """, (guid, role_id)).fetchone()
     if item is None or item[0] not in item_ids:
-        return False
+        return None
     if database.execute("SELECT 1 FROM global_fate_item_upgrades WHERE guid = ?", (guid,)).fetchone() is not None:
-        return False
+        return None
     database.execute("SAVEPOINT fate_item_upgrade")
     saved = False
     try:
-        if spend_material(database, role_id, material_id, quantity) is not None:
+        changes = spend_material(database, role_id, material_id, quantity)
+        if changes is not None:
             saved = database.execute(
                 "INSERT INTO global_fate_item_upgrades (guid, rank) VALUES (?, 1)", (guid,)
             ).rowcount == 1
-        return saved
+        return changes if saved else None
     finally:
         if database.in_transaction:
             if not saved:

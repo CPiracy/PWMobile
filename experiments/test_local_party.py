@@ -606,6 +606,36 @@ class PartyTest(unittest.TestCase):
             self.command("west", "follow_stop", None)
             self.assertEqual(self.world("west")["instance"]["id"], solo["id"])
 
+    def test_explicit_default_target_survives_match_with_implicit_waiter(self):
+        """Keep the caller's target and deadline through reconnect and group creation."""
+        path = "/world/matchmaking"
+        join = {"action": "join", "require_ready": True}
+        annex = join | {"destination": "lab-annex"}
+        with self.serve():
+            self.enter("north")
+            self.enter("west")
+            waiting = self.call("north", "POST", path, join)
+            self.assertEqual(waiting["status"], "waiting")
+            self.now += 1
+            selected = self.call("north", "POST", path, annex)
+            self.assertEqual(selected, waiting | {"destination": "lab-annex"})
+            self.assertEqual(self.call("north", "POST", path, join), selected)
+            status, session = request(self.port, "POST", "/session", ACCOUNTS["north"])
+            self.assertEqual(status, 201)
+            self.tokens["north"] = session["token"]
+            self.enter("north")
+            self.assertEqual(self.call("north", "GET", path), selected)
+            proposal = self.call("west", "POST", path, join)
+            self.assertEqual((proposal["status"], proposal["destination"]), ("confirming", "lab-annex"))
+            self.assertEqual(self.call("north", "GET", path), proposal)
+            ready = {"action": "ready", "proposal_id": proposal["proposal_id"]}
+            self.assertEqual(self.call("west", "POST", path, ready), proposal | {"confirmed": True})
+            grouped = self.call("north", "POST", path, ready)
+            self.assertEqual(grouped["status"], "grouped")
+            self.assertEqual(grouped["party"]["leader_id"], self.roles["north"])
+            self.assertEqual(grouped["party"]["destination"], "lab-annex")
+            self.assertEqual(self.call("north", "POST", path, annex), grouped)
+
     def test_matchmaking_waits_and_two_roles_reach_the_same_annex_after_restart(self):
         path = "/world/matchmaking"
         with self.serve():

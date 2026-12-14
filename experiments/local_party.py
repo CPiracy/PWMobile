@@ -307,6 +307,8 @@ def update_matchmaking(database, queue, character_id, account_id, now, body, *, 
     A proposal can be withdrawn by any participant after its deadline.
     Confirming readiness requires a proposal whose deadline is still in the future.
     A waiting entry may switch destinations before a proposal is made.
+    Explicitly selecting the implicit default preserves the waiting entry's
+    position and deadline while binding the eventual match to that destination.
     The caller publishes this copy only after committing the transaction.
 
     Args:
@@ -355,6 +357,8 @@ def update_matchmaking(database, queue, character_id, account_id, now, body, *, 
     if entry is not None and entry.expires_at > now:
         require(entry.require_ready == require_ready, "match_queue_mode_conflict")
         if (entry.destination or DEFAULT_MATCH_DESTINATION) == effective_destination:
+            if entry.proposal_id is None and entry.destination is None and destination is not None:
+                queue[character_id] = replace(entry, destination=destination)
             return
         require(entry.proposal_id is None, "match_proposal_destination_locked")
     cancel_matchmaking(queue, character_id)

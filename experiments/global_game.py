@@ -4094,6 +4094,8 @@ class GameHandler(BaseRequestHandler):
                 else:
                     result = shop.repurchase(database, self.role_id, self.server.bag, *arguments)
         except sqlite3.Error as error:
+            if message == SHOP_BUY or not shop.buyback:
+                raise
             record("game_shop_trade_failed", role_id=self.role_id, operation=operation, reason=type(error).__name__)
             return
         if result is not None:

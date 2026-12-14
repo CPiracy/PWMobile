@@ -720,8 +720,12 @@ class GlobalGameTest(unittest.TestCase):
         """Deliver one winner item with an early target result and preserve it on restart."""
         self.check_authored_match_result(scene_class=147, finish_on_target=True, reward=True)
 
+    def test_native_guild_league_rejects_attacks_in_both_authored_home_zones(self):
+        """Keep the score and cooldown intact until the attacker leaves both homes."""
+        self.check_authored_match_result(scene_class=147, protect_homes=True)
+
     def check_authored_match_result(self, *, tied_points=None, reward=False, scene_class=229402,
-                                    finish_on_target=False, race_target=False):
+                                    finish_on_target=False, race_target=False, protect_homes=False):
         """Exercise an authored battle over TCP and repeat entry after restart.
 
         Args:
@@ -742,6 +746,7 @@ class GlobalGameTest(unittest.TestCase):
                 {"id": army_b, "name": "Blue Orchard", "home": (20, 0, 31)},
             ], "score_target": target,
             **({"finish_on_target": True} if finish_on_target else {}),
+            **({"home_safe_radius": 1} if protect_homes else {}),
             **({"reward": {"item_id": reward_item, "quantity": 1}} if reward else {})},
         })
         combat = {
@@ -936,6 +941,12 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(scores(commands(first)), [])
                 self.assertEqual(scores(commands(second)), [])
 
+                if protect_homes:
+                    for point in ((18, 0, 27), (17, 0, 27), (20, 0, 30)):
+                        first.send(13032, position(point))
+                        first.send(12890, attack)
+                        self.assertFalse(any(message in (10672, 13057) for message, _ in commands(first)))
+                    first.send(13032, position((16.99, 0, 27)))
                 scored_roles = roles[:2] if tied_points else roles[:1] if not tie else []
                 if race_target:
                     first.send(12890, attack)

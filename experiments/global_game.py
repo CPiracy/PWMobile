@@ -811,6 +811,7 @@ class PracticeBattle:
     score_target: int | None = None
     reward: dict[str, int] | None = None
     finish_on_target: bool = False
+    home_safe_radius: float | None = None
 
     def __post_init__(self):
         """Validate the battle schedule, sides and optional target finish.
@@ -829,6 +830,10 @@ class PracticeBattle:
             raise ValueError("A practice score target must be a positive actor ID")
         if type(self.finish_on_target) is not bool or (self.finish_on_target and self.score_target is None):
             raise ValueError("Finishing on target requires an explicit practice score target")
+        if self.home_safe_radius is not None and (
+            type(self.home_safe_radius) not in (int, float) or not 0 < self.home_safe_radius <= 1e7
+        ):
+            raise ValueError("A practice home safe radius must be positive and within scene bounds")
         if self.reward is not None and (
             not isinstance(self.reward, dict) or self.reward.keys() != {"item_id", "quantity"}
             or not all(positive_item_integer(self.reward[field]) for field in ("item_id", "quantity"))
@@ -11101,6 +11106,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             position = tuple(role[axis] for axis in "xyz")
             health = load_target_health(database, role_id, scene)
+            if (match := self.practice_battles.get(scene.class_id)) is not None:
+                radius = match.battle.home_safe_radius
+                if radius is not None and any(math.dist(position, army.home) <= radius for army in match.battle.armies):
+                    return None
             blocked_score_target = None
             if (admission := self.practice_scoring.get(scene.class_id)) is not None:
                 battle = admission.battle

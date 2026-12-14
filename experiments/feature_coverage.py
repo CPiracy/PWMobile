@@ -25,7 +25,7 @@ class Action:
     level: str
 
 
-def parse_ledger(text):
+def parse_ledger(text, *, release=None):
     """Load action rows and reject ambiguous or incomplete entries.
 
     Stable IDs distinguish a change in support from a newly listed action.
@@ -33,6 +33,7 @@ def parse_ledger(text):
 
     Args:
         text: Markdown ledger containing action tables.
+        release: Optional target release to select after validating the full ledger.
 
     Returns:
         A dictionary mapping stable IDs to actions.
@@ -65,7 +66,16 @@ def parse_ledger(text):
         actions[key] = Action(group, title, target, level)
     if not actions:
         raise ValueError(f"{LEDGER}: no player actions")
-    return actions
+    if release is None:
+        return actions
+    if release not in ("v0.1", "v0.2"):
+        raise ValueError(f"Unknown release {release}")
+    selected = {}
+    for key, action in actions.items():
+        voice = key.startswith("chat-voice-") or key == "chat-speech-to-text"
+        if release == ("v0.2" if voice else "v0.1"):
+            selected[key] = action
+    return selected
 
 
 def count_support(actions):
@@ -136,16 +146,17 @@ def main():
     """Report the current ledger and optionally compare it with a Git revision."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", metavar="REF", help="Compare support levels with a Git revision")
+    parser.add_argument("--release", choices=("v0.1", "v0.2"), help="Limit both snapshots to a release")
     args = parser.parse_args()
     try:
-        current = parse_ledger((ROOT / LEDGER).read_text(encoding="utf-8"))
+        current = parse_ledger((ROOT / LEDGER).read_text(encoding="utf-8"), release=args.release)
         changes = None
         if args.base is not None:
             result = subprocess.run(
                 ["git", "-C", str(ROOT), "show", "--end-of-options", f"{args.base}:{LEDGER}"],
                 capture_output=True, encoding="utf-8", check=True,
             )
-            changes = compare_actions(parse_ledger(result.stdout), current)
+            changes = compare_actions(parse_ledger(result.stdout, release=args.release), current)
     except subprocess.CalledProcessError:
         parser.exit(1, f"Could not read {LEDGER} at {args.base}.\n")
     except (OSError, ValueError) as error:

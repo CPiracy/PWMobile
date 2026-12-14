@@ -29,6 +29,20 @@ class FeatureCoverageTest(unittest.TestCase):
         self.assertEqual(levels, {("PW-BAG", "Global"): 1, ("PW-BAG", "Стенд"): 1, ("PW-QUEST", "Сверено"): 1})
         self.assertEqual(candidates, {"PW-BAG": 1})
 
+    def test_release_scope_preserves_validation_and_separates_voice_from_text(self):
+        """Keep deferred voice candidates out of the text release without hiding errors."""
+        ledger = HEADER + """| chat-party | PW-CHAT | Написать | Учтено | Стенд | [Чат](chat.md) |
+| chat-voice-army | PW-CHAT | Позвонить | Уточнить | Открыто | Нет комнаты |
+| chat-speech-to-text | PW-CHAT | Надиктовать | Учтено | Открыто | Нет распознавания |
+"""
+        current = parse_ledger(ledger, release="v0.1")
+        later = parse_ledger(ledger, release="v0.2")
+        self.assertEqual(set(current), {"chat-party"})
+        self.assertEqual(set(later), {"chat-voice-army", "chat-speech-to-text"})
+        self.assertEqual(current | later, parse_ledger(ledger))
+        with self.assertRaises(ValueError):
+            parse_ledger(ledger.replace("chat-voice-army", "chat-speech-to-text"), release="v0.1")
+
     def test_comparison_distinguishes_progress_and_scope_changes(self):
         """Compare pre-existing target actions by ID even when titles change."""
         pending = Action("PW-QUEST", "Сдать задание", "Учтено", "Открыто")

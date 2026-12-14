@@ -1,0 +1,144 @@
+"""Check per-role floor progression on the local TCP listener."""
+
+from contextlib import closing
+from functools import partial
+import unittest
+
+from global_game import GlobalGameServer, Scene, SceneNpc
+from global_solo_floor import Door, SoloFloor
+from global_wire import blob, integer, scalar_fields
+import test_global_game as fixture
+import test_global_practice as practice
+
+
+class SoloFloorTest(unittest.TestCase):
+    """Two clients share a map layout but never share completion."""
+
+    setUp = fixture.GlobalGameTest.setUp
+    serve = fixture.GlobalGameTest.serve
+    ticket = fixture.GlobalGameTest.ticket
+    connect = fixture.GlobalGameTest.connect
+    take_body = fixture.GlobalGameTest.take_body
+    take = fixture.GlobalGameTest.take
+    create = fixture.GlobalGameTest.create
+    read_scene = fixture.GlobalGameTest.read_scene
+    replies = practice.GlobalPracticeTest.replies
+
+    def floor_server(self):
+        """Configure two different destinations with identical spawn coordinates."""
+        point = fixture.SPAWN
+        doors = [{"scene_class": scene, "object_id": obj, "data_id": obj + 100, "position": list(point)}
+                 for scene, obj in ((3552, 901), (3557, 902))]
+        first = Scene(3551, point, exit_to=6, instance=37, copy_deadline=1100,
+                      solo_floor={"layer": 1, "region": 1, "boss_id": 7001, "doors": doors},
+                      npcs=(SceneNpc(7001, 702, point, 1, 2),))
+        after = [Scene(key, point, instance=key, exit_to=6, solo_floor={"layer": 2, "region": region})
+                 for key, region in ((3552, 2), (3557, 7))]
+        combat = {"attacks": [{"profession": 1, "skill_id": 7002, "min_level": 1,
+                               "damage": 1, "radius": 3, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": 3551, "server_id": 7001, "hp": 1}]}
+        return self.serve(first, extra_scenes=(Scene(6, point), *after), combat=combat,
+                          game_factory=partial(GlobalGameServer, scene_players=True),
+                          starting_stats=fixture.LAB_STARTING_STATS)
+
+    def acknowledge(self, client, layer, region):
+        """Check activation after the client acknowledges the assigned scene."""
+        client.send(10276, integer(1, 1))
+        packets = dict(self.replies(client))
+        self.assertNotIn(12507, packets)
+        fight = dict(scalar_fields(packets[10044]))[2]
+        self.assertEqual(dict(scalar_fields(fight)), {1: layer, 3: region})
+        return packets
+
+    def test_choice_is_personal_and_restored_after_restart(self):
+        """Gate both routes, reject malformed selections and persist only the chosen one."""
+        choose = integer(1, 1)
+        attack = integer(1, 7002) + integer(2, 7001)
+        with (self.floor_server() as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as a,
+              self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as b):
+            web.clock = lambda: 1000
+            for client, name in ((a, "Teal"), (b, "Amber")):
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, class_id=3551)
+                self.assertNotIn(10358, self.acknowledge(client, 1, 1))
+            a.send(12933, choose + integer(2, 0))
+            self.assertNotIn(10954, dict(self.replies(a)))
+            a.send(12890, attack)
+            packets = self.replies(a)
+            doors = dict(packets)[10358]
+            actors = [dict(scalar_fields(dict(scalar_fields(body))[1])) for msg, body in packets if msg == 10870]
+            self.assertEqual([(actor[1], actor[2]) for actor in actors], [(901, 1001), (902, 1002)])
+            self.assertEqual([(i, dict(scalar_fields(body))[1]) for i, body in scalar_fields(doors)],
+                             [(1, 2), (2, 7)])
+            b.send(12933, choose + integer(2, 0))
+            self.assertNotIn(10954, dict(self.replies(b)))
+            b.send(12890, attack)
+            self.assertIn(10358, dict(self.replies(b)))
+            for invalid in (choose, choose + integer(2, 2), choose + integer(2, 0) * 2, integer(1, 2) + integer(2, 0)):
+                a.send(12933, invalid)
+                self.assertNotIn(10954, dict(self.replies(a)))
+            with closing(web.connect()) as db:
+                db.execute("""CREATE TRIGGER reject_floor BEFORE UPDATE OF scene_class ON global_roles
+                              WHEN NEW.scene_class = 3552 BEGIN SELECT RAISE(ABORT, 'busy'); END""")
+                a.send(12933, choose + integer(2, 0))
+                self.assertNotIn(10954, dict(self.replies(a)))
+                self.assertEqual(game.role("local", 1)["scene_class"], 3551)
+                db.execute("DROP TRIGGER reject_floor")
+            a.send(12933, choose + integer(2, 0))
+            self.assertEqual(dict(scalar_fields(dict(self.replies(a))[10954]))[1], 3552)
+            self.assertNotIn(10358, self.acknowledge(a, 2, 2))
+        with self.floor_server() as (web, game):
+            web.clock = lambda: 1101
+            for key, role, scene, region in ((fixture.TEST_KEY, 1, 3552, 2), (fixture.OTHER_KEY, 2, 3551, 1)):
+                with self.connect(game, self.ticket(web, key)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], scene)
+                    view = self.acknowledge(client, 2 if role == 1 else 1, region)
+                    if role == 2:
+                        self.assertEqual(view[10358], doors)
+                        client.send(12933, choose + blob(2, b"\x01"))
+                        self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 3557)
+                        self.acknowledge(client, 2, 7)
+                    client.send(10449)
+                    self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
+
+    def test_expired_floor_does_not_open_for_a_late_defeat(self):
+        """Refuse the hit at the deadline before damage is saved."""
+        with (self.floor_server() as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            web.clock = lambda: 1099
+            self.take(client, 10003)
+            role = self.create(client, "Tempo")
+            self.read_scene(client, role, class_id=3551)
+            self.acknowledge(client, 1, 1)
+            web.clock = lambda: 1100
+            client.send(12890, integer(1, 7002) + integer(2, 7001))
+            self.assertNotIn(10358, dict(self.replies(client)))
+            client.send(12933, integer(1, 1) + integer(2, 1))
+            self.assertNotIn(10954, dict(self.replies(client)))
+            with closing(web.connect()) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM global_combat_targets").fetchone()[0], 0)
+
+    def test_invalid_floor_never_advertises_incomplete_routes(self):
+        """Reject ambiguous objects and routes past the final layer at startup."""
+        point = fixture.SPAWN
+        doors = [{"scene_class": scene, "object_id": obj, "data_id": obj + 100, "position": list(point)}
+                 for scene, obj in ((3552, 901), (3557, 902))]
+        floor = {"layer": 1, "region": 1, "boss_id": 7001, "doors": doors}
+        for change in ({"layer": 50}, {"layer": True}, {"region": 8}, {"doors": [doors[0]]},
+                       {"doors": [doors[0], doors[0]]}, {"boss_id": False}, {"doors": [{}, {}]},
+                       {"doors": [doors[0], doors[1] | {"position": [1, 2]}]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                Scene(3551, point, exit_to=6, copy_deadline=1100, solo_floor=floor | change)
+
+    def test_typed_routes_obey_the_same_limits(self):
+        """Reject invalid profiles built in memory as well as from JSON."""
+        doors = tuple(Door(3552, obj, fixture.SPAWN, 880) for obj in (801, 802, 803))
+        with self.assertRaises(ValueError):
+            SoloFloor(2, 1, 7001, doors)
+        with self.assertRaises(ValueError):
+            SoloFloor(50, 1, 7001, doors[:2])

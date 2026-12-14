@@ -42,6 +42,7 @@ import global_party
 import global_party_matches
 import global_pet_feeding
 import global_phoenix
+import global_solo_floor
 import global_practice
 import global_practice_battle
 import global_sacred_books
@@ -1142,6 +1143,7 @@ class Scene:
     open_dynamic_level: int | None = None
     allow_pole_swim: bool = False
     exit_position: tuple[float, float, float] | None = None
+    solo_floor: global_solo_floor.SoloFloor | dict | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1258,6 +1260,16 @@ class Scene:
             object.__setattr__(self, "exit_position", tuple(self.exit_position))
         if self.copy_deadline is not None and (not positive_item_integer(self.copy_deadline) or self.exit_to is None):
             raise ValueError("A copy deadline requires a positive epoch second and an exit destination")
+        if self.solo_floor is not None:
+            floor = self.solo_floor
+            if not isinstance(floor, global_solo_floor.SoloFloor):
+                floor = global_solo_floor.SoloFloor.parse(floor)
+            if (self.exit_to is None or self.copy_progress or self.random_party_loot
+                    or (floor.doors and self.copy_deadline is None)
+                    or any(not valid_position(d.position) or (self.ground and not self.ground.on_surface(d.position))
+                           or any(d.object_id == npc.server_id for npc in self.npcs) for d in floor.doors)):
+                raise ValueError("Invalid solo floor exit, deadline or door placement")
+            object.__setattr__(self, "solo_floor", floor)
         if type(self.copy_progress) is not bool or (self.copy_progress and self.copy_deadline is None):
             raise ValueError("Copy progress requires a configured copy deadline")
         if self.copy_reward is not None:
@@ -1573,8 +1585,16 @@ class ScenePlayer:
     weapon_visual: int
 
     @property
-    def room(self):
+    def assignment(self):
+        """Return the public scene identifiers used by group messages."""
         return self.scene.class_id, self.scene.instance
+
+    @property
+    def room(self):
+        """Include the owner when routing visibility in a private instance."""
+        if self.scene.solo_floor is not None:
+            return (*self.assignment, self.role["id"])
+        return self.assignment
 
     def packet(self, position, level, world_id, membership, mount_skin=None, *, costume_visual=None,
                costume_color=None):
@@ -2690,6 +2710,10 @@ class GameHandler(BaseRequestHandler):
         if (message in (global_phoenix.OPEN, global_phoenix.ANSWER)
                 and self.server.phoenix_readiness is not None):
             return self.server.phoenix_readiness.handle(self.server, self, message, transform(body, self.nonce))
+        if message == global_solo_floor.REQUEST:
+            if self.scene_acknowledged and not self.role_selection_pending and self.scene.solo_floor:
+                self.choose_floor_door(transform(body, self.nonce))
+            return
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
                 self.use_mission_portal(transform(body, self.nonce))
@@ -3196,6 +3220,12 @@ class GameHandler(BaseRequestHandler):
                         self.publish_copy_victory(victory)
                     elif role is not None and self.scene.copy_deadline is not None:
                         self.reply(COPY_SCENE_LEFT_TIME, integer(1, self.scene.copy_deadline))
+                    if role is not None and (floor := self.scene.solo_floor):
+                        self.reply(global_solo_floor.SYNC, floor.sync())
+                        if floor.doors:
+                            with closing(self.server.world.connect()) as database:
+                                if self.floor_cleared(database, role):
+                                    self.publish_floor_doors(floor)
                     if phase is not None and victory is None:
                         copy = copy_quest.copy_scene
                         early_announcement = phase == 0 and copy.announce_first_event_on_assignment
@@ -4090,6 +4120,10 @@ class GameHandler(BaseRequestHandler):
             self.sync_attributes(changed_role)
             if changed_role["hp"] == 0:
                 self.sync_practice_life_state(changed_role)
+        if ((floor := self.scene.solo_floor) and floor.doors
+                and any(npc.server_id == floor.boss_id and hp == 0 for npc, hp, _, _ in impacts)
+                and (changed_role is None or changed_role["hp"] > 0)):
+            self.publish_floor_doors(floor)
         for peer, player, updated, gained, advanced in peer_awards:
             attributes = self.server.role_live_attributes(updated)
             if attributes:
@@ -7998,6 +8032,38 @@ class GameHandler(BaseRequestHandler):
         finally:
             self.server.broadcast_home_update(self, owner, SYNC_HOME_DATA, snapshot)
 
+    def publish_floor_doors(self, floor):
+        """Create both exit actors before referencing their IDs in the choice panel."""
+        for door in floor.doors:
+            actor = SceneNpc(door.object_id, door.data_id, door.position, 1, 1)
+            self.reply(CREATE_NPC, npc_message(actor))
+        self.reply(global_solo_floor.DOORS, floor.choices(self.server.scenes))
+
+    def floor_cleared(self, database, role):
+        """Read only this character's saved completion in the current instance."""
+        scene = self.scene
+        return (role is not None and role["hp"] > 0 and role["scene_class"] == scene.class_id
+                and role["scene_instance"] == scene.instance
+                and load_target_health(database, self.role_id, scene).get(scene.solo_floor.boss_id) == 0)
+
+    def choose_floor_door(self, payload):
+        """Commit a personal route after checking the active instance and boss in one transaction."""
+        door = self.scene.solo_floor.choose(payload)
+        if door is None:
+            return
+        destination = self.server.scenes[door.scene_class]
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if not self.floor_cleared(database, role):
+                    return
+                role = self.server.save_copy_position(database, self.account.id, role, destination)
+        except sqlite3.Error as error:
+            record("game_floor_choice_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
+        self.enter_scene(role, destination=destination)
+
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.
 
@@ -8395,7 +8461,7 @@ class GameHandler(BaseRequestHandler):
             previous_position = position
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
-        elif (scene.copy_progress or scene.mission_portal is not None) and role["scene_instance"] != scene.instance:
+        elif (scene.copy_progress or scene.solo_floor or scene.mission_portal) and role["scene_instance"] != scene.instance:
             position_to_save = position
         try:
             scene_entry = self.server.persist_scene_entry(
@@ -9584,8 +9650,20 @@ class GlobalGameServer(ThreadingTCPServer):
                 if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
+        for profile in profiles:
+            floor = profile.solo_floor
+            if floor is None:
+                continue
+            if (profile.class_id in self.shared_targets or profile.class_id in self.copy_event_quests
+                    or (floor.doors and (profile.class_id, floor.boss_id) not in self.combat_targets)):
+                raise ValueError("A solo floor requires private targets and a configured boss for doors")
+            for door in floor.doors:
+                destination = self.scenes.get(door.scene_class)
+                if (destination is None or destination.solo_floor is None
+                        or destination.solo_floor.layer != floor.layer + 1):
+                    raise ValueError("A solo floor door must lead to the next layer")
         if any(profile.copy_deadline is not None and profile.class_id not in self.shared_targets
-               for profile in profiles):
+               and profile.solo_floor is None for profile in profiles):
             raise ValueError("A copy deadline requires shared combat targets")
         for profile in profiles:
             for portal in profile.mission_portals:
@@ -10390,7 +10468,7 @@ class GlobalGameServer(ThreadingTCPServer):
         members = global_party.team_members(database, team_id)
         if not members or len(members) > global_party.TEAM_SIZE:
             return []
-        rooms = {role_id: player.room for role_id, (_, player) in peers.items()}
+        rooms = {role_id: player.assignment for role_id, (_, player) in peers.items()}
         partner_guids = ()
         if self.partnership_snapshots:
             partner_guids = (NO_PARTNER,) * len(members)
@@ -10582,7 +10660,7 @@ class GlobalGameServer(ThreadingTCPServer):
         sender = peers[inviter_id][1]
         offer = TeamInvitation(sign, inviter_id, team_id, membership_id, leadership_revision,
                                now + local_party.INVITE_SECONDS,
-                               global_party.invite_message(sender.role, sign, sender.room))
+                               global_party.invite_message(sender.role, sign, sender.assignment))
         self.team_invites.setdefault(invitee_id, deque()).append(offer)
         return self.next_team_invitation(invitee_id, peers)
 
@@ -10662,7 +10740,7 @@ class GlobalGameServer(ThreadingTCPServer):
         while remaining and remaining[0].shown_until is None:
             request = remaining[0]
             applicant_id = request.applicant.role["id"]
-            body = global_party.join_request_prompt(database, applicant_id, request.applicant.room)
+            body = global_party.join_request_prompt(database, applicant_id, request.applicant.assignment)
             if body is None:
                 remaining.popleft()
                 continue
@@ -11724,10 +11802,11 @@ class GlobalGameServer(ThreadingTCPServer):
             shared_wire_ids = {}
             primary_actor_id = target_id
             shared_now = None
-            if shared:
+            if scene.copy_deadline is not None or shared:
                 now = self.world.clock()
                 if scene.copy_deadline is not None and now >= scene.copy_deadline:
                     return None
+            if shared:
                 shared_now = int(now * 1000)
                 room = (scene.class_id, scene.instance)
                 with self.connections_lock:

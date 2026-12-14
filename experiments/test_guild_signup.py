@@ -100,11 +100,12 @@ class GuildSignupTest(unittest.TestCase):
             self.assertEqual(send(1), [])
             self.assertEqual(send(19, 10422, b""), [])
             self.assertEqual(send(2, 10422, integer(1, 1)), [])
+            now += 19
             self.assertEqual(send(2, 11646, b""), [expected([1, 2] + [0] * 16)])
             self.assertEqual(states(clients[0]), [expected([1, 2] + [0] * 16)])
             self.assertEqual(send(2, 10422, b""), [])
             self.assertEqual(send(1), [initial])
-            now += 60
+            now += 20
             self.assertEqual(send(2, 10422, b""), [initial])
             self.assertEqual(send(1), [initial])
             with closing(web.connect()) as db, db:
@@ -155,9 +156,22 @@ class GuildSignupTest(unittest.TestCase):
                 states(returning)
                 self.assertEqual(assignments.pop(returning), (517, 37, 1))
                 returning.send(10276, integer(1, 1))
-                returning.send(10449, b"")
+                returning.send(13059, integer(1, 1))
+                self.assertEqual(states(returning), [])
+                self.assertNotIn(returning, assignments)
+                returning.send(13059, b"")
                 states(returning)
-                self.assertEqual(assignments[returning], (6, 1, 1))
+                self.assertEqual(assignments.pop(returning), (6, 1, 1))
+                returning.send(10276, integer(1, 1))
+                returning.send(13059, b"")
+                states(returning)
+                self.assertNotIn(returning, assignments)
             with closing(web.connect()) as db:
                 count = db.execute("SELECT COUNT(*) FROM global_roles WHERE scene_class = 517").fetchone()[0]
                 self.assertEqual(count, 23)
+            second = clients[1]
+            assignments.pop(second)
+            second.send(10276, integer(1, 1))
+            second.send(10449, b"")
+            states(second)
+            self.assertEqual(assignments[second], (6, 1, 2))

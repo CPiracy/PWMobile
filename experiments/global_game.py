@@ -2916,6 +2916,11 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(transform(body, self.nonce))
             return
+        if message == global_guild_signup.LEAVE_LOUNGE:
+            if (self.scene_acknowledged and not self.role_selection_pending and not body
+                    and self.scene.class_id == global_guild_signup.LOUNGE):
+                self.leave_scene()
+            return
         if (message in (global_guild_signup.REQUEST, global_guild_signup.AGREE, global_guild_signup.REFUSE)
                 and self.server.scene_players and self.scene_acknowledged and not self.role_selection_pending):
             return global_guild_signup.handle(self.server, self, message, transform(body, self.nonce))

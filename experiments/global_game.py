@@ -12442,8 +12442,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """Write every consenting member's copy destination in one transaction.
 
         The live roster was checked while holding the participating account
-        locks and the team lock. Validate the saved source and life state before
-        writing any destination, so an unavailable role leaves the group in its source.
+        locks and the team lock. Recheck the roster and the copy deadline before
+        writing any destination, so failed admission leaves the group in its source.
 
         Args:
             entries: Account ID and character ID pairs in live roster order.
@@ -12459,8 +12459,10 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE")
             roles = tuple(database.execute(ROLE_COLUMNS + " AND c.id = ?", entry).fetchone() for entry in entries)
             minimum = self.scenes[global_phoenix.SOURCE].phoenix_min_level
-            if any(role is None or role["scene_class"] != global_phoenix.SOURCE
-                   or role["hp"] == 0 or role["level"] < minimum for role in roles):
+            deadline = destination.copy_deadline
+            if (deadline is not None and self.world.clock() >= deadline
+                    or any(role is None or role["scene_class"] != global_phoenix.SOURCE
+                           or role["hp"] == 0 or role["level"] < minimum for role in roles)):
                 return None
             return tuple(self.save_copy_position(database, account_id, role, destination)
                          for (account_id, _), role in zip(entries, roles, strict=True))

@@ -123,6 +123,10 @@ class Readiness:
             now: Current time from the world clock.
             peers: Snapshot of the live game handlers and scene players.
         """
+        if self.admission_roles:
+            deadline = server.scenes[DESTINATION].copy_deadline
+            if deadline is not None and now >= deadline:
+                return
         leader = handler.role_id
         state = self._snapshot(server, leader, peers)
         if state is None:

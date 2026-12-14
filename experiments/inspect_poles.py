@@ -23,10 +23,14 @@ INTERVAL_BYTES = 4
 WIRE_HEIGHT = struct.Struct("<f")
 
 
+def wire_height(value):
+    """Round a map height to the precision of a movement coordinate."""
+    return WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(value))[0]
+
+
 def wire_interval(low, high):
     """Include the float32 representations of both closed height limits."""
-    return (min(low, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(low))[0]),
-            max(high, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(high))[0]))
+    return min(low, wire_height(low)), max(high, wire_height(high))
 
 
 def read_poles(payload, *, cell_offsets=None, populated_region_cells=None):
@@ -226,7 +230,7 @@ class PoleGrid:
         for left, right in zip(ordered, ordered[1:]):
             middle = (left + right) / 2
             cx, cz = x + dx * middle, z + dz * middle
-            low, high = sorted((y + dy * left, y + dy * right))
+            low, high = sorted((wire_height(y + dy * left), wire_height(y + dy * right)))
             layers = list(self.ground_layers(cx, cz))
             if allow_swim:
                 layers.extend(self.water_layers(cx, cz))

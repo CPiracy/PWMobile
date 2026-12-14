@@ -111,6 +111,20 @@ class ReadPolesTest(unittest.TestCase):
                     self.assertTrue(grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25),
                                                                 allow_swim=swim))
 
+    def test_downhill_crossing_checks_the_interpolated_height_at_wire_precision(self):
+        """Keep a supported slope traversable after the destination is encoded for TCP."""
+        header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 400.0, 3, 1)
+        cells = b"".join(struct.pack("<IBBHH", 0, 1, 0, y, y - 50) for y in (30175, 30093, 30047))
+        grid = PoleGrid(header + cells)
+        start = (0.25, 301.75, 0.25)
+        bits, = struct.unpack("<I", struct.pack("<f", 300.47))
+        for offset, accepted in ((0, True), (2, False)):
+            height, = struct.unpack("<f", struct.pack("<I", bits + offset))
+            end = (1.25, height, 0.25)
+            for origin, target in ((start, end), (end, start)):
+                with self.subTest(offset=offset, origin=origin):
+                    self.assertEqual(grid.supports_grounded_move(origin, target), accepted)
+
     def test_swimming_includes_wire_rounded_edges_but_not_adjacent_floats(self):
         """Accept each boundary encoded as a client float without adding a tolerance band."""
         header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 400.0, 2, 1)

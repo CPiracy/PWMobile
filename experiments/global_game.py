@@ -786,10 +786,15 @@ class PracticePet:
             elif not isinstance(self.food, global_pet_feeding.PracticePetFood):
                 raise ValueError("Invalid practice pet food profile")
 
-    @property
-    def object_id(self):
-        """Return a signed scene ID distinct from positive actors and the -1 sentinel."""
-        return -self.role_id - 1
+
+@dataclass(frozen=True)
+class SummonedPet:
+    """Hold the positive actor ID used by every viewer until recall."""
+
+    object_id: int
+    role_id: int
+    data_id: int
+    name: str
 
     def packet(self, owner_name, position):
         """Encode a pet object at its owner's current position.
@@ -2354,6 +2359,13 @@ class GameHandler(BaseRequestHandler):
                         return
                 elif requires_selection or not any(p["data_id"] == pet.data_id for p in pets):
                     return
+            if summoned:
+                occupied = {npc.server_id for npc in player.scene.npcs}
+                occupied.update(peer.role_id for peer in self.server.connections)
+                actor_id = MARKET_OBJECT_GROUP - 1
+                while actor_id in occupied:
+                    actor_id -= 1
+                pet = SummonedPet(actor_id, pet.role_id, pet.data_id, pet.name)
             self.active_practice_pet = pet if summoned else None
             listeners = [peer for peer in self.server.connections if peer is not self
                          and peer.scene_player is not None and peer.scene_player.room == player.room]

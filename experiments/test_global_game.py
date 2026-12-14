@@ -1287,7 +1287,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_tame_practice_pet_is_owned_by_the_role_and_survives_restart(self):
         """Award an authored pet once through the real skill request and restore its roster."""
-        scene_id, target_id, data_id = 970_707, 2_707_001, 970_001
+        scene_id, target_id, data_id = 970_707, (1 << 30) - 1, 970_001
         name = "Copperwing"
         spawn = (1.5, 2.0, 3.25)
         profile = self.directory / "tame-scene.json"
@@ -1368,6 +1368,8 @@ class GlobalGameTest(unittest.TestCase):
                 attributes = dict(scalar_fields(summon[1]))
                 self.assertEqual((attributes[2], attributes[7]), (data_id, name.encode()))
                 object_id = attributes[1]
+                self.assertTrue(0 < object_id < 1 << 30)
+                self.assertNotIn(object_id, (owner_id, target_id))
                 self.assertEqual(self.take(owner, 11872), {1: 1, 2: object_id})
                 owner.send(10990, integer(1, 0))
                 self.assertEqual(self.take(owner, 10528), {1: object_id})
@@ -1563,7 +1565,7 @@ class GlobalGameTest(unittest.TestCase):
         isolated = Scene(11, SPAWN, instance=2)
         factory = partial(GlobalGameServer, scene_players=True)
         summon, recall = integer(1, 1), integer(1, 0)
-        pet_id = (1 << 64) - 2
+        pet_id = None
 
         with self.serve(scene, game_factory=factory) as (web, game):
             _, owner_ticket = self.ticket(web, TEST_KEY)
@@ -1590,9 +1592,14 @@ class GlobalGameTest(unittest.TestCase):
 
                 def take_pet(client):
                     """Check the owner linkage and pet attributes on the scene socket."""
+                    nonlocal pet_id
                     packet = self.take(client, 11851)
                     self.assertEqual((packet[2], packet[3]), (owner_id, b"PetOwner"))
                     attributes = dict(scalar_fields(packet[1]))
+                    if pet_id is None:
+                        pet_id = attributes[1]
+                        self.assertTrue(0 < pet_id < 1 << 30)
+                        self.assertNotIn(pet_id, (owner_id, observer_id))
                     self.assertEqual((attributes[1], attributes[2], attributes[7]), (pet_id, 20579, b"Scout"))
                     self.assertEqual(b"".join(attributes[tag] for tag in (3, 4, 5)), struct.pack("<fff", *SPAWN))
 

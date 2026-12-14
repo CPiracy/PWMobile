@@ -2799,6 +2799,81 @@ class PartyTest(unittest.TestCase):
                 self.assertEqual(self.world("west")["position"], restored["position"])
                 self.assertEqual(self.command("west", "travel", late)["position"], [0, 0, 1])
 
+    def test_victory_portals_preserve_the_shared_result_and_distinct_destinations(self):
+        """Use two routes after shared victory and keep the original return point."""
+        inside, outside = "clear-passage", "clear-exit"
+        vault = CONTENT["scenes"]["lab-vault"]
+        portals = vault["portals"] | {
+            inside: {"at": [0, 0], "scene": "lab-vault", "arrival": [0, 1], "requires_clear": True},
+            outside: {"at": [0, 0], "scene": "lab-overlook", "arrival": [1, 0], "requires_clear": True},
+        }
+        profile = {"scenes": CONTENT["scenes"] | {"lab-vault": vault | {"portals": portals}}}
+
+        with patch.dict(CONTENT, profile):
+            with self.serve():
+                for player, entrance in (("north", "study-gate"), ("west", "vault-gate")):
+                    self.reach_vault(player, entrance)
+                self.join_party("north", "west")
+                first = self.command("north", "party_travel", "study-gate")["instance"]
+                self.command("west", "party_travel", "vault-gate")
+                for portal in (inside, outside):
+                    self.assertEqual(self.command("west", "travel", portal, status=409),
+                                     {"error": "portal_locked"})
+                self.now = first["deadline"]
+                for player, scene, position in (("north", "lab-entry", [0, 0, 3]),
+                                                ("west", "lab-field", [6, 0, 0])):
+                    expired = self.command(player, "travel", outside)
+                    self.assertEqual((expired["scene"], expired["position"]), (scene, position))
+                    self.assertEqual(expired["last_instance"], {"id": first["id"], "status": "timeout"})
+                    self.assertIsNone(expired["instance"])
+                    self.assertEqual(self.command(player, "travel", inside, status=404),
+                                     {"error": "portal_not_found"})
+
+                second = self.command("north", "party_travel", "study-gate")["instance"]
+                self.assertNotEqual(second["id"], first["id"])
+                self.command("west", "party_travel", "vault-gate")
+                self.command("north", "equip", "copper-tool")
+                for x in (1, 2):
+                    self.command("north", "move", [x, 0, 0])
+                self.command("north", "use_skill", "vault-sentinel", skill="strike")
+                self.assertEqual(self.command("west", "travel", inside, status=409),
+                                 {"error": "portal_locked"})
+                for x in (3, 4):
+                    self.command("north", "move", [x, 0, 0])
+                self.command("north", "use_skill", "vault-keeper", skill="strike")
+                self.command("north", "use_skill", "vault-keeper", skill="strike")
+                for x in (3, 2, 1):
+                    self.command("north", "move", [x, 0, 0])
+
+            with self.serve():
+                cleared = {"id": second["id"], "status": "cleared"}
+                restored = self.enter("west")["campaign"]
+                self.assertEqual(restored["last_instance"], cleared)
+                gates = {portal["id"]: portal for portal in restored["portals"]}
+                for portal in (inside, outside):
+                    self.assertTrue(gates[portal]["phase_open"])
+                shifted = self.command("west", "travel", inside)
+                self.assertEqual((shifted["scene"], shifted["position"]), ("lab-vault", [0, 0, 1]))
+                self.assertEqual(shifted["instance"], restored["instance"])
+                returned = self.command("west", "travel", "vault-exit")
+                self.assertEqual((returned["scene"], returned["position"]), ("lab-field", [6, 0, 0]))
+                self.assertEqual(returned["last_instance"], cleared)
+                self.enter("north")
+                departed = self.command("north", "travel", outside)
+                self.assertEqual((departed["scene"], departed["position"]), ("lab-overlook", [1, 0, 0]))
+                self.assertIsNone(departed["instance"])
+                self.assertEqual(departed["last_instance"], cleared)
+                self.reach_vault("south", "study-gate")
+                self.command("south", "travel", "study-gate")
+                self.assertEqual(self.command("south", "travel", outside, status=409),
+                                 {"error": "portal_locked"})
+
+            with self.serve():
+                restored = self.enter("north")["campaign"]
+                self.assertEqual((restored["scene"], restored["position"]), ("lab-overlook", [1, 0, 0]))
+                self.assertEqual(restored["last_instance"], cleared)
+                self.assertIsNone(restored["instance"])
+
     def test_failed_party_leave_preserves_active_vault_until_member_retries(self):
         """Keep the shared phase and roster when a membership removal is skipped."""
         with self.serve():

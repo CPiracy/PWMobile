@@ -708,9 +708,13 @@ class Campaign:
                 self.data.pop("dialogue")
 
     def portal_phase_open(self, portal):
-        """Check the phase of a portal's current active instance."""
+        """Check the portal against the current instance state."""
         instance = self.data["instance"]
-        return bool(instance and instance["status"] == "active" and instance["phase"] == portal["instance_phase"])
+        if portal.get("requires_clear"):
+            return bool(instance and "party_id" in instance and instance["status"] == "cleared")
+        if "instance_phase" in portal:
+            return bool(instance and instance["status"] == "active" and instance["phase"] == portal["instance_phase"])
+        return True
 
     def travel(self, target):
         """Use a portal, closing dialogue and interrupting a displaced charge.
@@ -729,7 +733,7 @@ class Campaign:
         self.reach(portal["at"], 1, "portal_out_of_range")
         require("quest" not in portal or self.quest_status(portal["quest"]) in {"active", "complete"},
                 "portal_locked")
-        require("instance_phase" not in portal or self.portal_phase_open(portal), "portal_locked")
+        require(self.portal_phase_open(portal), "portal_locked")
         if portal.get("return_to_entry"):
             require(self.data["instance"] is not None, "not_in_instance")
             self.return_from_instance("abandoned")
@@ -745,11 +749,14 @@ class Campaign:
             self.data.pop("dialogue", None)
             return
 
-        require(self.data["instance"] is None, "use_instance_exit")
+        cleared_exit = portal.get("requires_clear")
+        require(cleared_exit or self.data["instance"] is None, "use_instance_exit")
         rules = INSTANCES.get(destination)
         limit = rules.get("entry_limit") if rules and "sentinel" in rules else None
         require_position(CONTENT["scenes"][destination], position, limit)
-        if rules:
+        if cleared_exit:
+            self.leave_instance("cleared")
+        elif rules:
             self.data["instance"] = {
                 "id": secrets.token_hex(8),
                 "phase": "entry" if "sentinel" in rules else "warden",
@@ -2199,7 +2206,8 @@ class Campaign:
             ],
             "portals": [
                 {"id": name, "position": world_position(portal["at"]),
-                 **({"phase_open": self.portal_phase_open(portal)} if "instance_phase" in portal else {})}
+                 **({"phase_open": self.portal_phase_open(portal)}
+                    if "instance_phase" in portal or "requires_clear" in portal else {})}
                 for name, portal in scene["portals"].items()
             ],
             "instance": self.instance_view(),
@@ -2416,6 +2424,19 @@ def initialize(database):
         for portal in profile.get("portals", {}).values():
             if "instance_phase" in portal and (scene not in INSTANCES or portal["instance_phase"] not in phases):
                 raise ValueError(f"Scene {scene}: portal instance_phase requires a supported instance phase")
+            if "requires_clear" in portal:
+                destination = portal.get("scene")
+                arrival = portal.get("arrival")
+                if (portal["requires_clear"] is not True or scene not in INSTANCES
+                        or "instance_phase" in portal or portal.get("return_to_entry")
+                        or not isinstance(destination, str) or destination not in CONTENT["scenes"]
+                        or (destination != scene and destination in INSTANCES)
+                        or not isinstance(arrival, list) or len(arrival) != 2 or any(type(cell) is not int for cell in arrival)):
+                    raise ValueError(f"Scene {scene}: requires_clear needs an instance and a valid portal route")
+                try:
+                    require_position(CONTENT["scenes"][destination], arrival)
+                except RuleError as error:
+                    raise ValueError(f"Scene {scene}: requires_clear portal arrival is blocked") from error
     reset = CONTENT.get("skill_reset")
     if reset is not None and (
         not isinstance(reset, dict) or reset.keys() != {"requires"} or not isinstance(reset["requires"], str)

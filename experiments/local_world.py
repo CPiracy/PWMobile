@@ -445,7 +445,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                 self.reply(400, {"error": "invalid_card_upgrade_request"})
                 return
             try:
-                state = game.card_formation_state(account.id, role_id, upgrade=upgrade)
+                state = game.card_formation_state(account, role_id, upgrade=upgrade)
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
             except sqlite3.Error:

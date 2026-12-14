@@ -12946,14 +12946,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 handler.publish_bag_slots(changed_slots, recipient_id=role_id)
         return state
 
-    def card_formation_state(self, account_id, role_id, *, upgrade=False):
+    def card_formation_state(self, account, role_id, *, upgrade=False):
         """Read or raise the authenticated role's authored card rank.
 
         The optional purchase spends the backpack material and saves the rank
         under the same write transaction. Reads use a consistent snapshot.
 
         Args:
-            account_id: Authenticated account that owns the role.
+            account: Authenticated account that owns the role.
             role_id: Role whose prepared card is requested.
             upgrade: Whether to spend material to raise the card once.
 
@@ -12967,9 +12967,10 @@ class GlobalGameServer(ThreadingTCPServer):
         formation = self.card_formation
         if formation is None or formation.upgrade_material_id is None or role_id != formation.role_id:
             raise RuleError("card_formation_unavailable", 404)
+        changed_slots = None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE" if upgrade else "BEGIN")
-            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
                 raise RuleError("character_not_found", 404)
             if not formation.available(database):
                 raise RuleError("card_formation_unavailable", 404)
@@ -12977,8 +12978,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if upgrade:
                 if rank:
                     raise RuleError("card_upgrade_max_rank", 409)
-                if spend_material(database, role_id, formation.upgrade_material_id,
-                                  formation.upgrade_material_quantity) is None:
+                changed_slots = spend_material(database, role_id, formation.upgrade_material_id,
+                                               formation.upgrade_material_quantity)
+                if changed_slots is None:
                     raise RuleError("card_upgrade_material_unavailable", 409)
                 formation.save_rank(database)
                 rank = 1
@@ -12987,6 +12989,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 SELECT slot FROM global_card_formation_slot
                 WHERE character_id = ? AND array_idx = ? AND card_guid = ?
             """, (role_id, active_idx, formation.guid)).fetchone()
+        if changed_slots and (handler := self.active_handler(account, role_id)):
+            with suppress(OSError):
+                handler.publish_bag_slots(changed_slots, recipient_id=role_id)
         return {"guid": formation.guid, "card_id": formation.card_id, "rank": rank,
                 "equipped_slot": slot[0] if slot else None}
 

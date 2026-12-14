@@ -973,21 +973,19 @@ class LocalGuildTest(unittest.TestCase):
             self.act("member", "accept", guild_id=first["id"])
 
             self.call("POST", path, self.tokens["candidate"], clip, status=403)
-            self.assertEqual(self.call("POST", path, self.tokens["leader"], clip, status=201), {
-                "message": message | {"author": roles["leader"]},
-            })
-            self.assertEqual(self.call("GET", path, self.tokens["member"]), {
-                "messages": [message | {"author": roles["leader"]}],
-            })
+            sent = [self.call("POST", path, self.tokens["leader"], clip, status=201)["message"] for _ in range(2)]
+            self.assertNotEqual(sent[0].get("id"), sent[1].get("id"))
+            for recorded in sent:
+                self.assertRegex(recorded["id"], r"^[0-9a-f]{32}$")
+                self.assertEqual(recorded, message | {"author": roles["leader"], "id": recorded["id"]})
+            self.assertEqual(self.call("GET", path, self.tokens["member"]), {"messages": sent})
             self.assertEqual(self.call("GET", path, self.tokens["outsider"]), {"messages": []})
 
             self.call("POST", path, self.tokens["member"], clip | {"text": "mixed"}, status=400)
             self.call("POST", path, self.tokens["member"], {"pcm_u8": "?"}, status=400)
             oversized = {"pcm_u8": b64encode(bytes([128]) * 8_001).decode("ascii")}
             self.call("POST", path, self.tokens["member"], oversized, status=400)
-            self.assertEqual(self.call("GET", path, self.tokens["member"]), {
-                "messages": [message | {"author": roles["leader"]}],
-            })
+            self.assertEqual(self.call("GET", path, self.tokens["member"]), {"messages": sent})
 
             self.act("member", "leave")
             self.call("GET", path, self.tokens["member"], status=403)

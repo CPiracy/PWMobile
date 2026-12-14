@@ -1290,8 +1290,9 @@ class WorldHandler(BaseHTTPRequestHandler):
                     if publish:
                         message = {"author": dict(character)} | content
                         audience = {reader}
-                        if in_party:
+                        if in_party or "audio" in content:
                             message["id"] = secrets.token_hex(16)
+                        if in_party:
                             audience = {row[0] for row in database.execute(
                                 "SELECT membership_id FROM party_members WHERE party_id = ?", (membership["id"],))}
                         history.append((audience, message))

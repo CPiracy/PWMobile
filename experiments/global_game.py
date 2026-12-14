@@ -21,6 +21,7 @@ import global_battle_standings
 import global_bigworld_chat
 import global_card_formation
 import global_experience
+import global_eidolons
 import global_fate_charms
 import global_character_names
 import global_chat_frames
@@ -2451,6 +2452,10 @@ class GameHandler(BaseRequestHandler):
                     if change is not None:
                         self.sync_card_formation(change=change)
             return
+        if message == global_eidolons.SELECT:
+            if self.server.eidolon_missions and self.scene_acknowledged and not self.role_selection_pending:
+                self.sync_eidolon(transform(body, self.nonce))
+            return
         if message == global_fate_presets.SELECT_PRESET:
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
                 selected = global_fate_presets.requested_preset(transform(body, self.nonce))
@@ -3076,6 +3081,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_starplate(role)
                 if self.server.partnership_snapshots:
                     self.sync_partnership()
+                if self.server.eidolon_missions:
+                    self.sync_eidolon()
                 if self.server.fate_presets:
                     self.sync_fate_preset()
                 if (formation := self.server.card_formation) is not None and self.role_id == formation.role_id:
@@ -5325,6 +5332,22 @@ class GameHandler(BaseRequestHandler):
             return
         if snapshot is not None:
             self.reply(global_card_formation.SYNC_CARD, snapshot)
+
+    def sync_eidolon(self, payload=None):
+        """Publish the active quest companion only after the selection commits.
+
+        Args:
+            payload: Choice received from this role or None at scene entry.
+        """
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN" if payload is None else "BEGIN IMMEDIATE")
+                snapshot = global_eidolons.selection(database, self.role_id, self.server.eidolon_missions, payload)
+        except sqlite3.Error as error:
+            record("game_eidolon_sync_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if snapshot is not None:
+            self.reply(global_eidolons.SYNC, snapshot)
 
     def sync_fate_preset(self, *, selected=None):
         """Publish the profile's preset after any selection commits.
@@ -8601,7 +8624,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  guild_horn=False, guild_horn_item_id=None, loudspeaker_item_id=None,
                  guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, partnership_share=False, fate_presets=False, fate_min_level=None,
-                 fate_charms=None,
+                 fate_charms=None, eidolon_missions=None,
                  guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
         """Initialize the game service with scene and feature profiles.
@@ -8662,6 +8685,7 @@ class GlobalGameServer(ThreadingTCPServer):
             loudspeaker_item_id: Backpack item charged for authored normal Horn messages.
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             partnership_share: Send snapshots and enable the client certificate export menu.
+            eidolon_missions: Optional companion GUIDs unlocked by specific quests.
             fate_charms: Optional authored slots, upgrade cost and active set bonuses.
             fate_presets: Enable the three selectable presets for each local role.
             fate_min_level: Optional minimum saved role level for viewing and selecting presets.
@@ -8730,6 +8754,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.eidolon_missions = (global_eidolons.parse(eidolon_missions, self.missions)
+                                 if eidolon_missions is not None else {})
         if (self.card_formation is not None and self.card_formation.reward_mission_id is not None
                 and self.card_formation.reward_mission_id not in self.missions):
             raise ValueError("Rune reward requires a configured mission")
@@ -9483,6 +9509,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.guild_training is not None:
                 database.execute(global_guild_training.SCHEMA)
                 database.execute(global_guild_training.ADDITION_SCHEMA)
+            if self.eidolon_missions:
+                database.execute(global_eidolons.SCHEMA)
             if self.fate_presets:
                 database.execute(global_fate_presets.SCHEMA)
                 if self.fate_charms is not None:

@@ -2096,6 +2096,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-guild-alliance-propose", action="store_true",
                         help="enable TCP submission of authored guild proposals")
     parser.add_argument("--game-card-formations", type=Path, help="JSON profile for a prepared card and its slots")
+    parser.add_argument("--game-eidolon-missions", type=Path, help="Quest unlocks keyed by companion GUID")
     parser.add_argument("--game-fate-charms", type=Path, help="Local slot, strength and material profile")
     parser.add_argument("--game-fate-presets", action="store_true",
                         help="enable selection of saved local Fate Chart presets")
@@ -2494,6 +2495,8 @@ def main(argv=None, *, game_factory=None):
                     **({"partnership_share": True} if args.game_partnership_share else {}),
                     **({"fate_presets": True, "fate_min_level": args.game_fate_min_level}
                        if args.game_fate_presets else {}),
+                    **({"eidolon_missions": json.loads(args.game_eidolon_missions.read_text(encoding="utf-8-sig"))}
+                       if args.game_eidolon_missions is not None else {}),
                     **({"fate_charms": charms} if charms is not None else {}),
                     **({"card_formations": cards} if cards is not None else {}),
                     **({"guild_alliance_accept": True} if args.game_guild_alliance_accept else {}),

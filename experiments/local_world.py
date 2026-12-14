@@ -1889,13 +1889,11 @@ class LocalWorldServer(ThreadingHTTPServer):
         with self.accounts_lock:
             if account.character_id != listener_id or not account.signal_selections:
                 return
-            for (route, _), history in self.signal_histories.items():
-                selection = account.signal_selections.get(route)
-                if selection is None:
-                    continue
-                for _, _, audience, message, _ in history:
-                    if message["sender_id"] == sender_id:
-                        audience.discard(selection["token"])
+            for selection in account.signal_selections.values():
+                history = self.signal_histories.get(selection["token"], ())
+                for index, (expires, source, message, cursor) in enumerate(history):
+                    if message is not None and message["sender_id"] == sender_id:
+                        history[index] = (expires, source, None, cursor)
 
     def instance_signal_members(self, database, character_id, party_id, members):
         """Select current party members physically admitted to the same active instance."""
@@ -1922,8 +1920,9 @@ class LocalWorldServer(ThreadingHTTPServer):
 
         Recheck the recorded audience on read. A changed membership or opt-in
         has a different identity even when the same character returns.
-        Each group has a separate buffer so another group's traffic cannot
-        evict a recent sample. Drop idle buffers when any group next polls.
+        Each subscription buffers only audible frames so muted speakers
+        cannot evict other voices. Keep the cursor when discarding a frame
+        to prevent replay of earlier audio. Drop idle buffers on the next poll.
         Frames expire in order, so a missing cursor precedes every retained
         frame. Equal PCM payloads still represent distinct points in time.
         Exclude listeners blocking the speaker at send time. An unread frame
@@ -1987,24 +1986,27 @@ class LocalWorldServer(ThreadingHTTPServer):
                     history.popleft()
                 if not history:
                     del self.signal_histories[key]
-            group = (route, membership["id"])
             if samples is not None:
                 campaign.require(selection is not None, "group_signal_disabled")
                 campaign.require(not selection["receive_only"], "group_signal_receive_only")
                 message = {"sender_id": account.character_id, "samples": samples}
-                history = self.signal_histories.setdefault(group, deque(maxlen=GROUP_SIGNAL_LIMIT))
-                audience = {listener for listener, role in active.items() if listener != token and role not in blocked_by}
-                history.append((now + GROUP_SIGNAL_SECONDS, token, audience, message, secrets.token_hex(16)))
+                frame = (now + GROUP_SIGNAL_SECONDS, token, message, secrets.token_hex(16))
+                for listener, role in active.items():
+                    if listener != token and role not in blocked_by:
+                        if listener not in self.signal_histories:
+                            self.signal_histories[listener] = deque(maxlen=GROUP_SIGNAL_LIMIT)
+                        self.signal_histories[listener].append(frame)
                 return {"status": "sent"}
             frames = []
             cursor = after
-            for _, source, audience, message, frame_id in self.signal_histories.get(group, ()):
+            history = self.signal_histories.get(token, ())
+            for index, (expires, source, message, frame_id) in enumerate(history):
                 if frame_id == after:
                     frames.clear()
                     cursor = after
-                elif token in audience and source in active:
+                elif message is not None and source in active:
                     if message["sender_id"] in blocked:
-                        audience.discard(token)
+                        history[index] = (expires, source, None, frame_id)
                         continue
                     frames.append(message)
                     cursor = frame_id

@@ -1,5 +1,6 @@
 """Earn the charm and upgrade materials through a quest before using them."""
 
+from contextlib import closing
 from functools import partial
 import unittest
 
@@ -75,3 +76,67 @@ class FateQuestRewardTest(unittest.TestCase):
                 "preset": 0, "slots": {"1": first, "2": second}, "upgraded": [first], "strength_bonus": 18,
             }))
             self.assertEqual(game.role_with_display_stats(game.role("local", role))["strength"], 25)
+
+    def test_turning_in_gate_mission_reactivates_saved_active_charm(self):
+        """Restore a gated item's bonus on the next Stats query and after restart."""
+        charm, dust, mission = 71011, 71012, 7113
+        unrestricted = {"slots": {"1": [charm], "2": [charm]}, "strength": 3,
+                        "resonance_strength": 5,
+                        "upgrade": {"item_id": dust, "quantity": 1, "strength": 7}}
+        gated = unrestricted | {"slot_missions": {"2": mission}}
+        bag = {"slots": 2, "items": {str(charm): {"max_stack": 1, "bound": True},
+                                      str(dust): {"max_stack": 1, "bound": True}}}
+        quest = {"mission_id": mission, "scene_class": 11,
+                 "npc": {"data_id": 7114, "position": list(fixture.SPAWN), "radius": 1},
+                 "action": {"complete_on_accept": True}}
+        serve = partial(self.serve, quest=quest, bag=bag, starting_stats=fixture.LAB_STARTING_STATS)
+
+        def verify_view(client, expected_strength):
+            client.send(12356)
+            view = dict(scalar_fields(self.take(client, 10333)[1]))
+            self.assertEqual(view[13], expected_strength)
+
+        with serve(game_factory=partial(GlobalGameServer, fate_presets=True, fate_charms=unrestricted)) as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "SavedGateCharm")
+                self.read_scene(client, role, config={587: 0, 2135: 1})
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                self.assertTrue(game.grant_item("local", role, charm, 1))
+                with closing(web.connect()) as database:
+                    guid, = database.execute(
+                        "SELECT guid FROM global_bag WHERE character_id = ? AND item_id = ?", (role, charm),
+                    ).fetchone()
+                path = f"/characters/{role}/fate-charms"
+                self.assertEqual(request(web.server_port, "POST", path, token, {
+                    "action": "equip", "slot": 2, "preset": 0, "guid": guid,
+                })[0], 200)
+                self.assertEqual(request(web.server_port, "GET", path, token)[1]["strength_bonus"], 3)
+
+        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=gated)
+        for restored in (False, True):
+            with serve(game_factory=factory) as (web, game):
+                token, ticket = self.ticket(web, TEST_KEY)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.read_scene(client, role, config={587: 0, 2135: 1})
+                    client.send(10276, integer(1, 1))
+                    self.replies(client)
+                    if not restored:
+                        self.assertEqual(request(web.server_port, "GET", path, token)[1], {
+                            "preset": 0, "slots": {}, "upgraded": [], "strength_bonus": 0,
+                        })
+                        verify_view(client, 7)
+                        client.send(11257, integer(1, mission))
+                        self.assertIn(10482, dict(self.replies(client)))
+                        client.send(12895, integer(1, mission))
+                        committed = dict(self.replies(client))
+                        self.assertEqual(dict(scalar_fields(committed[12550])), {1: mission, 2: 1})
+                    verify_view(client, 10)
+                    self.assertEqual(request(web.server_port, "GET", path, token)[1], {
+                        "preset": 0, "slots": {"2": guid}, "upgraded": [], "strength_bonus": 3,
+                    })

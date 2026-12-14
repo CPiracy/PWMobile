@@ -31773,7 +31773,7 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_native_guild_chat_follows_local_membership_after_leaving_and_rejoining(self):
         """Synchronize confirmed HTTP membership before exchanging Guild text over TCP."""
-        self.guild_chat_membership_scenario(3)
+        self.guild_chat_membership_scenario(3, voice_check=True)
 
     def test_authored_loudspeaker_spends_one_bag_item_and_rejects_replay(self):
         """Charge one configured Horn, ignore blocked recipients, and reject replays."""
@@ -31889,13 +31889,15 @@ class GlobalGameTest(unittest.TestCase):
         """Spend one Guild Speaker only for a new message from a current member."""
         self.guild_chat_membership_scenario(17, guild_horn_item_id=35053)
 
-    def guild_chat_membership_scenario(self, channel_id, *, guild_horn=False, guild_horn_item_id=None):
+    def guild_chat_membership_scenario(self, channel_id, *, guild_horn=False, guild_horn_item_id=None,
+                                       voice_check=False):
         """Check delivery and queued membership changes for a Guild channel.
 
         Args:
             channel_id: Expected wire channel on send and receive.
             guild_horn: Whether the authored Horn profile is enabled.
             guild_horn_item_id: Optional backpack item charged for Guild Horn messages.
+            voice_check: Whether to verify the same guild membership through the HTTP voice room.
         """
         third_key = "third-account-key-for-native-guild-chat"
         accounts = ACCOUNTS | {"third": third_key}
@@ -31978,6 +31980,12 @@ class GlobalGameTest(unittest.TestCase):
                         ).fetchone()[0], 2)
                 guild_action(web, member, "accept", guild_id=guild_id)
                 self.assertEqual(self.take(b, 11279), {1: guild_id})
+
+                if voice_check:
+                    signal_path = "/world/guild/signal"
+                    self.assertEqual(self.assert_local_http(web, other, "GET", signal_path, status=403),
+                                     {"error": "guild_membership_required"})
+                    self.check_room_voice(web, signal_path, owner, member, owner_id)
 
                 if not guild_horn and guild_horn_item_id is None:
                     a.send(10879, text(1, "Horn is disabled in this profile") + integer(2, 17))
@@ -32064,6 +32072,9 @@ class GlobalGameTest(unittest.TestCase):
                         release_delivery.set()
                     self.assertEqual(self.take(b, 11279), {1: 2**64 - 1})
                     self.flush_commands(b)
+                if voice_check:
+                    self.assertEqual(self.assert_local_http(web, member, "GET", signal_path, status=403),
+                                     {"error": "guild_membership_required"})
                 exchange(a, "Only the owner remains", owner_actor, (a,))
                 self.flush_commands(b)
                 b.send(10879, text(1, "Former member") + channel)
@@ -32073,6 +32084,8 @@ class GlobalGameTest(unittest.TestCase):
                 guild_action(web, owner, "invite", target=member_id)
                 guild_action(web, member, "accept", guild_id=guild_id)
                 self.assertEqual(self.take(b, 11279), {1: guild_id})
+                if voice_check:
+                    self.check_room_voice(web, signal_path, member, owner, member_id)
                 exchange(b, "Back in the guild", member_actor, (b, a))
                 self.flush_commands(c)
 
@@ -32091,6 +32104,23 @@ class GlobalGameTest(unittest.TestCase):
                 b.send(10879, text(1, "A different role on the same account") + channel)
                 for client in (a, b, c):
                     self.flush_commands(client)
+
+    def check_room_voice(self, web, path, sender, listener, sender_id):
+        """Check consent and delivery for the current membership on both transports."""
+        for token in (sender, listener):
+            self.assertEqual(self.assert_local_http(web, token, "POST", path, {"enabled": True}),
+                             {"enabled": True, "samples": []})
+        samples = [128] * 64
+        self.assertEqual(self.assert_local_http(web, sender, "POST", path, {"samples": samples}, status=201),
+                         {"status": "sent"})
+        received = self.assert_local_http(web, listener, "POST", path, {"after": ""})
+        self.assertEqual(received["samples"], [{"sender_id": sender_id, "samples": samples}])
+
+    def assert_local_http(self, web, token, method, path, body=None, *, status=200):
+        """Send one request to the shared local HTTP world and check its result."""
+        actual, result = request(web.server_port, method, path, token, body)
+        self.assertEqual(actual, status, result)
+        return result
 
     def test_team_chat_follows_membership_through_leave_and_reentry(self):
         """Keep chat scoped to the roster through party leave and reconnect.
@@ -32129,19 +32159,23 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(client)
 
         with self.serve(accounts=accounts, game_factory=factory) as (web, game):
-            _, east_ticket = self.ticket(web, TEST_KEY)
-            _, west_ticket = self.ticket(web, OTHER_KEY)
-            _, observer_ticket = self.ticket(web, accounts["third"])
+            east_token, east_ticket = self.ticket(web, TEST_KEY)
+            west_token, west_ticket = self.ticket(web, OTHER_KEY)
+            observer_token, observer_ticket = self.ticket(web, accounts["third"])
             with self.connect(game, west_ticket) as west, self.connect(game, observer_ticket) as observer:
                 with self.connect(game, east_ticket) as east:
                     participants = (east, west, observer)
                     roles = []
-                    for index, (client, name, profession) in enumerate(zip(
-                            participants, ("TeamEast", "TeamWest", "TeamObserver"), (4, 9, 1))):
+                    tokens = (east_token, west_token, observer_token)
+                    for index, (client, token, name, profession) in enumerate(zip(
+                            participants, tokens, ("TeamEast", "TeamWest", "TeamObserver"), (4, 9, 1))):
                         self.take(client, 10003)
                         role = self.create(client, name, profession=profession)
                         roles.append(role)
                         self.read_scene(client, role)
+                        self.assert_local_http(web, token, "POST", "/world/enter", {
+                            "character_id": role, "locale": "EN",
+                        })
                         client.send(10276, integer(1, 1))
                         for peer, peer_id in zip(participants[:index], roles[:index]):
                             self.assertEqual(self.take(client, 12507)[4], peer_id)
@@ -32155,6 +32189,10 @@ class GlobalGameTest(unittest.TestCase):
                     for client in participants:
                         self.flush_commands(client)
                     team_id = join(east, west, east_id, west_id)
+                    signal_path = "/world/party/signal"
+                    self.assertEqual(self.assert_local_http(web, observer_token, "GET", signal_path, status=403),
+                                     {"error": "party_membership_required"})
+                    self.check_room_voice(web, signal_path, east_token, west_token, east_id)
                     exchange(east, east_actor, "Привет группе", (east, west), parameter=observer_id)
                     exchange(west, west_actor, "Принял", (west, east))
                     with closing(web.connect()) as database, database:
@@ -32175,6 +32213,8 @@ class GlobalGameTest(unittest.TestCase):
                     east.send(10775)
                     self.assertEqual(roster(east, []), no_team)
                     self.assertEqual(roster(west, [west_id]), team_id)
+                    self.assertEqual(self.assert_local_http(web, east_token, "GET", signal_path, status=403),
+                                     {"error": "party_membership_required"})
                     exchange(west, west_actor, "Solo leader", (west,))
                     east.send(10879, text(1, "After leaving") + party_channel + integer(7, team_id))
                     for client in participants:
@@ -32187,16 +32227,20 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([value for field, value in departure if field == 5], [west_id, east_id])
                 self.assertEqual([value for field, value in departure if field == 16], [0, 2])
 
-                _, renewed_ticket = self.ticket(web, TEST_KEY)
+                renewed_token, renewed_ticket = self.ticket(web, TEST_KEY)
                 with self.connect(game, renewed_ticket) as reconnected:
                     self.take(reconnected, 10003)
                     reconnected.send(11271, integer(1, east_id))
                     self.assertEqual(self.take(reconnected, 12354), {1: 0, 2: east_id})
                     self.read_scene(reconnected, east_id)
+                    self.assert_local_http(web, renewed_token, "POST", "/world/enter", {
+                        "character_id": east_id, "locale": "EN",
+                    })
                     reconnected.send(10276, integer(1, 1))
                     for client, role in ((reconnected, west_id), (reconnected, observer_id), (observer, east_id)):
                         self.assertEqual(self.take(client, 12507)[4], role)
                     self.assertEqual(roster(reconnected, [west_id, east_id]), team_id)
+                    self.check_room_voice(web, signal_path, west_token, renewed_token, west_id)
                     arrival = self.take_team_and_scene_update(west, 12507, east_id)
                     self.assertEqual(dict(arrival)[1], team_id)
                     self.assertEqual([value for field, value in arrival if field == 5], [west_id, east_id])

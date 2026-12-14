@@ -3657,7 +3657,15 @@ class GameHandler(BaseRequestHandler):
             with self.send_lock:
                 seen = {wire_id: state.generation for wire_id, state in self.visible_shared_targets.values()
                         if state.hp}
-        result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen)
+        try:
+            result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen)
+        except sqlite3.OperationalError as error:
+            primary_code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+            if (self.scene.class_id not in self.server.practice_scoring
+                    or primary_code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)):
+                raise
+            record("game_practice_attack_busy", role_id=self.role_id, skill_id=skill_id)
+            return
         if isinstance(result, PreparedAttack):
             timer = Timer(result.effect.cast_ms / 1000, self.finish_pending_cast, (result,))
             timer.daemon = True

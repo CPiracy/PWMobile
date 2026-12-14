@@ -9,7 +9,7 @@ import unittest
 import global_fate_charms
 import global_fate_presets
 import global_missions
-from global_inventory import parse_bag
+from global_inventory import BAG_SCHEMA, parse_bag
 from local_rules import RuleError
 
 
@@ -20,20 +20,16 @@ class FateDependentSlotTest(unittest.TestCase):
         self.path = f"{self.temporary.name}/world.sqlite"
         self.database = sqlite3.connect(self.path)
         self.addCleanup(self.database.close)
-        self.database.executescript("""
-            CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY);
-            CREATE TABLE global_bag (
-                guid INTEGER PRIMARY KEY, character_id INTEGER NOT NULL,
-                item_id INTEGER NOT NULL, quantity INTEGER NOT NULL
-            );
-        """)
+        self.database.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
+        self.database.execute(BAG_SCHEMA)
         self.database.execute(global_missions.MISSION_SCHEMA)
         self.database.execute(global_fate_presets.SCHEMA)
         global_fate_presets.create_slot_schema(self.database)
         global_fate_presets.create_upgrade_schema(self.database)
         self.database.executemany("INSERT INTO global_roles VALUES (?)", ((11,), (22,)))
-        self.database.executemany("INSERT INTO global_bag VALUES (?, ?, ?, 1)",
-                                  ((101, 11, 9001), (102, 11, 9001), (201, 22, 9001)))
+        self.database.executemany("""
+            INSERT INTO global_bag (guid, character_id, slot, item_id, bound, quantity) VALUES (?, ?, ?, 9001, 1, 1)
+        """, ((101, 11, 0), (102, 11, 1), (201, 22, 0)))
         self.database.commit()
         self.profile = global_fate_charms.CharmProfile.parse({
             "slots": {"1": [9001], "2": [9001]},
@@ -123,6 +119,48 @@ class FateDependentSlotTest(unittest.TestCase):
             self.assertEqual(reopened.execute(
                 "SELECT guid, rank FROM global_fate_item_upgrades WHERE guid = 101",
             ).fetchone(), (101, 1))
+
+    def test_upgrade_uses_the_selected_preset_and_recalculates_bonus_after_switch(self):
+        """Only upgrade the active preset's charm and restore each set's bonus."""
+        self.database.execute("""
+            INSERT INTO global_bag (guid, character_id, item_id, quantity, slot, bound)
+            VALUES (103, 11, 9002, 2, 2, 1)
+        """)
+
+        with self.database:
+            first = self.profile.state(self.database, 11, {
+                "action": "equip", "slot": 1, "preset": 0, "guid": 101,
+            })
+            self.assertEqual((first["slots"], first["strength_bonus"]), ({1: 101}, 3))
+
+            global_fate_presets.snapshot(self.database, 11, selected=1)
+            second = self.profile.state(self.database, 11, {
+                "action": "equip", "slot": 1, "preset": 1, "guid": 102,
+            })
+            self.assertEqual((second["slots"], second["strength_bonus"]), ({1: 102}, 3))
+
+            with self.assertRaisesRegex(RuleError, "fate_upgrade_unavailable"):
+                self.profile.state(self.database, 11, {"action": "upgrade", "guid": 101})
+            self.assertEqual(self.database.execute(
+                "SELECT quantity FROM global_bag WHERE guid = 103",
+            ).fetchone()[0], 2)
+            self.assertIsNone(self.database.execute(
+                "SELECT rank FROM global_fate_item_upgrades WHERE guid = 101",
+            ).fetchone())
+
+            upgraded = self.profile.state(self.database, 11, {"action": "upgrade", "guid": 102})
+            self.assertEqual((upgraded["upgraded"], upgraded["strength_bonus"]), ([102], 10))
+            self.assertEqual(self.database.execute(
+                "SELECT quantity FROM global_bag WHERE guid = 103",
+            ).fetchone()[0], 1)
+
+            global_fate_presets.snapshot(self.database, 11, selected=0)
+            restored = self.profile.state(self.database, 11)
+            self.assertEqual((restored["slots"], restored["upgraded"], restored["strength_bonus"]),
+                             ({1: 101}, [], 3))
+            self.assertEqual(self.database.execute(
+                "SELECT rank FROM global_fate_item_upgrades WHERE guid = 102",
+            ).fetchone()[0], 1)
 
     def test_slot_indices_outside_sqlite_contract_are_rejected(self):
         for slot_id in (-1, 2**31, True):

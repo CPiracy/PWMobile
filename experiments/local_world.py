@@ -177,8 +177,8 @@ class WorldHandler(BaseHTTPRequestHandler):
 
     @property
     def body_limit(self):
-        """Allow room for a one-second Base64 voice clip only in the inbox."""
-        return 12_288 if self.path == "/world/friends/inbox" else BODY_LIMIT
+        """Allow room for one-second Base64 voice clips on audio routes."""
+        return 12_288 if self.path in {"/world/friends/inbox", "/world/guild/chat"} else BODY_LIMIT
 
     def discard_denied_body(self):
         """Consume a bounded JSON POST before closing with an authorization denial.
@@ -1221,10 +1221,22 @@ class WorldHandler(BaseHTTPRequestHandler):
                 body = self.read_body()
                 if body is None:
                     return
-                raw = body.get("text")
-                text = raw.strip() if isinstance(raw, str) else ""
-                if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
-                    self.reply(400, {"error": "invalid_chat_text"})
+                if body.keys() == {"text"}:
+                    raw = body.get("text")
+                    text = raw.strip() if isinstance(raw, str) else ""
+                    if not 1 <= len(text) <= SCENE_CHAT_TEXT_LIMIT or not text.isprintable():
+                        self.reply(400, {"error": "invalid_chat_text"})
+                        return
+                    content = {"text": text}
+                elif body.keys() == {"pcm_u8"}:
+                    try:
+                        friends.validate_pcm_u8(body["pcm_u8"])
+                    except ValueError:
+                        self.reply(400, {"error": "invalid_chat_audio"})
+                        return
+                    content = {"audio": {"pcm_u8": body["pcm_u8"], "sample_rate_hz": 8_000}}
+                else:
+                    self.reply(400, {"error": "invalid_chat_message"})
                     return
             try:
                 with self.server.guild_chat_lock, closing(self.server.connect()) as database, database:
@@ -1236,7 +1248,7 @@ class WorldHandler(BaseHTTPRequestHandler):
                     guild_id = membership["id"]
                     history = self.server.guild_chat_history
                     if publish:
-                        message = {"author": dict(character), "text": text}
+                        message = {"author": dict(character)} | content
                         history.append((guild_id, message))
                         result = {"message": message}
                     else:

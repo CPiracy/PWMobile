@@ -1,3 +1,4 @@
+from base64 import b64encode
 from contextlib import closing, contextmanager
 import json
 from pathlib import Path
@@ -957,6 +958,44 @@ class LocalGuildTest(unittest.TestCase):
             for account in roles:
                 self.enter(account, roles[account])
                 self.assertEqual(self.call("GET", path, self.tokens[account]), {"messages": []})
+
+    def test_guild_chat_delivers_bounded_pcm_clips_only_to_members_without_persistence(self):
+        """Deliver a separate PCM message to guild members, without saving it across restart."""
+        path = "/world/guild/chat"
+        clip = {"pcm_u8": b64encode(bytes([112, 144]) * 4_000).decode("ascii")}
+        message = {"audio": clip | {"sample_rate_hz": 8_000}}
+
+        with self.serve():
+            roles = {account: self.enter(account) for account in ("leader", "member", "outsider", "candidate")}
+            first = self.act("leader", "create", name="Workshop")["guild"]
+            self.act("outsider", "create", name="Library")
+            self.act("leader", "invite", target=roles["member"]["id"])
+            self.act("member", "accept", guild_id=first["id"])
+
+            self.call("POST", path, self.tokens["candidate"], clip, status=403)
+            self.assertEqual(self.call("POST", path, self.tokens["leader"], clip, status=201), {
+                "message": message | {"author": roles["leader"]},
+            })
+            self.assertEqual(self.call("GET", path, self.tokens["member"]), {
+                "messages": [message | {"author": roles["leader"]}],
+            })
+            self.assertEqual(self.call("GET", path, self.tokens["outsider"]), {"messages": []})
+
+            self.call("POST", path, self.tokens["member"], clip | {"text": "mixed"}, status=400)
+            self.call("POST", path, self.tokens["member"], {"pcm_u8": "?"}, status=400)
+            oversized = {"pcm_u8": b64encode(bytes([128]) * 8_001).decode("ascii")}
+            self.call("POST", path, self.tokens["member"], oversized, status=400)
+            self.assertEqual(self.call("GET", path, self.tokens["member"]), {
+                "messages": [message | {"author": roles["leader"]}],
+            })
+
+            self.act("member", "leave")
+            self.call("GET", path, self.tokens["member"], status=403)
+            self.call("POST", path, self.tokens["member"], clip, status=403)
+
+        with self.serve():
+            self.enter("leader", roles["leader"])
+            self.assertEqual(self.call("GET", path, self.tokens["leader"]), {"messages": []})
 
     def test_invite_right_can_be_granted_revoked_and_lost_on_leaving(self):
         """Authorize invitations and roster access through current guild membership."""

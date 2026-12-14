@@ -14,6 +14,19 @@ SYNTHETIC_TONES = {
 }
 
 
+def validate_pcm_u8(clip):
+    """Return decoded canonical PCM bytes, or raise ValueError for invalid input."""
+    if not isinstance(clip, str):
+        raise ValueError("PCM clip must be Base64 text")
+    try:
+        pcm = b64decode(clip, validate=True)
+    except ValueError as error:
+        raise ValueError("PCM clip must be valid Base64") from error
+    if not 0 < len(pcm) <= 8_000 or b64encode(pcm).decode("ascii") != clip:
+        raise ValueError("PCM clip must contain 1 to 8000 canonical bytes")
+    return pcm
+
+
 def initialize(database):
     """Create the friendship, private chat block, and inbox tables.
 
@@ -183,10 +196,9 @@ def send_message(database, character_id, body):
     valid_clip = body.keys() == {"recipient_id", "request_id", "pcm_u8"} and isinstance(clip, str)
     if valid_clip:
         try:
-            pcm = b64decode(clip, validate=True)
+            validate_pcm_u8(clip)
         except ValueError:
-            pcm = b""
-        valid_clip = 0 < len(pcm) <= 8_000 and b64encode(pcm).decode("ascii") == clip
+            valid_clip = False
     require((valid_text or valid_sample or valid_clip)
             and type(recipient_id) is int and 0 < recipient_id < 2**63 and recipient_id != character_id
             and isinstance(request_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", request_id),

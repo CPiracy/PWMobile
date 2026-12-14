@@ -1692,6 +1692,23 @@ class GlobalGameTest(unittest.TestCase):
                 self.flush_commands(owner)
                 self.flush_commands(observer)
 
+    def test_voice_input_button_is_opt_in_and_keeps_nearby_chat_enabled(self):
+        """Advertise the in-game microphone separately from text transport."""
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.database = self.directory / f"chat-{enabled}.sqlite3"
+                factory = partial(GlobalGameServer, scene_players=True, nearby_chat_radius=4,
+                                  voice_input=enabled)
+                with self.serve(game_factory=factory) as (web, game):
+                    _, ticket = self.ticket(web, TEST_KEY)
+                    with self.connect(game, ticket) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "ChatInput")
+                        config = {225: 1, 587: 0}
+                        if enabled:
+                            config[626] = 1
+                        self.read_scene(client, role, config=config)
+
     def test_local_nearby_chat_requires_explicit_radius_and_scene_players(self):
         """Keep the authored endpoint disabled by default and reject invalid profiles."""
         with self.serve(game_factory=partial(GlobalGameServer, scene_players=True)) as (web, game):

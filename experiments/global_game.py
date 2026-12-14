@@ -356,6 +356,7 @@ OPEN_KITPACK = 921
 OPEN_KITBAG = 1946
 OPEN_WORLD_CHAT = 223
 OPEN_NEARBY_CHAT = 225
+OPEN_VOICE_CHAT = 626
 OPEN_CURRENCY_EXCHANGE = 228
 OPEN_SILVER_COIN_EXCHANGE = 229
 WORLD_CHAT_ENERGY_COST = 592
@@ -8419,6 +8420,8 @@ class GameHandler(BaseRequestHandler):
                 config += bigworld.config_packet()
             if self.server.nearby_chat_radius is not None:
                 config += integer(OPEN_NEARBY_CHAT, 1)
+            if self.server.voice_input:
+                config += integer(OPEN_VOICE_CHAT, 1)
             if self.server.currency_exchange is not None:
                 config += integer(OPEN_CURRENCY_EXCHANGE, 1) + integer(OPEN_SILVER_COIN_EXCHANGE, 1)
             if self.server.chat_frame:
@@ -8799,7 +8802,8 @@ class GlobalGameServer(ThreadingTCPServer):
                  daily_sign_in=False, artifacts=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  guild_storage_slots=None,
-                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None,
+                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, voice_input=False,
+                 test_bid_credits=None,
                  test_guild_auction=False, test_guild_auction_membership_24h=False,
                  starplate=None, practice=None, sacred_books=None, sacred_book_first_slot_level=None, meridians=None,
                  home_scene=None, home_min_level=None, common_limit_shop=None, limit_shop=None, guild_training=None,
@@ -8857,6 +8861,7 @@ class GlobalGameServer(ThreadingTCPServer):
             title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
             test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
+            voice_input: Show the client voice input button without providing speech recognition.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
             test_guild_auction: Enable the authored Guild League listings and bids.
             test_guild_auction_membership_24h: Require a full day of accepted membership for Guild League bids.
@@ -8924,6 +8929,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.fate_min_level = fate_min_level
         self.card_formation = global_card_formation.CardFormation.parse(card_formations)
         self.nearby_chat_radius = nearby_chat_radius
+        self.voice_input = voice_input
         self.scene_connections_closed = False
         self.automatic_progression = None
         if isinstance(progression, dict) and "automatic" in progression:

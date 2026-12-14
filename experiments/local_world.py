@@ -2158,6 +2158,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-world-chat-cooldown", type=int,
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     parser.add_argument("--game-bigworld-chat", type=Path, help="JSON profile for local BigWorld text chat")
+    parser.add_argument("--game-voice-input", action="store_true",
+                        help="show the client microphone button without enabling a speech service")
     parser.add_argument("--game-nearby-chat-radius", type=float,
                         help="enable local Nearby chat within this distance (requires --game-scene-players)")
     parser.add_argument("--game-artifacts", type=Path, help="JSON catalog for the authored artifact pack")
@@ -2230,7 +2232,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_guild_training is not None or args.game_partnership_snapshots or args.game_partnership_share
             or args.game_guild_alliance_accept or args.game_guild_alliance_propose or args.game_fate_presets
             or args.game_card_formations is not None
-            or args.game_nearby_chat_radius is not None or args.game_guild_horn
+            or args.game_nearby_chat_radius is not None or args.game_guild_horn or args.game_voice_input
             or args.game_guild_horn_item_id is not None
             or args.game_loudspeaker_item_id is not None
             or any(option is not None for option in game_options)) and None in game_options:
@@ -2481,6 +2483,7 @@ def main(argv=None, *, game_factory=None):
                     **({"title_luck_bonuses": title_luck_bonuses} if title_luck_bonuses is not None else {}),
                     **({"practice": practice} if practice is not None else {}),
                     **({"cultivation": cultivation} if cultivation is not None else {}),
+                    **({"voice_input": True} if args.game_voice_input else {}),
                     **({"nearby_chat_radius": args.game_nearby_chat_radius}
                        if args.game_nearby_chat_radius is not None else {}),
                     **({"guild_horn": True} if args.game_guild_horn or args.game_guild_horn_item_id is not None else {}),

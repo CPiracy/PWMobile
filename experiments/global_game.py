@@ -8177,7 +8177,7 @@ class GameHandler(BaseRequestHandler):
             previous_position = position
             position = arrival
             role = dict(role) | dict(zip("xyz", position))
-        elif scene.copy_progress and role["scene_instance"] != scene.instance:
+        elif role["scene_instance"] is None or (scene.copy_progress and role["scene_instance"] != scene.instance):
             position_to_save = position
         try:
             scene_entry = self.server.persist_scene_entry(

@@ -31,6 +31,33 @@ class SceneMissionPortalTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice_fixture.GlobalPracticeTest.replies
 
+    def test_first_portal_on_profiled_ground_needs_no_initial_move(self):
+        """Use a portal at spawn before the first movement saves an instance."""
+        start, end = [0.25, 2.5, 0.25], [0.75, 2.5, 0.25]
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
+        scene = Scene(9011, tuple(start), instance=7, ground=ground, require_ground_contact=True,
+                      mission_portal={"portal_id": 17, "mission_id": 7622, "source": start,
+                                      "radius": 0.2, "destination": end})
+        quest = {"scene_class": 9011, "mission_id": 7622,
+                 "npc": {"data_id": 602, "position": start, "radius": 0.2},
+                 "action": {"position": end, "radius": 0.2, "requires_interaction": True},
+                 "turn_in_on_interaction": True, "silver": 11}
+        with (self.serve(scene, quest=quest) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            self.take(client, 10003)
+            role = self.create(client, "PortalAtSpawn")
+            self.read_scene(client, role, class_id=scene.class_id)
+            self.replies(client)
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            client.send(11257, integer(1, 7622))
+            self.assertIn(10482, dict(self.replies(client)))
+            client.send(11800, integer(1, 17))
+            self.assertIn(12856, dict(self.replies(client)))
+            saved = game.role("local", role)
+            self.assertEqual((saved["scene_instance"], saved["x"]), (7, end[0]))
+
     def test_mission_portal_gates_transfer_and_restores_destination(self):
         """A valid request keeps the active mission and saves the new position."""
         scene_class, mission_id, portal_id = 9011, 7622, 17

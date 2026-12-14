@@ -33,6 +33,7 @@ import global_constellation
 import global_costumes
 import global_currency_exchange
 import global_daily_sign_in
+import global_new_server_gift as gifts
 import global_duels
 import global_fate_presets
 import global_guild_training
@@ -1883,6 +1884,7 @@ class GameHandler(BaseRequestHandler):
         self.exchange_day = None
         self.activeness_day = None
         self.daily_sign_in_day = None
+        self.gift_day = None
         self.weekly_recharge_start = None
         self.copy_mount = None
         self.send_lock = Lock()
@@ -2277,6 +2279,8 @@ class GameHandler(BaseRequestHandler):
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
                 self.sync_daily_sign_in(effect_time)
+                if self.server.new_server_gift and self.server.new_server_gift.day(effect_time) != self.gift_day:
+                    self.new_server_gift_status()
                 self.sync_weekly_recharge(effect_time)
                 if self.server.scene_players:
                     self.server.refresh_team_invite(self)
@@ -3033,6 +3037,14 @@ class GameHandler(BaseRequestHandler):
             elif message == ACTIVENESS_CLAIM:
                 self.claim_activeness(payload)
             return
+        if message in (gifts.CLAIM, gifts.ASK_INFO, gifts.ASK_STATUS):
+            if (self.server.new_server_gift and self.scene_acknowledged and not self.role_selection_pending
+                    and transform(body, self.nonce) == integer(1, gifts.VERSION)):
+                if message == gifts.ASK_INFO:
+                    self.reply(gifts.SYNC_INFO, self.server.new_server_gift.info())
+                else:
+                    self.new_server_gift_status(claim=message == gifts.CLAIM)
+            return
         if (message == global_daily_sign_in.CLAIM_DAILY_SIGN_IN and self.server.daily_sign_in
                 and self.scene_acknowledged):
             self.claim_daily_sign_in(transform(body, self.nonce))
@@ -3311,6 +3323,8 @@ class GameHandler(BaseRequestHandler):
                     self.sync_exchange_count(now)
                     self.sync_activeness(now)
                     self.sync_daily_sign_in(self.server.world.clock())
+                    if self.server.new_server_gift:
+                        self.new_server_gift_status()
                     self.sync_weekly_recharge(self.server.world.clock())
                     if self.server.recharge_catalog:
                         self.reply(SYNC_RECHARGE_DATA, integer(36, 1))
@@ -4604,6 +4618,31 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
             self.reply(ACTIVENESS_UPDATE, state)
             self.activeness_day = day
+
+    def new_server_gift_status(self, *, claim=False):
+        """Publish the new server gift status and any committed changes for this role."""
+        gift = self.server.new_server_gift
+        grant = None
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                if claim:
+                    database.execute("BEGIN IMMEDIATE")
+                day = gift.day(self.server.world.clock())
+                if claim:
+                    grant = gift.claim(database, self.role_id, day, self.server.bag,
+                                       self.server.wallet_defaults.get(SILVER_COIN, 0))
+                status = gift.status(database, self.role_id, day)
+        except sqlite3.Error as error:
+            record("game_new_server_gift_unavailable", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if grant is not None:
+            slots, balance = grant
+            if slots:
+                self.publish_bag_slots(slots)
+            if balance is not None:
+                self.publish_wallet({SILVER_COIN: balance})
+        self.reply(gifts.SYNC_STATUS, status)
+        self.gift_day = day
 
     def sync_daily_sign_in(self, now):
         """Publish the calendar on scene entry or after a day change.
@@ -9012,7 +9051,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  level_gate=None, combat=None, constellation=None,
                  mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
                  recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
-                 daily_sign_in=False, artifacts=None,
+                 daily_sign_in=False, new_server_gift=None, artifacts=None,
                  item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
                  guild_storage_slots=None,
                  title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, voice_input=False,
@@ -9058,6 +9097,7 @@ class GlobalGameServer(ThreadingTCPServer):
             craft: Crafting recipes.
             activeness: Daily objectives and rewards.
             daily_sign_in: Enable the fixed first-day reward or supply an authored calendar.
+            new_server_gift: Optional sequential per-character reward bundles.
             recharge_catalog: Enable the local Recharge catalog.
             depot: Personal storage rules.
             airbus: Configured transit lines.
@@ -9239,6 +9279,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.wardrobe_enabled = self.costumes_enabled or (self.bag is not None and self.bag.mount_skins_enabled)
         self.starplate = global_starplate.Starplate.parse(starplate, self.bag)
         self.daily_sign_in = global_daily_sign_in.parse_daily_sign_in(daily_sign_in, self.bag)
+        self.new_server_gift = gifts.NewServerGift.parse(new_server_gift, self.bag) if new_server_gift is not None else None
         attack_base = self.bag.physical_attack_base if self.bag is not None else None
         refinement = self.bag.refinement if self.bag is not None else None
         if refinement is not None and refinement.physical_attack_bonus_by_rank:
@@ -9376,7 +9417,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.wallet_defaults.setdefault(SILVER_INGOTS, 0)
             if self.currency_exchange.allow_gold_ingots:
                 self.wallet_defaults.setdefault(YUANBAO, 0)
-        if (self.mail is not None or any(quest.silver for quest in self.missions.values())
+        if (self.mail is not None or self.new_server_gift or any(quest.silver for quest in self.missions.values())
                 or any(entry.silver for entry in achievement_level_records)
                 or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
@@ -9949,6 +9990,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(EXCHANGE_SCHEMA)
             if self.daily_sign_in:
                 self.daily_sign_in.create_schema(database)
+            if self.new_server_gift:
+                database.execute(gifts.SCHEMA)
             if achievement_level_records:
                 database.execute(global_achievements.CLAIMS_SCHEMA)
             if self.achievement_point_rewards:

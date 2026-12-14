@@ -2118,6 +2118,8 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-constellation", type=Path, help="JSON profile for authored Constellation slots")
     parser.add_argument("--game-activeness", type=Path, help="JSON file with a combat-earned Activeness milestone")
     parser.add_argument("--game-starplate", type=Path, help="JSON file with equipment-gated trait selection")
+    parser.add_argument("--game-new-server-gift", type=Path,
+                        help="JSON file with sequential login gifts and an optional UTC offset")
     daily_sign_in_options = parser.add_mutually_exclusive_group()
     daily_sign_in_options.add_argument("--game-daily-sign-in", action="store_true",
                                        help="Enable the fixed first-day Daily Sign-In lab reward")
@@ -2225,6 +2227,7 @@ def main(argv=None, *, game_factory=None):
             or args.game_vouchers or args.game_test_recharges
             or args.game_craft or args.game_activeness or args.game_starplate or args.game_recharge_catalog or args.game_airbus
             or args.game_daily_sign_in or args.game_daily_sign_in_calendar is not None
+            or args.game_new_server_gift is not None
             or args.game_tournament_lottery is not None
             or args.game_scene_players or args.game_homestead_map or args.game_world_chat_cooldown is not None
             or args.game_bigworld_chat is not None
@@ -2411,6 +2414,11 @@ def main(argv=None, *, game_factory=None):
                     starplate = json.loads(args.game_starplate.read_text(encoding="utf-8"))
                     if not isinstance(starplate, dict):
                         raise ValueError("--game-starplate requires a JSON object")
+                new_server_gift = None
+                if args.game_new_server_gift is not None:
+                    new_server_gift = json.loads(args.game_new_server_gift.read_text(encoding="utf-8"))
+                    if not isinstance(new_server_gift, dict):
+                        raise ValueError("--game-new-server-gift requires a JSON object")
                 daily_sign_in = args.game_daily_sign_in
                 if args.game_daily_sign_in_calendar is not None:
                     daily_sign_in = json.loads(args.game_daily_sign_in_calendar.read_text(encoding="utf-8"))
@@ -2517,6 +2525,7 @@ def main(argv=None, *, game_factory=None):
                     **({"craft": craft} if craft is not None else {}),
                     **({"activeness": activeness} if activeness is not None else {}),
                     **({"starplate": starplate} if starplate is not None else {}),
+                    **({"new_server_gift": new_server_gift} if new_server_gift is not None else {}),
                     **({"daily_sign_in": daily_sign_in} if daily_sign_in is not False else {}),
                     **({"recharge_catalog": True} if args.game_recharge_catalog else {}),
                     **({"vouchers": vouchers} if vouchers is not None else {}),

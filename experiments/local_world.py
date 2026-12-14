@@ -38,6 +38,8 @@ SCENE_CHAT_TEXT_LIMIT = 256
 GROUP_SIGNAL_LENGTH = 64
 GROUP_SIGNAL_SECONDS = 3
 GROUP_SIGNAL_LIMIT = 32
+PARTY_CHAT_ROUTE = "/world/party/chat"
+GROUP_CHAT_ROUTES = (PARTY_CHAT_ROUTE, "/world/guild/chat")
 GROUP_SIGNAL_ROUTE = "/world/party/signal"
 INSTANCE_SIGNAL_ROUTE = "/world/party/instance/signal"
 GUILD_SIGNAL_ROUTE = "/world/guild/signal"
@@ -178,7 +180,7 @@ class WorldHandler(BaseHTTPRequestHandler):
     @property
     def body_limit(self):
         """Allow room for one-second Base64 voice clips on audio routes."""
-        return 12_288 if self.path in {"/world/friends/inbox", "/world/guild/chat"} else BODY_LIMIT
+        return 12_288 if self.path in ("/world/friends/inbox", *GROUP_CHAT_ROUTES) else BODY_LIMIT
 
     def discard_denied_body(self):
         """Consume a bounded JSON POST before closing with an authorization denial.
@@ -275,8 +277,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.world_round()
         elif self.path in {"/world/guild", "/world/guild/storage"}:
             self.world_guild()
-        elif self.path == "/world/guild/chat":
-            self.guild_chat()
+        elif self.path in GROUP_CHAT_ROUTES:
+            self.group_chat()
         elif self.path in {"/world/state", MERCHANT_OFFER_STATE}:
             self.world_state()
         elif self.path in {"/characters", "/world/party", "/world/daily-reward", "/world/trades", "/world/events"}:
@@ -630,8 +632,8 @@ class WorldHandler(BaseHTTPRequestHandler):
         if self.path == "/world/round":
             self.world_round(update=True)
             return
-        if self.path == "/world/guild/chat":
-            self.guild_chat(publish=True)
+        if self.path in GROUP_CHAT_ROUTES:
+            self.group_chat(publish=True)
             return
         if self.path == "/game/tickets" and self.server.game is not None:
             with self.account_session() as account:
@@ -1232,11 +1234,11 @@ class WorldHandler(BaseHTTPRequestHandler):
                 return
             self.reply(200, result)
 
-    def guild_chat(self, *, publish=False):
-        """Read or publish messages for the selected character's current guild.
+    def group_chat(self, *, publish=False):
+        """Read or publish a short message in the current guild or party.
 
-        Check accepted membership on every request before reading the buffer.
-        Serialize reads and publications so each history has a stable order.
+        Guild history is shared by current members. Party messages belong to
+        the memberships present at send time, even across a leadership change.
 
         Args:
             publish: Whether to read a message from the request and publish it.
@@ -1270,20 +1272,32 @@ class WorldHandler(BaseHTTPRequestHandler):
                     self.reply(400, {"error": "invalid_chat_message"})
                     return
             try:
-                with self.server.guild_chat_lock, closing(self.server.connect()) as database, database:
+                in_party = self.path == PARTY_CHAT_ROUTE
+                lock = self.server.team_lock if in_party else self.server.guild_chat_lock
+                with lock, closing(self.server.connect()) as database, database:
                     database.execute("BEGIN")
                     character = self.owned_character(database, account, character_id)
-                    membership = guild.membership(database, character_id)
-                    if membership is None:
-                        raise campaign.RuleError("guild_membership_required", 403)
-                    guild_id = membership["id"]
-                    history = self.server.guild_chat_history
+                    if in_party:
+                        membership = party.party_for(database, character_id)
+                        campaign.require(membership is not None, "party_membership_required", 403)
+                        history = self.server.party_chat_history
+                        reader = membership["membership_id"]
+                    else:
+                        membership = guild.membership(database, character_id)
+                        campaign.require(membership is not None, "guild_membership_required", 403)
+                        history = self.server.guild_chat_history
+                        reader = membership["id"]
                     if publish:
                         message = {"author": dict(character)} | content
-                        history.append((guild_id, message))
+                        audience = {reader}
+                        if in_party:
+                            message["id"] = secrets.token_hex(16)
+                            audience = {row[0] for row in database.execute(
+                                "SELECT membership_id FROM party_members WHERE party_id = ?", (membership["id"],))}
+                        history.append((audience, message))
                         result = {"message": message}
                     else:
-                        result = {"messages": [message for owner, message in history if owner == guild_id]}
+                        result = {"messages": [message for audience, message in history if reader in audience]}
             except campaign.RuleError as error:
                 self.reply(error.status, {"error": str(error)})
                 return
@@ -1770,6 +1784,7 @@ class LocalWorldServer(ThreadingHTTPServer):
         self.nearby_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.guild_chat_lock = Lock()
         self.guild_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
+        self.party_chat_history = deque(maxlen=SCENE_CHAT_HISTORY_LIMIT)
         self.signal_histories = {}
         self.tls = tls
         self.clock = time

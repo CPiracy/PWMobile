@@ -1,3 +1,4 @@
+from base64 import b64encode
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -151,6 +152,37 @@ class PartyTest(unittest.TestCase):
             self.command(player, "travel", "field-path")
             for x in range(1, 7):
                 self.command(player, "move", [x, 0, 0])
+
+    def test_party_audio_messages_have_stable_ids_and_only_reach_original_members(self):
+        """Keep individual clips replayable without replaying them for a new membership."""
+        path = "/world/party/chat"
+        clip = {"pcm_u8": b64encode(bytes([112, 144]) * 4_000).decode("ascii")}
+        with self.serve():
+            for account in ACCOUNTS:
+                self.enter(account)
+            party_id = self.join_party("north", "west")
+            first = self.call("north", "POST", path, clip, status=201)["message"]
+            self.assertEqual(first["audio"], clip | {"sample_rate_hz": 8_000})
+            self.assertEqual(first["author"]["id"], self.roles["north"])
+            self.assertEqual(self.call("west", "GET", path), {"messages": [first]})
+            self.assertEqual(self.call("west", "GET", path), {"messages": [first]})
+            self.call("south", "GET", path, status=403)
+            self.call("south", "POST", path, clip, status=403)
+            self.join_party("north", "south")
+            self.assertEqual(self.call("south", "GET", path), {"messages": []})
+            second = self.call("north", "POST", path, clip, status=201)["message"]
+            self.assertNotEqual(first["id"], second["id"])
+            self.assertEqual(self.call("west", "GET", path), {"messages": [first, second]})
+            self.assertEqual(self.call("south", "GET", path), {"messages": [second]})
+            self.leave("west", party_id)
+            self.call("west", "GET", path, status=403)
+            self.join_party("north", "west")
+            self.assertEqual(self.call("west", "GET", path), {"messages": []})
+            self.assertEqual(self.call("south", "GET", path), {"messages": [second]})
+
+        with self.serve():
+            self.enter("north")
+            self.assertEqual(self.call("north", "GET", path), {"messages": []})
 
     def test_group_signal_is_limited_to_enabled_current_party_sessions(self):
         """Keep muted and rejoining listeners outside the previously selected audience."""

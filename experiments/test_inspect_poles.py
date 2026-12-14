@@ -56,6 +56,26 @@ class ReadPolesTest(unittest.TestCase):
                 self.assertTrue(grid.on_surface(end))
                 self.assertEqual(grid.supports_grounded_move(start, end), expected)
 
+    def test_short_cell_crossing_and_corner_contact_in_both_directions(self):
+        """Check contact on a diagonal through dry, wet and unsupported cells."""
+        header = struct.pack("<4sI4fii", b"POLE", 2, 1.0, 3.0, 3.0, 100.0, 3, 3)
+        land = struct.pack("<IBBHH", 0, 1, 0, 10000, 0)
+        empty = struct.pack("<IBB", 0, 0, 0)
+        water = struct.pack("<IBBHH", 0, 0, 1, 10000, 9600)
+        cases = (
+            ((0.1, 100, 0.1), (2.9, 100, 2.89999), False),
+            ((0.25, 100, 0.25), (2.75, 100, 2.75), True),
+            ((0.1, 100, 0.2), (2.8, 100, 2.6), True),
+        )
+        for sector in (empty, water):
+            grid = PoleGrid(header + land * 3 + sector + land * 5)
+            for start, end, touches_corner in cases:
+                for a, b in ((start, end), (end, start)):
+                    with self.subTest(start=a, end=b, water=sector == water):
+                        self.assertEqual(grid.supports_grounded_move(a, b), touches_corner)
+                        self.assertEqual(grid.supports_grounded_move(a, b, allow_swim=True),
+                                         touches_corner or sector == water)
+
     def test_swimming_stays_between_the_surface_and_solid_bed(self):
         wet = struct.pack("<IBBHHHH", 0, 1, 1, 200, 150, 390, 175)
         dry = struct.pack("<IBBHH", 0, 1, 0, 200, 150)

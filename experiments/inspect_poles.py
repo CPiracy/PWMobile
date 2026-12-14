@@ -190,8 +190,22 @@ class PoleGrid:
         if abs(dy) > self.step * steps:
             return False
         x, y, z = start
+        fractions = {index / steps for index in range(1, steps)}
+        boundaries = {0.0, 1.0}
+        for origin, delta in ((x, dx), (z, dz)):
+            if not delta:
+                continue
+            endpoint = origin + delta
+            first = math.floor(min(origin, endpoint) / self.step) + 1
+            last = math.ceil(max(origin, endpoint) / self.step) - 1
+            for index in range(first, last + 1):
+                fraction = (index * self.step - origin) / delta
+                if 0 < fraction < 1:
+                    boundaries.add(fraction)
+        ordered = sorted(boundaries)
+        fractions.update((left + right) / 2 for left, right in zip(ordered, ordered[1:]))
         return all(supported((x + dx * fraction, y + dy * fraction, z + dz * fraction))
-                   for fraction in (index / steps for index in range(1, steps)))
+                   for fraction in fractions)
 
 
 def record_poles(entries, payloads, name, payload):

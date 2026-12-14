@@ -2353,7 +2353,10 @@ class GameHandler(BaseRequestHandler):
             if self.server.fate_presets and self.scene_acknowledged and not self.role_selection_pending:
                 selected = global_fate_presets.requested_preset(transform(body, self.nonce))
                 if selected is not None:
-                    self.sync_fate_preset(selected=selected)
+                    try:
+                        self.sync_fate_preset(selected=selected)
+                    except sqlite3.Error as error:
+                        record("game_preset_save_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if message == PRACTICE_ADMISSION_REQUEST:
             if (not body and self.scene_acknowledged and not self.role_selection_pending

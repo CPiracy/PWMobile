@@ -29337,6 +29337,15 @@ class GlobalGameTest(unittest.TestCase):
                 for invalid in (b"", integer(1, 3), integer(1, 1) + integer(1, 2)):
                     client.send(12723, invalid)
                     self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_preset BEFORE INSERT ON global_fate_presets
+                        BEGIN SELECT RAISE(ABORT, 'unavailable'); END
+                    """)
+                    client.send(12723, integer(1, 1))
+                    self.flush_commands(client)
+                    self.assertIsNone(database.execute("SELECT preset_id FROM global_fate_presets").fetchone())
+                    database.execute("DROP TRIGGER reject_preset")
                 for selected in (1, 2, 2):
                     client.send(12723, integer(1, selected))
                     self.assertEqual(self.take(client, 10525), expected(selected))

@@ -11535,13 +11535,19 @@ class GlobalGameServer(ThreadingTCPServer):
         crit_field, crit_property = ROLE_VIEW_CRIT_RATE
         if crit_property in display:
             attributes[crit_field] = display[crit_property]
-        if (profile := self.meridians) is not None and profile.node_critical_bonuses:
-            if (field := ROLE_VIEW_CRITICAL_FIELDS.get(role["profession"])) is not None:
-                with closing(self.world.connect()) as database:
-                    slots = global_meridians.active_slots(database, role["id"], profile)
-                bonus = sum(profile.node_critical_bonuses.get(slot, 0) for slot in slots)
-                if bonus:
-                    attributes[field] = min(MAX_STAT, attributes.get(field, 0) + bonus)
+        formation = self.card_formation
+        has_set = formation is not None and formation.role_id == role["id"] and formation.resonance is not None
+        has_nodes = self.meridians is not None and self.meridians.node_critical_bonuses
+        field = ROLE_VIEW_CRITICAL_FIELDS.get(role["profession"])
+        if field is not None and (has_nodes or has_set):
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                bonus = formation.critical_bonus(database) if has_set else 0
+                if has_nodes:
+                    slots = global_meridians.active_slots(database, role["id"], self.meridians)
+                    bonus += sum(self.meridians.node_critical_bonuses.get(slot, 0) for slot in slots)
+            if bonus:
+                attributes[field] = min(MAX_STAT, attributes.get(field, 0) + bonus)
         if (attack := attack or self.physical_attack_report(role["id"])) is not None:
             attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
         if (gate := self.level_gate) is not None:

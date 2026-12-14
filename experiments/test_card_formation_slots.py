@@ -28,6 +28,46 @@ class CardFormationSlotsTest(unittest.TestCase):
             ((1, 0, 100, 2), (1, 1, 101, 4), (2, 0, 102, 3)),
         )
 
+    def test_parse_accepts_resonance_for_configured_ordinary_cards(self):
+        profile = {
+            "role_id": 1,
+            "guid": 100,
+            "card_id": 501,
+            "slots": [0],
+            "additional_cards": [{"guid": 101, "card_id": 502, "slots": [1]}],
+            "resonance": {"card_ids": [501, 502], "critical_bonus": 17},
+        }
+
+        self.assertIsNotNone(CardFormation.parse(profile))
+
+    def test_parse_rejects_invalid_resonance_card_sets_and_bonuses(self):
+        additional_cards = [
+            {"guid": 100 + card_id, "card_id": card_id, "slots": [0]}
+            for card_id in range(502, 507)
+        ]
+        base = {
+            "role_id": 1,
+            "guid": 100,
+            "card_id": 501,
+            "slots": [0],
+            "additional_cards": additional_cards,
+        }
+        invalid_resonances = (
+            {"card_ids": [501], "critical_bonus": 17},
+            {"card_ids": [501, 501], "critical_bonus": 17},
+            {"card_ids": [501, 502, 503, 504, 505, 506], "critical_bonus": 17},
+            {"card_ids": [501, 999], "critical_bonus": 17},
+            {"card_ids": [501, True], "critical_bonus": 17},
+            {"card_ids": [501, 502], "critical_bonus": 0},
+            {"card_ids": [501, 502], "critical_bonus": -1},
+            {"card_ids": [501, 502], "critical_bonus": True},
+            {"card_ids": [501, 502], "critical_bonus": 2**31},
+        )
+
+        for resonance in invalid_resonances:
+            with self.subTest(resonance=resonance), self.assertRaises(ValueError):
+                CardFormation.parse(base | {"resonance": resonance})
+
     def test_rejects_duplicate_guids_materials_and_invalid_slot_rules(self):
         profile = {"role_id": 1, "guid": 10, "card_id": 101, "slots": [1], "rank_material_guid": 20}
         card = {"guid": 30, "card_id": 102, "slots": [2]}

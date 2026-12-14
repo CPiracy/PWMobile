@@ -117,6 +117,27 @@ class PreparedCard:
 
 
 @dataclass(frozen=True)
+class Resonance:
+    """Define one optional bonus for a complete set in the active array."""
+
+    card_ids: frozenset[int]
+    critical_bonus: int
+
+    @classmethod
+    def parse(cls, rule, cards):
+        """Require distinct ordinary card templates and an explicit positive bonus."""
+        if not isinstance(rule, dict) or rule.keys() != {"card_ids", "critical_bonus"}:
+            raise ValueError("Invalid card resonance rule")
+        ids = rule["card_ids"]
+        if (not isinstance(ids, list) or not 2 <= len(ids) <= ORDINARY_SLOT_COUNT
+                or not all(map(positive_item_integer, ids)) or len(set(ids)) != len(ids)
+                or not set(ids) <= {card.card_id for card in cards}
+                or not positive_item_integer(rule["critical_bonus"])):
+            raise ValueError("Invalid resonance card IDs or critical bonus")
+        return cls(frozenset(ids), rule["critical_bonus"])
+
+
+@dataclass(frozen=True)
 class CardFormation:
     """Group one role's primary upgradeable card and optional ordinary companions."""
 
@@ -128,6 +149,7 @@ class CardFormation:
     upgrade_material_quantity: int = 0
     rank_material_guid: int | None = None
     reward_mission_id: int | None = None
+    resonance: Resonance | None = None
 
     @classmethod
     def parse(cls, config):
@@ -144,7 +166,7 @@ class CardFormation:
         """
         if config is None:
             return None
-        optional = {"upgrade", "array_count", "rank_material_guid", "reward_mission_id", "additional_cards"}
+        optional = {"upgrade", "array_count", "rank_material_guid", "reward_mission_id", "additional_cards", "resonance"}
         if not isinstance(config, dict) or config.keys() - optional != {"role_id", "guid", "card_id", "slots"}:
             raise ValueError("Card formation requires role_id, guid, card_id and slots")
         if type(config["role_id"]) is not int or not 0 < config["role_id"] < 2**63:
@@ -179,6 +201,7 @@ class CardFormation:
         return cls(
             config["role_id"], primary, additional, array_count,
             material_id, quantity, rank_material_guid, config.get("reward_mission_id"),
+            Resonance.parse(config["resonance"], (primary, *additional)) if "resonance" in config else None,
         )
 
     @property
@@ -288,6 +311,27 @@ class CardFormation:
         ).fetchone()
         active_idx = row[0] if row is not None else 0
         return active_idx if active_idx == -1 or active_idx in range(self.array_count) else 0
+
+    def critical_bonus(self, database):
+        """Compute the configured bonus from earned cards in valid active positions.
+
+        Args:
+            database: Read transaction for a consistent formation snapshot.
+
+        Returns:
+            Zero for an inactive, incomplete or unavailable set.
+        """
+        if self.resonance is None or not self.available(database):
+            return 0
+        active = self.active_index(database)
+        if active < 0:
+            return 0
+        placed = dict(database.execute("""
+            SELECT card_guid, slot FROM global_card_formation_slot WHERE character_id = ? AND array_idx = ?
+        """, (self.role_id, active)))
+        equipped = {card.card_id for card in (self.primary, *self.additional_cards)
+                    if placed.get(card.guid) in card.slots}
+        return self.resonance.critical_bonus if self.resonance.card_ids <= equipped else 0
 
     def card_rank(self, database):
         """Return the rank of the prepared card.

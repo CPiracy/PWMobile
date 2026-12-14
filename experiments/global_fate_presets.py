@@ -1,5 +1,7 @@
 """Persist the active preset of the local Fate Chart profile."""
 
+from sqlite3 import IntegrityError
+
 from global_inventory import spend_material
 from global_wire import integer, scalar_fields
 
@@ -173,6 +175,9 @@ def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slo
 
     Returns:
         Whether the requested slot update was accepted.
+
+    Raises:
+        IntegrityError: A valid change did not reach storage.
     """
     if (type(preset_id) is not int or preset_id not in range(3)
             or type(slot_id) is not int or not 0 <= slot_id < 2**31
@@ -183,7 +188,14 @@ def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slo
             DELETE FROM global_fate_preset_slots
             WHERE character_id = ? AND preset_id = ? AND slot_id = ?
         """, (role_id, preset_id, slot_id))
-        return slot_id in allowed_slots or removed.rowcount == 1
+        if removed.rowcount == 1:
+            return True
+        if database.execute("""
+            SELECT 1 FROM global_fate_preset_slots
+            WHERE character_id = ? AND preset_id = ? AND slot_id = ?
+        """, (role_id, preset_id, slot_id)).fetchone():
+            raise IntegrityError("Could not clear Fate slot")
+        return slot_id in allowed_slots
     if slot_id not in allowed_slots:
         return False
     if type(item_guid) is not int or not 0 < item_guid <= 2**63 - 1:
@@ -200,11 +212,13 @@ def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slo
     """, (role_id, preset_id, item_guid, slot_id)).fetchone()
     if duplicate is not None:
         return False
-    database.execute("""
+    saved = database.execute("""
         INSERT INTO global_fate_preset_slots (character_id, preset_id, slot_id, guid)
         VALUES (?, ?, ?, ?)
         ON CONFLICT (character_id, preset_id, slot_id) DO UPDATE SET guid = excluded.guid
     """, (role_id, preset_id, slot_id, item_guid))
+    if saved.rowcount != 1:
+        raise IntegrityError("Could not save Fate slot")
     return True
 
 

@@ -162,6 +162,26 @@ class FateDependentSlotTest(unittest.TestCase):
                 "SELECT rank FROM global_fate_item_upgrades WHERE guid = 102",
             ).fetchone()[0], 1)
 
+    def test_slot_changes_require_a_saved_result_and_allow_retry(self):
+        equip = {"action": "equip", "slot": 1, "preset": 0, "guid": 101}
+        remove = {"action": "remove", "slot": 1, "preset": 0}
+        for operation, change, expected in (("INSERT", equip, {1: 101}),
+                                            ("UPDATE", equip | {"guid": 102}, {1: 102}),
+                                            ("DELETE", remove, {})):
+            before = self.profile.state(self.database, 11)
+            self.database.execute(f"""
+                CREATE TRIGGER skip_change BEFORE {operation} ON global_fate_preset_slots
+                BEGIN SELECT RAISE(IGNORE); END
+            """)
+            with self.assertRaises(sqlite3.IntegrityError), self.database:
+                self.profile.state(self.database, 11, change)
+            self.assertEqual(self.profile.state(self.database, 11), before)
+            self.database.execute("DROP TRIGGER skip_change")
+            with self.database:
+                saved = self.profile.state(self.database, 11, change)
+            self.assertEqual(saved["slots"], expected)
+        self.assertEqual(self.profile.state(self.database, 11, remove)["slots"], {})
+
     def test_slot_indices_outside_sqlite_contract_are_rejected(self):
         for slot_id in (-1, 2**31, True):
             with self.subTest(slot_id=slot_id):

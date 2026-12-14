@@ -977,13 +977,25 @@ class MissionPortal:
     entrance: MissionArea
     destination: tuple[float, float, float]
     requires_clear: bool = False
+    active_defeats: int | None = None
+
+    @property
+    def uses_copy_progress(self):
+        """Return whether the door depends on the roster and shared fight."""
+        return self.requires_clear or self.active_defeats is not None
+
+    def opens_at(self, progress):
+        """Check the committed fight status and exact number of defeated targets."""
+        if self.requires_clear:
+            return progress["status"] == "cleared"
+        return progress["status"] == "active" and progress["cleared"] == self.active_defeats
 
     @classmethod
     def parse(cls, profile):
         """Validate a scene profile's portal IDs, entrance, and destination.
 
         Args:
-            profile: Portal IDs and positions, with an optional shared victory requirement.
+            profile: Portal IDs and positions, with an optional shared fight requirement.
 
         Returns:
             A portal with a normalized entrance and a destination outside it.
@@ -992,10 +1004,13 @@ class MissionPortal:
             ValueError: The route is invalid or could be repeated at its destination.
         """
         if (not isinstance(profile, dict)
-                or profile.keys() - {"requires_clear"} != {"portal_id", "mission_id", "source", "radius", "destination"}
+                or profile.keys() - {"requires_clear", "active_defeats"} != {
+                    "portal_id", "mission_id", "source", "radius", "destination"}
                 or not positive_item_integer(profile["portal_id"])
                 or not positive_item_integer(profile["mission_id"]) or profile["mission_id"] > MAX_MISSION_ID
                 or type(profile.get("requires_clear", False)) is not bool
+                or ("active_defeats" in profile and (profile.get("requires_clear")
+                    or type(profile["active_defeats"]) is not int or profile["active_defeats"] < 0))
                 or not valid_position(profile["destination"])):
             raise ValueError("Invalid mission portal profile")
         entrance = parse_area(profile["source"], profile["radius"])
@@ -1003,7 +1018,7 @@ class MissionPortal:
         if entrance.contains(destination):
             raise ValueError("Mission portal destination must be outside its entrance")
         return cls(profile["portal_id"], profile["mission_id"], entrance, destination,
-                   requires_clear=profile.get("requires_clear", False))
+                   requires_clear=profile.get("requires_clear", False), active_defeats=profile.get("active_defeats"))
 
 
 @dataclass(frozen=True)
@@ -1203,8 +1218,8 @@ class Scene:
                             for entry in self.mission_portals)
             if not portals or len({portal.portal_id for portal in portals}) != len(portals):
                 raise ValueError("A scene requires distinct mission portal IDs")
-            if not self.copy_progress and any(portal.requires_clear for portal in portals):
-                raise ValueError("A shared victory portal requires copy progress")
+            if not self.copy_progress and any(portal.uses_copy_progress for portal in portals):
+                raise ValueError("A shared portal requires copy progress")
             if self.ground is None or not all(self.ground.on_surface(point) for portal in portals
                                               for point in (portal.entrance.position, portal.destination)):
                 raise ValueError("Mission portal requires ground surfaces at both ends")
@@ -7833,9 +7848,9 @@ class GameHandler(BaseRequestHandler):
                         or not portal.entrance.contains((role["x"], role["y"], role["z"]))
                         or mission_stage(database, role_id, portal.mission_id) != ACCEPTED):
                     return
-                if portal.requires_clear and (
+                if portal.uses_copy_progress and (
                     role_id not in self.server.copy_portal_roles.get(scene.class_id, ())
-                    or self.server._group_copy_progress(database, scene)["status"] != "cleared"
+                    or not portal.opens_at(self.server._group_copy_progress(database, scene))
                 ):
                     return
                 if update_role_position(database, self.account.id, role_id, portal.destination,
@@ -9090,7 +9105,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.phoenix_readiness = global_phoenix.Readiness(phoenix.phoenix_admission_roles)
         self.copy_portal_roles = {}
         for profile in profiles:
-            if not any(portal.requires_clear for portal in profile.mission_portals):
+            if not any(portal.uses_copy_progress for portal in profile.mission_portals):
                 continue
             roles = ()
             if profile.copy_reward is not None:
@@ -9098,7 +9113,7 @@ class GlobalGameServer(ThreadingTCPServer):
             elif profile.class_id == global_phoenix.DESTINATION and self.phoenix_readiness is not None:
                 roles = self.phoenix_readiness.admission_roles
             if not roles:
-                raise ValueError("A shared victory portal requires an explicit copy roster")
+                raise ValueError("A shared portal requires an explicit copy roster")
             self.copy_portal_roles[profile.class_id] = frozenset(roles)
         if any(profile.copy_reward is not None and (self.bag is None
                or profile.copy_reward["item_id"] not in self.bag.items) for profile in profiles):
@@ -9288,6 +9303,11 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(profile.copy_deadline is not None and profile.class_id not in self.shared_targets
                for profile in profiles):
             raise ValueError("A copy deadline requires shared combat targets")
+        for profile in profiles:
+            for portal in profile.mission_portals:
+                if (portal.active_defeats is not None
+                        and portal.active_defeats >= len(self.shared_targets[profile.class_id])):
+                    raise ValueError("An active portal requires at least one remaining target")
         for quest in self.missions.values():
             copy = quest.copy_scene
             if copy is None or not copy.defeat_targets:

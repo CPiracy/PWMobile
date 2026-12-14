@@ -8,7 +8,7 @@ import unittest
 from time import monotonic
 from unittest.mock import patch
 
-from global_game import GlobalGameServer, Scene, SceneNpc, load_scene
+from global_game import COPY_SCENE_PROGRESS, GlobalGameServer, Scene, SceneNpc, load_scene
 from global_jump import departure_supported
 from global_missions import MissionArea
 from global_phoenix import DESTINATION, SOURCE
@@ -129,14 +129,28 @@ class SceneMissionPortalTest(unittest.TestCase):
 
     def test_mission_portal_requires_shared_victory_and_copy_membership(self):
         """The second participant can use the door after another role wins the fight."""
+        self.verify_shared_portals(after_victory=True)
+
+    def test_intermediate_doors_require_one_defeat_in_an_active_copy(self):
+        """Two doors unlock for members only while one of the two targets is down."""
+        self.verify_shared_portals(after_victory=False)
+
+    def test_intermediate_door_closes_at_the_deadline(self):
+        """Refuse the same phase at the deadline even with a matching defeat count."""
+        self.verify_shared_portals(after_victory=False, expire=True)
+
+    def verify_shared_portals(self, *, after_victory, expire=False):
+        """Check two routes at the same entrance across a server restart."""
         scene_id, exit_id, mission_id, portal_id = 9011, 9012, 7622, 17
         target, skill, reward = 8007010, 8007011, 8007012
         start, arrival = (0.25, 2.5, 0.25), (1.25, 2.5, 0.25)
         request = integer(1, portal_id)
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        actors = (target,) if after_victory else (target, target + 1)
+        gate = {"requires_clear": True} if after_victory else {"active_defeats": 1}
         route = {"portal_id": portal_id, "mission_id": mission_id, "source": list(start),
-                 "radius": 0.2, "destination": list(arrival), "requires_clear": True}
+                 "radius": 0.2, "destination": list(arrival), **gate}
         other = (0.75, 2.5, 0.25)
         alternate = route | {"portal_id": portal_id + 1, "destination": list(other)}
         with self.assertRaises(ValueError):
@@ -145,7 +159,7 @@ class SceneMissionPortalTest(unittest.TestCase):
         copy = Scene(scene_id, start, ground=ground, require_ground_contact=True,
                      exit_to=exit_id, copy_progress=True, copy_deadline=1100, mission_portal=[route, alternate],
                      copy_reward={"role_ids": [1, 2], "item_id": reward, "quantity": 1},
-                     npcs=(SceneNpc(target, target + 10, (0.75, 2.5, 0.25), 1, 2),))
+                     npcs=tuple(SceneNpc(actor, actor + 10, other, 1, 2) for actor in actors))
         quest = {"scene_class": scene_id, "mission_id": mission_id,
                  "npc": {"data_id": 602, "position": list(start), "radius": 0.2},
                  "action": {"position": list(arrival), "radius": 0.2, "requires_interaction": True},
@@ -153,8 +167,8 @@ class SceneMissionPortalTest(unittest.TestCase):
         combat = {
             "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
                          "damage": 1, "radius": 3, "cooldown_ms": 1000}],
-            "targets": [{"scene_class": scene_id, "server_id": target, "hp": 1,
-                         "shared_respawn_ms": 60_000}],
+            "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 1,
+                         "shared_respawn_ms": 60_000} for actor in actors],
         }
         accounts = fixture.ACCOUNTS | {"visitor": "copy-portal-outsider-synthetic-test-key"}
         serve = partial(self.serve, copy, extra_scenes=(Scene(exit_id, start),),
@@ -196,7 +210,11 @@ class SceneMissionPortalTest(unittest.TestCase):
             verify_door(member, 2, start)
             victor.send(12890, integer(1, skill) + integer(2, target))
             for message, body in iter(victor.receive, None):
+                if not after_victory and message == COPY_SCENE_PROGRESS:
+                    self.assertEqual(dict(scalar_fields(body)), {1: 1, 2: 2, 3: scene_id, 4: 1100, 5: 0})
+                    break
                 if message == 11977:
+                    self.assertTrue(after_victory)
                     remaining_ms = (copy.copy_deadline - web.clock()) * 1000
                     self.assertEqual(dict(scalar_fields(body)), {1: 1, 2: scene_id, 11: remaining_ms})
                     break
@@ -208,6 +226,10 @@ class SceneMissionPortalTest(unittest.TestCase):
             verify_door(visitor, 3, start, integer(1, portal_id + 1))
             verify_door(member, 2, start, integer(1, portal_id + 2))
             verify_door(member, 2, arrival)
+            if expire:
+                web.clock = lambda: copy.copy_deadline
+                verify_door(victor, 1, start)
+                return
 
         with serve() as (web, game):
             web.clock = lambda: 1000
@@ -240,6 +262,11 @@ class SceneMissionPortalTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Scene(DESTINATION, start, **(fields | {"mission_portal": route | {"requires_clear": 1}}),
                   copy_progress=True, copy_deadline=1100)
+        for changes in ({"active_defeats": 0}, {"requires_clear": False, "active_defeats": -1},
+                        {"requires_clear": False, "active_defeats": True}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                Scene(DESTINATION, start, **(fields | {"mission_portal": route | changes}),
+                      copy_progress=True, copy_deadline=1100)
         copy = Scene(DESTINATION, start, **fields, copy_progress=True, copy_deadline=1100)
         combat = {"attacks": [{"profession": 1, "skill_id": 8007011, "min_level": 1,
                                "damage": 1, "radius": 3, "cooldown_ms": 1000}],
@@ -256,6 +283,12 @@ class SceneMissionPortalTest(unittest.TestCase):
         source = Scene(SOURCE, start, phoenix_readiness=True, phoenix_admission_roles=(1, 2, 3))
         with self.serve(source, **options) as (_, game):
             self.assertEqual(game.scenes[DESTINATION].mission_portal.destination, arrival)
+        gate = route | {"requires_clear": False, "active_defeats": 1}
+        invalid = Scene(DESTINATION, start, **(fields | {"mission_portal": gate}),
+                        copy_progress=True, copy_deadline=1100)
+        with self.assertRaisesRegex(ValueError, "remaining target"):
+            with self.serve(source, **(options | {"extra_scenes": (invalid,)})):
+                self.fail("An intermediate door cannot require victory over every target")
 
     def test_ledge_departure_needs_unique_grounded_contact(self):
         """Reject reports that cannot identify the saved role's ledge surface."""

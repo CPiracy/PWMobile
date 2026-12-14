@@ -403,6 +403,26 @@ def owned_round(database, character_id, round_id):
     return row
 
 
+def active_ball_round(database, character_id, now):
+    """Find a single playable ball round without guessing between invitations.
+
+    Args:
+        database: Connection holding the admission snapshot.
+        character_id: Character asking to enter the arena.
+        now: World time in seconds.
+
+    Returns:
+        The unique active round ID or None when no unambiguous choice exists.
+    """
+    matches = database.execute("""
+        SELECT id FROM local_rounds
+        WHERE (first_id = ? OR second_id = ?) AND ball_version IS NOT NULL
+          AND finished = 0 AND deadline > ? AND (starts_at IS NULL OR starts_at <= ?)
+        LIMIT 2
+    """, (character_id, character_id, now, now)).fetchall()
+    return matches[0][0] if len(matches) == 1 else None
+
+
 def active(database, row, now):
     """Check whether play can continue and finalize the round if due.
 

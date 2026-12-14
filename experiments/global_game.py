@@ -886,15 +886,23 @@ class PracticeBattle:
 
 @dataclass(frozen=True)
 class PracticeAdmission:
-    """Configure one match destination and its two invited roles."""
+    """Configure a match for a fixed pair or a role's active ball round."""
 
     scene_class: int
-    role_ids: tuple[int, int]
+    role_ids: tuple[int, int] | None = None
     battle: PracticeBattle | dict[str, object] | None = None
     guild_ids: tuple[int, int] | None = None
+    use_active_round: bool = False
 
     def __post_init__(self):
         """Validate the destination, invited roles and optional battle."""
+        if type(self.use_active_round) is not bool:
+            raise ValueError("Invalid active round setting")
+        if self.use_active_round:
+            if (self.scene_class != CUJU_SCENE or not positive_item_integer(self.scene_class)
+                    or self.role_ids is not None or self.guild_ids is not None or self.battle is not None):
+                raise ValueError("Active rounds require a dedicated Cuju route without fixed participants")
+            return
         if (not positive_item_integer(self.scene_class)
                 or not isinstance(self.role_ids, (list, tuple))
                 or len(self.role_ids) != 2 or not all(positive_item_integer(role_id) for role_id in self.role_ids)
@@ -945,6 +953,9 @@ class PracticeAdmission:
 
     def allows_new_entry(self, database, role_id, scene, now):
         """Check an invited role against the match state in the write transaction."""
+        if self.use_active_round:
+            return (scene.ball_round_id is not None and scene.instance == scene.ball_round_id
+                    and local_round.active_ball_round(database, role_id, now) == scene.ball_round_id)
         if role_id not in self.role_ids:
             return False
         if scene.class_id == CUJU_SCENE and scene.ball_round_id is not None:
@@ -1098,7 +1109,7 @@ class Scene:
         ):
             raise ValueError("A Cuju scene requires a positive authored round ID")
         if type(self.shoot_at_opposing_goal) is not bool or (
-            self.shoot_at_opposing_goal and (self.class_id != CUJU_SCENE or self.ball_round_id is None)
+            self.shoot_at_opposing_goal and self.class_id != CUJU_SCENE
         ):
             raise ValueError("Assisted shots require an authored Cuju match")
         if self.wedding_scene_class is not None and (
@@ -2533,8 +2544,19 @@ class GameHandler(BaseRequestHandler):
         if message in (PRACTICE_ADMISSION_REQUEST, CUJU_SIGNUP):
             if (not body and self.scene_acknowledged and not self.role_selection_pending
                     and (admission := self.scene.practice_admission) is not None
-                    and self.role_id in admission.role_ids):
+                    and (admission.use_active_round or self.role_id in admission.role_ids)):
                 destination = self.server.scenes[admission.scene_class]
+                if admission.use_active_round:
+                    if message != CUJU_SIGNUP:
+                        return
+                    try:
+                        with closing(self.server.world.connect()) as database:
+                            match = local_round.active_ball_round(database, self.role_id, self.server.world.clock())
+                    except sqlite3.Error:
+                        return
+                    if not positive_item_integer(match):
+                        return
+                    destination = replace(destination, instance=match, ball_round_id=match)
                 cuju = destination.class_id == CUJU_SCENE and destination.ball_round_id is not None
                 if (message == CUJU_SIGNUP) != cuju:
                     return
@@ -9207,10 +9229,20 @@ class GlobalGameServer(ThreadingTCPServer):
                for origin, admission in admissions.items()):
             raise ValueError("Practice admission requires a different registered destination scene")
         self.match_lobbies = {}
+        self.cuju_lobby = None
         for origin, admission in admissions.items():
             arena = self.scenes[admission.scene_class]
-            if admission.battle is not None or (arena.class_id == CUJU_SCENE and arena.ball_round_id is not None):
+            if admission.use_active_round:
+                if (arena.ball_round_id is not None or arena.exit_to != origin or arena is scene
+                        or sum(a.scene_class == CUJU_SCENE for a in admissions.values()) != 1):
+                    raise ValueError("Active Cuju rounds require a dedicated arena returning to its lobby")
+                self.cuju_lobby = self.scenes[origin]
+                self.has_cuju_round = True
+            if (admission.use_active_round or admission.battle is not None
+                    or (arena.class_id == CUJU_SCENE and arena.ball_round_id is not None)):
                 self.match_lobbies.setdefault(arena.class_id, {})[origin] = self.scenes[origin]
+        if not self.has_cuju_round and any(profile.shoot_at_opposing_goal for profile in profiles):
+            raise ValueError("Assisted shots require a fixed or active round")
         self.practice_battles = {admission.scene_class: admission for admission in admissions.values()
                                  if admission.battle is not None}
         admission_counts = Counter(admission.scene_class for admission in admissions.values())
@@ -11787,6 +11819,15 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         lobbies = self.match_lobbies[arena.class_id]
         with closing(self.world.connect()) as database:
+            if arena.class_id == CUJU_SCENE and self.cuju_lobby is not None:
+                saved = database.execute("""
+                    SELECT r.id FROM global_cuju_entries e JOIN local_rounds r ON r.id = e.round_id
+                    WHERE e.character_id = ? AND e.lobby_class = ? AND e.character_id IN (r.first_id, r.second_id)
+                      AND r.ball_version IS NOT NULL AND r.deadline IS NOT NULL AND r.id BETWEEN 1 AND 2147483647
+                """, (role_id, self.cuju_lobby.class_id)).fetchone()
+                if saved is None:
+                    return self.cuju_lobby
+                return replace(arena, instance=saved[0], ball_round_id=saved[0])
             if arena.class_id == CUJU_SCENE and arena.ball_round_id is not None:
                 key = arena.ball_round_id
                 entry = database.execute("""
@@ -12656,7 +12697,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """Move a confirmed online role to a registered map from server code."""
         scene = self.scenes.get(scene_class)
         account = self.world.account_for_session(account_id)
-        if scene is None or account is None or scene_class in self.practice_battle_conflicts:
+        if (scene is None or account is None or scene_class in self.practice_battle_conflicts
+                or (scene_class == CUJU_SCENE and self.cuju_lobby is not None)):
             return False
         with account.lock:
             handler = self.active_handler(account, role_id)

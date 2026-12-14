@@ -7,6 +7,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
+import local_round
 from local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
 from test_local_world import TEST_KEY, request
@@ -62,6 +63,32 @@ class LocalRoundTest(unittest.TestCase):
 
     def act(self, account, action, *, status=200, **details):
         return self.call("POST", ROUTE, self.tokens[account], {"action": action, **details}, status=status)
+
+    def test_ball_admission_requires_one_started_unfinished_round_for_this_role(self):
+        """Keep pending, ambiguous and finished rounds out of the admission decision."""
+        with self.serve(), closing(sqlite3.connect(self.database)) as database:
+            first, second, outsider = [self.enter(account)["id"] for account in ACCOUNTS]
+
+            def current(role):
+                return local_round.active_ball_round(database, role, self.now)
+
+            regular = self.act("first", "invite", target=second, status=201)["round"]["id"]
+            self.act("second", "accept", round_id=regular)
+            match = self.act("first", "invite", target=second, mode="ball", preparation_seconds=4,
+                             status=201)["round"]["id"]
+            self.assertIsNone(current(first))
+            self.act("second", "accept", round_id=match)
+            self.now += 3
+            self.assertIsNone(current(second))
+            self.now += 1
+            self.assertEqual((current(first), current(second), current(outsider)), (match, match, None))
+            other = self.act("first", "invite", target=outsider, mode="ball", status=201)["round"]["id"]
+            self.act("outsider", "accept", round_id=other)
+            self.assertEqual((current(first), current(second), current(outsider)), (None, match, other))
+            self.act("outsider", "leave", round_id=other)
+            self.assertEqual(current(first), match)
+            self.now += 30
+            self.assertIsNone(current(first))
 
     def test_prepared_round_starts_for_both_roles_after_restart(self):
         """Keep the shared countdown and reject scoring until the start."""

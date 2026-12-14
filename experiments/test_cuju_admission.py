@@ -21,6 +21,24 @@ class CujuAdmissionTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice_fixture.GlobalPracticeTest.replies
 
+    def test_active_round_routing_requires_a_dedicated_return_to_the_lobby(self):
+        """Reject conflicting sources of the arena assignment."""
+        route = {"scene_class": 464, "use_active_round": True}
+        lobby = Scene(9630, (0, 0, 0), practice_admission=route)
+        for override in ({"scene_class": 147}, {"role_ids": [1, 2]}, {"use_active_round": 1}):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                Scene(9630, (0, 0, 0), practice_admission=route | override)
+        assisted = Scene(464, (2, 0, 0), exit_to=9630, shoot_at_opposing_goal=True)
+        with self.serve(lobby, extra_scenes=(assisted,)) as (_, game):
+            self.assertTrue(game.has_cuju_round)
+        with self.assertRaises(ValueError):
+            with self.serve(Scene(9630, (0, 0, 0)), extra_scenes=(assisted,)):
+                self.fail("An arena cannot assist shots without a round source")
+        for arena in (Scene(464, (2, 0, 0)), Scene(464, (2, 0, 0), exit_to=9630, ball_round_id=1)):
+            with self.subTest(arena=arena), self.assertRaises(ValueError):
+                with self.serve(lobby, extra_scenes=(arena,)):
+                    self.fail("Conflicting assignment accepted")
+
     def test_native_signup_admits_only_the_accepted_round_and_keeps_its_initial_ball(self):
         lobby_id, arena_id, round_id = 9630, 464, 1
         now = 1000

@@ -1,6 +1,7 @@
 """Check role-specific mission gates for authored Fate Charm slots."""
 
 from contextlib import closing
+from dataclasses import replace
 import sqlite3
 import tempfile
 import unittest
@@ -84,6 +85,51 @@ class FateDependentSlotTest(unittest.TestCase):
             global_fate_presets.snapshot(reopened, 11, selected=0)
             self.assertEqual(self.profile.state(reopened, 11)["slots"], {1: 102, 2: 101})
             self.assertEqual(self.profile.state(reopened, 22)["slots"], {})
+
+    def test_new_slot_gate_can_clear_and_move_a_saved_item_without_losing_its_rank(self):
+        old_profile = replace(self.profile, slot_missions={})
+        with self.database:
+            equipped = old_profile.state(self.database, 11, {
+                "action": "equip", "slot": 2, "preset": 0, "guid": 101,
+            })
+            self.assertEqual(equipped["slots"], {2: 101})
+            self.database.execute("INSERT INTO global_fate_item_upgrades (guid, rank) VALUES (101, 1)")
+
+        self.database.close()
+        with closing(sqlite3.connect(self.path)) as reopened:
+            gated = self.profile.state(reopened, 11)
+            self.assertEqual(gated["slots"], {})
+            self.assertEqual(gated["strength_bonus"], 0)
+            with reopened:
+                with self.assertRaisesRegex(RuleError, "fate_slot_unavailable"):
+                    self.profile.state(reopened, 11, {
+                        "action": "equip", "slot": 1, "preset": 0, "guid": 101,
+                    })
+            with reopened:
+                removed = self.profile.state(reopened, 11, {
+                    "action": "remove", "slot": 2, "preset": 0,
+                })
+            self.assertEqual(removed["slots"], {})
+            with reopened:
+                moved = self.profile.state(reopened, 11, {
+                    "action": "equip", "slot": 1, "preset": 0, "guid": 101,
+                })
+            self.assertEqual(moved["slots"], {1: 101})
+            self.assertEqual(moved["upgraded"], [101])
+            self.assertEqual(moved["strength_bonus"], 10)
+            self.assertEqual(reopened.execute(
+                "SELECT preset_id, slot_id, guid FROM global_fate_preset_slots WHERE character_id = 11",
+            ).fetchall(), [(0, 1, 101)])
+            self.assertEqual(reopened.execute(
+                "SELECT guid, rank FROM global_fate_item_upgrades WHERE guid = 101",
+            ).fetchone(), (101, 1))
+
+    def test_slot_indices_outside_sqlite_contract_are_rejected(self):
+        for slot_id in (-1, 2**31, True):
+            with self.subTest(slot_id=slot_id):
+                self.assertFalse(global_fate_presets.update_slot(
+                    self.database, 11, 0, slot_id, None, allowed_slots=self.profile.available_slots(self.database, 11),
+                ))
 
 
 if __name__ == "__main__":

@@ -180,15 +180,17 @@ def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slo
         Whether the requested slot update was accepted.
     """
     if (type(preset_id) is not int or preset_id not in range(3)
-            or type(slot_id) is not int or slot_id not in allowed_slots
+            or type(slot_id) is not int or not 0 <= slot_id < 2**31
             or active_preset(database, role_id) != preset_id):
         return False
     if item_guid is None:
-        database.execute("""
+        removed = database.execute("""
             DELETE FROM global_fate_preset_slots
             WHERE character_id = ? AND preset_id = ? AND slot_id = ?
         """, (role_id, preset_id, slot_id))
-        return True
+        return slot_id in allowed_slots or removed.rowcount == 1
+    if slot_id not in allowed_slots:
+        return False
     if type(item_guid) is not int or not 0 < item_guid <= 2**63 - 1:
         return False
     item = database.execute("""

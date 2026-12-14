@@ -30044,6 +30044,8 @@ class GlobalGameTest(unittest.TestCase):
         profile = {"slots": {"0": [1]}, "strength": 2, "resonance_strength": 1,
                    "upgrade": {"item_id": 2, "quantity": 1, "strength": 2}}
         for override in ({"slots": {"0": [2]}}, {"slots": {"0": [3]}}, {"slots": {"00": [1]}},
+                         {"slot_levels": {"1": 2}}, {"slot_levels": {"0": True}},
+                         {"slot_levels": {"0": 0}}, {"slot_levels": []},
                          {"strength": False}, {"upgrade": profile["upgrade"] | {"quantity": 0}}):
             factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile | override)
             with self.subTest(override=override), self.assertRaisesRegex(ValueError, "Fate charm"):
@@ -30057,6 +30059,36 @@ class GlobalGameTest(unittest.TestCase):
             for method, body in (("GET", None), ("POST", {"action": "remove", "slot": 0, "preset": 0})):
                 self.assertEqual(request(web.server_port, method, path, token, body),
                                  (409, {"error": "fate_level_required"}))
+
+    def test_fate_level_unlocks_only_the_eligible_slot_and_recalculates_resonance(self):
+        """Keep the saved charm inactive below its threshold and restore it on level recovery."""
+        bag = {"slots": 2, "items": {"1": {"max_stack": 1, "bound": True},
+                                    "2": {"max_stack": 4, "bound": True}}}
+        profile = {"slots": {"1": [1], "2": [1]}, "slot_levels": {"2": 259},
+                   "strength": 3, "resonance_strength": 5,
+                   "upgrade": {"item_id": 2, "quantity": 1, "strength": 2}}
+        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile)
+        with self.serve(game_factory=factory, bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            token, _ = self.ticket(web, TEST_KEY)
+            role = game.create_role("local", "FateGate", {2: 0, 3: 1}, ())["id"]
+            self.assertTrue(game.grant_item("local", role, 1, 2))
+            with closing(web.connect()) as database:
+                first, second = [row[0] for row in database.execute(
+                    "SELECT guid FROM global_bag WHERE character_id = ? ORDER BY guid", (role,))]
+            path = f"/characters/{role}/fate-charms"
+            equip = {"action": "equip", "slot": 1, "guid": first, "preset": 0}
+            self.assertEqual(request(web.server_port, "POST", path, token, equip)[0], 200)
+            other = equip | {"slot": 2, "guid": second}
+            for level, status, bonus in ((258, 409, 3), (259, 200, 11), (258, None, 3), (260, None, 11)):
+                with self.subTest(level=level, status=status):
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (level, role))
+                    if status is not None:
+                        self.assertEqual(request(web.server_port, "POST", path, token, other)[0], status)
+                    state = request(web.server_port, "GET", path, token)[1]
+                    self.assertEqual(state["strength_bonus"], bonus)
+                    self.assertEqual(state["slots"].get("2"), second if level >= 259 else None)
+                    self.assertEqual(game.role_with_display_stats(game.role("local", role))["strength"], 7 + bonus)
 
     def test_authored_fate_slots_restore_active_set_and_material_cost(self):
         """Apply each active bonus once and restore the loadout after switching presets."""

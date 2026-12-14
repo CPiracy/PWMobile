@@ -17,6 +17,7 @@ class CharmProfile:
     quantity: int
     upgrade_strength: int
     slot_missions: dict[int, int]
+    slot_levels: dict[int, int]
 
     @classmethod
     def parse(cls, config, bag):
@@ -35,7 +36,7 @@ class CharmProfile:
         required = {"slots", "strength", "resonance_strength", "upgrade"}
         if (bag is None or not isinstance(config, dict)
                 or not required.issubset(config)
-                or config.keys() - required - {"slot_missions"}
+                or config.keys() - required - {"slot_missions", "slot_levels"}
                 or not isinstance(config["slots"], dict) or not config["slots"]):
             raise ValueError("Fate charms require a bag and a nonempty slot profile")
         cost = config["upgrade"]
@@ -53,32 +54,56 @@ class CharmProfile:
                            or bag.items[item].max_stack != 1 for item in items)):
                 raise ValueError("Invalid Fate charm slot or item")
             slots[int(key)] = frozenset(items)
-        slot_missions = config.get("slot_missions", {})
-        if not isinstance(slot_missions, dict):
-            raise ValueError("Invalid Fate charm slot mission requirements")
-        requirements = {}
-        for key, mission_id in slot_missions.items():
-            if (not isinstance(key, str) or key not in config["slots"]
-                    or type(mission_id) is not int
-                    or not 1 <= mission_id <= global_missions.MAX_MISSION_ID):
-                raise ValueError("Invalid Fate charm slot mission requirements")
-            requirements[int(key)] = mission_id
+
+        def requirements(field, maximum):
+            """Read positive requirements keyed by the profile's own slot names.
+
+            Args:
+                field: Configuration key for one requirement type.
+                maximum: Highest supported value for that type.
+
+            Returns:
+                Thresholds indexed by numeric slot ID.
+
+            Raises:
+                ValueError: A slot or its requirement is invalid.
+            """
+            values = config.get(field, {})
+            if not isinstance(values, dict) or any(
+                    key not in config["slots"] or type(value) is not int or not 1 <= value <= maximum
+                    for key, value in values.items()):
+                raise ValueError(f"Invalid Fate charm requirements for {field}")
+            return {int(key): value for key, value in values.items()}
+
         return cls(slots, config["strength"], config["resonance_strength"],
-                   cost["item_id"], cost["quantity"], cost["strength"], requirements)
+                   cost["item_id"], cost["quantity"], cost["strength"],
+                   requirements("slot_missions", global_missions.MAX_MISSION_ID),
+                   requirements("slot_levels", 2**31 - 1))
 
-    def available_slots(self, database, role_id):
-        """Return slots whose role-specific mission requirements are complete."""
+    def available_slots(self, database, role_id, *, level=1):
+        """Apply level and quest conditions together for this role.
+
+        Args:
+            database: Connection holding the current quest progress.
+            role_id: Owner of the loadout.
+            level: Saved role level, defaulting to the starting level.
+
+        Returns:
+            Eligible slots and their allowed item types.
+        """
         return {slot_id: items for slot_id, items in self.slots.items()
-                if slot_id not in self.slot_missions
-                or global_missions.mission_is_turned_in(database, role_id, self.slot_missions[slot_id])}
+                if level >= self.slot_levels.get(slot_id, 1)
+                and (slot_id not in self.slot_missions
+                     or global_missions.mission_is_turned_in(database, role_id, self.slot_missions[slot_id]))}
 
-    def state(self, database, role_id, change=None, *, changed_slots=None):
+    def state(self, database, role_id, change=None, *, level=1, changed_slots=None):
         """Apply one owned item action and derive the bonus from the current set.
 
         Args:
             database: Connection in the caller's transaction.
             role_id: Owned character that passed the feature level gate.
             change: Optional action for the currently selected preset.
+            level: Current role level from the server.
             changed_slots: Optional output for material changes to publish after commit.
 
         Returns:
@@ -87,7 +112,7 @@ class CharmProfile:
         Raises:
             RuleError: The action is invalid or cannot be applied.
         """
-        allowed_slots = self.available_slots(database, role_id)
+        allowed_slots = self.available_slots(database, role_id, level=level)
         if change is not None:
             action = change.get("action")
             if action == "upgrade" and change.keys() == {"action", "guid"}:

@@ -12353,7 +12353,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if resolve_enabled:
                 strength_bonus, _ = global_sacred_books.resolve_equip_bonuses(database, role["id"])
             if charms_enabled:
-                strength_bonus += self.fate_charms.state(database, role["id"])["strength_bonus"]
+                strength_bonus += self.fate_charms.state(database, role["id"], level=role["level"])["strength_bonus"]
             if self.gem_socket is not None and lab_gem_socket.has_worn_gem(
                 database, role["id"], self.gem_socket,
                 equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
@@ -13221,7 +13221,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise RuleError("character_not_found", 404)
             if role["level"] < (self.fate_min_level or 1):
                 raise RuleError("fate_level_required", 409)
-            state = self.fate_charms.state(database, role_id, change, changed_slots=changed_slots)
+            state = self.fate_charms.state(database, role_id, change, level=role["level"],
+                                           changed_slots=changed_slots)
         if changed_slots and (handler := self.active_handler(account, role_id)):
             with suppress(OSError):
                 handler.publish_bag_slots(changed_slots, recipient_id=role_id)

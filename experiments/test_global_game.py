@@ -21025,6 +21025,18 @@ class GlobalGameTest(unittest.TestCase):
 
     def test_party_victory_shares_one_ground_object_with_the_non_finishing_member(self):
         """Share the defeated target's lot once in an opted-in scene."""
+        self.check_shared_victory_pickup(prefilled=False)
+
+    def test_party_victory_survives_a_full_bag_and_merges_into_two_slots(self):
+        """Keep the drop for another member when the finisher has no room."""
+        self.check_shared_victory_pickup(prefilled=True)
+
+    def check_shared_victory_pickup(self, *, prefilled):
+        """Check delivery to the non-finisher without duplicating a shared grant.
+
+        Args:
+            prefilled: Start pickup with a full bag and a matching partial stack on the other role.
+        """
         from global_inventory import BagItem, BagProfile
 
         actor, skill, item = 84301, 84302, 84303
@@ -21036,7 +21048,7 @@ class GlobalGameTest(unittest.TestCase):
                          "experience": 7, "shared_respawn_ms": 60_000,
                          "victory_drop": {"item_id": item, "quantity": 2}}],
         }
-        bag = BagProfile(2, {item: BagItem(10, False, pickup_bound=True)})
+        bag = BagProfile(2, {item: BagItem(10, prefilled, pickup_bound=True)})
         attack = integer(1, skill) + integer(2, actor)
 
         def until(client, marker):
@@ -21083,13 +21095,31 @@ class GlobalGameTest(unittest.TestCase):
                     frames += until(client, 11292)
                 drop, = [fields for message, fields in frames if message == 11292]
                 self.assertEqual((drop[1], drop[2], drop[3], drop[8]), (row["obj_id"], role, item, 2))
+            if prefilled:
+                self.assertTrue(game.grant_item("second", member, item, 20))
+                self.assertTrue(game.grant_item("local", leader, item, 9))
+                until(first, 10408)
+                for _ in range(2):
+                    until(second, 10408)
+                second.send(10483, integer(1, row["obj_id"]))
+                refused = until(second, 12749)
+                self.assertNotIn(10408, dict(refused))
+                self.assertEqual(refused[-1][1][2], 1)
+                with closing(web.connect()) as database:
+                    self.assertEqual(database.execute("SELECT quantity FROM global_ground_drops WHERE obj_id = ?",
+                                                      (row["obj_id"],)).fetchone()[0], 2)
             first.send(10483, integer(1, row["obj_id"]))
-            self.assertEqual(until(first, 12749)[-1][1][2], 0)
+            received = until(first, 12749)
+            self.assertEqual(received[-1][1][2], 0)
+            self.assertCountEqual([dict(scalar_fields(fields[3]))[4] for kind, fields in received if kind == 10408],
+                                  [10, 1] if prefilled else [2])
             second.send(10483, integer(1, row["obj_id"]))
             self.assertEqual(until(second, 12749)[-1][1][2], 1)
             with closing(web.connect()) as database:
                 rows = database.execute("SELECT character_id, item_id, quantity FROM global_bag")
-                self.assertEqual([tuple(row) for row in rows], [(leader, item, 2)])
+                self.assertCountEqual([tuple(row) for row in rows], [
+                    (leader, item, 10), (leader, item, 1), (member, item, 10), (member, item, 10),
+                ] if prefilled else [(leader, item, 2)])
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_ground_drops").fetchone()[0], 0)
 
     def test_shared_victory_personal_drop_can_only_be_claimed_once_by_the_finisher(self):

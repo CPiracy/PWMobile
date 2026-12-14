@@ -7796,7 +7796,8 @@ class GameHandler(BaseRequestHandler):
         if copy_quest is not None:
             entry_position = (copy_quest.npc.area.position if copy_quest.npc is not None
                               else copy_quest.copy_scene.return_position)
-        self.enter_scene(role, destination=destination, waiting_missions=waiting_missions, entry_position=entry_position)
+        self.enter_scene(role, destination=destination, waiting_missions=waiting_missions,
+                         entry_position=entry_position, explicit_leave=True)
 
     def use_practice_maze(self, *, enter):
         """Apply a native entry or leave request on the configured practice route.
@@ -8081,7 +8082,7 @@ class GameHandler(BaseRequestHandler):
 
     def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
                     entry_position=None, starting_missions=(), airbus_ride=None, practice_lobby=None,
-                    observe_match=False):
+                    observe_match=False, explicit_leave=False):
         """Persist the scene entry and publish it to the client.
 
         Discard any cast from the previous scene. A copy that announces its
@@ -8099,9 +8100,10 @@ class GameHandler(BaseRequestHandler):
             airbus_ride: Active authored ride to preserve across a checked boundary.
             practice_lobby: Source profile whose admission applies to a new match entry.
             observe_match: Whether a server transfer records entry to the current timed match.
+            explicit_leave: Whether the player requested a retryable exit from the current scene.
 
         Raises:
-            sqlite3.Error: A scene entry could not be saved outside a retryable ride.
+            sqlite3.Error: Scene entry failed outside the retryable write.
         """
         saved_class = role["scene_class"]
         if (destination is None and (quest := self.server.copy_event_quests.get(saved_class)) is not None
@@ -8168,6 +8170,9 @@ class GameHandler(BaseRequestHandler):
                 practice_lobby=practice_lobby, observe_match=observe_match,
             )
         except sqlite3.Error as error:
+            if explicit_leave:
+                record("game_copy_leave_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+                return
             if airbus_ride is None:
                 raise
             record("game_airbus_transfer_write_rejected", role_id=self.role_id, reason=type(error).__name__)

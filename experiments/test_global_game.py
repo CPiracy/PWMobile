@@ -24130,14 +24130,25 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(snapshot[1:], [(2, flag) for flag in done_flags])
 
     def test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene(self):
-        """Play the authored starter chain through both copies on one new role."""
+        """Play the starter chain through both copies and the jump on one role."""
         from inspect_poles import PoleGrid
+        from test_campaign_route import JUMP_CELLS, JUMP_LOWER, JUMP_UPPER, jump_point
+        from test_first_jump_interaction import QUESTS as JUMP_QUESTS
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        reflect_at = 3.5
+        lower, upper = (jump_point(point, reflect_at) for point in (JUMP_LOWER, JUMP_UPPER))
+        town_ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 3.5, 0.5, 10.0, 7, 1)
+                               + cell * 2 + b"".join(reversed(JUMP_CELLS)))
         targets = range(2001310, 2001314)
-        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True,
-                       npcs=tuple(SceneNpc(target, 6191, (0.75, 2.5, 0.25), 1, 2) for target in targets))
+        source = Scene(11, (0.25, 2.5, 0.25), ground=town_ground, require_ground_contact=True, practice_jump=True,
+                       npcs=tuple(SceneNpc(target, 6191, (0.75, 2.5, 0.25), 1, 2) for target in targets),
+                       mission_portal={"portal_id": 2, "mission_id": 311, "source": list(lower), "radius": 0.1,
+                                       "destination": list(upper)},
+                       jump_landing={"mission_id": 311, "departure": list(upper), "departure_radius": 0.375,
+                                     "landing": list(lower), "landing_radius": 0.1})
+        self.assertFalse(source.accepts_move(upper, lower))
         practice_target, practice_spawn = 7001, (0.75, 2.5, 0.25)
         destination = Scene(185, practice_spawn, ground=ground, require_ground_contact=True, exit_to=11,
                             npcs=(SceneNpc(practice_target, 6292, practice_spawn, 1, 3),))
@@ -24167,9 +24178,14 @@ class GlobalGameTest(unittest.TestCase):
         clues_copy, clues_quests, clues_combat = self.guard_clues_profile(source)
         combat["targets"].extend(clues_combat["targets"])
         clues_profile = clues_copy, clues_quests, combat
-        serve = partial(self.serve, source, extra_scenes=(destination, clues_copy), quest=quests + clues_quests,
-                        combat=combat,
-                        starting_stats={"4:0": LAB_STARTING_STATS["1:0"]})
+        first_jump, report = JUMP_QUESTS[1:]
+        jump_quests = [first_jump | {"action": first_jump["action"] | {"position": list(upper)}},
+                       report | {"turn_in_npc": report["turn_in_npc"] | {"position": list(lower)}}]
+        serve = partial(self.serve, source, extra_scenes=(destination, clues_copy),
+                        quest=quests + clues_quests + jump_quests, combat=combat,
+                        starting_stats={"4:0": LAB_STARTING_STATS["1:0"]},
+                        bag={"slots": 2, "items": {"2080": {"max_stack": 12, "bound": True}}},
+                        game_factory=partial(GlobalGameServer, scene_players=True))
         practice_silver = 347
         now = [1_000_000_000]
         with patch("global_game.time_ns", side_effect=lambda: now[0]), serve() as (web, game):
@@ -24181,11 +24197,13 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11827), {1: 105, 2: 0, 3: 1})
                 self.read_scene(client, role)
                 client.send(10276, integer(1, 1))
+                self.take(client, 11804)
                 for target in targets:
                     npc = dict(scalar_fields(self.take(client, 10870)[1]))
                     self.assertEqual((npc[1], npc[2], npc[12]), (target, 6191, 80))
                 self.take(client, 11754)
                 self.take(client, 12914)
+                self.take(client, 11606)
                 self.take(client, 12432)
                 self.take(client, 12432)
                 self.assert_mission_entry(self.take(client, 11306)[1], 105, 1)
@@ -24265,6 +24283,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual((actor[1], actor[12]), (practice_target, 80))
                 self.take(client, 11754)
                 self.take(client, 12914)
+                self.take(client, 11606)
                 self.assertEqual(self.take(client, 12432)[10], 293)
                 self.assertEqual(self.take(client, 12432)[9], 116)
                 fields = self.take(client, 11306, repeated=True)
@@ -24281,7 +24300,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 2})
                 self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
                 client.send(10276, integer(1, 1))
-                for opcode in (11754, 12914, 12432, 12432):
+                for opcode in (11804, 11754, 12914, 11606, 12432, 12432):
                     self.take(client, opcode)
                 client.send(12895, integer(1, 713))
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 1})
@@ -24298,7 +24317,8 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 11827), {1: 257, 2: 0, 3: stage})
                 self.assertEqual(self.take(client, 12550), {1: 916, 2: 1})
 
-        self.verify_guard_clues_route(serve, source, clues_profile, starter_role=role, starting_silver=practice_silver)
+        self.verify_guard_clues_route(serve, source, clues_profile, starter_role=role, starting_silver=practice_silver,
+                                      jump_reflection=reflect_at)
 
     def test_copy_scene_battle_opens_next_wave_and_restores_victory_at_the_return_point(self):
         from inspect_poles import PoleGrid
@@ -26531,7 +26551,8 @@ class GlobalGameTest(unittest.TestCase):
                         game_factory=partial(GlobalGameServer, scene_players=True))
         self.verify_guard_clues_route(serve, source, profile)
 
-    def verify_guard_clues_route(self, serve, source, profile, *, starter_role=None, starting_silver=0):
+    def verify_guard_clues_route(self, serve, source, profile, *, starter_role=None, starting_silver=0,
+                                 jump_reflection=None):
         """Verify either branch through the scripted fight and final turn-in.
 
         Args:
@@ -26540,6 +26561,7 @@ class GlobalGameTest(unittest.TestCase):
             profile: Destination, ordered quest configurations, and combat setup.
             starter_role: Existing character who reached 257 through the starter chain.
             starting_silver: Balance before turning in the selected branch.
+            jump_reflection: Optional X reflection for the continuing jump route.
         """
         import test_global_practice as practice_fixture
 
@@ -26597,6 +26619,44 @@ class GlobalGameTest(unittest.TestCase):
             assignment = dict(scalar_fields(dict(packets)[10954]))
             self.assertEqual((assignment[1], assignment[5]), (source.class_id, role))
             self.assertEqual(tuple(struct.unpack("<f", assignment[field])[0] for field in (6, 7, 8)), point)
+
+        def finish_jump(client, role, serial, silver):
+            """Lead the starter role from the town portal to its one-time reward.
+
+            Args:
+                client: Active game client after turning in the copy quest.
+                role: Character that finished the preceding missions.
+                serial: Current town movement sequence.
+                silver: Existing balance after turning in the copy quest.
+            """
+            from test_campaign_route import assert_landing
+            from test_first_jump_interaction import FOLLOW_UP, INTERACTION, MISSION
+
+            portal, = source.mission_portals
+            lower, upper = source.jump_landing.landing.position, portal.destination
+            accept(client, MISSION)
+            client.send(12040, INTERACTION)
+            self.assertNotIn(12550, dict(replies(client)))
+            client.send(13032, position(lower) + integer(4, 1) + integer(6, serial))
+            self.assertNotIn(10049, dict(replies(client)))
+            client.send(11800, integer(1, portal.portal_id))
+            forced = integer(1, role) + position(upper, 2) + integer(5, 0) + integer(6, 2**64 - 1)
+            self.assertEqual(self.take_body(client, 12856), forced)
+            jump_serial = self.take(client, 11804)[1]
+            self.assertNotEqual(jump_serial, serial)
+            client.send(12040, INTERACTION)
+            packets = dict(replies(client))
+            self.assertEqual(dict(scalar_fields(packets[12550])), {1: MISSION, 2: 1})
+            self.assert_mission_entry(dict(scalar_fields(packets[10482]))[1], FOLLOW_UP, 1)
+            self.assertEqual(dict(scalar_fields(packets[12432]))[10], silver + 122)
+            client.send(12040, INTERACTION)
+            self.assertNotIn(12550, dict(replies(client)))
+            turn_in(client, FOLLOW_UP, allowed=False)
+            assert_landing(self, client, role, jump_serial, replies, reflect_at=jump_reflection)
+            packets = dict(turn_in(client, FOLLOW_UP))
+            self.assertEqual(dict(scalar_fields(packets[12432]))[10], silver + 244)
+            self.assertIn(10408, packets)
+            self.assertNotIn(10408, dict(turn_in(client, FOLLOW_UP, allowed=False)))
 
         starter_missions = (105, 254, 321, 945, 713, 916) if starter_role is not None else ()
         branches = (257,) if starter_role is not None else (256, 257)
@@ -26667,7 +26727,8 @@ class GlobalGameTest(unittest.TestCase):
             for branch, role in roles.items():
                 with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client, self.subTest(branch=branch):
                     verify_town_assignment(restore(client, role), role, return_position)
-                    snapshot = list(scalar_fields(dict(scene_ready(client))[11306]))
+                    ready_packets = dict(scene_ready(client))
+                    snapshot = list(scalar_fields(ready_packets[11306]))
                     self.assert_mission_entry(snapshot[0][1], 1977, 2)
                     done = [mask for field, mask in snapshot if field == 2]
                     for mission in (*starter_missions, branch, 224):
@@ -26677,9 +26738,24 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12356)
                     self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[113], 20)
                     turn_in(client, 224, allowed=False)
+                    if jump_reflection is not None:
+                        accept(client, 311, allowed=False)
                     reward = dict(scalar_fields(dict(turn_in(client, 1977))[12432]))
                     self.assertEqual(reward[10], starting_silver + (148 if branch == 257 else 88))
                     turn_in(client, 1977, allowed=False)
+                    if jump_reflection is not None:
+                        serial = dict(scalar_fields(ready_packets[11804]))[1]
+                        finish_jump(client, role, serial, reward[10])
+                        with closing(web.connect()) as database:
+                            self.assertEqual(tuple(database.execute(
+                                "SELECT x, y, z, skill_soul FROM global_roles WHERE character_id = ?", (role,)
+                            ).fetchone()), (*source.jump_landing.landing.position, 40))
+                            self.assertEqual(tuple(database.execute(
+                                "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (role,)
+                            ).fetchone()), (2080, 1))
+                            self.assertEqual(database.execute(
+                                "SELECT experience FROM global_role_stats WHERE character_id = ?", (role,)
+                            ).fetchone()[0], 391)
 
     def test_lost_sword_follow_up_and_mirage_stone_survive_restart(self):
         """Finish the Lost Sword lab chain over TCP and restore its single reward."""

@@ -15,6 +15,69 @@ import test_global_game as fixture
 import test_global_practice as practice_fixture
 
 
+JUMP_LOWER = (2.25, 2.5, 0.25)
+JUMP_UPPER = (0.25, 6.0, 0.25)
+JUMP_LEDGE = (0.25, 5.75, 0.25)
+JUMP_CELLS = (
+    [struct.pack("<IBBHH", 0, 1, 0, 600, 550)]
+    + [struct.pack("<IBB", 0, 0, 0)] * 3
+    + [struct.pack("<IBBHH", 0, 1, 0, 250, 200)]
+)
+
+
+def jump_point(point, reflect_at):
+    """Project the fixture point onto its original or reflected X coordinate.
+
+    Args:
+        point: Original three-dimensional fixture point.
+        reflect_at: Optional sum of the original and reflected X coordinates.
+
+    Returns:
+        The projected point in the combined terrain.
+    """
+    x, y, z = point
+    return (reflect_at - x if reflect_at is not None else x, y, z)
+
+
+def assert_landing(test, client, role, serial, replies, *, reflect_at=None):
+    """Replay the authored airborne reports and check the committed ground move.
+
+    Args:
+        test: Test case supplying the packet assertions.
+        client: Connected TCP client.
+        role: Character sending the movement.
+        serial: Movement sequence issued after the portal.
+        replies: Function collecting packets through a heartbeat.
+        reflect_at: Optional sum of the old and new X coordinates.
+    """
+    phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
+    takeoff = (JUMP_LEDGE[0] + 0.015625, 6.0, JUMP_LEDGE[2])
+    points = (takeoff, takeoff, (0.75, 5.75, 0.25), (1.0, 5.25, 0.25), (1.25, 4.75, 0.25),
+              (1.5, 4.25, 0.25), (2.25, 3.75, 0.25), JUMP_LOWER, JUMP_LOWER)
+    elapsed = (0, 0, 0.25, 0.375, 0.5, 0.625, 0.75, 0.78125, 0.90625)
+    walking = integer(4, 1) + integer(6, serial)
+    direction = -1 if reflect_at is not None else 1
+    now = monotonic()
+    with patch("global_game.monotonic", lambda: now):
+        client.send(13032, fixture.position(jump_point(JUMP_LEDGE, reflect_at)) + walking)
+        test.assertNotIn(10049, dict(replies(client)))
+        for index, ((times, section), point, seconds) in enumerate(zip(phases, points, elapsed, strict=True)):
+            now += 0.125
+            if index < 2:
+                motion = (0, 0, 0, index / 3)
+            elif index == 7:
+                motion = (0, 0, 0, 0.03125)
+            else:
+                motion = (direction * 0.25, 0, 0, 0.125)
+            client.send(12027, integer(1, times) + fixture.position(jump_point(point, reflect_at), 2)
+                        + fixture.position((27 + seconds,), 5)
+                        + integer(6, section) + fixture.position(motion, 7))
+            ack = dict(scalar_fields(dict(replies(client))[11101]))
+            test.assertEqual((ack[1], ack[2], ack[7]), (role, times, section))
+        client.send(13032, fixture.position(jump_point(JUMP_LOWER, reflect_at)) + walking)
+        test.assertNotIn(10049, dict(replies(client)))
+
+
 class CampaignRouteTest(unittest.TestCase):
     setUp = fixture.GlobalGameTest.setUp
     serve = fixture.GlobalGameTest.serve
@@ -30,14 +93,9 @@ class CampaignRouteTest(unittest.TestCase):
     def test_dialog_copy_and_jump_form_one_route_across_restart(self):
         introduction, guard, clues, battle, jump, report = range(7050, 7056)
         scene_id, copy_id, portal, cutscene, target, skill, reward = range(9040, 9047)
-        spawn, tracks, lower = (2.125, 2.5, 0.25), (2.375, 2.5, 0.25), (2.25, 2.5, 0.25)
-        upper, ledge = (0.25, 6.0, 0.25), (0.25, 5.75, 0.25)
-        ground = PoleGrid(
-            struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 0.0, 5, 1)
-            + struct.pack("<IBBHH", 0, 1, 0, 600, 550)
-            + struct.pack("<IBB", 0, 0, 0) * 3
-            + struct.pack("<IBBHH", 0, 1, 0, 250, 200)
-        )
+        spawn, tracks = (2.125, 2.5, 0.25), (2.375, 2.5, 0.25)
+        lower, upper = JUMP_LOWER, JUMP_UPPER
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 0.0, 5, 1) + b"".join(JUMP_CELLS))
         scene = Scene(scene_id, spawn, ground=ground, require_ground_contact=True, practice_jump=True,
                       mission_portal={"portal_id": portal, "mission_id": jump, "source": list(lower),
                                       "radius": 0.1, "destination": list(upper)},
@@ -173,36 +231,9 @@ class CampaignRouteTest(unittest.TestCase):
             serial = self.take(client, 11804)[1]
             verify_entry(interact(client, jump), report)
             turn_in(client, report, allowed=False)
-            self.assert_landing(client, ledge, lower, role, serial)
+            assert_landing(self, client, role, serial, self.replies)
             turn_in(client, report)
             turn_in(client, report, allowed=False)
             with closing(web.connect()) as database:
                 self.assertEqual(saved(database, role), ([(step, TURNED_IN) for step in range(introduction, report + 1)],
                                                         [(reward, 1)]))
-
-    def assert_landing(self, client, ledge, lower, role, serial):
-        """Use the authored multijump profile's verified sequence of airborne reports."""
-        phases = ((1, 1), (1, 2), (2, 1), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5), (0, 0))
-        takeoff = (ledge[0] + 0.015625, 6.0, ledge[2])
-        points = (takeoff, takeoff, (0.75, 5.75, 0.25), (1.0, 5.25, 0.25), (1.25, 4.75, 0.25),
-                  (1.5, 4.25, 0.25), (2.25, 3.75, 0.25), lower, lower)
-        elapsed = (0, 0, 0.25, 0.375, 0.5, 0.625, 0.75, 0.78125, 0.90625)
-        walking = integer(4, 1) + integer(6, serial)
-        now = monotonic()
-        with patch("global_game.monotonic", lambda: now):
-            client.send(13032, fixture.position(ledge) + walking)
-            self.assertNotIn(10049, dict(self.replies(client)))
-            for index, ((times, section), point, seconds) in enumerate(zip(phases, points, elapsed, strict=True)):
-                now += 0.125
-                if index < 2:
-                    motion = (0, 0, 0, index / 3)
-                elif index == 7:
-                    motion = (0, 0, 0, 0.03125)
-                else:
-                    motion = (0.25, 0, 0, 0.125)
-                client.send(12027, integer(1, times) + fixture.position(point, 2) + fixture.position((27 + seconds,), 5)
-                            + integer(6, section) + fixture.position(motion, 7))
-                ack = dict(scalar_fields(dict(self.replies(client))[11101]))
-                self.assertEqual((ack[1], ack[2], ack[7]), (role, times, section))
-            client.send(13032, fixture.position(lower) + walking)
-            self.assertNotIn(10049, dict(self.replies(client)))

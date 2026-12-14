@@ -241,7 +241,7 @@ def load_mount_skins(database, role_id, *, now=None):
     """, (role_id, now))]
 
 
-def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
+def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion, *, now=None):
     """Select one owned appearance without changing the riding state.
 
     The client sends a mount ID rather than a wardrobe entry. Select a new
@@ -252,6 +252,7 @@ def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
         role_id: The selected character.
         mount_id: The mount selected by the client.
         mount_ids_by_fashion: Configured mount IDs keyed by wardrobe entry.
+        now: Current time in seconds, defaulting to the system clock.
 
     Returns:
         The selected appearance, or None when the selection is unavailable.
@@ -259,7 +260,8 @@ def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
     Raises:
         IntegrityError: The selected appearance could not be saved.
     """
-    owned = [skin for skin in load_mount_skins(database, role_id) if not skin.expires_at]
+    now = int(time()) if now is None else now
+    owned = load_mount_skins(database, role_id, now=now)
     current = next((skin for skin in owned if skin.auto_mount_id), None)
     if current is not None:
         if current.auto_mount_id == mount_id:
@@ -270,20 +272,38 @@ def mark_owned_mount(database, role_id, mount_id, mount_ids_by_fashion):
     if len(matches) != 1:
         return None
     selected, = matches
+    previous_selections = database.execute("""
+        SELECT COUNT(*) FROM global_mount_skins
+        WHERE character_id = ? AND fashion_id != ? AND auto_mount_id != 0
+    """, (role_id, selected.fashion_id)).fetchone()[0]
     saved = database.execute("""
-        UPDATE global_mount_skins SET auto_mount_id = CASE WHEN fashion_id = ? THEN ? ELSE 0 END
+        UPDATE global_mount_skins
+        SET auto_mount_id = CASE WHEN fashion_id = ? THEN ? ELSE 0 END, riding = 0
         WHERE character_id = ? AND (fashion_id = ? OR auto_mount_id != 0)
     """, (selected.fashion_id, mount_id, role_id, selected.fashion_id))
-    expected_rows = 1 + (current is not None and current.fashion_id != selected.fashion_id)
-    if saved.rowcount != expected_rows:
+    if saved.rowcount != previous_selections + 1:
         raise IntegrityError("Could not save the selected mount")
     return replace(selected, auto_mount_id=mount_id)
 
 
-def update_mount_riding(database, role_id, mount_id, riding):
+def update_mount_riding(database, role_id, mount_id, riding, *, now=None):
+    """Change riding state only while the selected appearance is still owned.
+
+    Args:
+        database: An open write transaction for the role's wardrobe.
+        role_id: Character selecting the appearance.
+        mount_id: Configured mount ID selected by the client.
+        riding: Whether the character is mounting or dismounting.
+        now: Current time in seconds, defaulting to the system clock.
+
+    Returns:
+        The updated appearance, or None when it is absent or expired.
+    """
+    now = int(time()) if now is None else now
     updated = database.execute("""
         UPDATE global_mount_skins SET riding = ?
         WHERE character_id = ? AND auto_mount_id = ? AND riding != ?
-        RETURNING fashion_id, color_index, color_id, color_count, auto_mount_id, charm_value, riding
-    """, (riding, role_id, mount_id, riding)).fetchone()
+          AND (expires_at = 0 OR expires_at > ?)
+        RETURNING fashion_id, color_index, color_id, color_count, auto_mount_id, charm_value, riding, expires_at
+    """, (riding, role_id, mount_id, riding, now)).fetchone()
     return MountSkin(*updated) if updated is not None else None

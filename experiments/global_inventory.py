@@ -213,6 +213,7 @@ def parse_bag(config):
         raise ValueError("Invalid backpack chat frame flag")
     items = {}
     costume_visuals = {}
+    mount_ids_by_fashion = {}
     required = {"max_stack", "bound"}
     effect_fields = {"restore_hp", "restore_mp", "restore_vigor", "grant_contribution", "mount_skin", "costume"}
     cooldown_fields = {"cooldown_id", "cooldown_ms"}
@@ -255,12 +256,17 @@ def parse_bag(config):
             raise ValueError("Invalid backpack item level limits")
         if effect == {"mount_skin"}:
             cosmetic = entry["mount_skin"]
-            if (not isinstance(cosmetic, dict) or cosmetic.keys() != {"fashion_id", "color_id", "duration_seconds"}
+            if (not isinstance(cosmetic, dict) or cosmetic.keys() - {"mount_id"} != {"fashion_id", "color_id", "duration_seconds"}
                     or not positive_item_integer(cosmetic["fashion_id"])
                     or type(cosmetic["color_id"]) is not int or not 0 <= cosmetic["color_id"] < FASHION_COLOR_SLOTS
                     or not positive_item_integer(cosmetic["duration_seconds"])):
                 raise ValueError("Invalid authored timed mount appearance")
             properties = {key: value for key, value in entry.items() if key != "mount_skin"}
+            if "mount_id" in cosmetic:
+                mount_id = cosmetic["mount_id"]
+                if (not positive_item_integer(mount_id)
+                        or mount_ids_by_fashion.setdefault(cosmetic["fashion_id"], mount_id) != mount_id):
+                    raise ValueError("Invalid or conflicting mount ID")
             skin = MountSkin(cosmetic["fashion_id"], 0, cosmetic["color_id"], 1)
             items[item_id] = BagItem(**properties, mount_skin=skin,
                                      mount_skin_duration_seconds=cosmetic["duration_seconds"])
@@ -296,7 +302,7 @@ def parse_bag(config):
     reward_box = parse_reward_box(config["reward_box"], items) if "reward_box" in config else None
     return BagProfile(config["slots"], items, equipment=equipment, refinement=refinement, chat_frame=chat_frame,
                       mount_skins_enabled=any(item.mount_skin for item in items.values()), container=container,
-                      gem_socket=gem_socket, reward_box=reward_box)
+                      mount_ids_by_fashion=mount_ids_by_fashion, gem_socket=gem_socket, reward_box=reward_box)
 
 
 def parse_reward_box(config, items):

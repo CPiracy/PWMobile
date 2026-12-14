@@ -2006,6 +2006,14 @@ class GameHandler(BaseRequestHandler):
                     self.sync_cuju_score(self.scene.ball_round_id)
                 if self.next_mount_skin_deadline is not None and effect_time >= self.next_mount_skin_deadline:
                     self.sync_mount_wardrobe(int(effect_time))
+                    selected = self.selected_mount_skin
+                    if selected and selected.expires_at and selected.expires_at <= effect_time:
+                        if self.copy_mount is None:
+                            self.publish_mount(None)
+                            self.reply(MOUNT_COLLECTED_FLAG, mount_collected(NO_MOUNT))
+                        else:
+                            with self.server.connections_lock:
+                                self.selected_mount_skin = None
                 self.expire_mail(wall_time)
                 self.sync_exchange_count(wall_time)
                 self.sync_activeness(wall_time)
@@ -2133,7 +2141,16 @@ class GameHandler(BaseRequestHandler):
             if not riding and selected is not None and not selected.riding and selected.auto_mount_id == mount_id:
                 self.reply(MOUNT_DATA, mount_data(self.role_id))
             return
-        packet = mount_data(self.role_id, skin if riding else None)
+        self.publish_mount(skin)
+        record("game_mount_changed", role_id=self.role_id, mount_id=mount_id, riding=riding)
+
+    def publish_mount(self, skin):
+        """Refresh the rider and visible peers after a change of mount or expiry.
+
+        Args:
+            skin: Current selection, or None when a temporary selection has expired.
+        """
+        packet = mount_data(self.role_id, skin if skin and skin.riding else None)
         with self.server.connections_lock:
             self.selected_mount_skin = skin
             player = self.scene_player
@@ -2143,7 +2160,6 @@ class GameHandler(BaseRequestHandler):
         self.reply(MOUNT_DATA, packet)
         for peer, receiver in listeners:
             peer.write_reply(MOUNT_DATA, packet, expected_player=receiver, visible_player=player)
-        record("game_mount_changed", role_id=self.role_id, mount_id=mount_id, riding=riding)
 
     def handle_pet_request(self, payload, *, requires_selection=False):
         """Summon or recall the owner's pet and refresh observers in the scene.
@@ -11352,9 +11368,11 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if self.bag is None or not self.bag.mount_skins_enabled:
             return None
-        skin = next((skin for skin in load_mount_skins(database, role["id"]) if skin.auto_mount_id), None)
+        now = int(self.world.clock())
+        skins = load_mount_skins(database, role["id"], now=now)
+        skin = next((skin for skin in skins if skin.auto_mount_id), None)
         if skin is not None and skin.riding and not scene.allows_mount(role):
-            skin = update_mount_riding(database, role["id"], skin.auto_mount_id, False)
+            skin = update_mount_riding(database, role["id"], skin.auto_mount_id, False, now=now)
             if skin is None:
                 raise sqlite3.IntegrityError("Could not clear riding on scene entry")
         return skin if scene.mount_min_level is not None else None
@@ -11377,7 +11395,8 @@ class GlobalGameServer(ThreadingTCPServer):
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None:
                 return None
-            return mark_owned_mount(database, role_id, mount_id, self.bag.mount_ids_by_fashion)
+            return mark_owned_mount(database, role_id, mount_id, self.bag.mount_ids_by_fashion,
+                                    now=int(self.world.clock()))
 
     def change_mount(self, account_id, role_id, scene, mount_id, *, riding):
         if self.bag is None or not self.bag.mount_skins_enabled:
@@ -11388,7 +11407,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if (role is None or (role["scene_class"] or self.scene.class_id) != scene.class_id
                     or (riding and not scene.allows_mount(role))):
                 return None
-            return update_mount_riding(database, role_id, mount_id, riding)
+            return update_mount_riding(database, role_id, mount_id, riding, now=int(self.world.clock()))
 
     def weapon_visual(self, role_id):
         if self.bag is not None and self.bag.equipment:

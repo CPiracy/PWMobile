@@ -24,6 +24,7 @@ class FateQuestRewardTest(unittest.TestCase):
     def test_quest_items_are_usable_for_one_upgrade_and_resonance_after_relogin(self):
         charm, dust, mission = 71001, 71002, 7103
         profile = {"slots": {"1": [charm], "2": [charm]}, "strength": 3, "resonance_strength": 5,
+                   "slot_missions": {"2": mission},
                    "upgrade": {"item_id": dust, "quantity": 2, "strength": 7}}
         bag = {"slots": 3, "items": {str(charm): {"max_stack": 1, "bound": True},
                                      str(dust): {"max_stack": 2, "bound": True}}}
@@ -34,6 +35,8 @@ class FateQuestRewardTest(unittest.TestCase):
         factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile)
         serve = partial(self.serve, game_factory=factory, quest=quest, bag=bag,
                         starting_stats=fixture.LAB_STARTING_STATS)
+        with self.assertRaises(ValueError), self.serve(game_factory=factory, bag=bag):
+            self.fail("A dependent slot needs an available mission")
         with serve() as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:

@@ -8748,6 +8748,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if not self.fate_presets:
                 raise ValueError("Fate charms require enabled presets")
             self.fate_charms = global_fate_charms.CharmProfile.parse(fate_charms, self.bag)
+            if any(mission not in self.missions for mission in self.fate_charms.slot_missions.values()):
+                raise ValueError("A dependent Fate slot requires a configured mission")
         if guild_horn_item_id is not None and (
             self.bag is None or guild_horn_item_id not in self.bag.items
         ):

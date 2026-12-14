@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import global_fate_presets as presets
+import global_missions
 from global_inventory import positive_item_integer
 from local_rules import RuleError
 
@@ -15,6 +16,7 @@ class CharmProfile:
     material_id: int
     quantity: int
     upgrade_strength: int
+    slot_missions: dict[int, int]
 
     @classmethod
     def parse(cls, config, bag):
@@ -30,8 +32,10 @@ class CharmProfile:
         Raises:
             ValueError: A slot, item, bonus or cost cannot be applied.
         """
+        required = {"slots", "strength", "resonance_strength", "upgrade"}
         if (bag is None or not isinstance(config, dict)
-                or config.keys() != {"slots", "strength", "resonance_strength", "upgrade"}
+                or not required.issubset(config)
+                or config.keys() - required - {"slot_missions"}
                 or not isinstance(config["slots"], dict) or not config["slots"]):
             raise ValueError("Fate charms require a bag and a nonempty slot profile")
         cost = config["upgrade"]
@@ -49,8 +53,24 @@ class CharmProfile:
                            or bag.items[item].max_stack != 1 for item in items)):
                 raise ValueError("Invalid Fate charm slot or item")
             slots[int(key)] = frozenset(items)
+        slot_missions = config.get("slot_missions", {})
+        if not isinstance(slot_missions, dict):
+            raise ValueError("Invalid Fate charm slot mission requirements")
+        requirements = {}
+        for key, mission_id in slot_missions.items():
+            if (not isinstance(key, str) or key not in config["slots"]
+                    or type(mission_id) is not int
+                    or not 1 <= mission_id <= global_missions.MAX_MISSION_ID):
+                raise ValueError("Invalid Fate charm slot mission requirements")
+            requirements[int(key)] = mission_id
         return cls(slots, config["strength"], config["resonance_strength"],
-                   cost["item_id"], cost["quantity"], cost["strength"])
+                   cost["item_id"], cost["quantity"], cost["strength"], requirements)
+
+    def available_slots(self, database, role_id):
+        """Return slots whose role-specific mission requirements are complete."""
+        return {slot_id: items for slot_id, items in self.slots.items()
+                if slot_id not in self.slot_missions
+                or global_missions.mission_is_turned_in(database, role_id, self.slot_missions[slot_id])}
 
     def state(self, database, role_id, change=None):
         """Apply one owned item action and derive the bonus from the current set.
@@ -66,23 +86,24 @@ class CharmProfile:
         Raises:
             RuleError: The action is invalid or cannot be applied.
         """
+        allowed_slots = self.available_slots(database, role_id)
         if change is not None:
             action = change.get("action")
             if action == "upgrade" and change.keys() == {"action", "guid"}:
                 guid = change["guid"]
-                if (type(guid) is not int or guid not in presets.slots(database, role_id, allowed_slots=self.slots).values()
-                        or not presets.upgrade(database, role_id, guid, item_ids=set().union(*self.slots.values()),
+                if (type(guid) is not int or guid not in presets.slots(database, role_id, allowed_slots=allowed_slots).values()
+                        or not presets.upgrade(database, role_id, guid, item_ids=set().union(*allowed_slots.values()),
                                                material_id=self.material_id, quantity=self.quantity)):
                     raise RuleError("fate_upgrade_unavailable", 409)
             elif ((action == "equip" and change.keys() == {"action", "slot", "preset", "guid"}
                    and change["guid"] is not None)
                   or (action == "remove" and change.keys() == {"action", "slot", "preset"})):
                 if not presets.update_slot(database, role_id, change["preset"], change["slot"],
-                                           change.get("guid"), allowed_slots=self.slots):
+                                           change.get("guid"), allowed_slots=allowed_slots):
                     raise RuleError("fate_slot_unavailable", 409)
             else:
                 raise RuleError("invalid_fate_action", 400)
-        equipped = presets.slots(database, role_id, allowed_slots=self.slots)
+        equipped = presets.slots(database, role_id, allowed_slots=allowed_slots)
         upgraded = sorted(guid for guid in equipped.values() if presets.upgraded(database, guid))
         bonus = len(equipped) * self.strength + len(upgraded) * self.upgrade_strength
         if len(equipped) == len(self.slots):

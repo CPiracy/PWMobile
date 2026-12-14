@@ -258,6 +258,7 @@ PRACTICE_SUMMON_SKILL = PET_SUMMON_SKILL_BASE * NORMAL_SKILL_ID_RADIX + 1
 PRACTICE_TAME_RADIUS = 4
 ENTER_SCENE_OK = 10276
 PRACTICE_ADMISSION_REQUEST = 11449
+PRACTICE_ADMISSION_DENIED = object()
 GUILD_LEAGUE_SCENE = 147
 CUJU_SCENE = 464
 CUJU_SCORE = 13041
@@ -903,6 +904,24 @@ class PracticeAdmission:
             Whether the second configured side goes first on the wire.
         """
         return self.scene_class == GUILD_LEAGUE_SCENE and role_id == self.role_ids[1]
+
+    def allows_new_entry(self, database, role_id, scene, now):
+        """Check an invited role against the match state in the write transaction."""
+        if role_id not in self.role_ids:
+            return False
+        if self.guild_ids is not None:
+            membership = local_guild.membership(database, role_id)
+            if membership is None or membership["id"] != self.guild_ids[self.role_ids.index(role_id)]:
+                return False
+        battle = self.battle
+        if battle is None:
+            return True
+        if now >= battle.deadline:
+            return False
+        return not battle.finish_on_target or database.execute("""
+            SELECT 1 FROM global_practice_battle_results
+            WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
+        """, (scene.class_id, scene.instance, battle.start_at)).fetchone() is None
 
 
 @dataclass(frozen=True)
@@ -2444,15 +2463,11 @@ class GameHandler(BaseRequestHandler):
         if message == PRACTICE_ADMISSION_REQUEST:
             if (not body and self.scene_acknowledged and not self.role_selection_pending
                     and (admission := self.scene.practice_admission) is not None
-                    and self.role_id in admission.role_ids
-                    and (admission.battle is None or self.server.world.clock() < admission.battle.deadline)):
+                    and self.role_id in admission.role_ids):
                 role = self.server.role(self.account.id, self.role_id)
                 if role is not None and role["scene_class"] == self.scene.class_id:
-                    guild_ids = admission.guild_ids
-                    if guild_ids is None or self.server.has_guild_membership(
-                        self.role_id, guild_ids[admission.role_ids.index(self.role_id)],
-                    ):
-                        self.enter_scene(role, destination=self.server.scenes[admission.scene_class])
+                    self.enter_scene(role, destination=self.server.scenes[admission.scene_class],
+                                     practice_lobby=self.scene)
             return
         if message == CULTIVATION_TRIAL_ENTER:
             if (self.server.cultivation_mission is not None and self.scene_acknowledged
@@ -7979,7 +7994,7 @@ class GameHandler(BaseRequestHandler):
                    integer(1, TOURNAMENT_DIALOG_ID) + integer(2, 1) + integer(3, int(claimed is None)))
 
     def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
-                    entry_position=None, starting_missions=(), airbus_ride=None):
+                    entry_position=None, starting_missions=(), airbus_ride=None, practice_lobby=None):
         """Persist the scene entry and publish it to the client.
 
         Discard any cast from the previous scene. A copy that announces its
@@ -7995,6 +8010,7 @@ class GameHandler(BaseRequestHandler):
             entry_position: Explicit arrival position, if supplied.
             starting_missions: Missions to publish on entry.
             airbus_ride: Active authored ride to preserve across a checked boundary.
+            practice_lobby: Source profile whose admission applies to a new match entry.
 
         Raises:
             sqlite3.Error: A scene entry could not be saved outside a retryable ride.
@@ -8055,11 +8071,14 @@ class GameHandler(BaseRequestHandler):
                 clear_maze_phase=(self.server.maze_phase_checkpoint is not None
                                   and getattr(self, "scene", None) is not None
                                   and self.scene.class_id == MAZE_SCENE_CLASS and scene.practice_maze),
+                practice_lobby=practice_lobby,
             )
         except sqlite3.Error as error:
             if airbus_ride is None:
                 raise
             record("game_airbus_transfer_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if selected_mount_skin is PRACTICE_ADMISSION_DENIED:
             return
         self.clear_pending_cast()
         with self.send_lock:
@@ -11508,7 +11527,7 @@ class GlobalGameServer(ThreadingTCPServer):
             return self.save_copy_position(database, account_id, restored, scene)
 
     def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False,
-                            clear_maze_phase=False, reset_story=None):
+                            clear_maze_phase=False, reset_story=None, practice_lobby=None):
         """Save the destination and reconcile travel state before sending scene packets.
 
         Args:
@@ -11519,18 +11538,28 @@ class GlobalGameServer(ThreadingTCPServer):
             clear_flight: Whether the saved flight is invalid at this entry.
             clear_maze_phase: Whether this verified exit clears the maze phase.
             reset_story: Accepted story to reset when leaving a timed attempt.
+            practice_lobby: Source profile whose admission applies to a new match entry.
 
         Returns:
-            The selected mount appearance for the destination, if available.
+            The selected mount appearance if available, or PRACTICE_ADMISSION_DENIED for a refused match entry.
 
         Raises:
             sqlite3.Error: The scene or mount update could not be committed.
         """
         if (position is None and not clear_flight and not clear_maze_phase and reset_story is None
+                and practice_lobby is None
                 and (self.bag is None or not self.bag.mount_skins_enabled)):
             return None
         with closing(self.world.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
+            if practice_lobby is not None:
+                admission = practice_lobby.practice_admission
+                if (admission is None or admission.scene_class != scene.class_id
+                        or database.execute("""
+                            SELECT 1 FROM global_roles WHERE character_id = ? AND scene_class = ?
+                        """, (role["id"], practice_lobby.class_id)).fetchone() is None
+                        or not admission.allows_new_entry(database, role["id"], scene, self.world.clock())):
+                    return PRACTICE_ADMISSION_DENIED
             if position is not None:
                 updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
                 if updated != 1:

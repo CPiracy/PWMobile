@@ -77,8 +77,10 @@ class MapLabServer(GlobalGameServer):
                 scene = load_scene(self.profiles / f"{destination}.json")
                 if scene.class_id != destination:
                     raise ValueError("Profile class mismatch")
-                if scene.exit_to is not None and scene.exit_to not in self.scenes:
-                    raise ValueError("Profile exit destination is missing from the game profiles")
+                if scene.exit_to is not None:
+                    if scene.exit_to not in self.scenes:
+                        raise ValueError("Profile exit destination is missing from the game profiles")
+                    scene.validate_exit(self.scenes[scene.exit_to])
                 self.scenes[destination] = scene
             moved = self.transfer_role(account, role, destination)
             record("map_test_result", destination=destination, role_id=role, transferred=moved)

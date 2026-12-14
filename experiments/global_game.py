@@ -968,6 +968,7 @@ class Scene:
     scene_activation: tuple[int, ...] = ()
     open_dynamic_level: int | None = None
     allow_pole_swim: bool = False
+    exit_position: tuple[float, float, float] | None = None
     ground_profile: str | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
@@ -1072,6 +1073,10 @@ class Scene:
             type(self.exit_to) is not int or not 0 < self.exit_to < 2**31 or self.exit_to == self.class_id
         ):
             raise ValueError("Invalid scene exit destination")
+        if self.exit_position is not None:
+            if self.exit_to is None or not valid_position(self.exit_position):
+                raise ValueError("A scene exit position requires valid XYZ coordinates and an exit destination")
+            object.__setattr__(self, "exit_position", tuple(self.exit_position))
         if self.copy_deadline is not None and (not positive_item_integer(self.copy_deadline) or self.exit_to is None):
             raise ValueError("A copy deadline requires a positive epoch second and an exit destination")
         if type(self.copy_progress) is not bool or (self.copy_progress and self.copy_deadline is None):
@@ -1138,6 +1143,21 @@ class Scene:
                 return False
             return self.ground.on_ground_or_water(position) if self.allow_pole_swim else self.ground.on_surface(position)
         return self.ground is None or self.ground.allows_walk(position)
+
+    def validate_exit(self, destination):
+        """Check the authored exit position against the destination scene.
+
+        Args:
+            destination: Registered scene specified by the exit route.
+
+        Raises:
+            ValueError: The exit position is invalid for the destination.
+        """
+        if self.exit_position is not None and (
+            destination is None or destination.class_id != self.exit_to
+            or not destination.accepts_saved_position(self.exit_position, destination.ground_profile)
+        ):
+            raise ValueError("Scene exit position must be valid in its destination")
 
     def accepts_legacy_saved_position(self, position):
         if not self.require_ground_contact:
@@ -7587,7 +7607,7 @@ class GameHandler(BaseRequestHandler):
                 waiting_missions = tuple(mission_id for mission_id in copy_missions
                                          if mission_stage(database, self.role_id, mission_id) == ACCEPTED)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
-        entry_position = self.server.copy_leave_positions.get(self.scene.class_id)
+        entry_position = self.server.copy_leave_positions.get(self.scene.class_id, self.scene.exit_position)
         if copy_quest is not None:
             entry_position = (copy_quest.npc.area.position if copy_quest.npc is not None
                               else copy_quest.copy_scene.return_position)
@@ -8939,6 +8959,10 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Jump landing requires scene players and a configured mission")
         self.copy_event_quests = {}
         self.copy_leave_positions = {}
+        for profile in profiles:
+            if profile.exit_position is not None:
+                profile.validate_exit(self.scenes[profile.exit_to])
+                self.copy_leave_positions[profile.class_id] = profile.exit_position
         for quest in self.missions.values():
             if quest.copy_scene is not None:
                 copy = quest.copy_scene

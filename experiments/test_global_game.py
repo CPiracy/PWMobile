@@ -15904,16 +15904,73 @@ class GlobalGameTest(unittest.TestCase):
                 client.send(10276, integer(1, 1))
                 self.flush_commands(client)
 
+    def test_copy_leave_restores_configured_surface_after_reconnect(self):
+        """Use a separate checked return position and preserve it in the saved role."""
+        from dataclasses import replace
+        from inspect_poles import PoleGrid
+
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        return_position = (1.25, 2.5, 0.25)
+        profile = self.directory / "copy.json"
+        profile.write_text(json.dumps({
+            "class_id": 4041, "spawn": [4.0, 1.0, 5.0], "exit_to": source.class_id,
+            "exit_position": return_position, "environment_id": 19,
+        }), encoding="utf-8")
+        copy = load_scene(profile)
+        self.assertEqual(copy.exit_position, return_position)
+        for settings in ({"exit_to": None}, {"exit_position": (0.25, 2.5)},
+                         {"exit_position": (0.25, float("nan"), 0.25)}):
+            with self.subTest(settings=settings), self.assertRaisesRegex(ValueError, "exit position"):
+                replace(copy, **settings)
+        for point in ((1.25, 5.0, 0.25), (2.25, 2.5, 0.25)):
+            invalid = replace(copy, exit_position=point)
+            with (self.subTest(point=point), self.assertRaisesRegex(ValueError, "exit position"),
+                  self.serve(source, extra_scenes=(invalid,))):
+                self.fail("Server started with an unsupported copy exit position")
+
+        with self.serve(source, extra_scenes=(copy,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CopyReturn")
+                self.assertEqual(self.read_scene(client, role), source.spawn)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                self.assertTrue(game.transfer_role("local", role, copy.class_id))
+                self.assertEqual(self.read_scene(client, role, class_id=copy.class_id, include_config=False),
+                                 tuple(copy.spawn))
+                client.send(10276, integer(1, 1))
+                self.assertEqual(self.take(client, 12908), {1: copy.environment_id})
+                self.flush_commands(client)
+                client.send(10449)
+                self.assertEqual(self.take(client, 10167), {})
+                self.assertEqual(self.read_scene(client, role, include_config=False), return_position)
+                self.flush_commands(client)
+
+        with self.serve(source, extra_scenes=(copy,)) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.assertEqual(self.read_scene(client, role), return_position)
+
     def test_map_lab_loads_a_profile_and_transfers_the_owned_role(self):
         """Retry a diagnostic transfer on the same connection after a database failure."""
+        from inspect_poles import PoleGrid
         from run_global_map_lab import MapLabServer
 
         target = self.directory / "43.json"
-        target.write_text(json.dumps({"class_id": 43, "spawn": [39, 300, 30], "exit_to": 11}),
-                          encoding="utf-8")
+        profile = {"class_id": 43, "spawn": [39, 300, 30], "exit_to": 11}
+        target.write_text(json.dumps(profile | {"exit_position": [2, 2.5, 2]}), encoding="utf-8")
         control = self.directory / "transfer.json"
         factory = partial(MapLabServer, profiles=self.directory, request_path=control)
-        source = Scene(11, (206.5, 323.5, 201.0))
+        cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        landing = (0.75, 2.5, 0.25)
         with self.serve(source, game_factory=factory) as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
@@ -15930,6 +15987,14 @@ class GlobalGameTest(unittest.TestCase):
                     if event == "map_test_error":
                         rejected.set()
 
+                with patch("run_global_map_lab.record", side_effect=record_error):
+                    pending.write_text(request, encoding="utf-8")
+                    pending.replace(control)
+                    self.assertTrue(rejected.wait(3))
+                self.assertNotIn(43, game.scenes)
+                self.assertEqual(game.role("local", role)["scene_class"], 11)
+                rejected.clear()
+                target.write_text(json.dumps(profile | {"exit_position": landing}), encoding="utf-8")
                 with closing(web.connect()) as database, database:
                     database.execute("""
                         CREATE TRIGGER skip_transfer BEFORE UPDATE OF scene_class ON global_roles
@@ -15951,7 +16016,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertFalse(control.exists())
                 client.send(10276, integer(1, 1))
                 client.send(10449)
-                self.assertEqual(self.read_scene(client, role, include_config=False), source.spawn)
+                self.assertEqual(self.read_scene(client, role, include_config=False), landing)
+                restored = game.role("local", role)
+                self.assertEqual(tuple(restored[axis] for axis in "xyz"), landing)
 
     def test_map_lab_places_points_on_the_ready_scene_surface(self):
         from inspect_poles import PoleGrid
@@ -25463,6 +25530,7 @@ class GlobalGameTest(unittest.TestCase):
                             self.assertEqual(saved(web, role), (11, *source.spawn, 1, 14, int(expected_riding)))
 
     def test_mission_copy_scene_admits_waiting_role_without_completing_the_quest(self):
+        from dataclasses import replace
         from inspect_poles import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
@@ -25600,6 +25668,8 @@ class GlobalGameTest(unittest.TestCase):
             ((destination,), [predecessor, off_ground], "checked return position"),
             ((misdirected, Scene(38, source.spawn)), [predecessor, quest], "checked return position"),
             ((destination,), [predecessor, quest, conflicting], "single configured leave position"),
+            ((replace(destination, exit_position=(0.5, 2.5, 0.25)),), [predecessor, quest],
+             "single configured leave position"),
         ):
             with (self.subTest(chain=chain, extra_scenes=extra_scenes), self.assertRaisesRegex(ValueError, error),
                   self.serve(source, extra_scenes=extra_scenes, quest=chain)):

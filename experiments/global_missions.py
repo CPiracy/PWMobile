@@ -416,8 +416,7 @@ def parse_missions(profile):
     for mission in missions.values():
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
-            if (target is None or target.prerequisite_id != mission.mission_id
-                    or target.copy_scene is not None or target.client_accept is not None):
+            if target is None or target.prerequisite_id != mission.mission_id or target.client_accept is not None:
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
         if mission.npc is None and not mission.start_professions and mission.client_accept is None:
             previous = missions.get(mission.prerequisite_id)
@@ -631,8 +630,8 @@ def parse_mission(profile, previous_mission_id):
                 or not all(map(positive_item_integer, values.values()))):
             raise ValueError("A client acceptance requires a prerequisite and an interaction or scripted copy")
         client_accept = MissionClientAccept(**values)
-    elif copy_scene is not None and npc is None:
-        raise ValueError("A mission copy requires an acceptance NPC or client acceptance")
+    elif copy_scene is not None and npc is None and prerequisite_id is None:
+        raise ValueError("A mission copy requires an acceptance NPC, client acceptance or an automatic predecessor")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:

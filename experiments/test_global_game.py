@@ -24201,6 +24201,7 @@ class GlobalGameTest(unittest.TestCase):
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
         entrance, trial_spawn = (0.25, 2.5, 0.25), (0.75, 2.5, 0.25)
+        reward_position = (1.25, 2.5, 0.25)
         source = Scene(11, entrance, ground=ground, require_ground_contact=True)
         trial = Scene(185, trial_spawn, ground=ground, require_ground_contact=True, exit_to=11, npcs=(
             SceneNpc(7001, 6292, trial_spawn, 1, 3), SceneNpc(7002, 6297, trial_spawn, 1, 3),
@@ -24208,7 +24209,8 @@ class GlobalGameTest(unittest.TestCase):
         quest = {"mission_id": 713, "scene_class": 11, "experience": 34, "silver": 54,
                  "npc": {"data_id": 5657, "position": list(entrance), "radius": 2},
                  "action": {"copy_scene": {"scene_class": 185, "min_level": 1, "profession": 4,
-                                           "excluded_missions": [], "defeat_targets": [7002]}}}
+                                           "excluded_missions": [], "defeat_targets": [7002],
+                                           "return_position": list(reward_position)}}}
         combat = {
             "attacks": [{"profession": 4, "skill_id": 42001, "min_level": 1,
                          "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
@@ -24280,7 +24282,7 @@ class GlobalGameTest(unittest.TestCase):
                 with patch.object(game, "save_position", side_effect=AssertionError("Victory position was already saved")):
                     attack(client, 7002, 0)
                     self.assertEqual(self.take(client, 11827), {1: 713, 2: 0, 3: 2})
-                    self.assertEqual(self.read_scene(client, role, include_config=False), entrance)
+                    self.assertEqual(self.read_scene(client, role, include_config=False), reward_position)
 
         with serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -24288,7 +24290,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 10003)
                 client.send(11271, integer(1, role))
                 self.take(client, 12354)
-                self.assertEqual(self.read_scene(client, role), entrance)
+                self.assertEqual(self.read_scene(client, role), reward_position)
                 sync(client)
                 snapshot = self.take(client, 11306, repeated=True)
                 self.assert_mission_entry(snapshot[0][1], 713, 2)

@@ -11392,7 +11392,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             database.rollback()
                             return None
                         return_scene = self.scenes[scene.exit_to]
-                        return_position = copy.return_position if copy.events else None
+                        return_position = copy.return_position or self.copy_leave_positions.get(scene.class_id)
                         return_route = return_scene, return_position
                         arriving_role = award[0] if award is not None else role
                         self.save_copy_position(database, account_id, arriving_role, return_scene,

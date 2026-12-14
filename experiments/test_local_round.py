@@ -1,9 +1,11 @@
 from contextlib import closing, contextmanager
+from http.client import RemoteDisconnected
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
 from local_world import LocalWorldServer
 from test_local_accounts import OTHER_KEY, together
@@ -953,6 +955,58 @@ class LocalRoundTest(unittest.TestCase):
             self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
             self.assertEqual(self.call("GET", f"{ROUTE}/leaderboard", self.tokens["second"]), board)
             self.assertEqual(self.call("GET", "/world/state", self.tokens["first"])["campaign"]["items"], {"tonic": 2})
+
+    def test_team_match_reward_survives_a_lost_reply_at_the_deadline(self):
+        """Recover the same team result, ranking, and reward after the reply is lost."""
+        windows = [{"starts_at": 10_000, "ends_at": 10_005, "reward": "tonic"},
+                   {"starts_at": 10_005, "ends_at": 10_030}]
+        profile = {"location": "training-field", "teams": ["red", "blue"]}
+        claim = {"season_id": "10000:10005"}
+        with self.serve(round_seasons=windows):
+            first, second = self.enter("first"), self.enter("second")
+            pending = self.act("first", "invite", target=second["id"], seasonal=True, mode="ball",
+                               target_score=2, match_profile=profile, status=201)["round"]
+            started = self.act("second", "accept", round_id=pending["id"])["round"]
+            self.now = started["deadline"] - 1
+            for version, player in enumerate(("first", "second", "first")):
+                scored = self.act(player, "move_ball", round_id=pending["id"], direction=1,
+                                  version=version)["round"]
+            self.assertEqual(scored["status"], "active")
+            self.assertEqual(scored["match"]["teams"], [{"name": "red", "score": 1}, {"name": "blue", "score": 0}])
+            self.now = started["deadline"]
+            receipt = {"reward": {**claim, "character_id": first["id"], "item": "tonic", "quantity": 1}}
+            with patch("local_world.WorldHandler.reply") as dropped:
+                with self.assertRaises(RemoteDisconnected):
+                    self.act("first", "claim_season_reward", status=201, **claim)
+                dropped.assert_called_once_with(201, receipt)
+
+        with closing(sqlite3.connect(self.database)) as database:
+            self.assertEqual(database.execute("SELECT id, finished, left_by FROM local_rounds").fetchall(),
+                             [(pending["id"], 1, None)])
+            self.assertEqual(database.execute("""
+                SELECT season_id, character_id, item, quantity FROM local_round_season_receipts
+            """).fetchall(), [(claim["season_id"], first["id"], "tonic", 1)])
+
+        with self.serve(round_seasons=windows):
+            self.enter("first", first)
+            self.enter("second", second)
+            self.assertEqual(self.act("first", "claim_season_reward", **claim), receipt)
+            self.assertEqual(self.act("second", "claim_season_reward", status=409, **claim),
+                             {"error": "round_season_reward_ineligible"})
+            finished = scored | {
+                "status": "finished", "remaining": 0, "result": {"winner_id": first["id"], "draw": False},
+                "ball": scored["ball"] | {"turn_id": None},
+            }
+            for account, quantity in (("first", 2), ("second", 1)):
+                self.assertEqual(self.rounds(account), [finished])
+                state = self.call("GET", "/world/state", self.tokens[account])
+                self.assertEqual(state["campaign"]["items"], {"tonic": quantity})
+            board = self.call("GET", f"{ROUTE}/leaderboard", self.tokens["second"])
+            self.assertEqual(board["current"]["leaders"], [])
+            self.assertEqual(board["last_finished"]["leaders"], [
+                {"character_id": first["id"], "rank": 1, "wins": 1, "losses": 0, "draws": 0},
+                {"character_id": second["id"], "rank": 2, "wins": 0, "losses": 1, "draws": 0},
+            ])
 
     def test_ineligible_claim_settles_expired_round_before_reconnect(self):
         """Keep the due outcome when the first claim is from the losing role."""

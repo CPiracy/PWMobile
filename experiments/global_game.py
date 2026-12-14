@@ -7918,7 +7918,7 @@ class GameHandler(BaseRequestHandler):
                         or mission_stage(database, role_id, portal.mission_id) != ACCEPTED):
                     return
                 if portal.uses_copy_progress and (
-                    role_id not in self.server.copy_portal_roles.get(scene.class_id, ())
+                    role_id not in self.server.copy_rosters.get(scene.class_id, ())
                     or not portal.opens_at(self.server._group_copy_progress(database, scene))
                 ):
                     return
@@ -9191,18 +9191,16 @@ class GlobalGameServer(ThreadingTCPServer):
                     and set(destination.copy_reward["role_ids"]) != set(phoenix.phoenix_admission_roles)):
                 raise ValueError("Phoenix reward recipients must match the admitted roster")
             self.phoenix_readiness = global_phoenix.Readiness(phoenix.phoenix_admission_roles)
-        self.copy_portal_roles = {}
+        self.copy_rosters = {}
+        if self.phoenix_readiness is not None and self.phoenix_readiness.admission_roles:
+            self.copy_rosters[global_phoenix.DESTINATION] = frozenset(self.phoenix_readiness.admission_roles)
         for profile in profiles:
             if not any(portal.uses_copy_progress for portal in profile.mission_portals):
                 continue
-            roles = ()
             if profile.copy_reward is not None:
-                roles = profile.copy_reward["role_ids"]
-            elif profile.class_id == global_phoenix.DESTINATION and self.phoenix_readiness is not None:
-                roles = self.phoenix_readiness.admission_roles
-            if not roles:
+                self.copy_rosters[profile.class_id] = frozenset(profile.copy_reward["role_ids"])
+            if profile.class_id not in self.copy_rosters:
                 raise ValueError("A shared portal requires an explicit copy roster")
-            self.copy_portal_roles[profile.class_id] = frozenset(roles)
         if any(profile.copy_reward is not None and (self.bag is None
                or profile.copy_reward["item_id"] not in self.bag.items) for profile in profiles):
             raise ValueError("Group-copy rewards require items configured for the backpack")
@@ -11107,6 +11105,7 @@ class GlobalGameServer(ThreadingTCPServer):
         visitor = peers[character_id][1]
         if self._group_copy_progress(database, visitor.scene)["status"] != "active":
             return {}
+        roster = self.copy_rosters.get(visitor.scene.class_id)
         admitted = {}
         for role_id, membership_id in database.execute("""
                 SELECT p.character_id, p.membership_id FROM party_members AS p
@@ -11115,7 +11114,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 WHERE p.party_id = ? AND g.scene_class = ? AND g.scene_instance = ?
                 AND COALESCE(s.hp, 1) > 0
         """, (party_id, *visitor.room)):
-            if role_id in peers:
+            if role_id in peers and (roster is None or role_id in roster):
                 handler, player = peers[role_id]
                 if player.room == visitor.room and handler.owns_scene_player(player):
                     admitted[role_id] = (membership_id, player)
@@ -11532,7 +11531,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if actor.server_id == blocked_score_target:
                     return 0
                 if actor.server_id in shared:
-                    roster = self.copy_portal_roles.get(scene.class_id)
+                    roster = self.copy_rosters.get(scene.class_id)
                     if roster is not None and role_id not in roster:
                         return 0
                     state = shared_health.get(actor.server_id)

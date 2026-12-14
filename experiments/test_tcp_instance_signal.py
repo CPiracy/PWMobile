@@ -14,6 +14,7 @@ from test_local_world import request
 
 
 SIGNAL = "/world/party/instance/signal"
+PARTY_SIGNAL = "/world/party/signal"
 INACTIVE = {"error": "active_party_instance_required"}
 MUTED = {"enabled": False, "samples": []}
 ENABLED = MUTED | {"enabled": True}
@@ -55,8 +56,17 @@ class TcpInstanceSignalTest(unittest.TestCase):
     def test_native_copy_voice_stops_on_victory(self):
         self.check_instance_voice(victory=True)
 
-    def check_instance_voice(self, *, victory):
-        """Deliver frames only to newly opted-in roles in a confirmed native copy."""
+    def test_native_copy_voice_excludes_party_member_outside_copy_roster(self):
+        """Restrict instance voice to the native Phoenix roster without profiled doors."""
+        self.check_instance_voice(victory=False, check_visitor=True)
+
+    def check_instance_voice(self, *, victory, check_visitor=False):
+        """Deliver frames only to newly opted-in roles in a confirmed native copy.
+
+        Args:
+            victory: End the copy by victory instead of reaching the deadline.
+            check_visitor: Check an ordinary party member outside the admitted roster.
+        """
         roster = (1, 2, 3)
         source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
         target, deadline = 9310, 1100
@@ -68,6 +78,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
             "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}],
         }
         accounts = fixture.ACCOUNTS | {"third": "third-tcp-instance-signal-test-key"}
+        participant_keys = tuple(accounts.values())
+        if check_visitor:
+            accounts["visitor"] = "visitor-tcp-instance-signal-test-key"
         factory = partial(GlobalGameServer, scene_players=True)
         with (self.serve(source, extra_scenes=(copy,), combat=combat, accounts=accounts,
                          starting_stats=fixture.LAB_STARTING_STATS, game_factory=factory) as (web, game),
@@ -76,9 +89,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
             web.clock = lambda: now
             clients, tokens = {}, {}
 
-            def signal(role, *, body=None, status=200):
+            def signal(role, *, path=SIGNAL, body=None, status=200):
                 """Call the voice route as the matching HTTP session."""
-                result, reply = request(web.server_port, "GET" if body is None else "POST", SIGNAL, tokens[role], body)
+                result, reply = request(web.server_port, "GET" if body is None else "POST", path, tokens[role], body)
                 self.assertEqual(result, status, reply)
                 return reply
 
@@ -91,7 +104,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 for client in clients.values():
                     self.assign(client, copy)
 
-            for role, key in zip(roster, accounts.values(), strict=True):
+            def enter(role, key):
+                """Create the TCP role and select it for HTTP without entering the copy."""
                 token, ticket = self.ticket(web, key)
                 tokens[role] = token
                 client = clients[role] = stack.enter_context(self.connect(game, ticket))
@@ -104,6 +118,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
                 status, selected = request(web.server_port, "POST", "/world/enter", token,
                                            {"character_id": role, "locale": "EN"})
                 self.assertEqual(status, 200, selected)
+
+            for role, key in zip(roster, participant_keys, strict=True):
+                enter(role, key)
             with closing(web.connect()) as database, database:
                 party = local_party.create(database, roster[0])
                 for role in roster[1:]:
@@ -119,6 +136,21 @@ class TcpInstanceSignalTest(unittest.TestCase):
             received = ENABLED | {"samples": [SAMPLE | {"sender_id": 1}]}
             self.assertEqual(signal(2), received)
             self.assertEqual(signal(3), MUTED)
+            if check_visitor:
+                visitor = 4
+                enter(visitor, accounts["visitor"])
+                with closing(web.connect()) as database, database:
+                    local_party.join(database, visitor, party)
+                self.assertTrue(game.transfer_role("visitor", visitor, copy.class_id))
+                self.assign(clients[visitor], copy)
+                self.assertEqual(signal(1, path=PARTY_SIGNAL, body={"enabled": True}), ENABLED)
+                self.assertEqual(signal(visitor, path=PARTY_SIGNAL, body={"receive_only": True}), ENABLED)
+                self.assertEqual(signal(1, path=PARTY_SIGNAL, body=SAMPLE, status=201), {"status": "sent"})
+                self.assertEqual(signal(visitor, path=PARTY_SIGNAL), received)
+                self.assertEqual(signal(visitor, status=409), INACTIVE)
+                self.assertEqual(signal(visitor, body={"enabled": True}, status=409), INACTIVE)
+                self.assertEqual(signal(visitor, body=SAMPLE, status=409), INACTIVE)
+                return
 
             for client in clients.values():
                 client.send(10449)

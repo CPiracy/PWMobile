@@ -35,8 +35,11 @@ class VictoryDropPoolTest(unittest.TestCase):
             "attacks": [{"profession": 1, "skill_id": skill, "min_level": 1,
                          "damage": 1, "radius": 3, "cooldown_ms": 1000}],
             "targets": [{"scene_class": scene_id, "server_id": actor, "hp": 1, "experience": 2,
-                         "shared_respawn_ms": 60_000, "victory_drop_pool": pool}
-                        for actor, pool in zip(actors, (shared_pool, shared_pool, smaller_pool), strict=True)],
+                         "shared_respawn_ms": 60_000,
+                         ("victory_drop_pool_id" if index < 2 else "victory_drop_pool"):
+                             65001 if index < 2 else smaller_pool}
+                        for index, actor in enumerate(actors)],
+            "victory_drop_pools": {"65001": shared_pool},
         }
         bag = BagProfile(2, {ore: BagItem(10, False, pickup_bound=True), fiber: BagItem(10, False, pickup_bound=False)})
         serve = partial(self.serve, scene, combat=combat, bag=bag, starting_stats=fixture.LAB_STARTING_STATS,
@@ -116,11 +119,32 @@ class VictoryDropPoolTest(unittest.TestCase):
             target | {"victory_drop_pool": {"entries": [drops["entries"][0] | {"weight": True}]}},
             target | {"victory_drop_pool": drops, "victory_drop": {"item_id": 9375, "quantity": 1}},
             {key: value for key, value in (target | {"victory_drop_pool": drops}).items() if key != "shared_respawn_ms"},
+            target | {"victory_drop_pool_id": True},
+            target | {"victory_drop_pool_id": "65001"},
+            target | {"victory_drop_pool_id": 65001, "victory_drop": {"item_id": 9375, "quantity": 1}},
+            target | {"victory_drop_pool_id": 65001, "victory_drop_pool": drops},
         )
         for invalid_target in invalid:
             with self.subTest(target=invalid_target), self.assertRaises(ValueError):
-                parse_combat(profile | {"targets": [invalid_target]}, {scene.class_id: scene}, {})
+                candidate = profile | {"targets": [invalid_target]}
+                if "victory_drop_pool_id" in invalid_target:
+                    candidate["victory_drop_pools"] = {"65001": drops}
+                parse_combat(candidate, {scene.class_id: scene}, {})
+        for invalid_catalog in ({"065001": drops}, {"65001": drops | {"entries": []}}, []):
+            with self.subTest(catalog=invalid_catalog), self.assertRaises(ValueError):
+                parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}],
+                             "victory_drop_pools": invalid_catalog}, {scene.class_id: scene}, {})
+        with self.assertRaisesRegex(ValueError, "unknown victory drop pool"):
+            parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}]},
+                         {scene.class_id: scene}, {})
         _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool": drops}]},
+                                     {scene.class_id: scene}, {})
+        with patch("global_combat.randrange", return_value=0) as draw:
+            reward = targets[scene.class_id, 9371].pick_victory_drop()
+        self.assertEqual((reward.item_id, reward.quantity), (9375, 2))
+        draw.assert_called_once_with(1)
+        _, targets, _ = parse_combat(profile | {"targets": [target | {"victory_drop_pool_id": 65001}],
+                                               "victory_drop_pools": {"65001": drops}},
                                      {scene.class_id: scene}, {})
         with patch("global_combat.randrange", return_value=0) as draw:
             reward = targets[scene.class_id, 9371].pick_victory_drop()

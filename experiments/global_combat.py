@@ -342,9 +342,18 @@ def parse_combat(profile, scenes, missions):
     if profile is None:
         return {}, {}, {}
     required = {"attacks", "targets"}
-    if (not isinstance(profile, dict) or profile.keys() - {"skill_bar"} != required
+    if (not isinstance(profile, dict) or profile.keys() - {"skill_bar", "victory_drop_pools"} != required
             or not all(isinstance(profile[key], list) and profile[key] for key in required)):
         raise ValueError("A combat profile requires attack and target lists")
+    pool_catalog = profile.get("victory_drop_pools", {})
+    if not isinstance(pool_catalog, dict):
+        raise ValueError("Combat victory drop pools must be an ID map")
+    victory_drop_pools = {}
+    for key, definition in pool_catalog.items():
+        if (not isinstance(key, str) or not key.isascii() or not key.isdecimal()
+                or str(int(key)) != key or not positive_item_integer(int(key))):
+            raise ValueError("Invalid combat victory drop pool ID")
+        victory_drop_pools[int(key)] = VictoryDropPool.parse(definition)
     attacks = {}
     for entry in profile["attacks"]:
         integer_fields = {"skill_id", "min_level", "damage", "cooldown_ms"}
@@ -369,7 +378,7 @@ def parse_combat(profile, scenes, missions):
     respawn_ranges = {}
     optional = {"requires_mission", "requires_defeated", "experience", "practice_counter_damage",
                 "practice_counter_buff", "shared_respawn_ms", "shared_corpse_ms", "victory_drop",
-                "shared_respawn_ids", "victory_drop_pool"}
+                "shared_respawn_ids", "victory_drop_pool", "victory_drop_pool_id"}
     for entry in profile["targets"]:
         if (not isinstance(entry, dict)
                 or entry.keys() - optional != {"scene_class", "server_id", "hp"}
@@ -427,7 +436,10 @@ def parse_combat(profile, scenes, missions):
             ranges.append(respawn_ids)
         victory_drop = None
         victory_drop_pool = None
-        if entry.keys() & {"victory_drop", "victory_drop_pool"} and (
+        drop_sources = entry.keys() & {"victory_drop", "victory_drop_pool", "victory_drop_pool_id"}
+        if len(drop_sources) > 1:
+            raise ValueError("A target can configure only one victory drop source")
+        if drop_sources and (
             respawn_ms is None or not scene.accepts_saved_position(npc.position, scene.ground_profile)
         ):
             raise ValueError("A victory drop requires a shared target and a ground position")
@@ -438,9 +450,12 @@ def parse_combat(profile, scenes, missions):
                 raise ValueError("A victory drop requires a valid item and quantity")
             victory_drop = VictoryDrop(**fields)
         if "victory_drop_pool" in entry:
-            if victory_drop is not None:
-                raise ValueError("A target cannot use a victory drop and a victory drop pool together")
             victory_drop_pool = VictoryDropPool.parse(entry["victory_drop_pool"])
+        if "victory_drop_pool_id" in entry:
+            pool_id = entry["victory_drop_pool_id"]
+            if not positive_item_integer(pool_id) or pool_id not in victory_drop_pools:
+                raise ValueError("Combat target requires an unknown victory drop pool")
+            victory_drop_pool = victory_drop_pools[pool_id]
         targets[key] = CombatTarget(entry["hp"], mission_id, tuple(predecessors), experience, counter,
                                     respawn_ms, buff, corpse_ms, victory_drop, respawn_ids, victory_drop_pool)
     phases = {}

@@ -2801,6 +2801,8 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     accept the receipt only if it was recorded during that permission grant.
     The guest's saved version at the grant orders both events under the same
     write lock, even when they occur in the same clock tick.
+    Replay a party admission only while the character still occupies that
+    instance after reconciling its membership and deadline.
     A replay keeps the dialogue text recorded on the original action.
     A completed plot claim can be replayed after its optional rule is disabled.
 
@@ -2861,6 +2863,10 @@ def process(database, character_id, now, body, *, story_timing=None, locale="EN"
     changed = campaign.respawn_due_monsters() or changed
     expired = campaign.expire()
     if receipt is not None:
+        if action == "party_travel" and response["event"] == "party_travel":
+            current = campaign.data["instance"]
+            require(current is not None and current["id"] == response["campaign"]["instance"]["id"],
+                    "stale_party_instance_entry")
         if changed or expired:
             save(database, character_id, campaign)
         return response, {}

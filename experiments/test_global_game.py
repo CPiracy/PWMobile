@@ -700,6 +700,10 @@ class GlobalGameTest(unittest.TestCase):
         """Keep the winner's single reward after leaving and reconnecting."""
         self.check_authored_match_result(reward=True)
 
+    def test_native_guild_league_rewards_only_the_winner_after_a_receipt_retry(self):
+        """Keep one prize across a failed receipt write, lobby return and server restart."""
+        self.check_authored_match_result(scene_class=147, reward=True)
+
     def test_native_guild_league_puts_each_players_own_army_first(self):
         """Check side order on initial entry, a live update and a resumed match."""
         self.check_authored_match_result(scene_class=147)

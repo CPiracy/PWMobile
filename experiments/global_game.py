@@ -2388,7 +2388,11 @@ class GameHandler(BaseRequestHandler):
         player = self.scene_player
         if not self.owns_scene_player(player) or self.role_selection_pending:
             return
-        selected = self.server.select_owned_practice_pet(self.account.id, self.role_id, payload)
+        try:
+            selected = self.server.select_owned_practice_pet(self.account.id, self.role_id, payload)
+        except sqlite3.Error as error:
+            record("game_pet_selection_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
         if selected is None:
             return
         self.write_reply(PET_SELECT_RESULT, payload, expected_player=player)

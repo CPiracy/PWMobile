@@ -89,6 +89,18 @@ class PracticeRosterTest(unittest.TestCase):
                 self.assertEqual(dict(scalar_fields(self.take(watcher, 11851)[1]))[2], 73)
                 client.send(13022, integer(1, guid + 1))
                 self.flush_commands(client)
+                with closing(web.connect()) as database:
+                    database.execute("""
+                        CREATE TRIGGER reject_selection BEFORE UPDATE OF battle_selected ON global_practice_tames
+                        WHEN NEW.battle_selected = 1 BEGIN SELECT RAISE(ABORT, 'selection unavailable'); END
+                    """)
+                    client.send(13022, integer(1, guid))
+                    self.flush_commands(client)
+                    self.flush_commands(watcher)
+                    self.assertEqual([row[0] for row in database.execute(
+                        "SELECT pet_guid FROM global_practice_tames WHERE battle_selected = 1"
+                    )], [1])
+                    database.execute("DROP TRIGGER reject_selection")
                 client.send(13022, integer(1, guid))
                 self.assertEqual(self.take(client, 12044), {1: guid})
                 self.assertEqual(self.take(client, 10528), {1: actor})

@@ -219,6 +219,15 @@ PRACTICE_BATTLE_REWARD_SCHEMA = """
         PRIMARY KEY (scene_class, scene_instance, start_at)
     )
 """
+PRACTICE_BATTLE_RESULT_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_battle_results (
+        scene_class INTEGER NOT NULL,
+        scene_instance INTEGER NOT NULL,
+        start_at INTEGER NOT NULL,
+        winner_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        PRIMARY KEY (scene_class, scene_instance, start_at)
+    )
+"""
 GROUP_COPY_REWARD_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_group_copy_reward_receipts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -800,12 +809,13 @@ class PracticeBattle:
     armies: tuple[PracticeArmy | dict[str, object], PracticeArmy | dict[str, object]]
     score_target: int | None = None
     reward: dict[str, int] | None = None
+    finish_on_target: bool = False
 
     def __post_init__(self):
-        """Validate the battle schedule, sides, and optional winner reward.
+        """Validate the battle schedule, sides and optional target finish.
 
         Raises:
-            ValueError: The schedule, army setup, score target or reward is invalid.
+            ValueError: The schedule, army setup, target-finish flag or reward is invalid.
         """
         if (not positive_item_integer(self.start_at) or self.deadline >= 2**31
                 or not isinstance(self.armies, (list, tuple)) or len(self.armies) != 2):
@@ -816,6 +826,8 @@ class PracticeBattle:
         object.__setattr__(self, "armies", armies)
         if self.score_target is not None and not positive_item_integer(self.score_target):
             raise ValueError("A practice score target must be a positive actor ID")
+        if type(self.finish_on_target) is not bool or (self.finish_on_target and self.score_target is None):
+            raise ValueError("Finishing on target requires an explicit practice score target")
         if self.reward is not None and (
             not isinstance(self.reward, dict) or self.reward.keys() != {"item_id", "quantity"}
             or not all(positive_item_integer(self.reward[field]) for field in ("item_id", "quantity"))
@@ -3239,8 +3251,17 @@ class GameHandler(BaseRequestHandler):
         if player is None or player is self.practice_result_player or not self.scene_acknowledged:
             return False
         admission = self.server.practice_scoring.get(player.scene.class_id)
-        return (admission is not None and player.role["id"] in admission.role_ids
-                and now >= admission.battle.deadline)
+        if admission is None or player.role["id"] not in admission.role_ids:
+            return False
+        if admission.battle.finish_on_target:
+            with closing(self.server.world.connect()) as database:
+                result = database.execute("""
+                    SELECT 1 FROM global_practice_battle_results
+                    WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
+                """, (player.scene.class_id, player.scene.instance, admission.battle.start_at)).fetchone()
+            if result is not None:
+                return True
+        return now >= admission.battle.deadline
 
     def sync_combat_skills(self, role):
         """Publish learned skills and panel bindings with their active IDs.
@@ -9320,6 +9341,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(TOURNAMENT_LOTTERY_SCHEMA)
             if any(admission.battle.reward is not None for admission in self.practice_battles.values()):
                 database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)
+            if any(admission.battle.finish_on_target for admission in self.practice_battles.values()):
+                database.execute(PRACTICE_BATTLE_RESULT_SCHEMA)
             if self.account_storage_slots is not None:
                 database.execute(ACCOUNT_STORAGE_SCHEMA)
             if self.shop is not None:
@@ -9695,14 +9718,29 @@ class GlobalGameServer(ThreadingTCPServer):
             return
         with self.practice_score_lock:
             now = int(self.world.clock())
-            finished = now >= admission.battle.deadline
-            if now < 0 or (finished and (listener is None or not listener.practice_result_due(now))):
+            target_result = None
+            if admission.battle.finish_on_target:
+                with closing(self.world.connect()) as database:
+                    target_result = database.execute("""
+                        SELECT winner_id FROM global_practice_battle_results
+                        WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
+                    """, (scene.class_id, scene.instance, admission.battle.start_at)).fetchone()
+            early_finished = target_result is not None
+            finished = now >= admission.battle.deadline or early_finished
+            if (now < 0 or (listener is None and finished and not early_finished)
+                    or (listener is not None and finished and not listener.practice_result_due(now))):
                 return
             reward_slots = None
+            winner_role = None
             try:
                 with closing(self.world.connect()) as database, database:
                     if finished:
                         database.execute("BEGIN IMMEDIATE")
+                        if admission.battle.finish_on_target:
+                            target_result = database.execute("""
+                                SELECT winner_id FROM global_practice_battle_results
+                                WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
+                            """, (scene.class_id, scene.instance, admission.battle.start_at)).fetchone()
                     scorers = {role_id for role_id, in database.execute("""
                         SELECT character_id FROM global_combat_targets
                         WHERE scene_class = ? AND scene_instance = ? AND server_id = ? AND hp = 0
@@ -9711,10 +9749,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     army_a, army_b = admission.battle.armies
                     role_a, role_b = admission.role_ids
                     points_a, points_b = int(role_a in scorers), int(role_b in scorers)
-                    winner = army_a if points_a > points_b else army_b if points_b > points_a else None
+                    winner_role = (target_result["winner_id"] if target_result is not None else
+                                   role_a if points_a > points_b else role_b if points_b > points_a else None)
+                    winner = army_a if winner_role == role_a else army_b if winner_role == role_b else None
                     if finished and winner is not None and admission.battle.reward is not None:
-                        winner_role = role_a if winner is army_a else role_b
-                        if listener.role_id == winner_role:
+                        if listener is None or listener.role_id == winner_role:
                             reward_slots = self.grant_practice_winner_reward(database, scene, admission.battle, winner_role)
             except sqlite3.Error:
                 return
@@ -9740,7 +9779,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if finished:
                     result = PRACTICE_BATTLE_NO_WINNER if winner is None else winner.id
                     peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, result), expected_player=player)
-                    if reward_slots is not None:
+                    if reward_slots is not None and role_id == winner_role:
                         peer.publish_bag_slots(reward_slots)
 
     def nearby_chat_audience(self, account):
@@ -11031,6 +11070,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 battle = admission.battle
                 if role_id not in admission.role_ids or not battle.start_at <= self.world.clock() < battle.deadline:
                     blocked_score_target = battle.score_target
+                elif battle.finish_on_target and database.execute("""
+                    SELECT 1 FROM global_practice_battle_results
+                    WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
+                """, (scene.class_id, scene.instance, battle.start_at)).fetchone() is not None:
+                    blocked_score_target = battle.score_target
             shared_health = {}
             shared_wire_ids = {}
             primary_actor_id = target_id
@@ -11102,6 +11146,15 @@ class GlobalGameServer(ThreadingTCPServer):
                                    shared=shared_hits, shared_now=shared_now)
             if not impacts:
                 return None
+            if (admission is not None and admission.battle.finish_on_target
+                    and any(actor.server_id == admission.battle.score_target and hp == 0
+                            for actor, hp, _ in impacts)):
+                saved = database.execute("""
+                    INSERT INTO global_practice_battle_results (scene_class, scene_instance, start_at, winner_id)
+                    VALUES (?, ?, ?, ?)
+                """, (scene.class_id, scene.instance, admission.battle.start_at, role_id))
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save practice target result")
             owners = {}
             if scene.party_ground_loot:
                 for actor, hp, damage in impacts:

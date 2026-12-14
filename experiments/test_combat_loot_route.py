@@ -112,15 +112,15 @@ class CombatLootRouteTest(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=2) as workers:
                 packets = list(workers.map(finish, clients))
             self.assertCountEqual([len(responses(frames, 10708)) for frames in packets], [0, 1])
-            owner_index = next(index for index, frames in enumerate(packets) if 10708 in dict(frames))
-            owner, other = roles[owner_index], roles[1 - owner_index]
-            experience = {owner: 4, other: 3}
+            finisher = next(index for index, frames in enumerate(packets) if 10708 in dict(frames))
+            owner, other = roles
+            experience = {roles[finisher]: 4, roles[1 - finisher]: 3}
             for index, (role, client) in enumerate(players):
                 markers = (11468, 11292) if role == owner else (11468,)
                 packets[index] = through(client, markers, packets[index]) + self.replies(client)
                 self.assertEqual(responses(packets[index], 11468), [{1: experience[role]}])
-            self.assertNotIn(11292, dict(packets[1 - owner_index]))
-            drop, = responses(packets[owner_index], 11292)
+            self.assertNotIn(11292, dict(packets[1]))
+            drop, = responses(packets[0], 11292)
             drop_id = drop[1]
             self.assertEqual((drop[2], drop[3], drop[7], drop[8]), (owner, item, 1, 2))
             self.assertEqual(tuple(struct.unpack("<f", drop[field])[0] for field in (4, 5, 6)), position)

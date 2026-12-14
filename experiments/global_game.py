@@ -11307,6 +11307,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     owner = record_contribution(
                         database, role_id, scene, actor.server_id, shared_health[actor.server_id].generation,
                         damage, final=not hp, contributions=ledger,
+                        opening_hp=target.hp if track_drop and hp + damage == target.hp else 0,
                     )
                     if track_drop and not hp:
                         owners[actor.server_id] = owner

@@ -87,6 +87,39 @@ class RecordContributionTest(unittest.TestCase):
             ):
                 self.assertIn(select_recipient(self.database, drop, ordered_positions), expected)
 
+    def test_first_solo_hit_affects_only_loot_even_after_a_membership_change(self):
+        ledger = []
+        record_contribution(self.database, 50, self.scene, 900, 1, 6, final=False, opening_hp=20)
+        self.database.execute("INSERT INTO party_members VALUES (50, 1)")
+        self.contribute(50, 2)
+        self.contribute(20, 6)
+        owner = record_contribution(self.database, 30, self.scene, 900, 1, 6, final=True, contributions=ledger)
+        self.assertEqual(owner, (50, None))
+        self.assertCountEqual([tuple(row) for row in ledger], [(50, None, 6), (50, 1, 2), (20, 1, 6), (30, 2, 6)])
+
+    def test_opening_party_cannot_pass_a_bonus_to_itself_or_the_next_solo(self):
+        for disband in (False, True):
+            with self.subTest(disband=disband):
+                record_contribution(self.database, 10, self.scene, 900, 1, 6, final=False, opening_hp=20)
+                if disband:
+                    self.database.execute("DELETE FROM parties WHERE id = 1")
+                self.contribute(50, 6)
+                self.assertEqual(self.contribute(30, 8, final=True), (30, 2))
+
+    def test_first_solo_bonus_rounds_down_and_applies_only_once(self):
+        self.database.execute("DELETE FROM party_members WHERE character_id = 20")
+        record_contribution(self.database, 50, self.scene, 900, 1, 2, final=False, opening_hp=19)
+        self.contribute(50, 2)
+        self.contribute(20, 6)
+        self.assertEqual(self.contribute(30, 9, final=True), (30, 2))
+
+    def test_old_ledger_keeps_actual_damage_without_assigning_a_retroactive_bonus(self):
+        self.contribute(50, 6)
+        self.database.execute("ALTER TABLE global_drop_contributions DROP COLUMN opening_bonus")
+        initialize_contributions(self.database)
+        initialize_contributions(self.database)
+        self.assertEqual(self.contribute(10, 7, final=True), (10, 1))
+
     def test_sums_party_members_against_an_individual_solo(self):
         self.assertIsNone(self.contribute(10, 3))
         self.assertIsNone(self.contribute(50, 5))

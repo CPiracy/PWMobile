@@ -80,17 +80,21 @@ def initialize_contributions(database):
             character_id INTEGER NOT NULL REFERENCES global_roles (character_id) ON DELETE CASCADE,
             party_id INTEGER REFERENCES parties (id) ON DELETE CASCADE,
             amount INTEGER NOT NULL CHECK (amount > 0),
+            opening_bonus INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (scene_class, scene_instance, actor_id)
                 REFERENCES global_shared_combat_spawns ON DELETE CASCADE
         )
     """)
+    if not any(row[1] == "opening_bonus" for row in database.execute("PRAGMA table_info(global_drop_contributions)")):
+        database.execute("ALTER TABLE global_drop_contributions ADD COLUMN opening_bonus INTEGER NOT NULL DEFAULT 0")
     database.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS global_drop_contributor
         ON global_drop_contributions (scene_class, scene_instance, actor_id, generation, character_id, IFNULL(party_id, 0))
     """)
 
 
-def record_contribution(database, role_id, scene, actor_id, generation, amount, *, final, contributions=None):
+def record_contribution(database, role_id, scene, actor_id, generation, amount, *, final, contributions=None,
+                        opening_hp=0):
     """Credit effective damage to the membership held at the time of the hit.
 
     On defeat, combine party members and rank solo contributors separately.
@@ -106,6 +110,7 @@ def record_contribution(database, role_id, scene, actor_id, generation, amount, 
         amount: Damage limited to remaining health.
         final: Whether this hit ended the encounter.
         contributions: Optional list for the completed damage ledger before removal.
+        opening_hp: Full health on the first hit only. Solo loot receives a quarter as a bonus.
 
     Returns:
         Winning character and optional party on defeat, otherwise None.
@@ -113,10 +118,10 @@ def record_contribution(database, role_id, scene, actor_id, generation, amount, 
     key = scene.class_id, scene.instance, actor_id, generation
     saved = database.execute("""
         INSERT INTO global_drop_contributions
-            (scene_class, scene_instance, actor_id, generation, character_id, party_id, amount)
-        VALUES (?, ?, ?, ?, ?, (SELECT party_id FROM party_members WHERE character_id = ?), ?)
+            (scene_class, scene_instance, actor_id, generation, character_id, party_id, amount, opening_bonus)
+        VALUES (?, ?, ?, ?, ?, (SELECT party_id FROM party_members WHERE character_id = ?), ?, ?)
         ON CONFLICT DO UPDATE SET amount = amount + excluded.amount
-    """, (*key, role_id, role_id, amount))
+    """, (*key, role_id, role_id, amount, opening_hp // 4))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the contribution")
     if not final:
@@ -130,7 +135,7 @@ def record_contribution(database, role_id, scene, actor_id, generation, amount, 
         SELECT MIN(character_id), party_id FROM global_drop_contributions
         WHERE scene_class = ? AND scene_instance = ? AND actor_id = ? AND generation = ?
         GROUP BY party_id, CASE WHEN party_id IS NULL THEN character_id END
-        ORDER BY SUM(amount) DESC, MIN(id)
+        ORDER BY SUM(amount) + CASE WHEN party_id IS NULL THEN MAX(opening_bonus) ELSE 0 END DESC, MIN(id)
         LIMIT 1
     """, key).fetchone()
     database.execute("""

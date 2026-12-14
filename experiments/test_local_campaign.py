@@ -593,6 +593,63 @@ class CampaignTest(unittest.TestCase):
             self.command("turn_in", quest, status=409)
             self.assertEqual(self.enter(role), today)
 
+    def test_calendar_objective_cannot_advance_an_offline_party_member_after_expiry(self):
+        """Keep a restored shared quest at its saved progress on the deadline."""
+        quest = "annex-survey"
+        window = {"start_utc_second": 33_000, "duration_seconds": 5}
+        profile = CONTENT["quests"][quest]
+        self.now = 33_000
+        with patch.dict(profile, window=window), self.serve():
+            peer = self.create("Offline Surveyor")
+            reporter = self.create("Reporting Surveyor")
+            for role in (peer, reporter):
+                self.enter(role)
+                self.command("talk", "lab-guide")
+                duration = 5 if role == peer else 20
+                with patch.dict(window, duration_seconds=duration):
+                    accepted = self.command("accept", quest)["quests"][quest]
+                    self.assertEqual(accepted["deadline"], 33_000 + duration)
+                for z in range(1, 5):
+                    self.command("move", [0, 0, z])
+            status, state = request(self.port, "POST", "/world/party", self.token,
+                                    {"character_id": reporter, "action": "invite", "target": peer})
+            self.assertEqual(status, 200, state)
+            instance = self.command("party_travel", "annex-gate")["instance"]
+            self.command("talk", "annex-surveyor")
+
+            self.enter(peer)
+            status, state = request(self.port, "GET", "/world/party", self.token)
+            self.assertEqual(status, 200, state)
+            status, state = request(self.port, "POST", "/world/party", self.token,
+                                    {"character_id": peer, "action": "accept", "target": state["invitations"][0]["id"]})
+            self.assertEqual(status, 200, state)
+            self.assertEqual(self.command("party_travel", "annex-gate")["instance"]["id"], instance["id"])
+            self.command("talk", "annex-surveyor")
+
+        self.now = 33_005
+        with patch.dict(profile, window=window), self.serve():
+            self.enter(reporter)
+            finished = self.command("talk", "annex-coordinator")
+            self.assertEqual(finished["quests"][quest]["progress"], [1, 1])
+
+            restored = self.enter(peer)
+            self.assertEqual(restored["quests"][quest], {
+                "status": "expired", "progress": [1, 0], "deadline": 33_005, "remaining": 0,
+            })
+            self.command("travel", "annex-exit")
+            for z in range(4, -1, -1):
+                self.command("move", [0, 0, z])
+            self.assertEqual(self.command("turn_in", quest, status=409), {"error": "quest_not_active"})
+            self.assertEqual(self.enter(peer)["coins"], restored["coins"])
+
+            self.enter(reporter)
+            self.command("travel", "annex-exit")
+            for z in range(4, -1, -1):
+                self.command("move", [0, 0, z])
+            reward = self.command("turn_in", quest, key="valid-survey-reward")
+            self.assertEqual(reward["coins"], finished["coins"] + profile["reward"]["coins"])
+            self.assertEqual(self.command("turn_in", quest, key="valid-survey-reward"), reward)
+
     def test_weekly_event_keeps_its_utc_window_across_restarts(self):
         """Open on Monday UTC and give each occurrence independent quest progress."""
         quest = "station-log"

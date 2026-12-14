@@ -338,6 +338,8 @@ class Campaign:
         """Check whether an ordered quest objective is ready for progress.
 
         A role has to complete its earlier objectives to reach this phase.
+        Check the saved deadline because shared actions can read another role's
+        campaign before that role's timers have been refreshed.
 
         Args:
             quest: Quest identifier from the tutorial catalog.
@@ -348,6 +350,9 @@ class Campaign:
         """
         state = self.data["quests"].get(quest)
         if state is None or state["status"] != "active":
+            return False
+        deadline = state.get("deadline")
+        if deadline is not None and self.now >= deadline:
             return False
         goals = CONTENT["quests"][quest]["goals"]
         progress = state["progress"]

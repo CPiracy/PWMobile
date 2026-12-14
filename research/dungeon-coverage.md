@@ -386,6 +386,19 @@ TCP-регрессия связывает допуск `10426` и подтвер
 спавна босса и начисления награды остаются открытыми.
 [TCP-регрессии](../experiments/test_global_game.py) · [#5](https://github.com/CPiracy/PWMobile/issues/5)
 
+#### Автоматическая выдача при общей победе
+
+14 декабря 2026 года, два Global AppGallery 17990 / ASTC 3715 на RTX. Стенд заранее назначил три роли в 43/37. Вошли PhoenixPilot и PhoenixPeerB. Вместо отдельного запроса на получение приза включено [правило локального профиля](../experiments/README.md#дедлайн-и-прогресс-общей-копии) `copy_reward.grant_on_clear`. Предмет 20105 выбран для проверки выдачи и просмотра в сумке. Это не определяет содержимое награды на исходном сервере.
+
+| Шаг | PhoenixPilot | PhoenixPeerB | Сервер |
+|---|---|---|---|
+| Общая цель ещё активна | [A](screenshots/phoenix-1214/a-unfinished.png) | [B](screenshots/phoenix-1214/b-unfinished.png) | 15:28:48 UTC. Оба получили 0/1 и один срок 1797263856. В сумках и квитанциях пусто. |
+| Завершили цель на стенде | [100%](screenshots/phoenix-1214/a-won.png) | [100%](screenshots/phoenix-1214/b-won.png) | В 15:29:18 обе роли получили 1/1 с тем же сроком. |
+| Итог | [Success](screenshots/phoenix-1214/a-success.png) | [Success](screenshots/phoenix-1214/b-success.png) | У каждой роли один результат 11977 и одно обновление 10408. В окне результата не показана отдельная карточка приза. |
+| Leave и Bag в городе | [Lionlord-Gold: 7D](screenshots/phoenix-1214/a-livebag.png) | [Lionlord-Gold: 7D](screenshots/phoenix-1214/b-livebag.png) | Обе роли в 6/1, у каждой один предмет и одна квитанция. Третья роль не входила и ничего не получила. |
+
+В отдельной базе обе роли вошли в уже пройденный экземпляр ([A](screenshots/phoenix-1214/a-rewardcard.png), [B](screenshots/phoenix-1214/b-rewardcard.png)). После перезапуска сервера и обоих APK количество осталось прежним ([A](screenshots/phoenix-1214/a-rewardrestart.png), [B](screenshots/phoenix-1214/b-rewardrestart.png)). Снимок сумки пришёл до восстановления результата. Новых квитанций нет. [Автотесты](../experiments/test_global_game.py) проверяют откат при отказе записи квитанции, повторную выдачу после отката и запрет дополнительного получения по HTTP. [Истечение общего срока](#поражение-по-общему-дедлайну-и-возврат-в-город) проверено отдельно.
+
 #### Карточка награды в окне результата
 
 В Global AppGallery 17990 `CopySceneWin.OnClickButton` (`0x2BFADC4`)

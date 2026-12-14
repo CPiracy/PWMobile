@@ -1263,7 +1263,8 @@ class Scene:
         if self.copy_reward is not None:
             reward = self.copy_reward
             if (not self.copy_progress or not isinstance(reward, dict)
-                    or reward.keys() != {"role_ids", "item_id", "quantity"}
+                    or reward.keys() - {"grant_on_clear"} != {"role_ids", "item_id", "quantity"}
+                    or type(reward.get("grant_on_clear", False)) is not bool
                     or not isinstance(reward["role_ids"], (list, tuple))
                     or not 2 <= len(reward["role_ids"]) <= global_party.TEAM_SIZE
                     or not all(positive_item_integer(role_id) for role_id in reward["role_ids"])
@@ -1996,7 +1997,12 @@ class GameHandler(BaseRequestHandler):
             self.sync_scene_players()
 
     def sync_scene_players(self):
-        """Send the appearance and disappearance of players and their pet in the room."""
+        """Refresh visible entities and deliver opted-in rewards after releasing the send lock.
+
+        Inventory publication takes the account lock before the send lock.
+        A later scene entry must not inherit the previous entry's pending grant.
+        """
+        recipient = None
         with self.send_lock:
             if (not self.scene_acknowledged or self.account.game_socket is not self.request
                     or not self.server.session_valid(self.account, self.token)):
@@ -2023,7 +2029,7 @@ class GameHandler(BaseRequestHandler):
                         self.scene_moves.pop(role_id, None)
                     self.write_reply(DELETE_OBJECT, integer(1, role_id))
             if room[0] in self.server.shared_targets:
-                self.sync_shared_targets_locked(peers.keys() | {self.role_id})
+                recipient = self.sync_shared_targets_locked(peers.keys() | {self.role_id})
             if self.scene.party_ground_loot:
                 self.sync_party_drops_locked()
             newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
@@ -2061,6 +2067,14 @@ class GameHandler(BaseRequestHandler):
                         self.write_reply(CREATE_PET, pet.packet(
                             pet_owner.role["name"], peer.position,
                         ), expected_player=self.scene_player, visible_player=pet_owner)
+
+        if recipient is not None:
+            with self.account.lock:
+                if self.scene_player is recipient and self.account.game_socket is self.request:
+                    try:
+                        self.server.claim_group_copy_reward(self.account, recipient.role["id"])
+                    except sqlite3.Error:
+                        record("group_copy_reward_deferred", role_id=recipient.role["id"])
 
     def clear_visible_practice_pet(self):
         """Remove the observed pet while holding the receiver's send lock."""
@@ -3431,6 +3445,9 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             occupied_ids: Live player IDs in this room, including the receiver.
+
+        Returns:
+            The winning scene entry due an automatic claim, or None.
         """
         player = self.scene_player
         expired = self.group_copy_timeout_due(self.server.world.clock()) if self.scene.copy_progress else False
@@ -3467,6 +3484,9 @@ class GameHandler(BaseRequestHandler):
                 result = integer(1, won) + integer(2, self.scene.class_id) + integer(11, remaining_ms)
                 self.write_reply(COPY_SCENE_RESULT, result, expected_player=player)
                 self.copy_result_sent = True
+                if won and self.scene.copy_reward and self.scene.copy_reward.get("grant_on_clear"):
+                    return player
+        return None
 
     def group_copy_timeout_due(self, now):
         """Check whether this scene entry needs its final group copy snapshot."""

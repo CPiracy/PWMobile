@@ -21879,6 +21879,75 @@ class GlobalGameTest(unittest.TestCase):
             with self.serve(source, extra_scenes=(copy,), game_factory=partial(GlobalGameServer, scene_players=True)):
                 self.fail("An unrelated role was listed for a Phoenix reward")
 
+    def test_group_copy_auto_grant_follows_the_result_once_per_participant(self):
+        """Grant a completed instance on entry without requiring a separate HTTP action."""
+        scene_id, item, target = 861301, 8677201, 8677121
+        landing = Scene(861302, (3, 0, 0))
+        scene = Scene(scene_id, (0, 0, 0), exit_to=landing.class_id,
+                      copy_deadline=1_800_700_125, copy_progress=True,
+                      copy_reward={"role_ids": [1, 2], "item_id": item, "quantity": 1, "grant_on_clear": True},
+                      npcs=(SceneNpc(target, 8677131, (1, 0, 0), 1, 2),))
+        bag = {"slots": 1, "items": {str(item): {"max_stack": 10, "bound": True}}}
+        combat = {
+            "attacks": [{"profession": 1, "skill_id": 8677301, "min_level": 1,
+                         "damage": 1, "radius": 2.5, "cooldown_ms": 1000}],
+            "targets": [{"scene_class": scene_id, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}],
+        }
+        serve = partial(self.serve, scene, extra_scenes=(landing,), combat=combat, bag=bag,
+                        game_factory=partial(GlobalGameServer, scene_players=True))
+        with serve() as (web, game):
+            web.clock = lambda: 1_800_700_000
+            for account, name in (("local", "First"), ("second", "Second")):
+                game.create_role(account, name, {2: 0, 3: 1}, [])
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_roles SET scene_instance = 1")
+                database.execute("""
+                    INSERT INTO global_shared_combat_spawns
+                        (scene_class, scene_instance, actor_id, hp, max_hp, generation, respawn_at_ms)
+                    VALUES (?, 1, ?, 1, 1, 2, NULL)
+                """, (scene_id, target))
+
+                database.execute("""
+                    CREATE TRIGGER fail_first_receipt BEFORE INSERT ON global_group_copy_reward_receipts
+                    BEGIN SELECT RAISE(IGNORE); END
+                """)
+
+        for key, role, expected in ((TEST_KEY, 1, "rollback"), (TEST_KEY, 1, "new"),
+                                    (OTHER_KEY, 2, "new"), (TEST_KEY, 1, "saved")):
+            with self.subTest(role=role, expected=expected), serve() as (web, game):
+                web.clock = lambda: 1_800_700_001
+                token, ticket = self.ticket(web, key)
+                with self.connect(game, ticket) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.take(client, 12354)
+                    self.take_body(client, 12035)
+                    self.assertEqual(self.take(client, 10954)[1], scene_id)
+                    self.assertEqual(self.take(client, 12507)[4], role)
+                    client.send(10276, integer(1, 1))
+                    client.send(1)
+                    frames = []
+                    while (frame := client.receive()) and frame[0] != 2:
+                        frames.append(frame)
+                    self.assertEqual([dict(scalar_fields(body))[1] for kind, body in frames if kind == 11977], [1])
+                    if expected == "rollback":
+                        self.assertNotIn(10408, dict(frames))
+                        with closing(web.connect()) as database, database:
+                            self.assertIsNone(database.execute("SELECT 1 FROM global_bag").fetchone())
+                            self.assertIsNone(database.execute(
+                                "SELECT 1 FROM global_group_copy_reward_receipts"
+                            ).fetchone())
+                            database.execute("DROP TRIGGER fail_first_receipt")
+                        continue
+                    if expected == "new":
+                        self.assertEqual(sum(kind == 10408 for kind, _ in frames), 1)
+                    self.assertEqual(request(web.server_port, "POST", f"/characters/{role}/group-copy/reward",
+                                             token, {}), (409, {"error": "group_copy_reward_claimed"}))
+                    with closing(web.connect()) as database:
+                        self.assertEqual([tuple(row) for row in database.execute(
+                            "SELECT item_id, quantity FROM global_bag WHERE character_id = ?", (role,)
+                        )], [(item, 1)])
+
     def test_authored_group_copy_reward_is_private_atomic_and_one_per_role(self):
         """Award one cleared-copy reward per authored role through HTTP.
 

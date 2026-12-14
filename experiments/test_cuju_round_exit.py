@@ -24,11 +24,13 @@ class CujuRoundExitTest(unittest.TestCase):
     replies = practice_fixture.GlobalPracticeTest.replies
 
     @contextmanager
-    def active_match(self, *, target_score=None):
+    def active_match(self, *, target_score=None, use_active_round=False):
         """Set up two accepted Cuju participants with live TCP scene entries."""
         lobby_id, arena_id = 9630, 464
-        lobby = Scene(lobby_id, (0, 0, 0), practice_admission={"scene_class": arena_id, "role_ids": [1, 2]})
-        arena = Scene(arena_id, (2, 0, 0), instance=37, exit_to=lobby_id, ball_round_id=1)
+        admission = {"use_active_round": True} if use_active_round else {"role_ids": [1, 2]}
+        lobby = Scene(lobby_id, (0, 0, 0), practice_admission={"scene_class": arena_id, **admission})
+        arena = Scene(arena_id, (2, 0, 0), instance=37, exit_to=lobby_id,
+                      ball_round_id=None if use_active_round else 1)
         serve = partial(self.serve, lobby, extra_scenes=(arena,),
                         game_factory=partial(GlobalGameServer, scene_players=True))
 
@@ -132,6 +134,43 @@ class CujuRoundExitTest(unittest.TestCase):
             })
             self.assertEqual(status, 200)
             self.assertEqual(accepted["round"]["ball"], {"position": 0, "version": 0, "turn_id": 2})
+
+    def test_native_leave_rolls_back_if_cuju_entry_remains(self):
+        """Keep the live match and its position until native Leave can commit."""
+        with self.active_match(use_active_round=True) as (web, _, tokens, clients, round_id, _, _, lobby_id, _):
+            def saved_leave_state(database):
+                """Read the three records that have to change together."""
+                row = database.execute("""
+                    SELECT e.round_id, r.finished, r.left_by, p.scene_class, p.scene_instance, p.x, p.y, p.z
+                    FROM global_cuju_entries e JOIN local_rounds r ON r.id = e.round_id
+                    JOIN global_roles p ON p.character_id = e.character_id WHERE e.character_id = 1
+                """).fetchone()
+                return tuple(row)
+
+            with closing(web.connect()) as database:
+                before = saved_leave_state(database)
+                with database:
+                    database.execute("""
+                        CREATE TRIGGER skip_cuju_entry_delete BEFORE DELETE ON global_cuju_entries
+                        WHEN OLD.character_id = 1 BEGIN SELECT RAISE(IGNORE); END
+                    """)
+                clients[0].send(10449)
+                packets = dict(self.replies(clients[0]))
+                self.assertEqual((10954 in packets, saved_leave_state(database)), (False, before))
+                with database:
+                    database.execute("DROP TRIGGER skip_cuju_entry_delete")
+                clients[0].send(10449)
+                self.assertEqual(dict(scalar_fields(dict(self.replies(clients[0]))[10954]))[1], lobby_id)
+                self.assertIsNone(database.execute(
+                    "SELECT round_id FROM global_cuju_entries WHERE character_id = 1",
+                ).fetchone())
+
+            status, state = fixture.request(web.server_port, "GET", "/world/round", tokens[1])
+            self.assertEqual(status, 200, state)
+            match, = state["rounds"]
+            self.assertEqual((match["id"], match["result"]), (round_id, {
+                "winner_id": 2, "draw": False, "left_by": 1,
+            }))
 
     def test_disconnect_does_not_count_as_an_explicit_round_leave(self):
         with self.active_match() as (web, game, tokens, clients, round_id, _, _, lobby_id, arena_id):

@@ -11990,15 +11990,17 @@ class GlobalGameServer(ThreadingTCPServer):
                     if saved.rowcount != 1:
                         raise sqlite3.IntegrityError("Could not save practice match entry")
             if leaving_cuju:
-                if explicit_leave:
-                    entry = database.execute(
-                        "SELECT round_id FROM global_cuju_entries WHERE character_id = ?", (role["id"],),
-                    ).fetchone()
-                    if entry is not None:
+                entry = database.execute(
+                    "SELECT round_id FROM global_cuju_entries WHERE character_id = ?", (role["id"],),
+                ).fetchone()
+                if entry is not None:
+                    if explicit_leave:
                         leaving_cuju_round_id = entry[0]
                         local_round.apply(database, role["id"], account_id, int(self.world.clock()),
                                           {"action": "leave", "round_id": leaving_cuju_round_id})
-                database.execute("DELETE FROM global_cuju_entries WHERE character_id = ?", (role["id"],))
+                    cleared = database.execute("DELETE FROM global_cuju_entries WHERE character_id = ?", (role["id"],))
+                    if cleared.rowcount != 1:
+                        raise sqlite3.IntegrityError("Could not clear Cuju entry")
             if role["scene_class"] != scene.class_id:
                 database.execute("""
                     DELETE FROM global_practice_match_entries WHERE character_id = ? AND scene_class = ?

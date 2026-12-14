@@ -84,7 +84,7 @@ from global_combat import (
     ASSIGN_SKILL_BAR, BREAK_CURRENT_SKILL, BREAK_FINISH, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT,
     GROUPED_COMBAT_COOLDOWN_SCHEMA, NORMAL_FINISH, NORMAL_SKILL_ID_RADIX,
     PRACTICE_SKILL_LEARN_SCHEMA, PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, RESET_PRACTICE_SKILLS, SHOW_DAMAGE,
-    SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
+    BALL_SKILLS, SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
     TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, PreparedAttack, SharedSpawn,
     apply_attack, attack_arguments, attack_is_ready, ball_skill_action,
     initialize_shared_spawns, known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health,
@@ -2079,6 +2079,9 @@ class GameHandler(BaseRequestHandler):
                                 FLIGHT_DATA, flight_data(role_id, True, peer.position, aircraft),
                                 expected_player=self.scene_player, visible_player=player,
                             )
+            snapshot = self.cuju_score_snapshot
+            if (newcomers and snapshot and snapshot[0] is self.scene_player and snapshot[4] in newcomers):
+                self.sync_cuju_effects(None, snapshot[4], snapshot[5], int(self.server.world.clock()))
             if observed is not None and self.visible_practice_pet is None:
                 pet_owner, pet = observed
                 role_id = pet_owner.role["id"]
@@ -3618,6 +3621,13 @@ class GameHandler(BaseRequestHandler):
             self.reply(SYNC_SKILLS, b"")
             self.reply(SYNC_SKILL_BAR, integer(1, -1) * SKILL_BAR_SIZE)
             return
+        if self.scene.ball_round_id is not None and self.scene.shoot_at_opposing_goal:
+            slots = [-1] * SKILL_BAR_SIZE
+            slots[1:1 + len(BALL_SKILLS)] = BALL_SKILLS
+            self.reply(SYNC_SKILLS, b"".join(known_skill_message(skill, index)
+                                            for index, skill in enumerate(BALL_SKILLS)))
+            self.reply(SYNC_SKILL_BAR, skill_bar_message(slots, {}))
+            return
         attack = self.server.basic_attack_for(role)
         profile = self.server.skill_bars.get(role["profession"])
         basic_skill = attack.skill_id if attack is not None else -1
@@ -3765,7 +3775,9 @@ class GameHandler(BaseRequestHandler):
         Raises:
             sqlite3.IntegrityError: The new assignment was not saved.
         """
-        if self.role_id == self.server.empty_probe_skills_role_id:
+        if self.role_id == self.server.empty_probe_skills_role_id or (
+            self.scene.ball_round_id is not None and self.scene.shoot_at_opposing_goal
+        ):
             return
         arguments = skill_bar_arguments(payload)
         if arguments is None:
@@ -3943,7 +3955,33 @@ class GameHandler(BaseRequestHandler):
             return False
         snapshot = self.cuju_score_snapshot
         return (snapshot is not None and snapshot[0] is self.scene_player
-                and snapshot[3] is not None and now >= snapshot[3])
+                and any(deadline is not None and now >= deadline for deadline in (snapshot[3], snapshot[5])))
+
+    def sync_cuju_effects(self, previous, holder, protected_until, now):
+        """Update effects only for actors already present on this connection.
+
+        Args:
+            previous: Last board sent for this entry, or None after an actor spawn.
+            holder: Active carrier in a team match, or None when no ball is visible.
+            protected_until: End of this carrier's active shield in world seconds.
+            now: World time used to restore only the remaining protection.
+        """
+        old_holder, old_shield = previous[4:] if previous else (None, None)
+        if old_holder and (old_holder == self.role_id or old_holder in self.visible_scene_players):
+            if old_shield and (old_holder != holder or old_shield != protected_until):
+                self.write_reply(BUFF_REMOVE_INFO, integer(1, old_holder) + integer(3, 4) + integer(4, 1))
+            if old_holder != holder:
+                self.write_reply(BUFF_REMOVE_INFO, integer(1, old_holder) + integer(3, 3) + integer(4, 1))
+        if not holder or (holder != self.role_id and holder not in self.visible_scene_players):
+            return
+        role = integer(1, holder)
+        if old_holder != holder:
+            self.write_reply(BUFF_SYNC_INFO, role + integer(2, 99637) + integer(3, 3) + integer(4, 1)
+                             + integer(5, -1) + integer(6, -1) + integer(13, holder) + integer(14, 1))
+        if protected_until and protected_until > now and (old_holder != holder or old_shield != protected_until):
+            self.write_reply(BUFF_SYNC_INFO, role + integer(2, 99638) + integer(3, 4) + integer(4, 1)
+                             + integer(5, local_round.BALL_PROTECTION_SECONDS * 1000)
+                             + integer(6, (protected_until - now) * 1000) + integer(7, 0) + integer(8, 0))
 
     def sync_cuju_score(self, round_id):
         """Publish the saved board and result for this confirmed Cuju scene entry."""
@@ -3969,7 +4007,12 @@ class GameHandler(BaseRequestHandler):
                     scores = red, blue
                     finished = bool(row["finished"] and (row["left_by"] is None or row["ball_holder_id"] is not None))
                     deadline = None if row["finished"] else row["deadline"]
-                    if previous is not None and previous[1:] == (scores, finished, deadline):
+                    holder = None if row["finished"] else row["ball_holder_id"]
+                    shield = row["ball_protected_until"]
+                    if not holder or not shield or now >= shield:
+                        shield = None
+                    snapshot = player, scores, finished, deadline, holder, shield
+                    if previous == snapshot:
                         return
                     roster = local_round.ball_roster(database, row)
                     ids = [role_id for role_id, _, _ in roster]
@@ -3989,9 +4032,10 @@ class GameHandler(BaseRequestHandler):
                               + integer(4, goals) + integer(5, side)
                               + integer(6, red) + integer(7, blue) + integer(8, role["sex"]))
                     self.write_reply(CUJU_SCORE, packet, expected_player=player)
+            self.sync_cuju_effects(previous, holder, shield, now)
             if finished and (previous is None or not previous[2]):
                 self.write_reply(CUJU_RESULT, b"", expected_player=player)
-            self.cuju_score_snapshot = player, scores, finished, deadline
+            self.cuju_score_snapshot = snapshot
 
     def use_ball_skill(self, action):
         """Apply one native scene cast to the selected role's authored round.
@@ -4013,8 +4057,7 @@ class GameHandler(BaseRequestHandler):
                 else:
                     local_round.contest_ball(database, row, self.role_id, now, action, row["ball_version"],
                                              native_cooldown=True)
-            if action == "shoot_ball":
-                self.server.publish_cuju_score(self.scene.ball_round_id)
+            self.server.publish_cuju_score(self.scene.ball_round_id)
         except RuleError:
             return
         except sqlite3.Error:

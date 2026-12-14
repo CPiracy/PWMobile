@@ -150,7 +150,11 @@ class CujuRoundRoutingTest(unittest.TestCase):
         self.assertEqual(len(set(assignments.values())), 1)
         for client in players:
             client.send(10276, integer(1, 1))
-            board = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 13041]
+            replies = self.replies(client)
+            panel = [body for opcode, body in replies if opcode == 12914]
+            slots = [-1, 911901, 912001, 912101] + [-1] * 24
+            self.assertEqual(panel, [b"".join(integer(1, skill) for skill in slots)])
+            board = [dict(scalar_fields(body)) for opcode, body in replies if opcode == 13041]
             self.assertEqual([(entry[1], entry[5], entry[4]) for entry in board],
                              [(role, 1, 0) for role in ids[3:]] + [(role, 2, 0) for role in ids[:3]])
         for role in ids:
@@ -261,6 +265,60 @@ class CujuRoundRoutingTest(unittest.TestCase):
         game.publish_cuju_score(match["id"])
         for client in players:
             self.assertEqual(sum(code == 10068 for code, _ in self.replies(client)), 1)
+
+    def test_team_ball_effect_follows_its_owner_and_shield_on_all_six_clients(self):
+        """Show the current carrier after spawn, transfer, reconnection and timeout."""
+        web, game, ids, players = self.trios()
+        now = 1000
+        web.clock = lambda: now
+        for leader in (0, 3):
+            players[leader].send(10120)
+            self.replies(players[leader])
+        for client in players:
+            self.replies(client)
+
+        def effects(client):
+            """Read the visible role, buff ID and stable effect handle."""
+            return [(code, fields[1], fields.get(2), fields[3])
+                    for code, body in self.replies(client) if code in (11412, 11858)
+                    for fields in [dict(scalar_fields(body))]]
+
+        def cast(index, skill):
+            """Use the target-free request observed from the skill panel."""
+            players[index].send(12890, integer(1, skill) + b"".join(real(tag, 0.0) for tag in range(3, 13)))
+            return effects(players[index])
+
+        holder, opponent = ids[0], ids[4]
+        ball = (11412, holder, 99637, 3)
+        shield = (11412, holder, 99638, 4)
+        for client in players:
+            client.send(10276, integer(1, 1))
+            self.assertEqual(effects(client), [ball])
+        self.assertEqual(cast(0, 912001), [shield])
+        for client in players[1:]:
+            self.assertEqual(effects(client), [shield])
+        self.assertEqual(cast(4, 912101), [])
+        self.assertEqual(cast(0, 912001), [])
+        now += 5
+        changes = [(11858, holder, None, 4), (11858, holder, None, 3), (11412, opponent, 99637, 3)]
+        self.assertEqual(cast(4, 912101), changes)
+        for i, client in enumerate(players):
+            if i != 4:
+                self.assertEqual(effects(client), changes)
+        game.publish_cuju_score(1)
+        self.assertEqual(effects(players[0]), [])
+        _, ticket = self.ticket(web, ACCOUNTS["second"])
+        with self.connect(game, ticket) as resumed:
+            self.take(resumed, 10003)
+            resumed.send(11271, integer(1, ids[1]))
+            self.replies(resumed)
+            resumed.send(10276, integer(1, 1))
+            self.assertEqual(effects(resumed), [changes[-1]])
+            now += 30
+            game.publish_cuju_score(1)
+            self.assertEqual(effects(resumed), [(11858, opponent, None, 3)])
+            game.publish_cuju_score(1)
+            self.assertEqual(effects(resumed), [])
 
     def test_teammate_goal_is_personal_and_last_departure_ends_the_match(self):
         """Show one scorer to all participants and let the rest play after a leader exits."""

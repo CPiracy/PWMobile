@@ -777,6 +777,9 @@ def target_free_skill_id(payload, *, allow_selected_target=False):
     return None
 
 
+BALL_SKILLS = {911901: "shoot_ball", 912001: "protect_ball", 912101: "snatch_ball"}
+
+
 def ball_skill_action(payload):
     """Match a target-free cast to its authored round action.
 
@@ -786,7 +789,7 @@ def ball_skill_action(payload):
     Returns:
         The authored round action, or None for any other skill request.
     """
-    return {911901: "shoot_ball", 912001: "protect_ball", 912101: "snatch_ball"}.get(target_free_skill_id(payload))
+    return BALL_SKILLS.get(target_free_skill_id(payload))
 
 
 def known_skill_message(skill_id, index, level=1):

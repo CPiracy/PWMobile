@@ -24,6 +24,7 @@ import global_bigworld_chat
 import global_card_formation
 import global_experience
 import global_eidolons
+import global_mount_spirit as spirit
 import global_fate_charms
 import global_character_names
 import global_chat_frames
@@ -2673,6 +2674,10 @@ class GameHandler(BaseRequestHandler):
                     if change is not None:
                         self.sync_card_formation(change=change)
             return
+        if message in (spirit.ASK_PACK, spirit.SET_BATTLE):
+            if self.server.mount_spirit_mission and self.scene_acknowledged and not self.role_selection_pending:
+                self.sync_mount_spirit(message, transform(body, self.nonce))
+            return
         if message == global_eidolons.SELECT:
             if self.server.eidolon_missions and self.scene_acknowledged and not self.role_selection_pending:
                 self.sync_eidolon(transform(body, self.nonce))
@@ -3364,6 +3369,9 @@ class GameHandler(BaseRequestHandler):
                     self.sync_starplate(role)
                 if self.server.partnership_snapshots:
                     self.sync_partnership()
+                if self.server.mount_spirit_mission:
+                    self.offer_mount_spirit(role)
+                    self.sync_mount_spirit()
                 if self.server.eidolon_missions:
                     self.sync_eidolon()
                 if self.server.fate_presets:
@@ -5712,6 +5720,39 @@ class GameHandler(BaseRequestHandler):
         if snapshot is not None:
             self.reply(global_card_formation.SYNC_CARD, snapshot)
 
+    def offer_mount_spirit(self, role):
+        """Add the merchant visit to the tracker once the character qualifies.
+
+        The initial mission list already includes new entries. Later unlocks
+        need a separate announcement when the client has that list.
+
+        Args:
+            role: Character entering the world or gaining a level.
+        """
+        quest = self.server.missions[self.server.mount_spirit_mission]
+        if role["level"] < spirit.MIN_LEVEL:
+            return
+        accepted = self.server.change_mission(self.account.id, self.role_id, quest, commit=False)
+        if accepted and self.mission_list_sent:
+            self.publish_mission_acceptance(quest)
+
+    def sync_mount_spirit(self, message=None, payload=b""):
+        """Publish the Fairy roster or the committed Fight selection.
+
+        Args:
+            message: Request ID or None at scene entry or quest turn-in.
+            payload: Decoded request from the current character.
+        """
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE" if message == spirit.SET_BATTLE else "BEGIN")
+                replies = spirit.packets(database, self.role_id, self.server.mount_spirit_mission, message, payload)
+        except sqlite3.Error as error:
+            record("game_mount_spirit_sync_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        for code, body in replies:
+            self.reply(code, body)
+
     def sync_eidolon(self, payload=None):
         """Publish the active quest companion only after the selection commits.
 
@@ -6770,6 +6811,8 @@ class GameHandler(BaseRequestHandler):
         formation = self.server.card_formation
         if formation is not None and formation.role_id == self.role_id and formation.reward_mission_id == mission_id:
             self.sync_card_formation()
+        if mission_id == self.server.mount_spirit_mission:
+            self.sync_mount_spirit()
         if advanced or quest.unlock_function is not None:
             self.sync_mission_function_unlocks(role)
 
@@ -7234,6 +7277,8 @@ class GameHandler(BaseRequestHandler):
             role: Committed role row with the new level.
         """
         self.sync_achievement_level(role)
+        if self.server.mount_spirit_mission:
+            self.offer_mount_spirit(role)
         record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
         announcement = integer(1, role["id"]) + integer(20, role["level"])
         self.reply(BROADCAST_ATTRIBUTES, announcement)
@@ -8699,6 +8744,8 @@ class GameHandler(BaseRequestHandler):
                     early_event = copy_quest.copy_scene.events[0].start
         if destination is None:
             config = integer(OPEN_ZHIBO, 0)
+            if self.server.mount_spirit_mission:
+                config += integer(spirit.OPEN_FAIRY, 1)
             if self.server.sacred_books:
                 config += integer(OPEN_TIANSHU, 1)
                 if self.server.sacred_book_first_slot_level is not None:
@@ -9145,7 +9192,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  guild_horn=False, guild_horn_item_id=None, loudspeaker_item_id=None,
                  guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, partnership_share=False, fate_presets=False, fate_min_level=None,
-                 fate_charms=None, eidolon_missions=None,
+                 fate_charms=None, eidolon_missions=None, mount_spirit_mission=None,
                  guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
         """Initialize the game service with scene and feature profiles.
@@ -9209,6 +9256,7 @@ class GlobalGameServer(ThreadingTCPServer):
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             partnership_share: Send snapshots and enable the client certificate export menu.
             eidolon_missions: Optional companion GUIDs unlocked by specific quests.
+            mount_spirit_mission: Quest granting the level-one Fairy at character level 30.
             fate_charms: Optional authored slots, upgrade cost and active set bonuses.
             fate_presets: Enable the three selectable presets for each local role.
             fate_min_level: Optional minimum saved role level for viewing and selecting presets.
@@ -9278,6 +9326,13 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        if mount_spirit_mission is not None and (
+            type(mount_spirit_mission) is not int or mount_spirit_mission not in self.missions
+            or not self.missions[mount_spirit_mission].complete_on_accept
+            or self.missions[mount_spirit_mission].start_professions
+        ):
+            raise ValueError("Mount Spirit requires a merchant visit without a starting profession trigger")
+        self.mount_spirit_mission = mount_spirit_mission
         self.eidolon_missions = (global_eidolons.parse(eidolon_missions, self.missions)
                                  if eidolon_missions is not None else {})
         if (self.card_formation is not None and self.card_formation.reward_mission_id is not None
@@ -10109,6 +10164,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.guild_training is not None:
                 database.execute(global_guild_training.SCHEMA)
                 database.execute(global_guild_training.ADDITION_SCHEMA)
+            if self.mount_spirit_mission:
+                database.execute(spirit.SCHEMA)
             if self.eidolon_missions:
                 database.execute(global_eidolons.SCHEMA)
             if self.fate_presets:
@@ -13245,6 +13302,8 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE")
             role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
             if role is None:
+                return None
+            if quest.mission_id == self.mount_spirit_mission and role["level"] < spirit.MIN_LEVEL:
                 return None
             if not commit:
                 if (quest.client_accept is not None and (role["scene_class"] != quest.scene_class

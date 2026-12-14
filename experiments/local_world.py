@@ -2136,6 +2136,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-guild-alliance-propose", action="store_true",
                         help="enable TCP submission of authored guild proposals")
     parser.add_argument("--game-card-formations", type=Path, help="JSON profile for a prepared card and its slots")
+    parser.add_argument("--game-mount-spirit-mission", type=int, help="Quest granting Mount Spirit at level 30")
     parser.add_argument("--game-eidolon-missions", type=Path, help="Quest unlocks keyed by companion GUID")
     parser.add_argument("--game-fate-charms", type=Path, help="Local slot, strength and material profile")
     parser.add_argument("--game-fate-presets", action="store_true",
@@ -2214,6 +2215,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-guild-storage-slots requires --game-bag")
     if args.game_account_storage_slots is not None and args.game_bag is None:
         parser.error("--game-account-storage-slots requires --game-bag")
+    if args.game_mount_spirit_mission is not None and args.game_quest is None:
+        parser.error("--game-mount-spirit-mission requires --game-quest")
     if args.game_auction is not None and args.game_bag_data is None:
         parser.error("--game-auction requires --game-bag-data for item eligibility")
     game_options = (args.game_port, args.game_scene, args.game_send_mask_file)
@@ -2545,6 +2548,8 @@ def main(argv=None, *, game_factory=None):
                     **({"partnership_share": True} if args.game_partnership_share else {}),
                     **({"fate_presets": True, "fate_min_level": args.game_fate_min_level}
                        if args.game_fate_presets else {}),
+                    **({"mount_spirit_mission": args.game_mount_spirit_mission}
+                       if args.game_mount_spirit_mission is not None else {}),
                     **({"eidolon_missions": json.loads(args.game_eidolon_missions.read_text(encoding="utf-8-sig"))}
                        if args.game_eidolon_missions is not None else {}),
                     **({"fate_charms": charms} if charms is not None else {}),

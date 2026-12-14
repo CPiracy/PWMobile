@@ -610,6 +610,20 @@ Global 17990 проверяет `OpenFaZe` и `UnlockNewFunction[294]` пере�
 
 Это наблюдение со стороны владельца. Для [#23](https://github.com/CPiracy/PWMobile/issues/23) видимость у другого игрока и сетевое сообщение отзыва не проверены. [Локальная проверка группы](../experiments/test_local_party.py) использует учебного спутника.
 
+### Mount Spirit у Albus на локальном сервере
+
+14 декабря, два клиента Global 17990 / ASTC 3715. Владелец и второй персонаж находились у Albus в Archosaur City. Уровень обоих на стенде 55. Порог 30 и переход через него проверены [на сервере](../experiments/test_mount_spirit.py). Условие взято из MisLimit для Pleasant Surprise. В MisBase включён AutoAccept. В FairyBase у Mount Spirit источник 108 ведёт к Quest.
+
+1. После перезапуска у первого персонажа [осталась кнопка Recall](screenshots/mount-spirit-1214/gift-a-restored.png). У второго без заранее принятого задания в [трекере появился Pleasant Surprise](screenshots/mount-spirit-1214/gift-b-tracker.png). Нажатие на строку открыло [разговор с Albus](screenshots/mount-spirit-1214/gift-b-albus.png). После Continue сервер принял сдачу 522 через сообщение 12895 у NPC 2647.
+2. У второго персонажа в [Eidolon появился Mount Spirit](screenshots/mount-spirit-1214/gift-b-earned.png) с кнопкой Fight. Класс C, PATK, Level 30, шкала Lv.1 0/8, рейтинг 48, Growth Rate 0.871 и [описание Attack](screenshots/mount-spirit-1214/gift-b-attack.png) соответствуют [наблюдению на Conquest](#призыв-и-отзыв-mount-spirit-на-conquest). Начальные характеристики воспроизводят один образец. Правило генерации характеристик не установлено.
+3. [Fight](screenshots/mount-spirit-1214/gift-b-fight.png) отправил 11280 с идентификатором 9308 внутри роли. [Recall](screenshots/mount-spirit-1214/gift-b-recall.png) отправил тот же запрос с максимальным uint64. Ответ 11906 сменил состояние кнопки, карточка сохранилась. Источник владения на сервере — сданное задание. Отдельно хранится только выбор для боя.
+
+Для чтения списка клиенту нужны размер 12828, список 10397 с записью эволюции, тремя ячейками основных и восемью ячейками пассивных умений. Выбор 10365 с ответом 11999 относится к другой коллекции. Изменение боевого рейтинга персонажа, применение Attack в бою и модель рядом с другим игроком здесь не проверялись.
+
+### Servant в интерфейсе Global
+
+В таблице ServantBase запись 1 указывает на предмет 13012. В CommonItem это Snowfox Shard категории Pneuma Shard. У ServantResource для этой записи указан Cultivation Run. [Руководство по Pneuma](https://official-perfect-world-mobile.fandom.com/wiki/Pneuma) относит Snowfox к классу C и описывает бонусы коллекции. Для проверки получения и назначения нужны экран Pneuma и состояние роли до и после использования предмета. Призыв питомца Huggles и выдача Mount Spirit этот сценарий не проверяют.
+
 ## Штатный Train у участника гильдии
 
 11 декабря Global AppGallery 17990 / ASTC 3715 открыл **Guild → Benefits

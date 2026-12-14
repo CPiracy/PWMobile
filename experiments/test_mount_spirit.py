@@ -1,0 +1,107 @@
+"""Exercise the quest-earned Mount Spirit through the Fairy collection."""
+
+from contextlib import closing
+from functools import partial
+import unittest
+
+from global_game import GlobalGameServer
+from global_wire import integer, scalar_fields
+import test_global_game as fixture
+import test_global_practice as practice
+
+
+QUEST = {"mission_id": 522, "scene_class": 11,
+         "npc": {"data_id": 2647, "position": list(fixture.SPAWN), "radius": 2},
+         "action": {"complete_on_accept": True}}
+MISSION = integer(1, 522)
+NONE = 2**64 - 1
+
+
+class MountSpiritTest(unittest.TestCase):
+    """Keep the Fairy roster independent of pets and Phantom Beasts."""
+
+    setUp = fixture.GlobalGameTest.setUp
+    serve = fixture.GlobalGameTest.serve
+    ticket = fixture.GlobalGameTest.ticket
+    connect = fixture.GlobalGameTest.connect
+    take_body = fixture.GlobalGameTest.take_body
+    take = fixture.GlobalGameTest.take
+    create = fixture.GlobalGameTest.create
+    replies = practice.GlobalPracticeTest.replies
+
+    def world(self, mission=522):
+        """Start the same local quest profile against the test database."""
+        factory = partial(GlobalGameServer, mount_spirit_mission=mission)
+        return self.serve(quest=QUEST, game_factory=factory, starting_stats=fixture.LAB_STARTING_STATS)
+
+    def test_receive_select_and_recall_after_relogin(self):
+        """Require the level, the completed quest and the owned GUID for Fight."""
+        with self.world() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "SpiritOwner")
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[12035]))[247], 1)
+            client.send(10086)
+            self.assertNotIn(10397, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.replies(client)
+            client.send(10086)
+            self.assertEqual(list(scalar_fields(dict(self.replies(client))[10397])), [(3, 1)])
+            for level in (29, 30):
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
+                client.send(11257, MISSION)
+                self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10482]))[2], int(level == 30))
+            client.send(11280, integer(1, 9308))
+            self.assertNotIn(11906, dict(self.replies(client)))
+            client.send(12895, MISSION)
+            roster = dict(scalar_fields(dict(self.replies(client))[10397]))
+            self.assertEqual((roster[1], roster[3]), (0, 0))
+            fairy = dict(scalar_fields(roster[2]))
+            self.assertEqual((fairy[2], fairy[4], fairy[6], fairy[26]), (8, b"Mount Spirit", 1, 48))
+            self.assertEqual([v for k, v in scalar_fields(roster[2]) if k == 18], [1007, NONE, NONE])
+            self.assertIn(81, fairy)
+            guid = fairy[1]
+            client.send(12895, MISSION)
+            self.assertNotIn(10397, dict(self.replies(client)))
+            client.send(11280, integer(1, guid))
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[11906]))[1], guid)
+            for invalid in (b"", b"\x08\x80", integer(1, guid + 1), integer(1, NONE) * 2, integer(2, NONE)):
+                client.send(11280, invalid)
+                self.assertNotIn(11906, dict(self.replies(client)))
+
+        for expected in (guid, NONE):
+            with self.world() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.replies(client)
+                client.send(10276, integer(1, 1))
+                packets = dict(self.replies(client))
+                self.assertEqual(dict(scalar_fields(packets[11906]))[1], expected)
+                self.assertEqual(dict(scalar_fields(packets[10397])), roster)
+                if expected == guid:
+                    client.send(11280, integer(1, NONE))
+                    self.assertEqual(dict(scalar_fields(dict(self.replies(client))[11906]))[1], NONE)
+
+    def test_tracker_opens_only_for_eligible_characters(self):
+        """Start the quest once on entry at level 30 without granting the reward."""
+        with self.world() as (web, game):
+            for key, level in ((fixture.TEST_KEY, 29), (fixture.OTHER_KEY, 30)):
+                with self.connect(game, self.ticket(web, key)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, "Recruit" + ("A" if level == 29 else "B"))
+                    self.replies(client)
+                    with closing(web.connect()) as database, database:
+                        database.execute("UPDATE global_role_stats SET level=? WHERE character_id=?", (level, role))
+                    client.send(10276, integer(1, 1))
+                    replies = dict(self.replies(client))
+                    missions = [dict(scalar_fields(entry))[1] for tag, entry in scalar_fields(replies[11306])
+                                if tag == 1]
+                    self.assertEqual(missions, [522] if level == 30 else [])
+                    self.assertEqual(dict(scalar_fields(replies[10397])), {3: 0})
+                    client.send(12895, MISSION)
+                    self.assertEqual(10397 in dict(self.replies(client)), level == 30)
+
+    def test_unknown_mission_is_rejected(self):
+        """Reject a dangling quest reference before the world starts."""
+        with self.assertRaises(ValueError), self.world(523):
+            self.fail("An unknown reward mission must not start")

@@ -188,3 +188,19 @@ HUD сменил Ascend/Descend на **Fly**, а в мире осталась б
 реагента и выбранный цвет в `10431`, повторный вход и кадр второго
 APK. Семантика расхода и сигнал наблюдателю пока открыты.
 [#56](https://github.com/CPiracy/PWMobile/issues/56)
+
+## Костюм в мире у двух игроков
+
+14 декабря 2026 года, два Global AppGallery 17990 / ASTC 3715 в Etherblade 11/1 на локальном сервере. Обе вещи получены в предыдущем прогоне через сумку. Сохранили выбор и красители. Проверили две причины раздельно.
+
+1. Владелец получал ID костюма, но модель тела оставалась базовой. Теперь при открытом костюме сервер передаёт один визуальный ID в полях 11 и 54 снимка 12507 и полях 8 и 42 изменения 10716. При скрытии возвращается базовая модель персонажа, выбор в гардеробе сохраняется.
+2. У наблюдателя в Settings → Basic значение Players within the screen было [нулевым](screenshots/costume-world-20261214/a-others.png). После [увеличения лимита](screenshots/costume-world-20261214/a-others-set.png) стала видна соседняя роль. При нуле надпись с именем не подтверждает отрисовку модели.
+
+| Проверка | Владелец DyeWalker | Наблюдатель HuggleKeeper |
+|---|---|---|
+| До исправления после выбора Charming Youth | [Осталась броня](screenshots/costume-world-20261214/b-changed.png) | [Только имя](screenshots/costume-world-20261214/a-changed.png) |
+| Перезапуск сервера с сохранённым Heavenblue Feathers | [Белый костюм](screenshots/costume-world-20261214/b-restart-white.png) | [Белый костюм](screenshots/costume-world-20261214/a-restart-white.png) |
+| Skins → Outfit → Charming Youth → Wear | [Чёрный пиджак](screenshots/costume-world-20261214/b-black-both.png) | [Смена в мире](screenshots/costume-world-20261214/a-black-both.png) |
+| Characters → Enter у владельца | [Чёрный пиджак сохранился](screenshots/costume-world-20261214/b-return-final.png) | [Повторное появление](screenshots/costume-world-20261214/a-black-return.png) |
+
+Финальный прогон выполнен с обычным кодом сервера. После запроса 10631 с костюмом 4 обе стороны получили визуальный ID 131 и индекс цвета 4. При новом входе оба снимка содержали те же значения. Сравнение подтверждает выбор модели и её сохранение. Отдельная точность передачи оттенков не оценивалась. [Проекция и перезапуск](../experiments/test_costume_projection.py) · [Скрытие и смена верхом](../experiments/test_costume_mount_observer_sync.py)

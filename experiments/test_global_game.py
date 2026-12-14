@@ -12056,7 +12056,7 @@ class GlobalGameTest(unittest.TestCase):
                     owner.send(10631, integer(1, fashion))
                     self.assertEqual(self.take(owner, 10540), {1: 2, 2: fashion})
                     for client in (owner, observer):
-                        self.assertEqual(self.take(client, 10716), {1: owner_id, 42: visual})
+                        self.assertEqual(self.take(client, 10716), {1: owner_id, 8: visual, 42: visual})
 
                 owner.send(10631, integer(1, costumes[0][1]) + integer(2, 0))
                 owner.send(10631, integer(1, 950099))
@@ -12087,7 +12087,7 @@ class GlobalGameTest(unittest.TestCase):
                     else:
                         owner.send(10631, integer(1, costumes[0][1]))
                         self.assertEqual(self.take(owner, 10540), {1: 2, 2: costumes[0][1]})
-                        self.assertEqual(self.take(owner, 10716), {1: owner_id, 42: costumes[0][2]})
+                        self.assertEqual(self.take(owner, 10716), {1: owner_id, 8: costumes[0][2], 42: costumes[0][2]})
                     self.flush_commands(observer)
 
         with self.serve(scene, bag=bag, game_factory=factory) as (web, game):
@@ -12171,7 +12171,7 @@ class GlobalGameTest(unittest.TestCase):
                 owner.send(10631, integer(1, costume))
                 self.assertEqual(self.take(owner, 10540), {1: 2, 2: costume})
                 for client in (owner, observer):
-                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: visual})
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 8: visual, 42: visual})
 
                 self.assertTrue(game.grant_item("local", owner_id, dye_item, 7))
                 self.assertEqual(dict(scalar_fields(self.take(owner, 10408)[3]))[4], 7)
@@ -12196,7 +12196,7 @@ class GlobalGameTest(unittest.TestCase):
                 observer.send(10631, integer(1, costume))
                 self.assertEqual(self.take(observer, 10540), {1: 2, 2: costume})
                 for client in (owner, observer):
-                    self.assertEqual(self.take(client, 10716), {1: observer_id, 42: visual})
+                    self.assertEqual(self.take(client, 10716), {1: observer_id, 8: visual, 42: visual})
                 self.assertTrue(game.grant_item("second", observer_id, dye_item, 17))
                 self.assertEqual(dict(scalar_fields(self.take(observer, 10408)[3]))[4], 17)
                 observer.send(10640, request)
@@ -12230,7 +12230,7 @@ class GlobalGameTest(unittest.TestCase):
                                  [int(index == 4) for index in range(50)])
                 self.assertEqual(self.take(owner, 12366), {1: 84, 2: 0})
                 for client in (owner, observer):
-                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: visual, 43: 104})
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 8: visual, 42: visual, 43: 104})
                 owner.send(12356)
                 self.assertEqual(dict(scalar_fields(self.take(owner, 10333)[1]))[160], 84)
                 owner.send(10640, request)
@@ -12241,7 +12241,8 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(owner, 13027), {1: 2, 2: shown})
                     for client in (owner, observer):
                         self.assertEqual(self.take(client, 10716), {
-                            1: owner_id, 42: expected_visual & (2**64 - 1), 43: expected_color & (2**64 - 1),
+                            1: owner_id, 8: visual if shown else 31,
+                            42: expected_visual & (2**64 - 1), 43: expected_color & (2**64 - 1),
                         })
 
         with self.serve(bag=bag, game_factory=factory) as (web, game):
@@ -12308,7 +12309,7 @@ class GlobalGameTest(unittest.TestCase):
                 owner.send(10631, integer(1, 236))
                 self.assertEqual(self.take(owner, 10540), {1: 2, 2: 236})
                 for client in (owner, observer):
-                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: 671})
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 8: 671, 42: 671})
 
                 for invalid in (body + integer(2, 1), integer(1, 1)):
                     owner.send(11614, invalid)
@@ -12316,7 +12317,7 @@ class GlobalGameTest(unittest.TestCase):
                 owner.send(11614, body)
                 self.assertEqual(self.take(owner, 13027), {1: 2, 2: 0})
                 for client in (owner, observer):
-                    self.assertEqual(self.take(client, 10716), {1: owner_id, 42: 2**64 - 1})
+                    self.assertEqual(self.take(client, 10716), {1: owner_id, 8: 31, 42: 2**64 - 1})
 
                 owner.send(10631, integer(1, 4))
                 self.assertEqual(self.take(owner, 10540), {1: 2, 2: 4})
@@ -12331,7 +12332,9 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(owner, 12354)
                 self.assertEqual(self.take(owner, 12035), config)
                 self.take(owner, 10954)
-                self.assertNotIn(54, self.take(owner, 12507))
+                hidden = self.take(owner, 12507)
+                self.assertNotIn(54, hidden)
+                self.assertEqual(hidden[11], 31)
                 owner.send(10276, integer(1, 1))
                 self.take(owner, 11606)
                 wardrobe = self.take(owner, 10431, repeated=True)
@@ -12339,7 +12342,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual([value for tag, value in wardrobe if tag == 3][2], 0)
                 owner.send(11614, body)
                 self.assertEqual(self.take(owner, 13027), {1: 2, 2: 1})
-                self.assertEqual(self.take(owner, 10716), {1: owner_id, 42: 131})
+                self.assertEqual(self.take(owner, 10716), {1: owner_id, 8: 131, 42: 131})
 
     def test_permanent_mount_skins_use_source_colors_and_survive_restart(self):
         bag = self.mount_skin_items_from_tables()
@@ -16532,7 +16535,7 @@ class GlobalGameTest(unittest.TestCase):
             self.assertEqual(self.take(owner, 13062), {1: outfit_entry})
             owner.send(10631, integer(1, outfit_fashion))
             self.assertEqual(self.take(owner, 10540), {1: 2, 2: outfit_fashion})
-            self.assertEqual(self.take(owner, 10716), {1: role, 42: outfit_visual})
+            self.assertEqual(self.take(owner, 10716), {1: role, 8: outfit_visual, 42: outfit_visual})
             for message, payload in ((10894, use), (12926, b""), (10033, integer(1, fashion_base)),
                                      (10631, integer(1, fashion_base))):
                 owner.send(message, payload)

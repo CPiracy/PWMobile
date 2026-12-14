@@ -1497,6 +1497,8 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         The encoded GC_CREATE_PLAYER payload.
     """
     hair, face, body = visual_ids(role)
+    if costume_visual is not None:
+        body = costume_visual
     attributes = (
         integer(1, role["id"]) + world_position(role, 3)
         + blob(7, role["name"].encode("utf-8")) + integer(11, role["level"])
@@ -1745,6 +1747,7 @@ class GameHandler(BaseRequestHandler):
         self.active_practice_pet = None
         self.visible_practice_pet = None
         self.selected_mount_skin = None
+        self.base_body_visual = PROFESSION_BODY_VISUAL
         self.costume_visual = None
         self.costume_color = None
         self.show_costume_visuals = False
@@ -6323,9 +6326,9 @@ class GameHandler(BaseRequestHandler):
             visual: Costume visual ID, or None to restore the normal model.
             color: Saved color index, or None for the outfit's default color.
         """
-        announcement = integer(1, self.role_id) + integer(
-            global_costumes.BROADCAST_BODY_FASHION_VISUAL, -1 if visual is None else visual,
-        )
+        body = self.base_body_visual if visual is None else visual
+        announcement = (integer(1, self.role_id) + integer(global_costumes.BROADCAST_BODY_VISUAL, body)
+                        + integer(global_costumes.BROADCAST_BODY_FASHION_VISUAL, -1 if visual is None else visual))
         with self.server.connections_lock:
             if (visual, color) == (self.costume_visual, self.costume_color):
                 return
@@ -8331,6 +8334,7 @@ class GameHandler(BaseRequestHandler):
         practice = self.server.practice if destination is None else {}
         practice_state = b""
         breakthrough_state = b""
+        self.base_body_visual = visual_ids(role)[2]
         self.costume_visual = None
         self.costume_color = None
         self.show_costume_visuals = False

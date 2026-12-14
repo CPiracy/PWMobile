@@ -60,7 +60,7 @@ class CostumeProjectionTest(unittest.TestCase):
         def verify_change(role, visual, color):
             for client in (owner, observer):
                 self.assertEqual(dict(packet(client, 10716, role=role)), {
-                    1: role, BROADCAST_BODY_FASHION_VISUAL: visual, BROADCAST_BODY_FASHION_COLOR: color,
+                    1: role, 8: visual, BROADCAST_BODY_FASHION_VISUAL: visual, BROADCAST_BODY_FASHION_COLOR: color,
                 })
 
         with serve() as (web, game):
@@ -78,7 +78,9 @@ class CostumeProjectionTest(unittest.TestCase):
                 owner.send(EQUIP_COSTUME, integer(1, CHARMING_YOUTH))
                 for client in (owner, observer):
                     projection = dict(packet(client, 10716, role=role))
-                    self.assertEqual(projection, {1: role, BROADCAST_BODY_FASHION_VISUAL: CHARMING_YOUTH_VISUAL})
+                    self.assertEqual(projection, {
+                        1: role, 8: CHARMING_YOUTH_VISUAL, BROADCAST_BODY_FASHION_VISUAL: CHARMING_YOUTH_VISUAL,
+                    })
                 self.assertTrue(game.grant_item("local", role, BLACK_DYE_ITEM, CHARMING_YOUTH_DYE_COST))
                 packet(owner, 10408)
                 owner.send(DYE_COSTUME, integer(1, CHARMING_YOUTH) + integer(2, BLACK_COLOR)
@@ -94,7 +96,7 @@ class CostumeProjectionTest(unittest.TestCase):
                 _, initial, wardrobe = enter(owner, role=role)
                 self.assertEqual([value for field, value in wardrobe if field == 2][2], second_fashion)
                 for view in (initial, dict(packet(observer, 12507, role=role, id_field=4))):
-                    self.assertEqual(view[CREATE_BODY_FASHION_VISUAL], second_visual)
+                    self.assertEqual((view[11], view[CREATE_BODY_FASHION_VISUAL]), (second_visual, second_visual))
                     self.assertNotIn(CREATE_BODY_FASHION_COLOR, view)
                 owner.send(EQUIP_COSTUME, integer(1, CHARMING_YOUTH))
                 verify_change(role, CHARMING_YOUTH_VISUAL, CHARMING_YOUTH_BLACK_MAIN)

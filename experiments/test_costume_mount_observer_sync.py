@@ -83,7 +83,7 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
                     unlock_and_use(owner, game, owner_id, item_id)
                 owner.send(10631, integer(1, first_costume))
                 self.assertEqual(self.take(owner, 10540), {1: 2, 2: first_costume})
-                expected_costume = {1: owner_id, 42: visuals[first_costume]}
+                expected_costume = {1: owner_id, 8: visuals[first_costume], 42: visuals[first_costume]}
                 self.assertEqual(self.take(owner, 10716), expected_costume)
                 self.assertEqual(self.take(observer, 10716), expected_costume)
 
@@ -104,7 +104,7 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
 
                 owner.send(11614, body_part)
                 self.assertEqual(self.take(owner, 13027), {1: 2, 2: 0})
-                hidden_costume = {1: owner_id, 42: no_mount}
+                hidden_costume = {1: owner_id, 8: 31, 42: no_mount}
                 self.assertEqual(self.take(owner, 10716), hidden_costume)
                 self.assertEqual(self.take(observer, 10716), hidden_costume)
                 owner.send(10631, integer(1, second_costume))
@@ -113,7 +113,7 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
                 self.flush_commands(observer)
                 owner.send(11614, body_part)
                 self.assertEqual(self.take(owner, 13027), {1: 2, 2: 1})
-                expected_costume = {1: owner_id, 42: visuals[second_costume]}
+                expected_costume = {1: owner_id, 8: visuals[second_costume], 42: visuals[second_costume]}
                 self.assertEqual(self.take(owner, 10716), expected_costume)
                 self.assertEqual(self.take(observer, 10716), expected_costume)
 

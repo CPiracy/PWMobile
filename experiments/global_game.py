@@ -7435,6 +7435,8 @@ class GameHandler(BaseRequestHandler):
         except sqlite3.Error as error:
             record("game_blacklist_change_failed", role_id=self.role_id, reason=type(error).__name__)
             return
+        if adding:
+            self.server.world.discard_blocked_voice(self.account, self.role_id, target)
         self.reply(*response)
 
     def send_friend_removal(self, observer_id, friend_id):

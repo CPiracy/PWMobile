@@ -62,6 +62,17 @@ class GroupSignalBlockTest(unittest.TestCase):
         third_fresh = call(third, "POST", path, {"after": third_cursor})
         self.assertEqual(third_fresh["samples"], [fresh | {"sender_id": role_ids["sender"]}])
 
+        unread_before_toggle = frame(125)
+        call(sender, "POST", path, unread_before_toggle, status=201)
+        call(listener, "POST", "/world/friends", {"action": "block", "target": role_ids["sender"]})
+        call(listener, "POST", "/world/friends", {"action": "unblock", "target": role_ids["sender"]})
+        listener_history = call(listener, "POST", path, {"after": ""})
+        self.assertNotIn(unread_before_toggle | {"sender_id": role_ids["sender"]}, listener_history["samples"])
+        third_history = call(third, "POST", path, {"after": third_fresh["cursor"]})
+        self.assertEqual(third_history["samples"], [
+            unread_before_toggle | {"sender_id": role_ids["sender"]},
+        ])
+
     def test_party_and_instance_filter_independently_for_each_listener(self):
         for path in ("/world/party/signal", "/world/party/instance/signal"):
             party = self.room_fixture(party_fixture.PartyTest)

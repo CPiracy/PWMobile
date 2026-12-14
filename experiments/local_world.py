@@ -1232,6 +1232,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 self.reply(503, {"error": "storage_unavailable"})
                 return
+            if self.path == "/world/friends" and body is not None and body.get("action") == "block":
+                self.server.discard_blocked_voice(account, character_id, body["target"])
             self.reply(200, result)
 
     def group_chat(self, *, publish=False):
@@ -1881,6 +1883,19 @@ class LocalWorldServer(ThreadingHTTPServer):
         with self.accounts_lock:
             account.character_id = character_id
             account.signal_selections.clear()
+
+    def discard_blocked_voice(self, account, listener_id, sender_id):
+        """Remove the listener from buffered live frames even if they unblock before polling."""
+        with self.accounts_lock:
+            if account.character_id != listener_id or not account.signal_selections:
+                return
+            for (route, _), history in self.signal_histories.items():
+                selection = account.signal_selections.get(route)
+                if selection is None:
+                    continue
+                for _, _, audience, message, _ in history:
+                    if message["sender_id"] == sender_id:
+                        audience.discard(selection["token"])
 
     def instance_signal_members(self, database, character_id, party_id, members):
         """Select current party members physically admitted to the same active instance."""

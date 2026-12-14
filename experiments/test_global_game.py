@@ -32073,7 +32073,8 @@ class GlobalGameTest(unittest.TestCase):
         accounts = ACCOUNTS | {"third": third_key}
         bag = ({"slots": 4, "items": {str(guild_horn_item_id): {"max_stack": 10, "bound": True}}}
                if guild_horn_item_id is not None else None)
-        factory = partial(GlobalGameServer, scene_players=True,
+        chat_config = {587: 0, 626: 1} if voice_check else None
+        factory = partial(GlobalGameServer, scene_players=True, voice_input=voice_check,
                           **({"guild_horn": True} if guild_horn or guild_horn_item_id is not None else {}),
                           **({"guild_horn_item_id": guild_horn_item_id}
                              if guild_horn_item_id is not None else {}))
@@ -32112,7 +32113,7 @@ class GlobalGameTest(unittest.TestCase):
                         peers, (owner, member, other), ("GuildOwner", "GuildMember", "GuildOutsider"))):
                     self.take(client, 10003)
                     role = self.create(client, name, profession=4)
-                    self.read_scene(client, role)
+                    self.read_scene(client, role, config=chat_config)
                     status, state = request(web.server_port, "POST", "/world/enter", token,
                                             {"character_id": role, "locale": "EN"})
                     self.assertEqual(status, 200, state)
@@ -32156,6 +32157,19 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.assert_local_http(web, other, "GET", signal_path, status=403),
                                      {"error": "guild_membership_required"})
                     self.check_room_voice(web, signal_path, owner, member, owner_id)
+                    clip = channel + text(3, "guild-clip") + integer(4, 3)
+                    c.send(10879, clip)
+                    self.flush_commands(c)
+                    a.send(10879, clip)
+                    received = self.take(a, 12560)
+                    self.assertEqual(self.take(b, 12560), received)
+                    self.assertEqual((received[1], received[2], received[4]), (b"[Voice]", 3, 3))
+                    self.flush_commands(c)
+                    reference = integer(1, received[3]) + channel + integer(3, owner_id)
+                    c.send(10212, reference)
+                    self.flush_commands(c)
+                    b.send(10212, reference)
+                    self.assertEqual(self.take(b, 12415), {1: received[3], 2: b"guild-clip"})
 
                 if not guild_horn and guild_horn_item_id is None:
                     a.send(10879, text(1, "Horn is disabled in this profile") + integer(2, 17))
@@ -32256,13 +32270,20 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(b, 11279), {1: guild_id})
                 if voice_check:
                     self.check_room_voice(web, signal_path, member, owner, member_id)
+                    b.send(10212, reference)
+                    self.flush_commands(b)
+                    a.send(10879, clip)
+                    new_index = self.take(b, 12560)[3]
+                    self.take(a, 12560)
+                    b.send(10212, integer(1, new_index) + channel + integer(3, owner_id))
+                    self.assertEqual(self.take(b, 12415), {1: new_index, 2: b"guild-clip"})
                 exchange(b, "Back in the guild", member_actor, (b, a))
                 self.flush_commands(c)
 
                 sibling = self.create(b, "GuildSibling")
                 for role_id in sorted((owner_id, roles[2])):
                     self.assertEqual(self.take(b, 10528), {1: role_id})
-                self.read_scene(b, sibling)
+                self.read_scene(b, sibling, config=chat_config)
                 for peer in (a, c):
                     self.assertEqual(self.take(peer, 10528), {1: member_id})
                 self.flush_commands(b)

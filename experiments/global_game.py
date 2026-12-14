@@ -2781,6 +2781,10 @@ class GameHandler(BaseRequestHandler):
                 self.server.send_team_chat(self, content, recording=(file_id, duration))
             elif self.server.scene_players and (guild_chat := plain_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None:
                 self.server.send_guild_chat(self, guild_chat[0])
+            elif (self.server.scene_players and self.server.voice_input
+                  and (voice := voice_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None):
+                (content, _), file_id, duration = voice
+                self.server.send_guild_chat(self, content, recording=(file_id, duration))
             elif self.server.guild_horn and (horn := plain_chat_request(
                 payload, GUILD_HORN_CHANNEL,
                 channel_parameter=GUILD_HORN_CHANNEL_PARAMETER if self.server.guild_horn_item_id is not None else None,
@@ -7138,7 +7142,7 @@ class GameHandler(BaseRequestHandler):
             return
         values = dict(fields)
         channel = values.get(2)
-        if (len(fields) != len(values) or channel not in (WORLD_CHAT_CHANNEL, TEAM_CHAT_CHANNEL)
+        if (len(fields) != len(values) or channel not in (WORLD_CHAT_CHANNEL, TEAM_CHAT_CHANNEL, GUILD_CHAT_CHANNEL)
                 or values.get(4, 0) not in (0, 2**64 - 1) or not self.scene_acknowledged
                 or self.role_selection_pending):
             return
@@ -7153,8 +7157,9 @@ class GameHandler(BaseRequestHandler):
         with closing(self.server.world.connect()) as database:
             if local_friends.blocks_private_chat(database, self.role_id, author):
                 return
-            if receipt.membership_id is not None:
-                member = local_party.party_for(database, self.role_id)
+            if channel != WORLD_CHAT_CHANNEL:
+                membership = local_party.party_for if channel == TEAM_CHAT_CHANNEL else local_guild.membership
+                member = membership(database, self.role_id)
                 if member is None or member["membership_id"] != receipt.membership_id:
                     return
         self.reply(RECEIVE_CHAT_VOICE, integer(1, index) + blob(2, receipt.file_id), expected_player=self.scene_player)
@@ -10394,20 +10399,27 @@ class GlobalGameServer(ThreadingTCPServer):
             if author is None:
                 return
             body = blob(1, content) + integer(2, TEAM_CHAT_CHANNEL) + blob(5, chat_actor(author))
+            audience = {m["id"]: m["membership_id"] for m in members if m["id"] not in blocked}
+            self.deliver_group_chat(peers, audience, role_id, TEAM_CHAT_CHANNEL, body, recording)
+
+    def deliver_group_chat(self, peers, audience, author, channel, body, recording, *, guild_id=None):
+        """Grant access to a clip only after writing it to a member's current connection."""
+        if recording is not None:
+            file_id, duration = recording
+            index = next(self.voice_indices)
+            body += integer(3, index) + integer(4, duration)
+            expiry = monotonic() + WORLD_CHAT_LINK_TTL
+        for recipient, membership_id in audience.items():
+            if recipient not in peers:
+                continue
+            peer, player = peers[recipient]
+            on_sent = None
             if recording is not None:
-                file_id, duration = recording
-                index = next(self.voice_indices)
-                body += integer(3, index) + integer(4, duration)
-            for member in members:
-                if member["id"] in blocked or member["id"] not in peers:
+                if not membership_id:
                     continue
-                peer, player = peers[member["id"]]
-                on_sent = None
-                if recording is not None:
-                    receipt = VoiceReceipt(index, role_id, TEAM_CHAT_CHANNEL, file_id,
-                                           monotonic() + WORLD_CHAT_LINK_TTL, member["membership_id"])
-                    on_sent = partial(peer.voice_receipts.append, receipt)
-                peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, on_sent=on_sent)
+                receipt = VoiceReceipt(index, author, channel, file_id, expiry, membership_id)
+                on_sent = partial(peer.voice_receipts.append, receipt)
+            peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id, on_sent=on_sent)
 
     def next_team_invitation(self, role_id, peers):
         """Reserve the oldest eligible offer for this entry's writer.
@@ -10942,12 +10954,12 @@ class GlobalGameServer(ThreadingTCPServer):
         if membership is None:
             return None
         guild_id = membership["id"]
-        members = {member["id"] for member in local_guild.members(database, guild_id)}
         blocked = local_friends.blocked_chat_recipient_ids(database, role_id)
-        return guild_id, members - blocked
+        return guild_id, {m["id"]: m["membership_id"] for m in local_guild.members(database, guild_id)
+                          if m["id"] not in blocked}
 
-    def send_guild_chat(self, handler, content, *, channel=GUILD_CHAT_CHANNEL, material_item_id=None):
-        """Queue Guild text for ready roles in the sender's accepted guild.
+    def send_guild_chat(self, handler, content, *, channel=GUILD_CHAT_CHANNEL, material_item_id=None, recording=None):
+        """Queue Guild text or a voice reference for ready roles in the sender's accepted guild.
 
         Resolve the author, roster and recipient block list together. A client
         cannot choose another guild or override a recipient's block.
@@ -10957,6 +10969,7 @@ class GlobalGameServer(ThreadingTCPServer):
             content: The validated UTF-8 bytes from the chat request.
             channel: The Guild or authored Guild Horn packet channel.
             material_item_id: Optional backpack item charged for this message.
+            recording: Optional file identifier and duration for ordinary Guild chat.
 
         Returns:
             A deferred paid delivery, or None for a free message or rejection.
@@ -10984,9 +10997,7 @@ class GlobalGameServer(ThreadingTCPServer):
         body = blob(1, content) + integer(2, channel) + blob(5, chat_actor(author))
         if material_item_id is not None:
             return PreparedGuildHornChat(body, slots, guild_id, frozenset(members))
-        for recipient in peers.keys() & members:
-            peer, player = peers[recipient]
-            peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
+        self.deliver_group_chat(peers, members, role_id, channel, body, recording, guild_id=guild_id)
 
     def broadcast_public_chat(self, payload, *, local_author_id=None):
         """Send a public message to the roles currently receiving chat in this world.

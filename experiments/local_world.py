@@ -2159,7 +2159,7 @@ def main(argv=None, *, game_factory=None):
                         help="enable free local World chat with an interval in seconds (0 for no interval)")
     parser.add_argument("--game-bigworld-chat", type=Path, help="JSON profile for local BigWorld text chat")
     parser.add_argument("--game-voice-input", action="store_true",
-                        help="show the microphone and relay World and Party voice references without speech recognition")
+                        help="show the microphone and relay World, Party and Guild voice references without speech recognition")
     parser.add_argument("--game-nearby-chat-radius", type=float,
                         help="enable local Nearby chat within this distance (requires --game-scene-players)")
     parser.add_argument("--game-artifacts", type=Path, help="JSON catalog for the authored artifact pack")

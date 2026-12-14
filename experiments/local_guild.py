@@ -106,7 +106,7 @@ def membership(database, character_id):
     """
     return database.execute("""
         SELECT guild.id, guild.name, guild.leader_id, link.can_invite,
-               (link.can_withdraw OR link.storage_officer) AS can_withdraw, link.accepted_at
+               (link.can_withdraw OR link.storage_officer) AS can_withdraw, link.accepted_at, link.membership_id
         FROM local_guild_relationships AS link JOIN local_guilds AS guild ON guild.id = link.guild_id
         WHERE link.character_id = ? AND link.accepted = 1
     """, (character_id,)).fetchone()
@@ -198,7 +198,7 @@ def members(database, guild_id):
         A cursor over accepted characters and their assigned permissions.
     """
     return database.execute("""
-        SELECT member.id, member.name, link.can_invite, link.storage_officer,
+        SELECT member.id, member.name, link.can_invite, link.storage_officer, link.membership_id,
                (link.can_withdraw OR link.storage_officer) AS can_withdraw
         FROM local_guild_relationships AS link JOIN characters AS member ON member.id = link.character_id
         WHERE link.guild_id = ? AND link.accepted = 1

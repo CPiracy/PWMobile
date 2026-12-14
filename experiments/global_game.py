@@ -11267,6 +11267,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 visible_ids = quest.copy_scene.visible_npc_ids(phase) if phase is not None else ()
                 if target_id not in visible_ids:
                     return None
+                if quest.copy_scene.time_limit_seconds is not None:
+                    deadline = database.execute("""
+                        SELECT copy_deadline FROM global_missions WHERE character_id = ? AND mission_id = ?
+                    """, (role_id, quest.mission_id)).fetchone()[0]
+                    if deadline is None or self.world.clock() >= deadline:
+                        return None
                 scene_npcs = tuple(actor for actor in scene_npcs if actor.server_id in visible_ids)
             attack = self.basic_attack_for(role)
             if attack is None:

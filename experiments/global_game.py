@@ -211,6 +211,13 @@ TOURNAMENT_LOTTERY_SCHEMA = """
         stone_id INTEGER NOT NULL
     )
 """
+CUJU_ENTRY_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_cuju_entries (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        round_id INTEGER NOT NULL REFERENCES local_rounds (id) ON DELETE CASCADE,
+        lobby_class INTEGER NOT NULL
+    )
+"""
 PRACTICE_BATTLE_REWARD_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_battle_reward_receipts (
         scene_class INTEGER NOT NULL,
@@ -8065,6 +8072,8 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        if destination is None and scene.class_id == CUJU_SCENE and self.server.cuju_lobbies:
+            scene = self.server.restore_cuju_scene(role["id"], scene)
         if destination is None and self.server.wedding_route is not None and scene is self.server.wedding_route[1]:
             role, scene = self.server.restore_wedding_scene(self.account.id, role)
             saved_class = role["scene_class"]
@@ -9116,6 +9125,9 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(admission.scene_class == origin or admission.scene_class not in self.scenes
                for origin, admission in admissions.items()):
             raise ValueError("Practice admission requires a different registered destination scene")
+        self.cuju_lobbies = {origin: self.scenes[origin] for origin, admission in admissions.items()
+                             if admission.scene_class == CUJU_SCENE
+                             and self.scenes[CUJU_SCENE].ball_round_id is not None}
         self.practice_battles = {admission.scene_class: admission for admission in admissions.values()
                                  if admission.battle is not None}
         admission_counts = Counter(admission.scene_class for admission in admissions.values())
@@ -9297,6 +9309,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
                 )
             """)
+            database.execute(CUJU_ENTRY_SCHEMA)
             if self.maze_phase_checkpoint is not None:
                 database.execute(MAZE_PHASE_SCHEMA)
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
@@ -11567,6 +11580,27 @@ class GlobalGameServer(ThreadingTCPServer):
                 return restored | {"revival_silver": balance}
             return self.save_copy_position(database, account_id, restored, scene)
 
+    def restore_cuju_scene(self, role_id, arena):
+        """Restore the entered match or its lobby when the arena was reused.
+
+        Args:
+            role_id: Character whose scene is being restored.
+            arena: Configured Cuju arena for the current round.
+
+        Returns:
+            The same arena for the recorded round, or its configured lobby.
+        """
+        with closing(self.world.connect()) as database:
+            entry = database.execute("""
+                SELECT round_id, lobby_class FROM global_cuju_entries WHERE character_id = ?
+            """, (role_id,)).fetchone()
+        if entry is not None:
+            if entry["round_id"] == arena.ball_round_id:
+                return arena
+            if lobby := self.cuju_lobbies.get(entry["lobby_class"]):
+                return lobby
+        return self.cuju_lobbies.get(arena.exit_to) or next(iter(self.cuju_lobbies.values()))
+
     def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False,
                             clear_maze_phase=False, reset_story=None, practice_lobby=None):
         """Save the destination and reconcile travel state before sending scene packets.
@@ -11587,8 +11621,9 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             sqlite3.Error: The scene or mount update could not be committed.
         """
+        leaving_cuju = role["scene_class"] == CUJU_SCENE and scene.class_id != CUJU_SCENE
         if (position is None and not clear_flight and not clear_maze_phase and reset_story is None
-                and practice_lobby is None
+                and practice_lobby is None and not leaving_cuju
                 and (self.bag is None or not self.bag.mount_skins_enabled)):
             return None
         with closing(self.world.connect()) as database, database:
@@ -11601,6 +11636,16 @@ class GlobalGameServer(ThreadingTCPServer):
                         """, (role["id"], practice_lobby.class_id)).fetchone() is None
                         or not admission.allows_new_entry(database, role["id"], scene, self.world.clock())):
                     return PRACTICE_ADMISSION_DENIED
+                if practice_lobby.class_id in self.cuju_lobbies:
+                    saved = database.execute("""
+                        INSERT INTO global_cuju_entries (character_id, round_id, lobby_class) VALUES (?, ?, ?)
+                        ON CONFLICT (character_id) DO UPDATE SET round_id = excluded.round_id,
+                                                                lobby_class = excluded.lobby_class
+                    """, (role["id"], scene.ball_round_id, practice_lobby.class_id))
+                    if saved.rowcount != 1:
+                        raise sqlite3.IntegrityError("Could not save Cuju entry")
+            if leaving_cuju:
+                database.execute("DELETE FROM global_cuju_entries WHERE character_id = ?", (role["id"],))
             if position is not None:
                 updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
                 if updated != 1:

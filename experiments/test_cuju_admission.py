@@ -1,6 +1,6 @@
 """Enter a configured Cuju round by the documented native signup request."""
 
-from contextlib import ExitStack
+from contextlib import closing, ExitStack
 from functools import partial
 import unittest
 
@@ -110,3 +110,89 @@ class CujuAdmissionTest(unittest.TestCase):
                 self.replies(client)
                 now = accepted["round"]["deadline"]
                 verify_denied(client)
+
+    def test_reused_arena_requires_signup_for_the_next_round_with_reversed_sides(self):
+        """Keep arena entry and its first scoreboard tied to the accepted round."""
+        lobby = Scene(9630, (0, 0, 0), practice_admission={"scene_class": 464, "role_ids": [1, 2]})
+        factory = partial(GlobalGameServer, scene_players=True)
+        route = "/world/round"
+        now = 1000
+
+        def serve(round_id):
+            """Reuse the arena class and instance while changing its round."""
+            arena = Scene(464, (2, 0, 0), instance=37, exit_to=lobby.class_id, ball_round_id=round_id)
+            return self.serve(lobby, extra_scenes=(arena,), game_factory=factory)
+
+        def post(web, token, body, expected):
+            """Send a private-round action and return its verified response."""
+            status, state = fixture.request(web.server_port, "POST", route, token, body)
+            self.assertEqual(status, expected, state)
+            return state["round"]
+
+        def launch(web, game, stack, role, key, scene, *, create=False):
+            """Select the same role on HTTP and the game socket."""
+            token, ticket = self.ticket(web, key)
+            client = stack.enter_context(self.connect(game, ticket))
+            self.take(client, 10003)
+            if create:
+                self.assertEqual(self.create(client, f"CujuRematch{role}"), role)
+            else:
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+            self.read_scene(client, role, class_id=scene)
+            client.send(10276, integer(1, 1))
+            packets = self.replies(client)
+            status, state = fixture.request(web.server_port, "POST", "/world/enter", token,
+                                            {"character_id": role, "locale": "EN"})
+            self.assertEqual(status, 200, state)
+            return token, client, packets
+
+        def signup(client, role):
+            """Acknowledge assignment to the Cuju arena and return its board."""
+            client.send(10120)
+            assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
+            self.assertEqual((assignment[1], assignment[2], assignment[5]), (464, 37, role))
+            client.send(10276, integer(1, 1))
+            return self.replies(client)
+
+        def assert_board(packets, players):
+            """Check all side assignments and both zero scores."""
+            board = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 13041]
+            self.assertEqual([(fields[1], fields[5], fields[4], fields[6], fields[7]) for fields in board],
+                             [(players[0], 1, 0, 0, 0), (players[1], 2, 0, 0, 0)])
+            self.assertNotIn(10068, dict(packets))
+
+        with serve(1) as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
+            left, first, _ = launch(web, game, stack, 1, fixture.TEST_KEY, lobby.class_id, create=True)
+            right, second, _ = launch(web, game, stack, 2, fixture.OTHER_KEY, lobby.class_id, create=True)
+            match = post(web, left, {"action": "invite", "target": 2, "mode": "ball"}, 201)
+            self.assertEqual(match["id"], 1)
+            post(web, right, {"action": "accept", "round_id": match["id"]}, 200)
+            for role, client in ((1, first), (2, second)):
+                assert_board(signup(client, role), (1, 2))
+            finished = post(web, right, {"action": "leave", "round_id": match["id"]}, 200)
+            self.assertEqual(finished["result"]["winner_id"], 1)
+            second.send(10449)
+            self.assertEqual(dict(scalar_fields(dict(self.replies(second))[10954]))[1], lobby.class_id)
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in database.execute("""
+                    SELECT character_id, round_id FROM global_cuju_entries
+                """)], [(1, match["id"])])
+            next_match = post(web, right, {"action": "invite", "target": 1, "mode": "ball"}, 201)
+
+        with serve(next_match["id"]) as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
+            left, first, _ = launch(web, game, stack, 1, fixture.TEST_KEY, lobby.class_id)
+            _, second, _ = launch(web, game, stack, 2, fixture.OTHER_KEY, lobby.class_id)
+            first.send(10120)
+            self.assertTrue({10954, 13041}.isdisjoint(dict(self.replies(first))))
+            accepted = post(web, left, {"action": "accept", "round_id": next_match["id"]}, 200)
+            self.assertEqual(accepted["ball"], {"position": 0, "version": 0, "turn_id": 2})
+            for role, client in ((1, first), (2, second)):
+                assert_board(signup(client, role), (2, 1))
+
+        with serve(next_match["id"]) as (web, game), ExitStack() as stack:
+            web.clock = lambda: now
+            _, _, packets = launch(web, game, stack, 1, fixture.TEST_KEY, 464)
+            assert_board(packets, (2, 1))

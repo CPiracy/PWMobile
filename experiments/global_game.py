@@ -947,6 +947,26 @@ class PracticeAdmission:
         return json.dumps((scene.instance, self.battle.start_at, self.role_ids, self.guild_ids,
                            tuple(army.id for army in self.battle.armies)))
 
+    def restore_entry_roles(self, database, arena):
+        """Resolve legacy spectator status once for the configured match.
+
+        Old entries lack the reason for admission. Use the existing roster
+        and guild check at migration, then keep the decision until departure.
+
+        Args:
+            database: Server startup transaction.
+            arena: Configured arena for this match.
+        """
+        entries = database.execute("""
+            SELECT character_id FROM global_practice_match_entries
+            WHERE scene_class = ? AND match_key = ? AND is_observer IS NULL
+        """, (arena.class_id, self.battle_entry_key(arena))).fetchall()
+        for role_id, in entries:
+            observer = role_id not in self.role_ids or not self.has_assigned_guild(database, role_id)
+            database.execute("""
+                UPDATE global_practice_match_entries SET is_observer = ? WHERE character_id = ?
+            """, (observer, role_id))
+
     def has_assigned_guild(self, database, role_id):
         """Check accepted membership for a role in the configured roster."""
         if self.guild_ids is None:
@@ -9457,6 +9477,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     ALTER TABLE global_practice_match_entries
                     ADD COLUMN is_observer INTEGER CHECK (is_observer IN (0, 1))
                 """)
+            for scene_class, admission in self.practice_battles.items():
+                admission.restore_entry_roles(database, self.scenes[scene_class])
             if self.maze_phase_checkpoint is not None:
                 database.execute(MAZE_PHASE_SCHEMA)
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
@@ -11830,9 +11852,8 @@ class GlobalGameServer(ThreadingTCPServer):
     def practice_player(self, database, arena, admission, role_id):
         """Check that the role can play the current authored battle.
 
-        A pre-upgrade guild entry lacks the observation flag. In that case
-        require accepted membership of the assigned side and preserve the
-        saved arena even for roles that can only observe.
+        The admission decision survives changes to guild membership until
+        the role explicitly leaves the match.
 
         Args:
             database: Connection holding the combat or scoreboard snapshot.
@@ -11852,11 +11873,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if entry is None:
             return admission.guild_ids is None
         match_key, observer = entry
-        if match_key != admission.battle_entry_key(arena):
-            return False
-        if observer is None:
-            return admission.has_assigned_guild(database, role_id)
-        return not observer
+        return match_key == admission.battle_entry_key(arena) and observer == 0
 
     def restore_match_scene(self, role_id, arena):
         """Restore the recorded match or return to its configured lobby.

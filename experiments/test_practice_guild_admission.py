@@ -96,36 +96,38 @@ class PracticeGuildAdmissionTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 database.execute("ALTER TABLE global_practice_match_entries DROP COLUMN is_observer")
 
-        with (serve(1000) as (web, game),
-              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+        with serve(1000) as (web, game):
             web.clock = lambda: 1000
-            observer(client, select(client, arena.class_id))
-            with closing(web.connect()) as database:
-                observer_flag, = database.execute("""
-                    SELECT is_observer FROM global_practice_match_entries WHERE character_id = 1
-                """).fetchone()
-                self.assertIsNone(observer_flag)
-            client.send(10449)
-            assigned(dict(self.replies(client)), lobby_id)
-            acknowledge(client)
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                observer(client, select(client, arena.class_id))
             with closing(web.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 local_guild.leave(database, local_guild.membership(database, 1), 1)
                 local_guild.invite(database, local_guild.membership(database, 3), "founder", 1)
                 local_guild.accept(database, 1, 1)
-            self.assertTrue(game.transfer_role("local", 1, arena.class_id))
-            assigned(dict(self.replies(client)), arena.class_id)
-            observer(client, acknowledge(client))
-            client.send(10449)
-            assigned(dict(self.replies(client)), lobby_id)
-            acknowledge(client)
-            client.send(11449)
-            assigned(dict(self.replies(client)), arena.class_id)
-            self.assertTrue({11155, 13057}.issubset(acknowledge(client)))
-            with closing(web.connect()) as database, database:
-                database.execute("BEGIN IMMEDIATE")
-                local_guild.leave(database, local_guild.membership(database, 1), 1)
-            self.assertNotIn(10954, dict(self.replies(client)))
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                observer(client, select(client, arena.class_id))
+                with closing(web.connect()) as database:
+                    observer_flag, = database.execute("""
+                        SELECT is_observer FROM global_practice_match_entries WHERE character_id = 1
+                    """).fetchone()
+                    self.assertEqual(observer_flag, 1)
+                client.send(10449)
+                assigned(dict(self.replies(client)), lobby_id)
+                acknowledge(client)
+                self.assertTrue(game.transfer_role("local", 1, arena.class_id))
+                assigned(dict(self.replies(client)), arena.class_id)
+                observer(client, acknowledge(client))
+                client.send(10449)
+                assigned(dict(self.replies(client)), lobby_id)
+                acknowledge(client)
+                client.send(11449)
+                assigned(dict(self.replies(client)), arena.class_id)
+                self.assertTrue({11155, 13057}.issubset(acknowledge(client)))
+                with closing(web.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    local_guild.leave(database, local_guild.membership(database, 1), 1)
+                self.assertNotIn(10954, dict(self.replies(client)))
 
         with (serve(1000) as (web, game),
               self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):

@@ -40,6 +40,7 @@ import global_party
 import global_pet_feeding
 import global_phoenix
 import global_practice
+import global_practice_battle
 import global_sacred_books
 import global_starplate
 import lab_gem_socket
@@ -3239,7 +3240,7 @@ class GameHandler(BaseRequestHandler):
         health = {}
         if self.server.combat_targets:
             with closing(self.server.world.connect()) as database:
-                health = load_target_health(database, self.role_id, self.scene)
+                health = self.server.target_health(database, self.role_id, self.scene)
         for npc in self.scene.npcs:
             if npc.server_id == self.role_id or (npc_ids is not None and npc.server_id not in npc_ids):
                 continue
@@ -9248,6 +9249,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Skill reset requires the configured backpack item")
         self.practice_scoring = {scene_class: admission for scene_class, admission in self.practice_battles.items()
                                  if admission.battle.score_target is not None}
+        self.practice_battle_conflicts = set()
         for admission in self.practice_battles.values():
             reward = admission.battle.reward
             if reward is not None and (admission.battle.score_target is None or self.bag is None
@@ -9509,12 +9511,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(DEPOT_SCHEMA)
             if self.tournament_lottery is not None:
                 database.execute(TOURNAMENT_LOTTERY_SCHEMA)
-            if any(admission.battle.reward is not None for admission in self.practice_battles.values()):
-                database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)
             if self.practice_scoring:
+                database.execute(COMBAT_TARGET_SCHEMA)
+                database.execute(PRACTICE_BATTLE_REWARD_SCHEMA)
                 database.execute(global_battle_standings.SCHEMA)
-            if any(admission.battle.finish_on_target for admission in self.practice_battles.values()):
                 database.execute(PRACTICE_BATTLE_RESULT_SCHEMA)
+                database.execute(global_practice_battle.MATCH_SCHEMA)
+                database.execute(global_practice_battle.TARGET_SCHEMA)
+                database.execute(global_practice_battle.UPGRADE_SCHEMA)
+                self.practice_battle_conflicts.update(
+                    scene_class for scene_class, admission in self.practice_scoring.items()
+                    if not global_practice_battle.prepare(database, self.scenes[scene_class], admission)
+                )
             if self.account_storage_slots is not None:
                 database.execute(ACCOUNT_STORAGE_SCHEMA)
             if self.shop is not None:
@@ -9888,8 +9896,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 publish the live score update to both participants.
         """
         admission = self.practice_scoring.get(scene.class_id)
-        if admission is None or (listener is not None and listener.role_id not in admission.role_ids):
+        if (admission is None or scene.class_id in self.practice_battle_conflicts
+                or (listener is not None and listener.role_id not in admission.role_ids)):
             return
+        match = (scene.class_id, scene.instance, admission.battle.start_at)
         with self.practice_score_lock:
             now = int(self.world.clock())
             target_result = None
@@ -9916,10 +9926,10 @@ class GlobalGameServer(ThreadingTCPServer):
                                 WHERE scene_class = ? AND scene_instance = ? AND start_at = ?
                             """, (scene.class_id, scene.instance, admission.battle.start_at)).fetchone()
                     scorers = {role_id for role_id, in database.execute("""
-                        SELECT character_id FROM global_combat_targets
-                        WHERE scene_class = ? AND scene_instance = ? AND server_id = ? AND hp = 0
+                        SELECT character_id FROM global_practice_battle_targets
+                        WHERE scene_class = ? AND scene_instance = ? AND start_at = ? AND server_id = ? AND hp = 0
                             AND character_id IN (?, ?)
-                    """, (scene.class_id, scene.instance, admission.battle.score_target, *admission.role_ids))}
+                    """, (*match, admission.battle.score_target, *admission.role_ids))}
                     army_a, army_b = admission.battle.armies
                     role_a, role_b = admission.role_ids
                     points_a, points_b = int(role_a in scorers), int(role_b in scorers)
@@ -9927,6 +9937,7 @@ class GlobalGameServer(ThreadingTCPServer):
                                    role_a if points_a > points_b else role_b if points_b > points_a else None)
                     winner = army_a if winner_role == role_a else army_b if winner_role == role_b else None
                     if finished:
+                        global_practice_battle.remember(database, match, admission.battle_entry_key(scene))
                         global_battle_standings.record(database, scene, admission.battle, winner)
                     if finished and winner is not None and admission.battle.reward is not None:
                         if listener is None or listener.role_id == winner_role:
@@ -11159,6 +11170,21 @@ class GlobalGameServer(ThreadingTCPServer):
         attack = self.attacks.get(role["profession"])
         return attack if attack is not None and role["level"] >= attack.min_level else None
 
+    def target_health(self, database, role_id, scene):
+        """Read ordinary targets and replace the score target with its match HP."""
+        health = load_target_health(database, role_id, scene)
+        if admission := self.practice_scoring.get(scene.class_id):
+            target = admission.battle.score_target
+            health.pop(target, None)
+            if scene.class_id in self.practice_battle_conflicts:
+                health[target] = 0
+            else:
+                match = (scene.class_id, scene.instance, admission.battle.start_at)
+                saved = global_practice_battle.health(database, match, role_id, target)
+                if saved is not None:
+                    health[target] = saved
+        return health
+
     def combat_target_hp(self, database, role_id, scene, actor, health):
         target = self.combat_targets.get((scene.class_id, actor.server_id))
         if (target is None or actor.server_id == role_id or not target.available(health)
@@ -11240,7 +11266,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if cost and (role["mp"] is None or role["mp"] < cost):
                 return None
             position = tuple(role[axis] for axis in "xyz")
-            health = load_target_health(database, role_id, scene)
+            health = self.target_health(database, role_id, scene)
             if (match := self.practice_battles.get(scene.class_id)) is not None:
                 radius = match.battle.home_safe_radius
                 if radius is not None and any(math.dist(position, army.home) <= radius for army in match.battle.armies):
@@ -11248,7 +11274,8 @@ class GlobalGameServer(ThreadingTCPServer):
             blocked_score_target = None
             if (admission := self.practice_scoring.get(scene.class_id)) is not None:
                 battle = admission.battle
-                if role_id not in admission.role_ids or not battle.start_at <= self.world.clock() < battle.deadline:
+                if (scene.class_id in self.practice_battle_conflicts or role_id not in admission.role_ids
+                        or not battle.start_at <= self.world.clock() < battle.deadline):
                     blocked_score_target = battle.score_target
                 elif battle.finish_on_target and database.execute("""
                     SELECT 1 FROM global_practice_battle_results
@@ -11322,19 +11349,24 @@ class GlobalGameServer(ThreadingTCPServer):
                            shared[actor_id].shared_respawn_ms)
                 for actor_id, state in shared_health.items()
             }
+            practice_target = admission.battle.score_target if admission is not None else None
             impacts = apply_attack(database, role_id, scene, targets, effect, time_ns() // 1_000_000,
-                                   shared=shared_hits, shared_now=shared_now)
+                                   shared=shared_hits, shared_now=shared_now, practice_target=practice_target)
             if not impacts:
                 return None
-            if (admission is not None and admission.battle.finish_on_target
-                    and any(actor.server_id == admission.battle.score_target and hp == 0
-                            for actor, hp, _ in impacts)):
-                saved = database.execute("""
-                    INSERT INTO global_practice_battle_results (scene_class, scene_instance, start_at, winner_id)
-                    VALUES (?, ?, ?, ?)
-                """, (scene.class_id, scene.instance, admission.battle.start_at, role_id))
-                if saved.rowcount != 1:
-                    raise sqlite3.IntegrityError("Could not save practice target result")
+            if practice_target is not None:
+                remaining = next((hp for actor, hp, _ in reversed(impacts) if actor.server_id == practice_target), None)
+                if remaining is not None:
+                    battle_match = (scene.class_id, scene.instance, admission.battle.start_at)
+                    global_practice_battle.remember(database, battle_match, admission.battle_entry_key(scene))
+                    global_practice_battle.save_health(database, battle_match, role_id, practice_target, remaining)
+                    if remaining == 0 and admission.battle.finish_on_target:
+                        saved = database.execute("""
+                            INSERT INTO global_practice_battle_results (scene_class, scene_instance, start_at, winner_id)
+                            VALUES (?, ?, ?, ?)
+                        """, (*battle_match, role_id))
+                        if saved.rowcount != 1:
+                            raise sqlite3.IntegrityError("Could not save practice target result")
             owners = {}
             pools = {}
             for actor, hp, damage in impacts:
@@ -11634,7 +11666,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 """, (role_id, arena.class_id)).fetchone()
         if entry is not None:
             saved_key, origin = entry
-            if saved_key == key:
+            if saved_key == key and arena.class_id not in self.practice_battle_conflicts:
                 return arena
             if origin in lobbies:
                 return lobbies[origin]
@@ -11671,6 +11703,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if practice_lobby is not None:
                 admission = practice_lobby.practice_admission
                 if (admission is None or admission.scene_class != scene.class_id
+                        or scene.class_id in self.practice_battle_conflicts
                         or database.execute("""
                             SELECT 1 FROM global_roles WHERE character_id = ? AND scene_class = ?
                         """, (role["id"], practice_lobby.class_id)).fetchone() is None
@@ -12474,7 +12507,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """Move a confirmed online role to a registered map from server code."""
         scene = self.scenes.get(scene_class)
         account = self.world.account_for_session(account_id)
-        if scene is None or account is None:
+        if scene is None or account is None or scene_class in self.practice_battle_conflicts:
             return False
         with account.lock:
             handler = self.active_handler(account, role_id)

@@ -830,7 +830,8 @@ def attack_is_ready(database, role_id, effect, now):
     """, (role_id, now, role_id, group, now)).fetchone() is None
 
 
-def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None, shared_now=None):
+def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None, shared_now=None,
+                 practice_target=None):
     """Spend a cooldown and persist attacks as one transaction.
 
     Group hits to a shared actor before saving its generation. Private hits
@@ -845,6 +846,7 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
         now: Millisecond clock for the role's attack cooldown.
         shared: Optional maximum health, generation, corpse lifetime and revive delay by shared actor ID.
         shared_now: Optional wall clock in milliseconds for shared respawns.
+        practice_target: Target ID whose HP the match caller persists separately.
 
     Returns:
         Impacts containing each actor, remaining HP and damage.
@@ -883,7 +885,7 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
             break
         targets = survivors
     shared = shared or {}
-    private = [(npc, hp) for npc, hp, _ in impacts if npc.server_id not in shared]
+    private = [(npc, hp) for npc, hp, _ in impacts if npc.server_id not in shared and npc.server_id != practice_target]
     saved = database.executemany("""
         INSERT INTO global_combat_targets (character_id, scene_class, scene_instance, server_id, hp)
         VALUES (?, ?, ?, ?, ?)

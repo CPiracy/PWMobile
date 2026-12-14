@@ -1089,9 +1089,10 @@ class GlobalGameTest(unittest.TestCase):
                     assert_reward(web)
                 with closing(web.connect()) as database:
                     rows = database.execute("""
-                        SELECT character_id, hp FROM global_combat_targets WHERE server_id = ?
+                        SELECT character_id, hp FROM global_practice_battle_targets
+                        WHERE scene_class = ? AND scene_instance = ? AND start_at = ? AND server_id = ?
                         ORDER BY character_id
-                    """, (target,)).fetchall()
+                    """, (match.class_id, match.instance, initial, target)).fetchall()
                     self.assertEqual([tuple(row) for row in rows], [(role, 0) for role in scored_roles])
 
             with serve() as (web, game), ExitStack() as stack:

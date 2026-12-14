@@ -29564,6 +29564,93 @@ class GlobalGameTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.assertEqual(dict(scalar_fields(self.take(client, 11656)[1]))[3], 1)
 
+    def test_authored_fate_profile_requires_valid_inventory_and_level(self):
+        """Refuse inactive slots, unsupported items and changes below the profile level."""
+        bag = {"slots": 2, "items": {"1": {"max_stack": 1, "bound": True},
+                                    "2": {"max_stack": 4, "bound": True}}}
+        profile = {"slots": {"0": [1]}, "strength": 2, "resonance_strength": 1,
+                   "upgrade": {"item_id": 2, "quantity": 1, "strength": 2}}
+        for override in ({"slots": {"0": [2]}}, {"slots": {"0": [3]}}, {"slots": {"00": [1]}},
+                         {"strength": False}, {"upgrade": profile["upgrade"] | {"quantity": 0}}):
+            factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile | override)
+            with self.subTest(override=override), self.assertRaisesRegex(ValueError, "Fate charm"):
+                with self.serve(game_factory=factory, bag=bag):
+                    self.fail("Invalid profile opened a game socket")
+        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile, fate_min_level=2)
+        with self.serve(game_factory=factory, bag=bag, starting_stats=LAB_STARTING_STATS) as (web, game):
+            token, _ = self.ticket(web, TEST_KEY)
+            role = game.create_role("local", "FirstLevel", {2: 0, 3: 1}, ())["id"]
+            path = f"/characters/{role}/fate-charms"
+            for method, body in (("GET", None), ("POST", {"action": "remove", "slot": 0, "preset": 0})):
+                self.assertEqual(request(web.server_port, method, path, token, body),
+                                 (409, {"error": "fate_level_required"}))
+
+    def test_authored_fate_slots_restore_active_set_and_material_cost(self):
+        """Apply each active bonus once and restore the loadout after switching presets."""
+        charm, dust = 70101, 70102
+        profile = {"slots": {"1": [charm], "2": [charm]}, "strength": 3, "resonance_strength": 5,
+                   "upgrade": {"item_id": dust, "quantity": 2, "strength": 7}}
+        bag = {"slots": 4, "items": {str(charm): {"max_stack": 1, "bound": True},
+                                       str(dust): {"max_stack": 2, "bound": True}}}
+        factory = partial(GlobalGameServer, fate_presets=True, fate_charms=profile)
+        serve = partial(self.serve, game_factory=factory, bag=bag, starting_stats=LAB_STARTING_STATS)
+
+        def strength():
+            return game.role_with_display_stats(game.role("local", role))["strength"]
+
+        with serve() as (web, game):
+            token, ticket = self.ticket(web, TEST_KEY)
+            role = game.create_role("local", "TestFate", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, (42, 131))["id"]
+            self.assertTrue(game.grant_item("local", role, charm, 2))
+            with closing(web.connect()) as database:
+                first, second = [row[0] for row in database.execute(
+                    "SELECT guid FROM global_bag WHERE character_id = ? ORDER BY guid", (role,))]
+            path = f"/characters/{role}/fate-charms"
+            equip = {"action": "equip", "preset": 0, "slot": 1, "guid": first}
+            upgrade = {"action": "upgrade", "guid": first}
+            _, outsider = request(web.server_port, "POST", "/session", OTHER_KEY)
+            self.assertEqual(request(web.server_port, "POST", path, outsider["token"], equip)[0], 404)
+            self.assertEqual(request(web.server_port, "POST", path, token, equip)[0], 200)
+            self.assertEqual(strength(), 10)
+            self.assertEqual(request(web.server_port, "POST", path, token, equip | {"slot": 2})[0], 409)
+            self.assertEqual(request(web.server_port, "POST", path, token, upgrade)[0], 409)
+            self.assertTrue(game.grant_item("local", role, dust, 2))
+            self.assertEqual(request(web.server_port, "POST", path, token, upgrade)[0], 200)
+            self.assertEqual(request(web.server_port, "POST", path, token, upgrade)[0], 409)
+            self.assertEqual(strength(), 17)
+            other = equip | {"slot": 2, "guid": second}
+            self.assertEqual(request(web.server_port, "POST", path, token, other)[0], 200)
+            self.assertEqual(strength(), 25)
+            with closing(web.connect()) as database, database:
+                self.assertIsNone(database.execute("SELECT guid FROM global_bag WHERE item_id = ?", (dust,)).fetchone())
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role, config={587: 0, 2135: 1})
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.take(client, 10408)
+                self.take(client, 10408)
+                self.take(client, 12432)
+                self.assertEqual(self.take(client, 10525)[5], 0)
+                client.send(12723, integer(1, 1))
+                self.assertEqual(self.take(client, 10525)[5], 1)
+                self.assertEqual(strength(), 7)
+                self.assertEqual(request(web.server_port, "POST", path, token, equip)[0], 409)
+                client.send(12723, integer(1, 0))
+                self.assertEqual(self.take(client, 10525)[5], 0)
+
+        with serve() as (web, game):
+            token, _ = self.ticket(web, TEST_KEY)
+            self.assertEqual(strength(), 25)
+            self.assertEqual(request(web.server_port, "GET", path, token), (200, {
+                "preset": 0, "slots": {"1": first, "2": second}, "upgraded": [first], "strength_bonus": 18,
+            }))
+            remove = {"action": "remove", "slot": 1, "preset": 0}
+            self.assertEqual(request(web.server_port, "POST", path, token, remove)[0], 200)
+            self.assertEqual(strength(), 10)
+
     def test_fate_preset_requires_the_configured_level_on_entry_and_selection(self):
         """Keep locked profiles read-only and restore the chosen preset at the threshold."""
         factory = partial(GlobalGameServer, fate_presets=True, fate_min_level=239)

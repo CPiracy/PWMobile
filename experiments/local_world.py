@@ -245,6 +245,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.client_properties(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory(?:\?restore=([^&]*))?", self.path):
             self.inventory_snapshot(int(match[1]), match[2])
+        elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/fate-charms", self.path):
+            self.fate_charms(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/card-formation", self.path):
             self.card_formation(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/auction/history", self.path):
@@ -393,6 +395,32 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "character_not_found"})
         else:
             self.reply(200, properties)
+
+    def fate_charms(self, role_id, *, update=False):
+        """Handle a read or a change to the selected role's loadout.
+
+        Args:
+            role_id: Requested character ID.
+            update: Whether to read an action from the request body.
+        """
+        with self.account_session() as account:
+            if account is None:
+                return
+            game = self.server.game
+            if game is None:
+                self.reply(404, {"error": "fate_charms_unavailable"})
+                return
+            body = self.read_body() if update else None
+            if update and body is None:
+                return
+            try:
+                state = game.fate_charm_state(account.id, role_id, body)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+            except sqlite3.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+            else:
+                self.reply(200, state)
 
     def card_formation(self, role_id, *, upgrade=False):
         """Read or upgrade the authenticated role's authored card.
@@ -627,6 +655,9 @@ class WorldHandler(BaseHTTPRequestHandler):
             return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory", self.path):
             self.change_inventory_stack(int(match[1]))
+            return
+        if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/fate-charms", self.path):
+            self.fate_charms(int(match[1]), update=True)
             return
         if match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/card-formation", self.path):
             self.card_formation(int(match[1]), upgrade=True)
@@ -2050,6 +2081,7 @@ def main(argv=None, *, game_factory=None):
     parser.add_argument("--game-guild-alliance-propose", action="store_true",
                         help="enable TCP submission of authored guild proposals")
     parser.add_argument("--game-card-formations", type=Path, help="JSON profile for a prepared card and its slots")
+    parser.add_argument("--game-fate-charms", type=Path, help="Local slot, strength and material profile")
     parser.add_argument("--game-fate-presets", action="store_true",
                         help="enable selection of saved local Fate Chart presets")
     parser.add_argument("--game-fate-min-level", type=int,
@@ -2094,6 +2126,8 @@ def main(argv=None, *, game_factory=None):
         parser.error("--game-item-combine requires --game-bag with the material and product items")
     if args.game_test_guild_auction_membership_24h and not args.game_test_guild_auction:
         parser.error("--game-test-guild-auction-membership-24h requires --game-test-guild-auction")
+    if args.game_fate_charms is not None and not args.game_fate_presets:
+        parser.error("--game-fate-charms requires --game-fate-presets")
     if args.game_fate_min_level is not None and (not args.game_fate_presets or args.game_fate_min_level < 1):
         parser.error("--game-fate-min-level requires --game-fate-presets and a positive level")
     if args.game_home_min_level is not None and args.game_home_scene is None:
@@ -2369,6 +2403,11 @@ def main(argv=None, *, game_factory=None):
                     guild_training = json.loads(args.game_guild_training.read_text(encoding="utf-8-sig"))
                     if not isinstance(guild_training, dict):
                         raise ValueError("--game-guild-training requires a JSON object")
+                charms = None
+                if args.game_fate_charms is not None:
+                    charms = json.loads(args.game_fate_charms.read_text(encoding="utf-8-sig"))
+                    if not isinstance(charms, dict):
+                        raise ValueError("--game-fate-charms requires a JSON object")
                 cards = None
                 if args.game_card_formations is not None:
                     cards = json.loads(args.game_card_formations.read_text(encoding="utf-8-sig"))
@@ -2440,6 +2479,7 @@ def main(argv=None, *, game_factory=None):
                     **({"partnership_share": True} if args.game_partnership_share else {}),
                     **({"fate_presets": True, "fate_min_level": args.game_fate_min_level}
                        if args.game_fate_presets else {}),
+                    **({"fate_charms": charms} if charms is not None else {}),
                     **({"card_formations": cards} if cards is not None else {}),
                     **({"guild_alliance_accept": True} if args.game_guild_alliance_accept else {}),
                     **({"guild_alliance_propose": True} if args.game_guild_alliance_propose else {}),

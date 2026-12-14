@@ -19,6 +19,7 @@ import global_achievements
 import global_auction
 import global_bigworld_chat
 import global_card_formation
+import global_fate_charms
 import global_character_names
 import global_chat_frames
 import global_common_limit_shop as limited_shop
@@ -8509,6 +8510,7 @@ class GlobalGameServer(ThreadingTCPServer):
                  guild_horn=False, guild_horn_item_id=None, loudspeaker_item_id=None,
                  guild_alliance_accept=False, currency_exchange=None,
                  partnership_snapshots=False, partnership_share=False, fate_presets=False, fate_min_level=None,
+                 fate_charms=None,
                  guild_alliance_propose=False,
                  cultivation=None, card_formations=None, tournament_lottery=None, bigworld_chat=None):
         """Initialize the game service with scene and feature profiles.
@@ -8569,6 +8571,7 @@ class GlobalGameServer(ThreadingTCPServer):
             loudspeaker_item_id: Backpack item charged for authored normal Horn messages.
             partnership_snapshots: Enable accepted partnership snapshots for the selected role.
             partnership_share: Send snapshots and enable the client certificate export menu.
+            fate_charms: Optional authored slots, upgrade cost and active set bonuses.
             fate_presets: Enable the three selectable presets for each local role.
             fate_min_level: Optional minimum saved role level for viewing and selecting presets.
             card_formations: Optional authored owner, card and ordinary slot positions.
@@ -8668,6 +8671,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 and self.bigworld_chat.server_level != self.level_limits.server_level):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        self.fate_charms = None
+        if fate_charms is not None:
+            if not self.fate_presets:
+                raise ValueError("Fate charms require enabled presets")
+            self.fate_charms = global_fate_charms.CharmProfile.parse(fate_charms, self.bag)
         if guild_horn_item_id is not None and (
             self.bag is None or guild_horn_item_id not in self.bag.items
         ):
@@ -9362,6 +9370,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 database.execute(global_guild_training.ADDITION_SCHEMA)
             if self.fate_presets:
                 database.execute(global_fate_presets.SCHEMA)
+                if self.fate_charms is not None:
+                    global_fate_presets.create_slot_schema(database)
+                    global_fate_presets.create_upgrade_schema(database)
             if self.card_formation is not None:
                 global_card_formation.initialize(database)
                 if (self.card_formation.upgrade_material_id is not None
@@ -11659,7 +11670,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return display
         set_rule = self.bag.equipment_set
         resolve_enabled = self.resolve_equip_bonus and role["profession"] == global_sacred_books.BLADEMASTER
-        if (not resolve_enabled and set_rule is None and self.gem_socket is None
+        charms_enabled = self.fate_charms is not None and role["level"] >= (self.fate_min_level or 1)
+        if (not resolve_enabled and not charms_enabled and set_rule is None and self.gem_socket is None
                 and not any(rule.strength_bonus for rule in self.bag.equipment.values())):
             return display
         with closing(self.world.connect()) as database, database:
@@ -11668,6 +11680,8 @@ class GlobalGameServer(ThreadingTCPServer):
             strength_bonus = 0
             if resolve_enabled:
                 strength_bonus, _ = global_sacred_books.resolve_equip_bonuses(database, role["id"])
+            if charms_enabled:
+                strength_bonus += self.fate_charms.state(database, role["id"])["strength_bonus"]
             if self.gem_socket is not None and lab_gem_socket.has_worn_gem(
                 database, role["id"], self.gem_socket,
                 equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
@@ -12501,6 +12515,32 @@ class GlobalGameServer(ThreadingTCPServer):
             self.refresh_shared_rooms({(scene.class_id, scene.instance)})
         record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
         return drop.obj_id
+
+    def fate_charm_state(self, account_id, role_id, change=None):
+        """Read or edit the owner's selected set in a single transaction.
+
+        Args:
+            account_id: Authenticated account.
+            role_id: Selected character.
+            change: Optional slot or rank request.
+
+        Returns:
+            The current set and its contribution to displayed strength.
+
+        Raises:
+            RuleError: The role, profile, slot, or upgrade is unavailable.
+            sqlite3.Error: The database could not read or save the set.
+        """
+        if self.fate_charms is None:
+            raise RuleError("fate_charms_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if change is not None else "BEGIN")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None:
+                raise RuleError("character_not_found", 404)
+            if role["level"] < (self.fate_min_level or 1):
+                raise RuleError("fate_level_required", 409)
+            return self.fate_charms.state(database, role_id, change)
 
     def card_formation_state(self, account_id, role_id, *, upgrade=False):
         """Read or raise the authenticated role's authored card rank.

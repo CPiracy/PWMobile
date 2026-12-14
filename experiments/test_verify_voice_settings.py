@@ -27,6 +27,18 @@ class VoiceSettingsEvidenceTest(unittest.TestCase):
         with Image.open(PARTY_CAPTURE) as frame:
             self.assertEqual(read_switches(frame.crop((0, 0, 960, 540))), "party-chat")
 
+    def test_reads_each_setting_when_only_that_control_changes(self):
+        """Recognize either setting changing alone using the saved endpoint screens."""
+        with (Image.open(CAPTURES / "chat-settings.png") as enabled,
+              Image.open(CAPTURES / "chat-settings-reopened.png") as disabled):
+            party_off = enabled.copy()
+            party_off.paste(disabled.crop((474, 253, 490, 267)), (474, 253))
+            realtime_off = enabled.copy()
+            realtime_off.paste(disabled.crop((715, 329, 820, 371)), (715, 329))
+
+        self.assertEqual(read_switches(party_off), (False, True))
+        self.assertEqual(read_switches(realtime_off), (True, False))
+
     def test_guest_party_switch_survives_restart_independently_of_real_time_audio(self):
         """Check the saved Guest sequence without operating a live device."""
         for name, enabled in (("chatsets", True), ("partyagain", False), ("partyboot", False), ("partyrestore", True)):

@@ -140,6 +140,33 @@ class LocalFriendsTest(unittest.TestCase):
             self.act("recipient", "unblock", sender["id"])
             self.assertEqual(self.call("GET", path, self.tokens["recipient"]), expected)
 
+    def test_refused_audio_allows_text_fallback_and_a_separate_clip(self):
+        """Keep rejected requests out of the inbox and reserve IDs only on delivery."""
+        path = "/world/friends/inbox"
+        with self.serve():
+            sender, recipient = self.enter("sender"), self.enter("recipient")
+            token = self.tokens["sender"]
+            target = self.tokens["recipient"]
+            self.act("sender", "invite", recipient["id"])
+            key = {"recipient_id": recipient["id"], "request_id": "fallback"}
+            audio = key | {"sample_id": "low-tone"}
+            self.assertEqual(self.call("POST", path, token, audio, status=403),
+                             {"error": "friend_message_unavailable"})
+            self.act("recipient", "accept", sender["id"])
+            self.call("POST", path, token, audio | {"text": "Ready"}, status=400)
+            self.assertEqual(self.call("GET", path, target), {"messages": []})
+            text = self.call("POST", path, token, key | {"text": "Ready"})
+            self.assertEqual(self.call("POST", path, token, audio, status=409), {"error": "request_id_reused"})
+            clip = self.call("POST", path, token, audio | {"request_id": "signal"})
+
+        with self.serve():
+            self.enter("recipient", recipient)
+            first, second = self.call("GET", path, self.tokens["recipient"])["messages"]
+            self.assertEqual(first, {"author": sender, "id": text["id"], "text": "Ready"})
+            self.assertEqual(second["id"], clip["id"])
+            self.assertNotIn("text", second)
+            self.assertEqual(second["audio"]["sample_id"], "low-tone")
+
     def test_friend_inbox_keeps_synthetic_audio_with_its_receipt_and_private_recipient(self):
         """Migrate old text, deliver one fixed sample offline, and recheck access on read."""
         path = "/world/friends/inbox"

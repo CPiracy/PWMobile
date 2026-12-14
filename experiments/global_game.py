@@ -10113,8 +10113,6 @@ class GlobalGameServer(ThreadingTCPServer):
                     continue
                 previous = peer.practice_score_snapshot
                 new_entry = previous is None or previous[0] is not player
-                if finished:
-                    peer.practice_result_player = player
                 reverse = admission.second_side_first(role_id)
                 (first, own_points), (second, rival_points) = reversed(sides) if reverse else sides
                 body = integer(1, first.id) + integer(2, own_points) + integer(3, second.id) + integer(4, rival_points)
@@ -10124,11 +10122,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 if previous != (player, body):
                     peer.practice_score_snapshot = player, body
                     peer.write_reply(PRACTICE_BATTLE_SCORE, body, expected_player=player)
-                if finished:
+                if finished and peer.practice_result_player is not player:
                     result = PRACTICE_BATTLE_NO_WINNER if winner is None else winner.id
                     peer.write_reply(PRACTICE_BATTLE_RESULT, integer(1, result), expected_player=player)
-                    if reward_slots is not None and role_id == winner_role:
-                        peer.publish_bag_slots(reward_slots)
+                    peer.practice_result_player = player
+                if reward_slots is not None and role_id == winner_role:
+                    peer.publish_bag_slots(reward_slots)
 
     def nearby_chat_audience(self, account):
         """Find the role and peers within reach in the confirmed TCP scene.

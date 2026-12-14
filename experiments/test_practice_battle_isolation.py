@@ -92,7 +92,9 @@ class PracticeBattleIsolationTest(unittest.TestCase):
             self.assertEqual(signup(first), arena_id)
             self.assertEqual(acknowledge(first)[13057], {1: 9471, 2: 0, 3: 9472, 4: 0})
             first.send(12890, integer(1, skill) + integer(2, target))
-            self.assertIn(10943, dict(self.replies(first)))
+            self.assertEqual([code for code, _ in self.replies(first)].count(10943), 1)
+            game.publish_practice_score(game.scenes[arena_id])
+            self.assertNotIn(10943, dict(self.replies(first)))
             self.assertEqual(rows(web), ([(1000, 1)], [(1000, 1, 1)], [(1, 1)]))
 
         with serve(old_start, [1, 3]) as (web, game), ExitStack() as stack:

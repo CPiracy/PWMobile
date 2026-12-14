@@ -105,9 +105,10 @@ def learn_practice_pet_skill(database, character_id, target):
         "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('global_practice_tames', 'global_bag')"
     )}
     require(tables == {"global_practice_tames", "global_bag"}, "practice_pet_not_available")
-    pet = practice_pet_skill_view(database, character_id)
-    require(pet is not None, "companion_not_owned")
-    require(pet["data_id"] == book["pet_data_id"], "companion_book_incompatible")
+    pet = practice_pet_skill_view(database, character_id, book["pet_data_id"])
+    if pet is None:
+        require(practice_pet_skill_view(database, character_id) is not None, "companion_not_owned")
+        raise RuleError("companion_book_incompatible")
     require(pet["skill"] is None, "companion_skill_slot_occupied")
     item = database.execute("""
         SELECT slot, item_id, guid, bound, quantity FROM global_bag
@@ -117,29 +118,35 @@ def learn_practice_pet_skill(database, character_id, target):
     bag_slots = consume_item_stack(database, character_id, item[0], Stack(*item[1:]), 1)
     saved = database.execute("""
         UPDATE global_practice_tames SET skill_id = ?, skill_slot = ?
-        WHERE character_id = ? AND skill_id IS NULL AND skill_slot IS NULL
-    """, (book["skill_id"], book["slot"], character_id))
+        WHERE character_id = ? AND data_id = ? AND skill_id IS NULL AND skill_slot IS NULL
+    """, (book["skill_id"], book["slot"], character_id, book["pet_data_id"]))
     if saved.rowcount != 1:
         raise IntegrityError("Could not save the practice pet skill")
     return pet | {"skill": {"id": book["skill_id"], "slot": book["slot"]}}, bag_slots
 
 
-def practice_pet_skill_view(database, character_id):
-    """Return the role's saved practice pet and its learned skill, if present.
+def practice_pet_skill_view(database, character_id, data_id=None):
+    """Return saved practice pet skills, optionally for one pet data ID.
 
     Args:
         database: SQLite connection to the shared role state.
         character_id: Role whose tamed pet is requested.
+        data_id: Optional pet data ID to select one role-owned pet.
 
     Returns:
-        The pet identity and optional learned skill, or None if no pet is saved.
+        The requested pet, or the selected pet and otherwise the first owned
+        pet for the legacy view. Returns None if no match exists.
     """
     columns = {row[1] for row in database.execute("PRAGMA table_info(global_practice_tames)")}
     if not {"skill_id", "skill_slot"} <= columns:
         return None
-    pet = database.execute("""
-        SELECT data_id, name, skill_id, skill_slot FROM global_practice_tames WHERE character_id = ?
-    """, (character_id,)).fetchone()
+    if data_id is not None and (type(data_id) is not int or not 0 < data_id < 2**31):
+        return None
+    order = "ORDER BY battle_selected DESC, pet_guid" if "pet_guid" in columns else ""
+    pet = database.execute(f"""
+        SELECT data_id, name, skill_id, skill_slot FROM global_practice_tames
+        WHERE character_id = ? AND (? IS NULL OR data_id = ?) {order} LIMIT 1
+    """, (character_id, data_id, data_id)).fetchone()
     if pet is None:
         return None
     skill = {"id": pet["skill_id"], "slot": pet["skill_slot"]} if pet["skill_id"] is not None else None

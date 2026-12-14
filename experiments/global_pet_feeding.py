@@ -51,7 +51,7 @@ def matches_meal(payload, guid, food):
     return len(fields) == 3 and dict(fields) == {1: guid, 2: food.group_id, 3: food.item_id}
 
 
-def feed_owned_pet(database, role_id, hunger, food):
+def feed_owned_pet(database, role_id, hunger, food, *, pet_guid):
     """Spend one ordinary backpack item and save satiety in the caller's transaction.
 
     Args:
@@ -59,6 +59,7 @@ def feed_owned_pet(database, role_id, hunger, food):
         role_id: Current role owning the pet and the food.
         hunger: Saved satiety of this pet.
         food: Configured food and its satiety change.
+        pet_guid: Stable GUID of the owned pet being fed.
 
     Returns:
         Updated backpack slots and satiety, or None if the meal is refused.
@@ -75,8 +76,9 @@ def feed_owned_pet(database, role_id, hunger, food):
         return None
     slots = consume_item_stack(database, role_id, slot, stack, 1)
     hunger = min(hunger + food.increase, food.max_hunger)
-    written = database.execute("UPDATE global_practice_tames SET hunger = ? WHERE character_id = ?",
-                               (hunger, role_id))
+    written = database.execute("""
+        UPDATE global_practice_tames SET hunger = ? WHERE character_id = ? AND pet_guid = ?
+    """, (hunger, role_id, pet_guid))
     if written.rowcount != 1:
         raise IntegrityError("Could not save pet satiety")
     return slots, hunger

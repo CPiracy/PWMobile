@@ -48,7 +48,12 @@ class NewServerGiftTest(unittest.TestCase):
             self.take(client, 12354)
         else:
             self.create(client, name)
-        self.assertIn(10954, dict(self.replies(client)))
+        login = dict(self.replies(client))
+        self.assertIn(10954, login)
+        config = dict(scalar_fields(login[12035]))
+        self.assertEqual(config.get(1696), 1)
+        self.assertNotIn(1697, config)
+        self.assertNotIn(49, config)
         client.send(10276, integer(1, 1))
         return dict(self.replies(client))[12128]
 

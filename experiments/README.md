@@ -1456,7 +1456,7 @@ TCP-тесты проверяют порог, повторные запросы,
 
 ### Подарки New Server Gift
 
-Передайте профиль `--game-new-server-gift "$lab/gifts.json"` и каталог сумки `--game-bag`. По умолчанию выдача выключена. Это отдельная последовательность от Daily Sign-In. Пример для первого дня, наблюдавшегося в [Conquest](../research/inventory.md#временный-lionlord-gold-в-исходном-global).
+Передайте профиль `--game-new-server-gift "$lab/gifts.json"` и каталог сумки `--game-bag`. По умолчанию выдача выключена. Профиль открывает Benefits → New Server Gift независимо от Daily Sign-In и событийного календаря. Пример для первого дня, наблюдавшегося в [Conquest](../research/inventory.md#временный-lionlord-gold-в-исходном-global).
 
 ```json
 {

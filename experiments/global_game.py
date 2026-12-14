@@ -8717,6 +8717,8 @@ class GameHandler(BaseRequestHandler):
                     config += integer(STARPLATE_WEEKLY_FEED_LIMIT, feed.weekly_limit)
             if self.server.fate_presets:
                 config += integer(global_fate_presets.OPEN_FATE_CHART, 1)
+            if self.server.new_server_gift:
+                config += integer(gifts.OPEN_COMMON_LOGIN_REWARDS, 1)
             if self.server.daily_sign_in:
                 config += integer(global_daily_sign_in.OPEN_DAILY_SIGN_IN, 1)
             if self.server.weekly_recharge is not None:

@@ -8,6 +8,7 @@ from global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_ba
 from global_wire import blob, integer
 
 
+OPEN_COMMON_LOGIN_REWARDS = 1696
 CLAIM = 10031
 ASK_INFO = 10948
 ASK_STATUS = 11829

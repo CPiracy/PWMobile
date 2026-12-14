@@ -71,6 +71,23 @@ class LocalFriendsTest(unittest.TestCase):
         body = {"action": action, "target": target}
         return self.call("POST", ROUTE, self.tokens[account], body, status=status)
 
+    def test_scoped_chat_block_requests_do_not_change_a_local_block(self):
+        """Refuse an explicit world scope without changing the matching local ID."""
+        with self.serve():
+            target = self.enter("sender")
+            self.enter("recipient")
+            reader = self.tokens["recipient"]
+            for action, blocked in (("block", []), ("unblock", [target])):
+                with self.subTest(action=action):
+                    if blocked:
+                        self.act("recipient", "block", target["id"])
+                    body = {"action": action, "target": target["id"], "world_id": 41}
+                    reply = self.call("POST", ROUTE, reader, body, status=400)
+                    self.assertEqual(reply, {"error": "unsupported_chat_block_scope"})
+                    self.assertEqual(self.friends("recipient")["blocked"], blocked)
+            self.act("recipient", "unblock", target["id"])
+            self.assertEqual(self.friends("recipient")["blocked"], [])
+
     def test_scene_chat_rechecks_the_readers_saved_block(self):
         """Hide scene text only for the reader who currently blocks its author."""
         path = "/world/chat"

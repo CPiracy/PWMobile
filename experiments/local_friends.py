@@ -222,6 +222,8 @@ def send_message(database, character_id, body):
 def apply(database, character_id, account_id, body, *, confirmed_removal_only=False):
     """Change a friendship or an incoming private chat block for the selected character.
 
+    Block requests without a world scope apply to local characters.
+
     Args:
         database: SQLite connection in the caller's immediate transaction.
         character_id: ID of the acting character.
@@ -234,6 +236,8 @@ def apply(database, character_id, account_id, body, *, confirmed_removal_only=Fa
     """
     action, target = body.get("action"), body.get("target")
     require(action in ("invite", "accept", "remove", "block", "unblock"), "invalid_friend_action", 400)
+    require(action not in ("block", "unblock") or "world_id" not in body,
+            "unsupported_chat_block_scope", 400)
     require(type(target) is int and 0 < target < 2**63 and target != character_id, "invalid_friend_target", 400)
     if action == "block":
         other = database.execute("SELECT 1 FROM characters WHERE id = ?", (target,)).fetchone()

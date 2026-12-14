@@ -4311,8 +4311,8 @@ class GameHandler(BaseRequestHandler):
             activity_points = 0
             if selected < day and calendar.late_sign_in:
                 activity = self.server.activeness
-                defeats, _ = activity.progress(database, self.role_id, activity.day(time()))
-                activity_points = defeats * activity.defeat.points
+                completions, _ = activity.progress(database, self.role_id, activity.day(time()))
+                activity_points = activity.points(completions)
             if calendar.can_claim(day, selected, claims, activity_points):
                 grant = calendar.grant(database, self.role_id, self.server.bag, selected, claimed_on=day,
                                        starting_silver=self.server.wallet_defaults.get(SILVER_COIN, 0))
@@ -9164,11 +9164,15 @@ class GlobalGameServer(ThreadingTCPServer):
             if (self.scenes[copy.scene_class].exit_to != quest.copy_source_scene_class
                     or any(target is None or target.requires_mission != quest.mission_id for target in targets)):
                 raise ValueError("A copy scene victory requires registered mission targets and a checked return route")
-        if self.activeness is not None and not any(
-            npc.data_id == self.activeness.defeat.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
-            for profile in profiles for npc in profile.npcs
-        ):
-            raise ValueError("The Activeness defeat NPC must be an authored combat target")
+        if self.activeness is not None:
+            rule = self.activeness.rule
+            if rule.mission_id is not None:
+                quest = self.missions.get(rule.mission_id)
+                if quest is None or quest.copy_scene is None or not quest.copy_scene.defeat_targets:
+                    raise ValueError("The Activeness copy completion must name an authored combat copy mission")
+            elif not any(npc.data_id == rule.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
+                         for profile in profiles for npc in profile.npcs):
+                raise ValueError("The Activeness defeat NPC must be an authored combat target")
         if self.shop is not None:
             vendor_scene = self.scenes.get(self.shop.scene_class)
             if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
@@ -11296,6 +11300,10 @@ class GlobalGameServer(ThreadingTCPServer):
                             and defeated_ids.intersection(copy.defeat_targets)
                             and all(health.get(actor) == 0 for actor in copy.defeat_targets)
                             and mission_stage(database, role_id, quest.mission_id) == ACCEPTED):
+                        if (activity := self.activeness) is not None:
+                            activeness = activity.award_copy_completion(
+                                database, role, activity.day(time()), quest.mission_id,
+                            ) or activeness
                         if copy.victory_exit_seconds is not None:
                             deadline = int(self.world.clock() * 1000) + copy.victory_exit_seconds * 1000
                             changed = database.execute("""

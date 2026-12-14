@@ -24130,7 +24130,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(snapshot[1:], [(2, flag) for flag in done_flags])
 
     def test_global_leaf_credit_leads_to_immediate_delivery_and_copy_scene(self):
-        """Play the authored starter chain through the practice copy and its follow-up."""
+        """Play the authored starter chain through both copies on one new role."""
         from inspect_poles import PoleGrid
 
         cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
@@ -24155,10 +24155,6 @@ class GlobalGameTest(unittest.TestCase):
                 "scene_class": 185, "min_level": 1, "profession": 4, "excluded_missions": [],
                 "defeat_targets": [practice_target], "return_position": list(source.spawn),
             }}),
-            dict(common, mission_id=916, prerequisite_id=None, auto_accept_next=257,
-                 action={"complete_on_accept": True}),
-            dict(common, mission_id=257, prerequisite_id=916, npc=None, turn_in_npc=guide,
-                 action={"complete_on_accept": True}),
         ]
         combat = {
             "attacks": [{"profession": 4, "skill_id": 42001, "min_level": 1,
@@ -24168,8 +24164,13 @@ class GlobalGameTest(unittest.TestCase):
                             {"scene_class": 185, "server_id": practice_target, "hp": 80, "requires_mission": 713},
                         ],
         }
-        serve = partial(self.serve, source, extra_scenes=(destination,), quest=quests, combat=combat,
+        clues_copy, clues_quests, clues_combat = self.guard_clues_profile(source)
+        combat["targets"].extend(clues_combat["targets"])
+        clues_profile = clues_copy, clues_quests, combat
+        serve = partial(self.serve, source, extra_scenes=(destination, clues_copy), quest=quests + clues_quests,
+                        combat=combat,
                         starting_stats={"4:0": LAB_STARTING_STATS["1:0"]})
+        practice_silver = 347
         now = [1_000_000_000]
         with patch("global_game.time_ns", side_effect=lambda: now[0]), serve() as (web, game):
             _, ticket = self.ticket(web, TEST_KEY)
@@ -24286,7 +24287,7 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: 713, 2: 1})
                 self.assertEqual(self.take(client, 12432)[9], 150)
                 self.assertEqual(self.take(client, 11468), {1: 34})
-                self.assertEqual(self.take(client, 12432)[10], 347)
+                self.assertEqual(self.take(client, 12432)[10], practice_silver)
                 client.send(11257, integer(1, 916))
                 self.assert_mission_entry(self.take(client, 10482)[1], 916, 1)
                 for stage in (1, 2):
@@ -24297,19 +24298,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(self.take(client, 11827), {1: 257, 2: 0, 3: stage})
                 self.assertEqual(self.take(client, 12550), {1: 916, 2: 1})
 
-        with serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
-            self.take(client, 10003)
-            client.send(11271, integer(1, role))
-            self.take(client, 12354)
-            self.read_scene(client, role)
-            client.send(10276, integer(1, 1))
-            for opcode in (11754, 12914, 12432, 12432):
-                self.take(client, opcode)
-            fields = self.take(client, 11306, repeated=True)
-            self.assert_mission_entry(fields[0][1], 257, 2)
-            done = [value for tag, value in fields if tag == 2]
-            for mission in (105, 254, 321, 945, 713, 916):
-                self.assertTrue(done[mission // 32] & (1 << (mission % 32)))
+        self.verify_guard_clues_route(serve, source, clues_profile, starter_role=role, starting_silver=practice_silver)
 
     def test_copy_scene_battle_opens_next_wave_and_restores_victory_at_the_return_point(self):
         from inspect_poles import PoleGrid
@@ -26483,18 +26472,20 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12550), {1: mission_id, 2: 1})
                 self.flush_commands(client)
 
-    def test_guard_clues_turn_in_credits_skill_soul_and_restores_it_after_restart(self):
-        """Converge both authored branches on Clues and finish the scripted battle."""
-        import test_global_practice as practice_fixture
-        from build_global_quest_reward_profile import quest_profile_with_rewards
-        from inspect_poles import PoleGrid
+    def guard_clues_profile(self, source):
+        """Provide the authored Clues and scripted copy route from the town scene.
 
-        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
-        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + floor * 3)
-        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        Args:
+            source: Authoritative town scene for both branches and the return.
+
+        Returns:
+            The destination scene, ordered quests, and combat configuration.
+        """
+        from build_global_quest_reward_profile import quest_profile_with_rewards
+
         spawn, return_position = (1.25, 2.5, 0.25), (0.75, 2.5, 0.25)
         cutscene, target, skill = 9043, 9044, 9045
-        copy = Scene(191, spawn, ground=ground, require_ground_contact=True,
+        copy = Scene(191, spawn, ground=source.ground, require_ground_contact=True,
                      exit_to=source.class_id, environment_id=9, npcs=(SceneNpc(target, 9050, spawn, 3, 1),))
         guard = {"data_id": 5658, "position": list(source.spawn), "radius": 0.25}
         tracks = {"position": list(return_position), "radius": 0.25}
@@ -26524,11 +26515,43 @@ class GlobalGameTest(unittest.TestCase):
         combat = {"attacks": [{"profession": 4, "skill_id": skill, "min_level": 1,
                                "damage": 10, "radius": 2.5, "cooldown_ms": 1000}],
                   "targets": [{"scene_class": copy.class_id, "server_id": target, "hp": 10, "requires_mission": 1977}]}
+        return copy, quests, combat
+
+    def test_guard_clues_turn_in_credits_skill_soul_and_restores_it_after_restart(self):
+        """Converge both authored branches on Clues and finish the scripted battle."""
+        from inspect_poles import PoleGrid
+
+        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + floor * 3)
+        source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+        profile = self.guard_clues_profile(source)
+        copy, quests, combat = profile
         serve = partial(self.serve, source, quest=quests, extra_scenes=(copy,), combat=combat,
                         starting_stats=EARLY_CONQUEST_STARTING_STATS,
                         game_factory=partial(GlobalGameServer, scene_players=True))
+        self.verify_guard_clues_route(serve, source, profile)
+
+    def verify_guard_clues_route(self, serve, source, profile, *, starter_role=None, starting_silver=0):
+        """Verify either branch through the scripted fight and final turn-in.
+
+        Args:
+            serve: Server fixture that reopens the same database with its profile.
+            source: Town scene for Clues and the return after victory.
+            profile: Destination, ordered quest configurations, and combat setup.
+            starter_role: Existing character who reached 257 through the starter chain.
+            starting_silver: Balance before turning in the selected branch.
+        """
+        import test_global_practice as practice_fixture
+
+        copy, quests, combat = profile
+        missions = {quest["mission_id"]: quest for quest in quests}
+        route = missions[1977]["action"]["copy_scene"]
+        return_position = tuple(route["return_position"])
+        cutscene = route["events"][0]["cutscene"]
+        target = route["defeat_targets"][0]
+        skill = combat["attacks"][0]["skill_id"]
         replies = partial(practice_fixture.GlobalPracticeTest.replies, self)
-        clues_request, battle_request = integer(1, 224), integer(1, 1977)
+        clues_request = integer(1, 224)
         roles = {}
 
         def scene_ready(client):
@@ -26569,21 +26592,39 @@ class GlobalGameTest(unittest.TestCase):
             self.take(client, 12354)
             return replies(client)
 
+        def verify_town_assignment(packets, role, point):
+            """Check the role and saved arrival point after returning to town."""
+            assignment = dict(scalar_fields(dict(packets)[10954]))
+            self.assertEqual((assignment[1], assignment[5]), (source.class_id, role))
+            self.assertEqual(tuple(struct.unpack("<f", assignment[field])[0] for field in (6, 7, 8)), point)
+
+        starter_missions = (105, 254, 321, 945, 713, 916) if starter_role is not None else ()
+        branches = (257,) if starter_role is not None else (256, 257)
         with serve() as (web, game):
-            for branch in (256, 257):
+            for branch in branches:
                 with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client, self.subTest(branch=branch):
-                    self.take(client, 10003)
-                    role = roles[branch] = self.create(client, f"LabGuardClues{branch}", profession=4)
-                    self.assertEqual(self.read_scene(client, role), source.spawn)
-                    self.assertNotIn(1, dict(scalar_fields(dict(scene_ready(client))[11306])))
-                    accept(client, 224, allowed=False)
-                    accept(client, 1977, allowed=False)
-                    if branch == 257:
-                        accept(client, 916)
-                        follow_up = dict(scalar_fields(dict(turn_in(client, 916))[10482]))
-                        self.assert_mission_entry(follow_up[1], 257, 1)
+                    if starter_role is None:
+                        self.take(client, 10003)
+                        role = self.create(client, f"LabGuardClues{branch}", profession=4)
+                        self.assertEqual(self.read_scene(client, role), source.spawn)
+                        self.assertNotIn(1, dict(scalar_fields(dict(scene_ready(client))[11306])))
+                        accept(client, 224, allowed=False)
+                        accept(client, 1977, allowed=False)
+                        if branch == 257:
+                            accept(client, 916)
+                            follow_up = dict(scalar_fields(dict(turn_in(client, 916))[10482]))
+                            self.assert_mission_entry(follow_up[1], 257, 1)
+                        else:
+                            accept(client, 256)
                     else:
-                        accept(client, 256)
+                        role = starter_role
+                        verify_town_assignment(restore(client, role), role, source.spawn)
+                        snapshot = list(scalar_fields(dict(scene_ready(client))[11306]))
+                        self.assert_mission_entry(snapshot[0][1], 257, 2)
+                        done = [mask for field, mask in snapshot if field == 2]
+                        for mission in starter_missions:
+                            self.assertTrue(done[mission // 32] & (1 << (mission % 32)), mission)
+                    roles[branch] = role
                     accept(client, 224, allowed=False)
                     payout = turn_in(client, branch)
                     if branch == 257:
@@ -26595,7 +26636,7 @@ class GlobalGameTest(unittest.TestCase):
                     client.send(12040, clues_request + integer(2, 0) + integer(3, 2))
                     self.assertEqual(dict(scalar_fields(dict(replies(client))[11827])), {1: 224, 2: 0, 3: 2})
                     accept(client, 1977, allowed=False)
-                    expected_silver = 135 if branch == 257 else 75
+                    expected_silver = starting_silver + (135 if branch == 257 else 75)
                     reward = dict(scalar_fields(dict(turn_in(client, 224))[12432]))
                     self.assertEqual(reward, {1: role, 10: expected_silver, 15: 20})
                     verify_early_cutscene(accept(client, 1977))
@@ -26625,14 +26666,11 @@ class GlobalGameTest(unittest.TestCase):
             web.clock = lambda: 10_005
             for branch, role in roles.items():
                 with self.connect(game, self.ticket(web, TEST_KEY)[1]) as client, self.subTest(branch=branch):
-                    assignment = dict(scalar_fields(dict(restore(client, role))[10954]))
-                    self.assertEqual((assignment[1], assignment[5]), (source.class_id, role))
-                    self.assertEqual(tuple(struct.unpack("<f", assignment[field])[0] for field in (6, 7, 8)),
-                                     return_position)
+                    verify_town_assignment(restore(client, role), role, return_position)
                     snapshot = list(scalar_fields(dict(scene_ready(client))[11306]))
                     self.assert_mission_entry(snapshot[0][1], 1977, 2)
                     done = [mask for field, mask in snapshot if field == 2]
-                    for mission in (branch, 224):
+                    for mission in (*starter_missions, branch, 224):
                         self.assertTrue(done[mission // 32] & (1 << (mission % 32)))
                     other = 257 if branch == 256 else 256
                     self.assertFalse(done[other // 32] & (1 << (other % 32)))
@@ -26640,7 +26678,7 @@ class GlobalGameTest(unittest.TestCase):
                     self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[113], 20)
                     turn_in(client, 224, allowed=False)
                     reward = dict(scalar_fields(dict(turn_in(client, 1977))[12432]))
-                    self.assertEqual(reward[10], 148 if branch == 257 else 88)
+                    self.assertEqual(reward[10], starting_silver + (148 if branch == 257 else 88))
                     turn_in(client, 1977, allowed=False)
 
     def test_lost_sword_follow_up_and_mirage_stone_survive_restart(self):

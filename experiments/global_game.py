@@ -7113,6 +7113,8 @@ class GameHandler(BaseRequestHandler):
 
         Each channel has its own cooldown so sending in BigWorld leaves ordinary
         World available. Defer the fanout until the account lock is released.
+        Only the copy sent to another world needs a composite ID. The client
+        displays a matching local role ID as its own message.
 
         Args:
             chat: Validated text and optional frame style.
@@ -7133,13 +7135,17 @@ class GameHandler(BaseRequestHandler):
         if self.server.chat_frame:
             with closing(self.server.world.connect()) as database:
                 style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
-        message = blob(1, content) + integer(2, channel) + blob(5, chat_actor(role))
-        if style is not None:
-            message += integer(9, style)
+        prefix = blob(1, content) + integer(2, channel)
+        suffix = integer(9, style) if style is not None else b""
+        message = prefix + blob(5, chat_actor(role)) + suffix
         if channel == WORLD_CHAT_CHANNEL:
             self.world_chat_author = (role["id"], role["level"])
         if channel == global_bigworld_chat.CHANNEL and self.server.chat_relay:
-            self.server.chat_relay.send(message)
+            if not 0 < role["id"] < 2**32:
+                return None
+            remote_id = (self.server.world_id << 32) | role["id"]
+            author = chat_actor(dict(role, id=remote_id))
+            self.server.chat_relay.send(prefix + blob(5, author) + suffix)
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 

@@ -33049,6 +33049,27 @@ class GlobalGameTest(unittest.TestCase):
                 drain(b, (12560, 10253))
                 drain(c, (12560, 10253))
 
+    def test_cross_world_identity_never_truncates_a_role_into_another_author(self):
+        """Keep local echoes intact and reject IDs too wide for the shared namespace."""
+        handler = object.__new__(GameHandler)
+        handler.account = Mock(id="local", public_chat_deadlines={})
+        handler.server = Mock(world_id=2**31 - 1, chat_frame=None)
+        handler.scene_acknowledged = True
+        for role_id in (2**32, 2**32 - 1):
+            handler.role_id = role_id
+            handler.server.role.return_value = {
+                "id": role_id, "name": "LakeWriter", "level": 35, "profession": 4, "sex": 0,
+            }
+            packet = handler.prepare_public_chat((b"Across", None), 22, 30)
+            if role_id == 2**32:
+                self.assertIsNone(packet)
+                self.assertEqual(handler.account.public_chat_deadlines, {})
+                handler.server.chat_relay.send.assert_not_called()
+            else:
+                self.assertEqual(dict(scalar_fields(dict(scalar_fields(packet))[5]))[1], role_id)
+                remote, = handler.server.chat_relay.send.call_args.args
+                self.assertEqual(dict(scalar_fields(dict(scalar_fields(remote))[5]))[1], 2**63 - 1)
+
     def test_authored_bigworld_chat_checks_levels_and_keeps_its_own_cooldown(self):
         """Deliver channel 22 between ready roles and keep its interval separate from World."""
         profile = {"server_level": 18, "minimum_server_level": 15, "minimum_role_level": 10,
@@ -33136,7 +33157,10 @@ class GlobalGameTest(unittest.TestCase):
                 for _, client in players:
                     result = self.take(client, 12560)
                     self.assertEqual((result[1], result[2], result[9]), (message.encode(), 22, 41))
-                    self.assertEqual(dict(scalar_fields(result[5]))[2], name)
+                    actor = dict(scalar_fields(result[5]))
+                    self.assertEqual(actor[2], name)
+                    world, author = (1, remote_author) if sender is first else (2, local_reader)
+                    self.assertEqual(actor[1], author if client is sender else (world << 32) | author)
             for _, client in players:
                 self.flush_commands(client)
         self.assertFalse(list(self.directory.glob("*.sock")))

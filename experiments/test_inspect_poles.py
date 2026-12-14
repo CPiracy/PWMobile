@@ -140,6 +140,20 @@ class ReadPolesTest(unittest.TestCase):
                     with self.subTest(bed=bed, start=a, lower=lower):
                         self.assertEqual(grid.supports_grounded_move(a, b, allow_swim=True), allowed)
 
+    def test_submerged_platform_separates_water_above_and_below_it(self):
+        floor, platform, water = (150, 0), (350, 220), (500, 125)
+        below, inside, above = (0.25, 1.8, 0.25), (0.25, 2.7, 0.25), (0.25, 4.0, 0.25)
+        for solids in ((floor, platform), (platform, floor)):
+            with self.subTest(solids=solids):
+                cell = struct.pack("<IBB", 0, 2, 1)
+                cell += b"".join(struct.pack("<HH", *span) for span in (*solids, water))
+                grid = PoleGrid(HEADER + cell * 2)
+                self.assertFalse(grid.in_water(inside))
+                for start, end in ((below, above), (above, below)):
+                    self.assertTrue(grid.in_water(start))
+                    self.assertFalse(grid.supports_grounded_move(start, end, allow_swim=True))
+                    self.assertTrue(grid.supports_grounded_move(start, (0.75, start[1], 0.25), allow_swim=True))
+
     def test_swimming_stays_between_the_surface_and_solid_bed(self):
         wet = struct.pack("<IBBHHHH", 0, 1, 1, 200, 150, 390, 175)
         dry = struct.pack("<IBBHH", 0, 1, 0, 200, 150)

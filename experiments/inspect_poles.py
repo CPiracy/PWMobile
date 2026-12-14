@@ -123,7 +123,7 @@ class PoleGrid:
         return any(bed <= y <= surface for bed, surface in self.water_layers(x, z))
 
     def water_layers(self, x, z):
-        """Include both centimetre bounds and their wire float representations above solid beds."""
+        """Split water at solid spans and include each wet boundary at wire precision."""
         cell = self.cell_at(x, z)
         if cell is None:
             return
@@ -131,13 +131,20 @@ class PoleGrid:
         header = self.offsets[ix * self.nz + iz]
         main, water = CELL.unpack_from(self.payload, header)
         start = header + CELL.size
-        solids = tuple(INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)
-                       for index in range(main)) if water else ()
+        if not water:
+            return
+        solids = sorted(INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)[::-1]
+                        for index in range(main))
         for index in range(main, main + water):
             surface, bed = INTERVAL.unpack_from(self.payload, start + index * INTERVAL_BYTES)
-            for top, bottom in solids:
-                if bottom <= bed <= top:
-                    bed = top
+            for bottom, top in solids:
+                if bottom > surface:
+                    break
+                if top <= bed or top <= bottom:
+                    continue
+                if bottom > bed:
+                    yield wire_interval(bed / 100, bottom / 100)
+                bed = top
             if bed <= surface:
                 yield wire_interval(bed / 100, surface / 100)
 

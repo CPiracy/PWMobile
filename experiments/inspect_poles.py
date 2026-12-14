@@ -23,6 +23,12 @@ INTERVAL_BYTES = 4
 WIRE_HEIGHT = struct.Struct("<f")
 
 
+def wire_interval(low, high):
+    """Include the float32 representations of both closed height limits."""
+    return (min(low, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(low))[0]),
+            max(high, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(high))[0]))
+
+
 def read_poles(payload, *, cell_offsets=None, populated_region_cells=None):
     """Return layout counts for a complete navigation stream."""
     limit = len(payload)
@@ -133,9 +139,7 @@ class PoleGrid:
                 if bottom <= bed <= top:
                     bed = top
             if bed <= surface:
-                low, high = bed / 100, surface / 100
-                yield (min(low, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(low))[0]),
-                       max(high, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(high))[0]))
+                yield wire_interval(bed / 100, surface / 100)
 
     def on_ground_or_water(self, position):
         """Accept a position supported by the ground or a water interval."""
@@ -178,10 +182,15 @@ class PoleGrid:
         floor = self.base_surface(x, z)
         return floor is not None and math.isfinite(y) and y + self.step >= floor
 
+    def ground_layers(self, x, z):
+        """Yield the supported height interval around each ground surface."""
+        for height in self.surfaces_at(x, z):
+            yield wire_interval(height - self.step, height + self.step)
+
     def on_surface(self, position):
         """Check whether a position is within one cell of a base surface height."""
         x, y, z = position
-        return any(abs(y - height) <= self.step for height in self.surfaces_at(x, z))
+        return any(low <= y <= high for low, high in self.ground_layers(x, z))
 
     def supports_grounded_move(self, start, end, *, allow_swim=False):
         """Check a straight movement segment for continuous ground or water contact."""
@@ -210,7 +219,7 @@ class PoleGrid:
             middle = (left + right) / 2
             cx, cz = x + dx * middle, z + dz * middle
             low, high = sorted((y + dy * left, y + dy * right))
-            layers = [(h - self.step, h + self.step) for h in self.surfaces_at(cx, cz)]
+            layers = list(self.ground_layers(cx, cz))
             if allow_swim:
                 layers.extend(self.water_layers(cx, cz))
             for bottom, top in sorted(layers):

@@ -88,6 +88,24 @@ class ReadPolesTest(unittest.TestCase):
             self.assertTrue(grid.supports_grounded_move(a, b))
             self.assertFalse(grid.supports_grounded_move(a, (b[0], b[1], b[2] + 0.01)))
 
+    def test_ground_contact_accepts_wire_edges_and_rejects_the_next_float(self):
+        """Keep both ends of a horizontal step on the same closed height interval."""
+        header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 400.0, 2, 1)
+        for surface, direction in ((31467, 1), (28577, -1)):
+            grid = PoleGrid(header + struct.pack("<IBBHH", 0, 1, 0, surface, 100) * 2)
+            limit = surface / 100 + direction * grid.step
+            bits, = struct.unpack("<I", struct.pack("<f", limit))
+            edge, = struct.unpack("<f", struct.pack("<I", bits))
+            outside, = struct.unpack("<f", struct.pack("<I", bits + direction))
+            with self.subTest(limit=limit):
+                self.assertGreater((edge - limit) * direction, 0)
+                self.assertTrue(grid.on_surface((0.25, limit, 0.25)))
+                self.assertTrue(grid.on_surface((0.25, edge, 0.25)))
+                self.assertFalse(grid.on_surface((0.25, outside, 0.25)))
+                for swim in (True, False):
+                    self.assertTrue(grid.supports_grounded_move((0.25, edge, 0.25), (0.75, edge, 0.25),
+                                                                allow_swim=swim))
+
     def test_swimming_includes_wire_rounded_edges_but_not_adjacent_floats(self):
         """Accept each boundary encoded as a client float without adding a tolerance band."""
         header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 400.0, 2, 1)

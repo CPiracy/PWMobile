@@ -167,6 +167,17 @@ class CujuRoundRoutingTest(unittest.TestCase):
                     "SELECT round_id FROM global_cuju_entries WHERE character_id = ?", (roles["local"],),
                 ).fetchone())
 
+            status, state = request(web.server_port, "POST", "/world/round", connected["third"]["token"],
+                                    {"action": "leave", "round_id": second})
+            self.assertEqual(status, 200, state)
+            players = (roles["local"], roles["second"])
+            self.signup(client, roles["local"], first, players)
+            self.signup(connected["second"]["client"], roles["second"], first, players)
+            excluded = connected["third"]["client"]
+            excluded.send(10120)
+            self.assertTrue({10954, 13041, 10068}.isdisjoint(dict(self.replies(excluded))))
+            self.assertEqual(game.role("third", roles["third"])["scene_class"], LOBBY)
+
 
 if __name__ == "__main__":
     unittest.main()

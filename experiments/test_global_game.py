@@ -32584,6 +32584,73 @@ class GlobalGameTest(unittest.TestCase):
                         "SELECT 1 FROM sqlite_schema WHERE name = 'global_chat_frames'",
                     ).fetchone())
 
+    def test_world_dictation_delivers_text_and_resolves_only_delivered_voice_references(self):
+        """Keep transcripts usable without audio and scope references to the original audience."""
+        factory = partial(GlobalGameServer, voice_input=True)
+        config = {223: 1, 587: 0, 592: 0, 626: 1, 733: 0}
+        caption = text(1, "Meet at the bridge") + integer(2, 1)
+        attachment = text(3, "local_clip-001") + integer(4, 3)
+        with self.serve(world_chat_cooldown=0, game_factory=factory) as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for key, name in ((TEST_KEY, "VoiceSender"), (OTHER_KEY, "VoiceListener")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                role = self.create(client, name)
+                self.read_scene(client, role, config=config)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+                clients.append(client)
+                roles.append(role)
+            sender, listener = clients
+            for invalid in (text(3, "missing_duration"), integer(4, 2), attachment + integer(4, 4),
+                            text(3, "https://example.invalid/clip") + integer(4, 3)):
+                sender.send(10879, caption + invalid)
+                self.flush_commands(sender)
+            sender.send(10879, caption)
+            for client in clients:
+                message = self.take(client, 12560)
+                self.assertEqual(message[1], b"Meet at the bridge")
+                self.assertNotIn(3, message)
+                self.assertNotIn(4, message)
+            for prefix in (b"", text(1, "")):
+                sender.send(10879, prefix + integer(2, 1) + attachment)
+                voice = self.take(listener, 12560)
+                self.assertEqual(self.take(sender, 12560), voice)
+                self.assertEqual((voice[1], voice[2], voice[4]), (b"[Voice]", 1, 3))
+                listener.send(10212, integer(1, voice[3]) + integer(2, 1) + integer(3, roles[0]))
+                self.assertEqual(self.take(listener, 12415), {1: voice[3], 2: b"local_clip-001"})
+            sender.send(10879, caption + attachment)
+            sent = self.take(sender, 12560)
+            received = self.take(listener, 12560)
+            self.assertEqual(sent, received)
+            self.assertEqual((received[1], received[2], received[4]), (b"Meet at the bridge", 1, 3))
+            index = received[3]
+            self.assertGreater(index, 0)
+            request = integer(1, index) + integer(2, 1) + integer(3, roles[0])
+            for invalid in (integer(1, index) + integer(2, 0) + integer(3, roles[0]),
+                            integer(1, index) + integer(2, 1) + integer(3, roles[1]),
+                            request + integer(1, index)):
+                listener.send(10212, invalid)
+                self.flush_commands(listener)
+            listener.send(10212, request + integer(4, 0))
+            self.assertEqual(self.take(listener, 12415), {1: index, 2: b"local_clip-001"})
+            with closing(web.connect()) as database, database:
+                database.execute("INSERT INTO local_chat_blocks VALUES (?, ?)", (roles[1], roles[0]))
+            listener.send(10212, request)
+            self.flush_commands(listener)
+            sender.send(10879, caption + attachment)
+            hidden = self.take(sender, 12560)[3]
+            self.flush_commands(listener)
+            with closing(web.connect()) as database, database:
+                database.execute("DELETE FROM local_chat_blocks")
+            listener.send(10212, integer(1, hidden) + integer(2, 1) + integer(3, roles[0]))
+            self.flush_commands(listener)
+            with patch("global_game.monotonic", return_value=monotonic() + 121):
+                listener.send(10212, request)
+                self.flush_commands(listener)
+
     def test_world_chat_delivers_author_identity_to_ready_roles_without_peer_account_lock(self):
         config = {223: 1, 587: 0, 592: 0, 733: 0}
         world = integer(2, 1)
@@ -33420,6 +33487,7 @@ class GlobalGameTest(unittest.TestCase):
                     b"\x0a\x01\xff" + world, b"\x0dABCD" + world, b"\x0a",
                     text(1, "Nearby") + integer(2, 0), text(1, "BigWorld") + integer(2, 22),
                     valid + integer(2, 1), valid + text(5, "Another author"), valid + integer(9, 2**31),
+                    valid + text(3, "local_clip-001") + integer(4, 3),
                 ):
                     with self.subTest(payload=invalid[:24]):
                         client.send(10879, invalid)

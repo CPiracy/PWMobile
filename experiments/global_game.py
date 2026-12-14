@@ -8,6 +8,7 @@ from itertools import chain, count
 import json
 import math
 from pathlib import Path
+import re
 import secrets
 from socketserver import BaseRequestHandler, ThreadingTCPServer
 import sqlite3
@@ -362,6 +363,8 @@ OPEN_SILVER_COIN_EXCHANGE = 229
 WORLD_CHAT_ENERGY_COST = 592
 WORLD_CHAT_COOLDOWN = 733
 SEND_WORLD_CHAT = 10879
+REQUEST_WORLD_VOICE = 10212
+RECEIVE_WORLD_VOICE = 12415
 RECEIVE_WORLD_CHAT = 12560
 USE_LOUDSPEAKER = 11284
 REQUEST_CHAT_PLAYER_INFO = 11926
@@ -547,22 +550,42 @@ def plain_chat_request(payload, channel, *, channel_parameter=None):
     wire_types = TEAM_CHAT_WIRE_TYPES if channel == TEAM_CHAT_CHANNEL else WORLD_CHAT_WIRE_TYPES
     if channel_parameter is not None:
         wire_types = wire_types | {7: 0}
+    values = chat_fields(payload, channel, wire_types)
+    if not values or not values.get(1):
+        return None
+    if channel_parameter is not None and values.get(7, channel_parameter) != channel_parameter:
+        return None
+    return values[1], values.get(9)
+
+
+def chat_fields(payload, channel, wire_types):
+    """Validate shared text, style and channel fields before checking the message kind."""
     try:
         fields = list(scalar_fields(payload, wire_types=wire_types))
         values = dict(fields)
         content = values.get(1, b"")
-        if len(values) != len(fields) or values.get(2) != channel or not 1 <= len(content) <= MAX_WORLD_CHAT_BYTES:
+        if len(values) != len(fields) or values.get(2) != channel or len(content) > MAX_WORLD_CHAT_BYTES:
             return None
         decoded = content.decode("utf-8")
     except (IndexError, ValueError):
         return None
-    if not decoded.isprintable() or not decoded.strip():
-        return None
-    if channel_parameter is not None and values.get(7, channel_parameter) != channel_parameter:
+    if content and (not decoded.isprintable() or not decoded.strip()):
         return None
     if any(MAX_STAT < values.get(field, 0) < 2**64 - 2**31 for field in (7, 9)):
         return None
-    return content, values.get(9)
+    return values
+
+
+def world_voice_request(payload):
+    """Read an optional caption and opaque recording reference without fetching any file."""
+    values = chat_fields(payload, WORLD_CHAT_CHANNEL, WORLD_CHAT_WIRE_TYPES | {3: 2, 4: 0})
+    if not values:
+        return None
+    file_id = values.get(3, b"")
+    duration = values.get(4, 0)
+    if not re.fullmatch(rb"[A-Za-z0-9_-]{1,256}", file_id) or not 0 < duration <= MAX_STAT:
+        return None
+    return (values.get(1) or b"[Voice]", values.get(9)), file_id, duration
 
 
 def item_link_chat_request(payload, channel):
@@ -1720,6 +1743,15 @@ class PreparedGuildHornChat:
 
 
 @dataclass(frozen=True)
+class PreparedWorldVoice:
+    """Hold the file reference separately from the visible World message."""
+
+    payload: bytes
+    index: int
+    file_id: bytes
+
+
+@dataclass(frozen=True)
 class PreparedItemLinkChat:
     content: bytes
     author: bytes
@@ -1815,6 +1847,7 @@ class GameHandler(BaseRequestHandler):
         self.weekly_recharge_start = None
         self.copy_mount = None
         self.send_lock = Lock()
+        self.world_voice_receipts = deque(maxlen=MAX_WORLD_CHAT_LINKS)
         self.nonce = secrets.randbelow(2**30 - 1) + 1
         self.request.settimeout(8)
         try:
@@ -2755,6 +2788,17 @@ class GameHandler(BaseRequestHandler):
             elif (self.server.world_chat_cooldown is not None
                   and (chat := plain_chat_request(payload, WORLD_CHAT_CHANNEL)) is not None):
                 return self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
+            elif (self.server.voice_input and self.server.world_chat_cooldown is not None
+                  and (voice := world_voice_request(payload)) is not None):
+                chat, file_id, duration = voice
+                message_body = self.prepare_public_chat(chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown)
+                if message_body is not None:
+                    index = next(self.server.world_voice_indices)
+                    return PreparedWorldVoice(message_body + integer(3, index) + integer(4, duration),
+                                              index, file_id)
+            return
+        if message == REQUEST_WORLD_VOICE and self.server.voice_input:
+            self.send_world_voice_reference(transform(body, self.nonce))
             return
         if message == CHATLINK_DOWNLOAD and self.server.scene_players:
             if (self.scene_acknowledged and not self.role_selection_pending
@@ -7068,6 +7112,28 @@ class GameHandler(BaseRequestHandler):
         self.account.public_chat_deadlines[channel] = now + cooldown
         return message
 
+    def send_world_voice_reference(self, payload):
+        """Return a delivered recording reference while the recipient can still hear its author."""
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0, 4: 0}))
+        except (IndexError, ValueError):
+            return
+        values = dict(fields)
+        if (len(fields) != len(values) or values.get(2) != WORLD_CHAT_CHANNEL
+                or values.get(4, 0) not in (0, 2**64 - 1) or not self.scene_acknowledged
+                or self.role_selection_pending):
+            return
+        index, author = values.get(1), values.get(3)
+        with self.send_lock:
+            file_id = next((file_id for key, sender, file_id, expiry in reversed(self.world_voice_receipts)
+                            if key == index and sender == author and expiry > monotonic()), None)
+        if file_id is None:
+            return
+        with closing(self.server.world.connect()) as database:
+            if local_friends.blocks_private_chat(database, self.role_id, author):
+                return
+        self.reply(RECEIVE_WORLD_VOICE, integer(1, index) + blob(2, file_id), expected_player=self.scene_player)
+
     def prepare_item_link_chat(self, chat, channel):
         """Prepare one owned item link for Nearby, Guild or World chat.
 
@@ -7702,6 +7768,7 @@ class GameHandler(BaseRequestHandler):
             self.star_shift_draft = None
             self.entry_friend_list = None
             self.role_id = None
+            self.world_voice_receipts.clear()
             self.world_chat_author = None
             self.selected_mount_skin = None
             self.costume_visual = None
@@ -8309,6 +8376,7 @@ class GameHandler(BaseRequestHandler):
             self.weekly_recharge_start = None
             if role["id"] != self.role_id:
                 self.world_chat_author = None
+                self.world_voice_receipts.clear()
                 self.mail_expirations.clear()
         self.set_scene_player(None)
         if leaving_cuju_round_id is not None:
@@ -8865,7 +8933,7 @@ class GlobalGameServer(ThreadingTCPServer):
             title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
             test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
             nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
-            voice_input: Show the client voice input button without providing speech recognition.
+            voice_input: Enable the microphone UI and World clip references without speech recognition.
             test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
             test_guild_auction: Enable the authored Guild League listings and bids.
             test_guild_auction_membership_24h: Require a full day of accepted membership for Guild League bids.
@@ -9472,6 +9540,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.world_chat_links_lock = Lock()
         self.world_chat_links = {}
         self.next_world_chat_link_index = 1
+        self.world_voice_indices = count(1)
         self.partnership_divorce_requests = {}
         self.partnership_divorce_lock = Lock()
         self.practice_score_lock = Lock()
@@ -10889,7 +10958,7 @@ class GlobalGameServer(ThreadingTCPServer):
         roles before the writer sends the message invalidates that delivery.
 
         Args:
-            payload: Encoded public chat from the dispatching account.
+            payload: Public chat bytes or a World message with a recording reference.
             local_author_id: Local sender, omitted when a peer world owns the ID.
         """
         blocked = set()
@@ -10901,12 +10970,19 @@ class GlobalGameServer(ThreadingTCPServer):
         else:
             with self.connections_lock:
                 recipients = tuple((handler, None) for handler in self.connections)
+        receipt = None
+        if isinstance(payload, PreparedWorldVoice):
+            receipt = (payload.index, local_author_id, payload.file_id, monotonic() + WORLD_CHAT_LINK_TTL)
+            payload = payload.payload
         for handler, player in recipients:
             recipient_id = player.role["id"] if player is not None else handler.role_id
             if recipient_id in blocked:
                 continue
             try:
-                handler.reply(RECEIVE_WORLD_CHAT, payload, expected_player=player)
+                on_sent = None
+                if receipt is not None:
+                    on_sent = lambda peer=handler: peer.world_voice_receipts.append(receipt)
+                handler.reply(RECEIVE_WORLD_CHAT, payload, expected_player=player, on_sent=on_sent)
             except OSError:
                 pass
 

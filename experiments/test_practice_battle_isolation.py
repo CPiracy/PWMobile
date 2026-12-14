@@ -141,8 +141,10 @@ class PracticeBattleIsolationTest(unittest.TestCase):
                                global_practice_battle.UPGRADE_SCHEMA):
                     database.execute(schema)
                 old = admission(1000, [1, 2])
-                database.execute("INSERT INTO global_practice_match_entries VALUES (?, ?, ?, ?)",
-                                 (1, arena.class_id, old.battle_entry_key(arena), 9460))
+                database.execute("""
+                    INSERT INTO global_practice_match_entries (character_id, scene_class, match_key, lobby_class)
+                    VALUES (?, ?, ?, ?)
+                """, (1, arena.class_id, old.battle_entry_key(arena), 9460))
                 old_hp = 0 if finished else 4
                 database.execute("INSERT INTO global_combat_targets VALUES (?, ?, ?, ?, ?)",
                                  (1, arena.class_id, arena.instance, target, old_hp))

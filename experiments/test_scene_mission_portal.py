@@ -137,8 +137,13 @@ class SceneMissionPortalTest(unittest.TestCase):
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + cell * 3)
         route = {"portal_id": portal_id, "mission_id": mission_id, "source": list(start),
                  "radius": 0.2, "destination": list(arrival), "requires_clear": True}
+        other = (0.75, 2.5, 0.25)
+        alternate = route | {"portal_id": portal_id + 1, "destination": list(other)}
+        with self.assertRaises(ValueError):
+            Scene(scene_id, start, ground=ground, copy_progress=True, copy_deadline=1100,
+                  exit_to=exit_id, mission_portal=[route, route])
         copy = Scene(scene_id, start, ground=ground, require_ground_contact=True,
-                     exit_to=exit_id, copy_progress=True, copy_deadline=1100, mission_portal=route,
+                     exit_to=exit_id, copy_progress=True, copy_deadline=1100, mission_portal=[route, alternate],
                      copy_reward={"role_ids": [1, 2], "item_id": reward, "quantity": 1},
                      npcs=(SceneNpc(target, target + 10, (0.75, 2.5, 0.25), 1, 2),))
         quest = {"scene_class": scene_id, "mission_id": mission_id,
@@ -157,11 +162,11 @@ class SceneMissionPortalTest(unittest.TestCase):
                         quest=quest, combat=combat, starting_stats=fixture.LAB_STARTING_STATS,
                         accounts=accounts, bag={"slots": 1, "items": {str(reward): {"max_stack": 1, "bound": False}}})
 
-        def verify_door(client, role_id, expected):
-            client.send(11800, request)
+        def verify_door(client, role_id, expected, door=request):
+            client.send(11800, door)
             packets = [(message, payload) for message, payload in self.replies(client)
                        if message in (12856, 11804)]
-            if expected == arrival:
+            if expected != start:
                 coordinates = fixture.position(expected, 2)
                 forced = integer(1, role_id) + coordinates + integer(5, 0) + integer(6, -1)
                 self.assertEqual(packets, [(12856, forced), (11804, integer(1, 2))])
@@ -192,6 +197,8 @@ class SceneMissionPortalTest(unittest.TestCase):
             victor.send(12890, integer(1, skill) + integer(2, target))
             self.assertIn(11977, [message for message, _ in self.replies(victor)])
             verify_door(visitor, 3, start)
+            verify_door(visitor, 3, start, integer(1, portal_id + 1))
+            verify_door(member, 2, start, integer(1, portal_id + 2))
             verify_door(member, 2, arrival)
 
         with serve() as (web, game):
@@ -208,7 +215,7 @@ class SceneMissionPortalTest(unittest.TestCase):
                 self.assertEqual(self.read_scene(client, 1, class_id=scene_id), start)
                 client.send(10276, integer(1, 1))
                 self.replies(client)
-                verify_door(client, 1, arrival)
+                verify_door(client, 1, other, integer(1, portal_id + 1))
 
     def test_shared_victory_portal_needs_an_explicit_roster_but_no_reward(self):
         """Use the authored readiness roster when the copy has no item reward."""

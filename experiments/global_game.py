@@ -982,7 +982,7 @@ class Scene:
     jump_landing: global_jump.LandingProfile | dict[str, object] | None = None
     wedding_scene_class: int | None = None
     wedding_booking_guest_id: int | None = None
-    mission_portal: MissionPortal | dict[str, object] | None = None
+    mission_portal: MissionPortal | dict[str, object] | list | tuple[MissionPortal, ...] | None = None
     home_function_upgrade: HomeFunctionUpgrade | dict[str, int] | None = None
     home_stats: HomeStats | dict[str, int] | None = None
     home_furniture_id: int | None = None
@@ -1136,15 +1136,17 @@ class Scene:
                 raise ValueError("Jump landing requires practice jump")
             if not isinstance(landing, global_jump.LandingProfile):
                 object.__setattr__(self, "jump_landing", global_jump.LandingProfile.parse(landing, self.ground))
-        if (portal := self.mission_portal) is not None:
-            if not isinstance(portal, MissionPortal):
-                portal = MissionPortal.parse(portal)
-            if portal.requires_clear and not self.copy_progress:
+        if self.mission_portal is not None:
+            portals = tuple(entry if isinstance(entry, MissionPortal) else MissionPortal.parse(entry)
+                            for entry in self.mission_portals)
+            if not portals or len({portal.portal_id for portal in portals}) != len(portals):
+                raise ValueError("A scene requires distinct mission portal IDs")
+            if not self.copy_progress and any(portal.requires_clear for portal in portals):
                 raise ValueError("A shared victory portal requires copy progress")
-            if self.ground is None or not all(self.ground.on_surface(point)
+            if self.ground is None or not all(self.ground.on_surface(point) for portal in portals
                                               for point in (portal.entrance.position, portal.destination)):
                 raise ValueError("Mission portal requires ground surfaces at both ends")
-            object.__setattr__(self, "mission_portal", portal)
+            object.__setattr__(self, "mission_portal", portals[0] if len(portals) == 1 else portals)
         if self.home_function_upgrade is not None and not isinstance(self.home_function_upgrade, HomeFunctionUpgrade):
             object.__setattr__(self, "home_function_upgrade", HomeFunctionUpgrade.parse(self.home_function_upgrade))
         if self.home_furniture_id is not None and (
@@ -1164,6 +1166,15 @@ class Scene:
     def home_layout_origin(self):
         """Return the configured furniture origin or the scene spawn for legacy profiles."""
         return self.spawn if self.home_grid_origin is None else self.home_grid_origin
+
+    @property
+    def mission_portals(self):
+        """Return all configured routes, including legacy single-door profiles."""
+        if self.mission_portal is None:
+            return ()
+        if isinstance(self.mission_portal, (list, tuple)):
+            return self.mission_portal
+        return (self.mission_portal,)
 
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
@@ -7709,8 +7720,8 @@ class GameHandler(BaseRequestHandler):
             payload: Unmasked request containing the portal ID.
         """
         scene, role_id = self.scene, self.role_id
-        portal = scene.mission_portal
-        if (payload != integer(1, portal.portal_id) or self.role_selection_pending
+        portal = next((route for route in scene.mission_portals if payload == integer(1, route.portal_id)), None)
+        if (portal is None or self.role_selection_pending
                 or not portal.entrance.contains(self.position)
                 or self.practice_aircraft is not None or self.airbus_ride is not None or self.copy_mount is not None
                 or self.server.active_handler(self.account, role_id) is not self):
@@ -8964,7 +8975,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.phoenix_readiness = global_phoenix.Readiness(phoenix.phoenix_admission_roles)
         self.copy_portal_roles = {}
         for profile in profiles:
-            if profile.mission_portal is None or not profile.mission_portal.requires_clear:
+            if not any(portal.requires_clear for portal in profile.mission_portals):
                 continue
             roles = ()
             if profile.copy_reward is not None:

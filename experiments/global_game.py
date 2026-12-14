@@ -218,6 +218,14 @@ CUJU_ENTRY_SCHEMA = """
         lobby_class INTEGER NOT NULL
     )
 """
+PRACTICE_MATCH_ENTRY_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS global_practice_match_entries (
+        character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+        scene_class INTEGER NOT NULL,
+        match_key TEXT NOT NULL,
+        lobby_class INTEGER NOT NULL
+    )
+"""
 PRACTICE_BATTLE_REWARD_SCHEMA = """
     CREATE TABLE IF NOT EXISTS global_practice_battle_reward_receipts (
         scene_class INTEGER NOT NULL,
@@ -913,6 +921,18 @@ class PracticeAdmission:
             Whether the second configured side goes first on the wire.
         """
         return self.scene_class == GUILD_LEAGUE_SCENE and role_id == self.role_ids[1]
+
+    def battle_entry_key(self, scene):
+        """Encode the timed match and ordered sides stored for a reconnect.
+
+        Args:
+            scene: Arena bound to this timed battle.
+
+        Returns:
+            The persistent match identity for the authorized scene entry.
+        """
+        return json.dumps((scene.instance, self.battle.start_at, self.role_ids, self.guild_ids,
+                           tuple(army.id for army in self.battle.armies)))
 
     def allows_new_entry(self, database, role_id, scene, now):
         """Check an invited role against the match state in the write transaction."""
@@ -8036,7 +8056,8 @@ class GameHandler(BaseRequestHandler):
                    integer(1, TOURNAMENT_DIALOG_ID) + integer(2, 1) + integer(3, int(claimed is None)))
 
     def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
-                    entry_position=None, starting_missions=(), airbus_ride=None, practice_lobby=None):
+                    entry_position=None, starting_missions=(), airbus_ride=None, practice_lobby=None,
+                    observe_match=False):
         """Persist the scene entry and publish it to the client.
 
         Discard any cast from the previous scene. A copy that announces its
@@ -8053,6 +8074,7 @@ class GameHandler(BaseRequestHandler):
             starting_missions: Missions to publish on entry.
             airbus_ride: Active authored ride to preserve across a checked boundary.
             practice_lobby: Source profile whose admission applies to a new match entry.
+            observe_match: Whether a server transfer records entry to the current timed match.
 
         Raises:
             sqlite3.Error: A scene entry could not be saved outside a retryable ride.
@@ -8072,8 +8094,8 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
-        if destination is None and scene.class_id == CUJU_SCENE and self.server.cuju_lobbies:
-            scene = self.server.restore_cuju_scene(role["id"], scene)
+        if destination is None and scene.class_id in self.server.match_lobbies:
+            scene = self.server.restore_match_scene(role["id"], scene)
         if destination is None and self.server.wedding_route is not None and scene is self.server.wedding_route[1]:
             role, scene = self.server.restore_wedding_scene(self.account.id, role)
             saved_class = role["scene_class"]
@@ -8119,7 +8141,7 @@ class GameHandler(BaseRequestHandler):
                 clear_maze_phase=(self.server.maze_phase_checkpoint is not None
                                   and getattr(self, "scene", None) is not None
                                   and self.scene.class_id == MAZE_SCENE_CLASS and scene.practice_maze),
-                practice_lobby=practice_lobby,
+                practice_lobby=practice_lobby, observe_match=observe_match,
             )
         except sqlite3.Error as error:
             if airbus_ride is None:
@@ -9129,9 +9151,11 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(admission.scene_class == origin or admission.scene_class not in self.scenes
                for origin, admission in admissions.items()):
             raise ValueError("Practice admission requires a different registered destination scene")
-        self.cuju_lobbies = {origin: self.scenes[origin] for origin, admission in admissions.items()
-                             if admission.scene_class == CUJU_SCENE
-                             and self.scenes[CUJU_SCENE].ball_round_id is not None}
+        self.match_lobbies = {}
+        for origin, admission in admissions.items():
+            arena = self.scenes[admission.scene_class]
+            if admission.battle is not None or (arena.class_id == CUJU_SCENE and arena.ball_round_id is not None):
+                self.match_lobbies.setdefault(arena.class_id, {})[origin] = self.scenes[origin]
         self.practice_battles = {admission.scene_class: admission for admission in admissions.values()
                                  if admission.battle is not None}
         admission_counts = Counter(admission.scene_class for admission in admissions.values())
@@ -9314,6 +9338,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
             """)
             database.execute(CUJU_ENTRY_SCHEMA)
+            database.execute(PRACTICE_MATCH_ENTRY_SCHEMA)
             if self.maze_phase_checkpoint is not None:
                 database.execute(MAZE_PHASE_SCHEMA)
             columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
@@ -11584,29 +11609,39 @@ class GlobalGameServer(ThreadingTCPServer):
                 return restored | {"revival_silver": balance}
             return self.save_copy_position(database, account_id, restored, scene)
 
-    def restore_cuju_scene(self, role_id, arena):
-        """Restore the entered match or its lobby when the arena was reused.
+    def restore_match_scene(self, role_id, arena):
+        """Restore the recorded match or return to its configured lobby.
 
         Args:
             role_id: Character whose scene is being restored.
-            arena: Configured Cuju arena for the current round.
+            arena: Arena profile for the currently configured match.
 
         Returns:
-            The same arena for the recorded round, or its configured lobby.
+            The arena for the same saved match, or a lobby for a new admission.
         """
+        lobbies = self.match_lobbies[arena.class_id]
         with closing(self.world.connect()) as database:
-            entry = database.execute("""
-                SELECT round_id, lobby_class FROM global_cuju_entries WHERE character_id = ?
-            """, (role_id,)).fetchone()
+            if arena.class_id == CUJU_SCENE and arena.ball_round_id is not None:
+                key = arena.ball_round_id
+                entry = database.execute("""
+                    SELECT round_id, lobby_class FROM global_cuju_entries WHERE character_id = ?
+                """, (role_id,)).fetchone()
+            else:
+                key = self.practice_battles[arena.class_id].battle_entry_key(arena)
+                entry = database.execute("""
+                    SELECT match_key, lobby_class FROM global_practice_match_entries
+                    WHERE character_id = ? AND scene_class = ?
+                """, (role_id, arena.class_id)).fetchone()
         if entry is not None:
-            if entry["round_id"] == arena.ball_round_id:
+            saved_key, origin = entry
+            if saved_key == key:
                 return arena
-            if lobby := self.cuju_lobbies.get(entry["lobby_class"]):
-                return lobby
-        return self.cuju_lobbies.get(arena.exit_to) or next(iter(self.cuju_lobbies.values()))
+            if origin in lobbies:
+                return lobbies[origin]
+        return lobbies.get(arena.exit_to) or next(iter(lobbies.values()))
 
     def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False,
-                            clear_maze_phase=False, reset_story=None, practice_lobby=None):
+                            clear_maze_phase=False, reset_story=None, practice_lobby=None, observe_match=False):
         """Save the destination and reconcile travel state before sending scene packets.
 
         Args:
@@ -11618,6 +11653,7 @@ class GlobalGameServer(ThreadingTCPServer):
             clear_maze_phase: Whether this verified exit clears the maze phase.
             reset_story: Accepted story to reset when leaving a timed attempt.
             practice_lobby: Source profile whose admission applies to a new match entry.
+            observe_match: Whether a server transfer records entry to the current timed match.
 
         Returns:
             The selected mount appearance if available, or PRACTICE_ADMISSION_DENIED for a refused match entry.
@@ -11627,7 +11663,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         leaving_cuju = role["scene_class"] == CUJU_SCENE and scene.class_id != CUJU_SCENE
         if (position is None and not clear_flight and not clear_maze_phase and reset_story is None
-                and practice_lobby is None and not leaving_cuju
+                and practice_lobby is None and not observe_match and not leaving_cuju
                 and (self.bag is None or not self.bag.mount_skins_enabled)):
             return None
         with closing(self.world.connect()) as database, database:
@@ -11640,7 +11676,11 @@ class GlobalGameServer(ThreadingTCPServer):
                         """, (role["id"], practice_lobby.class_id)).fetchone() is None
                         or not admission.allows_new_entry(database, role["id"], scene, self.world.clock())):
                     return PRACTICE_ADMISSION_DENIED
-                if practice_lobby.class_id in self.cuju_lobbies:
+            if observe_match:
+                admission = self.practice_battles[scene.class_id]
+                practice_lobby = next(iter(self.match_lobbies[scene.class_id].values()))
+            if practice_lobby is not None:
+                if scene.class_id == CUJU_SCENE and scene.ball_round_id is not None:
                     saved = database.execute("""
                         INSERT INTO global_cuju_entries (character_id, round_id, lobby_class) VALUES (?, ?, ?)
                         ON CONFLICT (character_id) DO UPDATE SET round_id = excluded.round_id,
@@ -11648,8 +11688,21 @@ class GlobalGameServer(ThreadingTCPServer):
                     """, (role["id"], scene.ball_round_id, practice_lobby.class_id))
                     if saved.rowcount != 1:
                         raise sqlite3.IntegrityError("Could not save Cuju entry")
+                elif admission.battle is not None:
+                    saved = database.execute("""
+                        INSERT INTO global_practice_match_entries (character_id, scene_class, match_key, lobby_class)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT (character_id) DO UPDATE SET scene_class = excluded.scene_class,
+                            match_key = excluded.match_key, lobby_class = excluded.lobby_class
+                    """, (role["id"], scene.class_id, admission.battle_entry_key(scene), practice_lobby.class_id))
+                    if saved.rowcount != 1:
+                        raise sqlite3.IntegrityError("Could not save practice match entry")
             if leaving_cuju:
                 database.execute("DELETE FROM global_cuju_entries WHERE character_id = ?", (role["id"],))
+            if role["scene_class"] != scene.class_id:
+                database.execute("""
+                    DELETE FROM global_practice_match_entries WHERE character_id = ? AND scene_class = ?
+                """, (role["id"], role["scene_class"]))
             if position is not None:
                 updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
                 if updated != 1:
@@ -12430,7 +12483,10 @@ class GlobalGameServer(ThreadingTCPServer):
             role = self.role(account_id, role_id)
             if role is None or (handler.scene.practice_recovery and role["hp"] == 0):
                 return False
-            handler.enter_scene(role, destination=scene)
+            observe_match = scene_class in self.practice_battles and (
+                scene_class != CUJU_SCENE or scene.ball_round_id is None
+            )
+            handler.enter_scene(role, destination=scene, observe_match=observe_match)
         return True
 
     def change_mission(self, account_id, role_id, quest, *, commit, from_interaction=False):

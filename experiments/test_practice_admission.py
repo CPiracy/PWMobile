@@ -116,3 +116,84 @@ class PracticeAdmissionTest(unittest.TestCase):
                                 verify_result(client)
                                 change_room(client, 10449, lobby_id, role)
                             verify_denied(client)
+
+    def test_reused_guild_league_arena_requires_admission_for_the_current_match(self):
+        """Keep a saved arena position tied to the match that admitted the role."""
+        start, lobby_id, arena_id = 1000, 9460, 147
+        arena = Scene(arena_id, (0, 0, 0), instance=46, exit_to=lobby_id)
+        accounts = fixture.ACCOUNTS | {"visitor": "synthetic-guild-league-rematch-key"}
+        factory = partial(GlobalGameServer, scene_players=True)
+        armies = [{"id": 9461, "name": "Cedar", "home": (0, 0, 0)},
+                  {"id": 9462, "name": "Birch", "home": (1, 0, 0)}]
+
+        def serve(match_start, participants):
+            """Start a server for the selected match using the same physical arena."""
+            lobby = Scene(lobby_id, (3, 0, 0), practice_admission={
+                "scene_class": arena_id, "role_ids": participants,
+                "battle": {"start_at": match_start, "armies": armies},
+            })
+            return self.serve(lobby, accounts=accounts, extra_scenes=(arena,), game_factory=factory)
+
+        def acknowledge(client):
+            """Receive all replies to acknowledgment of the current assignment."""
+            client.send(10276, integer(1, 1))
+            return dict(self.replies(client))
+
+        for case, match_start, participants in (("schedule", 2000, [1, 2]), ("roster", start, [2, 3])):
+            with self.subTest(case=case):
+                self.database = self.directory / f"guild-league-rematch-{case}.sqlite3"
+                with serve(start, [1, 2]) as (web, game):
+                    web.clock = lambda: start
+                    for role, key in enumerate(accounts.values(), start=1):
+                        with self.connect(game, self.ticket(web, key)[1]) as client:
+                            self.take(client, 10003)
+                            self.assertEqual(self.create(client, f"GuildLeague{role}"), role)
+                            self.read_scene(client, role, class_id=lobby_id)
+                            acknowledge(client)
+                            if role == 1:
+                                client.send(11449)
+                                assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
+                                self.assertEqual((assignment[1], assignment[2]), (arena_id, arena.instance))
+                                board = dict(scalar_fields(acknowledge(client)[11155]))
+                                self.assertEqual(board[3], start)
+
+                with serve(match_start, participants) as (web, game):
+                    web.clock = lambda: match_start
+                    with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                        self.take(client, 10003)
+                        client.send(11271, integer(1, 1))
+                        assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
+                        frames = acknowledge(client)
+                        board = dict(scalar_fields(frames.get(11155, b"")))
+                        self.assertEqual((assignment[1], assignment[2], board.get(3)), (lobby_id, 1, None))
+
+                        client.send(11449)
+                        entered = dict(self.replies(client))
+                        if 1 in participants:
+                            assignment = dict(scalar_fields(entered[10954]))
+                            self.assertEqual((assignment[1], assignment[2]), (arena_id, arena.instance))
+                            board = dict(scalar_fields(acknowledge(client)[11155]))
+                            self.assertEqual(board[3], match_start)
+                        else:
+                            self.assertTrue({10954, 11155, 13057, 10943}.isdisjoint(entered))
+                            self.assertTrue(game.transfer_role("local", 1, arena_id))
+                            assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
+                            self.assertEqual((assignment[1], assignment[2]), (arena_id, arena.instance))
+                            self.assertNotIn(11155, acknowledge(client))
+
+                    if 1 not in participants:
+                        with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                            self.take(client, 10003)
+                            client.send(11271, integer(1, 1))
+                            assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
+                            self.assertEqual((assignment[1], assignment[2]), (arena_id, arena.instance))
+                            self.assertNotIn(11155, acknowledge(client))
+
+                if 1 not in participants:
+                    with serve(match_start + 1000, participants) as (web, game):
+                        web.clock = lambda: match_start + 1000
+                        with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                            self.take(client, 10003)
+                            client.send(11271, integer(1, 1))
+                            assignment = dict(scalar_fields(dict(self.replies(client))[10954]))
+                            self.assertEqual((assignment[1], assignment[2]), (lobby_id, 1))

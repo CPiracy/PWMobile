@@ -52,12 +52,15 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
             self.take(client, 10408)
             self.take(client, 13062)
 
-        def acknowledge(client):
+        def acknowledge(client, auto_mount=0):
             client.send(10276, integer(1, 1))
             self.take(client, 11606)
-            self.take(client, 10431, repeated=True)
-            self.assertEqual(self.take(client, 12336), {1: 0, 2: no_mount})
+            wardrobe = self.take(client, 10431, repeated=True)
+            self.assertEqual(self.take(client, 12336), {1: auto_mount, 2: no_mount})
+            if auto_mount:
+                self.take(client, 12366)
             self.take(client, 12432)
+            return wardrobe
 
         with self.serve(scene, bag=bag,
                         starting_stats=fixture.EARLY_CONQUEST_STARTING_STATS,
@@ -140,6 +143,35 @@ class CostumeMountObserverSyncTest(unittest.TestCase):
                 self.assertEqual((snapshot[4], snapshot.get(7), snapshot[54], snapshot.get(58), snapshot.get(59)),
                                  (owner_id, mount_id, visuals[second_costume], mount_fashion, 100000022))
                 self.assertEqual(self.take(owner, 12507)[4], observer_id)
+
+                account = web.account_for_session("local")
+                with account.lock:
+                    handler = game.active_handler(account, owner_id)
+                    handler.enter_scene(game.role(account.id, owner_id), destination=isolated)
+                self.assertEqual(self.take(owner, 10528), {1: observer_id})
+                self.assertEqual(self.take(observer, 10528), {1: owner_id})
+                self.read_scene(owner, owner_id, class_id=isolated.class_id, include_config=False)
+                acknowledge(owner, auto_mount=mount_id)
+
+                with account.lock:
+                    handler = game.active_handler(account, owner_id)
+                    handler.enter_scene(game.role(account.id, owner_id), destination=scene)
+                self.take(owner, 10954)
+                owner_snapshot = self.take(owner, 12507)
+                self.assertEqual((owner_snapshot[4], owner_snapshot[54]),
+                                 (owner_id, visuals[second_costume]))
+                wardrobe = acknowledge(owner, auto_mount=mount_id)
+                selections = [value for tag, value in wardrobe if tag == 2]
+                visibility = [value for tag, value in wardrobe if tag == 3]
+                self.assertEqual(selections[2], second_costume)
+                self.assertEqual(visibility[2], 1)
+
+                observer_snapshot = self.take(observer, 12507)
+                self.assertEqual((observer_snapshot[4], observer_snapshot[54]),
+                                 (owner_id, visuals[second_costume]))
+                self.assertEqual(self.take(owner, 12507)[4], observer_id)
+                self.flush_commands(owner)
+                self.flush_commands(observer)
 
 
 if __name__ == "__main__":

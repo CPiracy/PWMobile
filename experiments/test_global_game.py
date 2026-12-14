@@ -29601,10 +29601,23 @@ class GlobalGameTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Scene(6, SPAWN, phoenix_min_level=15)
 
+    def test_phoenix_accepts_three_invited_roles_only_if_everyone_meets_the_level(self):
+        """Check the minimum party with a fourth role outside the instance."""
+        self.check_phoenix_admission(3)
+
     def test_phoenix_accepts_six_invited_roles_only_if_everyone_meets_the_level(self):
-        """Check the last invited role before readiness and again before committing the roster."""
-        accounts = {f"player{index}": f"phoenix-maximum-size-test-account-{index}" for index in range(7)}
-        roster = tuple(range(1, 7))
+        """Refuse a seventh invitation before checking the full party."""
+        self.check_phoenix_admission(6)
+
+    def check_phoenix_admission(self, size):
+        """Check the last invited role before readiness and again before committing the roster.
+
+        Args:
+            size: Number of participants, excluding the independent observer.
+        """
+        outsider = size + 1
+        accounts = {f"player{index}": f"phoenix-party-size-test-account-{index}" for index in range(outsider)}
+        roster = tuple(range(1, outsider))
         source = Scene(6, SPAWN, phoenix_readiness=True, phoenix_admission_roles=roster, phoenix_min_level=15)
         target, skill, reward = 8577121, 8577123, 8577201
         copy = Scene(43, SPAWN, instance=37, exit_to=6, copy_progress=True, copy_deadline=1100,
@@ -29637,13 +29650,14 @@ class GlobalGameTest(unittest.TestCase):
 
         def set_level(level):
             with closing(web.connect()) as database, database:
-                database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = 6", (level,))
+                database.execute("UPDATE global_role_stats SET level = ? WHERE character_id = ?", (level, roster[-1]))
 
         def agree():
-            for index, sender in enumerate(clients[:6]):
+            for index, sender in enumerate(clients[:size]):
                 sender.send(10426 if not index else 10137, go)
-                states = [1] * (index + 1) + [0] * (5 - index) if index < 5 else [4] * 6
-                for peer in clients[:6]:
+                remaining = size - index - 1
+                states = [1] * (index + 1) + [0] * remaining if remaining else [4] * size
+                for peer in clients[:size]:
                     view = until(peer, 11354)
                     self.assertEqual([value for field, value in view if field == 1], list(roster))
                     self.assertEqual([value for field, value in view if field == 2], states)
@@ -29679,7 +29693,8 @@ class GlobalGameTest(unittest.TestCase):
                 for peer in clients[:role]:
                     members = [value for field, value in until(peer, 11665) if field == 5]
                     self.assertEqual(members, list(roster[:role]))
-            leader.send(11649, integer(1, 7))
+            if size == 6:
+                leader.send(11649, integer(1, outsider))
             leader.send(10426, go)
             barrier()
             self.assertFalse(game.phoenix_readiness.attempts)
@@ -29700,7 +29715,7 @@ class GlobalGameTest(unittest.TestCase):
             set_level(15)
             now += 17
             agree()
-            for peer in clients[:6]:
+            for peer in clients[:size]:
                 scene = dict(until(peer, 10954))
                 self.assertEqual((scene[1], scene[2]), (43, 37))
                 until(peer, 12507)
@@ -29708,17 +29723,17 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(dict(until(peer, 11038))[1], 0)
             with closing(web.connect()) as database:
                 rooms = database.execute("SELECT scene_class, scene_instance FROM global_roles ORDER BY character_id")
-                self.assertEqual([tuple(row) for row in rooms], [(43, 37)] * 6 + [(6, None)])
+                self.assertEqual([tuple(row) for row in rooms], [(43, 37)] * size + [(6, None)])
 
             def claim(role):
                 return request(web.server_port, "POST", f"/characters/{role}/group-copy/reward", tokens[role], {})
 
             self.assertEqual(claim(1), (409, {"error": "group_copy_reward_not_ready"}))
             leader.send(12890, integer(1, skill) + integer(2, target))
-            for peer in clients[:6]:
+            for peer in clients[:size]:
                 self.assertEqual(dict(until(peer, 11038))[1], 1)
                 self.assertEqual(dict(until(peer, 11977)), {1: 1, 2: 43, 11: 83000})
-            self.assertEqual(claim(7), (404, {"error": "group_copy_reward_unavailable"}))
+            self.assertEqual(claim(outsider), (404, {"error": "group_copy_reward_unavailable"}))
             receipts = set()
             for role in roster:
                 status, result = claim(role)

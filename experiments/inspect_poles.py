@@ -20,6 +20,7 @@ REGION_CELL = struct.Struct("<4xhhBx")
 INTERVAL_TOP = struct.Struct("<H")
 INTERVAL = struct.Struct("<HH")
 INTERVAL_BYTES = 4
+WIRE_HEIGHT = struct.Struct("<f")
 
 
 def read_poles(payload, *, cell_offsets=None, populated_region_cells=None):
@@ -116,7 +117,7 @@ class PoleGrid:
         return any(bed <= y <= surface for bed, surface in self.water_layers(x, z))
 
     def water_layers(self, x, z):
-        """Yield water ranges with their beds raised above overlapping solids."""
+        """Include both centimetre bounds and their wire float representations above solid beds."""
         cell = self.cell_at(x, z)
         if cell is None:
             return
@@ -132,7 +133,9 @@ class PoleGrid:
                 if bottom <= bed <= top:
                     bed = top
             if bed <= surface:
-                yield bed / 100, surface / 100
+                low, high = bed / 100, surface / 100
+                yield (min(low, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(low))[0]),
+                       max(high, WIRE_HEIGHT.unpack(WIRE_HEIGHT.pack(high))[0]))
 
     def on_ground_or_water(self, position):
         """Accept a position supported by the ground or a water interval."""

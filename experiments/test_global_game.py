@@ -15612,6 +15612,31 @@ class GlobalGameTest(unittest.TestCase):
                 self.assertEqual(self.take(client, 12354)[1], 0)
                 self.assertEqual(self.read_scene(client, role), destination)
 
+    def test_initial_world_retry_restores_the_roster_on_the_same_port(self):
+        """Retry the first connection after downtime and enter the saved role once."""
+        with self.serve() as (web, game):
+            role = game.create_role("local", "Morning", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            port = game.server_address[1]
+            _, ticket = self.ticket(web, TEST_KEY)
+            game.shutdown()
+            game.server_close()
+            with self.assertRaises(OSError), self.connect(game, ticket):
+                self.fail("An unavailable world accepted the initial connection")
+
+        def restored(world, _, scene, **settings):
+            return GlobalGameServer(world, port, scene, **settings)
+
+        with self.serve(game_factory=restored) as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                roster = self.take(client, 10003, repeated=True)
+                self.assertEqual([value for field, value in roster if field == 6], [role])
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.flush_commands(client)
+
     def test_game_port_close_before_scene_ack_preserves_the_saved_role(self):
         """Close the loading role's socket and restore the saved scene and position."""
         destination = (207.0, 323.5, 202.0)

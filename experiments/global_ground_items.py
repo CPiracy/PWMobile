@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import dist
 from sqlite3 import IntegrityError
 
-from global_inventory import add_items, positive_item_integer
+from global_inventory import add_items, positive_item_integer, store_items
 from global_wire import integer, real, scalar_fields
 
 
@@ -121,7 +121,8 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     """Move a nearby eligible drop into the claiming role's inventory.
 
     Assign a complete drop to Knapsack when it fits, then try the Bag.
-    Require removal of the source row before the caller commits the transfer.
+    Only a shared grant can leave a private remainder. The original source
+    must be removed in the same transaction so a retry cannot grant it twice.
 
     Args:
         database: SQLite connection in the caller's write transaction.
@@ -134,10 +135,11 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
 
     Returns:
         The changed slots, whether they belong to Knapsack and whether the
-        drop belongs to a party, or None when it cannot be picked up.
+        drop belongs to a party, and an optional private remainder. Return
+        None when it cannot be picked up.
 
     Raises:
-        IntegrityError: The transfer could not delete the source drop row.
+        IntegrityError: A stack, remainder or source change failed.
     """
     drops = load_ground_drops(database, role_id, scene, obj_id=obj_id)
     if not drops and scene.party_ground_loot:
@@ -151,11 +153,18 @@ def claim_ground_drop(database, role_id, scene, position, profile, obj_id, *, ki
     if kitbag_items is not None and drop.item_id in kitbag_items:
         slots = add_items(database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound, kitbag=True)
     in_kitbag = slots is not None
+    remainder = None
     if not in_kitbag:
-        slots = add_items(database, role_id, profile, drop.item_id, drop.quantity, bound=drop.bound)
-    if slots is None:
-        return None
+        result = store_items(database, role_id, profile, drop.item_id, drop.quantity,
+                             bound=drop.bound, partial=drop.party_id is not None)
+        if result is None:
+            return None
+        slots, excess = result
+        if excess:
+            remainder = place_ground_drop(database, role_id, scene, drop.item_id, drop.bound, excess, position)
+            if remainder is None:
+                raise IntegrityError("Could not reserve the undelivered quantity")
     removed = database.execute("DELETE FROM global_ground_drops WHERE obj_id = ?", (obj_id,))
     if removed.rowcount != 1:
         raise IntegrityError("Could not remove the picked-up ground item")
-    return slots, in_kitbag, drop.party_id is not None
+    return slots, in_kitbag, drop.party_id is not None, remainder

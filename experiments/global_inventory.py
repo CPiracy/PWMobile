@@ -840,6 +840,29 @@ def split_stack(database, role_id, profile, guid, quantity, destination_slot):
 
 def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitbag=False):
     """Add an entire grant inside the caller's write transaction if it fits."""
+    result = store_items(database, role_id, profile, item_id, quantity, bound=bound, kitbag=kitbag)
+    return result[0] if result is not None else None
+
+
+def store_items(database, role_id, profile, item_id, quantity, *, bound=None, kitbag=False, partial=False):
+    """Plan a deposit before writing stacks in the caller's transaction.
+
+    Args:
+        database: Writable inventory connection.
+        role_id: Inventory owner.
+        profile: Capacity and stack limits.
+        item_id: Configured item to deposit.
+        quantity: Positive number of units to place.
+        bound: Binding override, or None for the configured binding.
+        kitbag: Whether to use the secondary inventory.
+        partial: Allow a nonempty prefix if the caller preserves the balance.
+
+    Returns:
+        Changed slots and unplaced quantity, or None if no deposit is possible.
+
+    Raises:
+        IntegrityError: A planned change did not affect exactly one row.
+    """
     item = profile.items[item_id]
     limit = item.max_stack
     capacity = KITBAG_SLOTS if kitbag else profile.slots
@@ -857,7 +880,7 @@ def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitb
         quantity -= added
         if not quantity:
             break
-    if quantity:
+    if not pending or (quantity and not partial):
         return None
 
     guids = None
@@ -884,4 +907,4 @@ def add_items(database, role_id, profile, item_id, quantity, *, bound=None, kitb
         if result.rowcount != 1:
             raise IntegrityError("Could not apply the validated item grant")
         updated[slot] = Stack(item_id, guid, bound, count)
-    return updated
+    return updated, quantity

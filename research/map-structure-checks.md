@@ -23,7 +23,7 @@
 | Ряд клумб, стены и крытый павильон при боковом обзоре | <img src="screenshots/map-acceptance/abyssal-realm/3505-plots-oblique.png" width="360" alt="Ряд клумб с бордюрами во дворе"> |
 | Роль пешком дошла на ближайшую клумбу до `63.28 / 300.04 / 77.90`. Сервер принял все 29 позиций на подходе | <img src="screenshots/map-acceptance/abyssal-realm/3505-bed-near-side.png" width="360" alt="Роль стоит внутри зелёной клумбы, справа виден павильон"> |
 
-Кадры относятся к `Floor 0` на лабораторном входе. У этого двора `CopyScene[628]`. Таблица `DarkShadowCopyscene` в Global JD связывает режим с дверями и событиями с классами 3551–3557 в `CopyScene[709]`. В APK есть `CG_DARKSHADOW_REQ` (12933), `GC_DARKSHADOW_SYNC` (10044) с полями `layer` и `regionid` и `GC_DARKSHADOW_DOOR` (10358). Для приёмки нужны фактические состояния этажей и результаты прохода через двери. [Анонс режима Perfect World](https://www.taptap.cn/moment/418155939451896631?group_id=65488) · [Реестр переходов](map-destinations.md#переходы-и-игровые-фазы)
+Кадры относятся к `Floor 0` на лабораторном входе. У этого двора `CopyScene[628]`. Классы 3551–3557 относятся к другому событию, [Elemental Frenzy](dungeon-coverage.md#одиночный-режим-elemental-frenzy) с `CopyScene[709]`. В APK есть `CG_DARKSHADOW_REQ` (12933), `GC_DARKSHADOW_SYNC` (10044) с полями `layer` и `regionid` и `GC_DARKSHADOW_DOOR` (10358). Для приёмки нужны фактические состояния этажей и результаты прохода через двери. [Анонс режима Perfect World](https://www.taptap.cn/moment/418155939451896631?group_id=65488) · [Реестр переходов](map-destinations.md#переходы-и-игровые-фазы)
 
 ## Сценовые ресурсы
 

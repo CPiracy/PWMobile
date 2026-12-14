@@ -30311,9 +30311,9 @@ class GlobalGameTest(unittest.TestCase):
             set_level(15)
             admit = game.persist_phoenix_admission
 
-            def lower_level(entries, destination):
+            def lower_level(entries, destination, *, ready_deadline):
                 set_level(14)
-                return admit(entries, destination)
+                return admit(entries, destination, ready_deadline=ready_deadline)
 
             with patch.object(game, "persist_phoenix_admission", side_effect=lower_level) as save:
                 agree()

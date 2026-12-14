@@ -12711,16 +12711,17 @@ class GlobalGameServer(ThreadingTCPServer):
         return dict(role, scene_class=scene.class_id, scene_instance=scene.instance,
                     ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
 
-    def persist_phoenix_admission(self, entries, destination):
+    def persist_phoenix_admission(self, entries, destination, *, ready_deadline):
         """Write every consenting member's copy destination in one transaction.
 
         The live roster was checked while holding the participating account
-        locks and the team lock. Recheck the roster and the copy deadline before
-        writing any destination, so failed admission leaves the group in its source.
+        locks and the team lock. Recheck both deadlines after acquiring the
+        write transaction, so waiting for SQLite cannot extend the ready window.
 
         Args:
             entries: Account ID and character ID pairs in live roster order.
             destination: Registered authored Phoenix Vale scene.
+            ready_deadline: Expiration of the unanimous readiness window.
 
         Returns:
             Saved role records in roster order, or None if entry is unavailable.
@@ -12732,8 +12733,9 @@ class GlobalGameServer(ThreadingTCPServer):
             database.execute("BEGIN IMMEDIATE")
             roles = tuple(database.execute(ROLE_COLUMNS + " AND c.id = ?", entry).fetchone() for entry in entries)
             minimum = self.scenes[global_phoenix.SOURCE].phoenix_min_level
+            now = self.world.clock()
             deadline = destination.copy_deadline
-            if (deadline is not None and self.world.clock() >= deadline
+            if (now >= ready_deadline or (deadline is not None and now >= deadline)
                     or any(role is None or role["scene_class"] != global_phoenix.SOURCE
                            or role["hp"] == 0 or role["level"] < minimum for role in roles)):
                 return None

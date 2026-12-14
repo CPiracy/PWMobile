@@ -170,7 +170,7 @@ class Readiness:
                                    for peer in handlers)):
                         return
                     entries = tuple((peer.account.id, role) for role, (peer, _) in attempt.peers.items())
-                    roles = server.persist_phoenix_admission(entries, destination)
+                    roles = server.persist_phoenix_admission(entries, destination, ready_deadline=attempt.deadline)
                     if roles is None:
                         return
                     attempt.outcome = "admitted"

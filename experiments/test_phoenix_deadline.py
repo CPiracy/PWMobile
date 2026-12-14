@@ -2,10 +2,13 @@
 
 from contextlib import ExitStack, closing
 from functools import partial
+from threading import Event, local
 import unittest
+from unittest.mock import patch
 
 from global_game import GlobalGameServer, Scene, SceneNpc
-from global_phoenix import ANSWER, DESTINATION, OPEN, OPEN_PAYLOAD, SOURCE
+from global_party import CHANGE_LEADER
+from global_phoenix import ANSWER, DESTINATION, OPEN, OPEN_PAYLOAD, RETRY_BUFFER_SECONDS, SOURCE, WINDOW_SECONDS
 from global_wire import integer, scalar_fields
 import local_party
 import test_global_game as fixture
@@ -116,3 +119,121 @@ class PhoenixDeadlineTest(unittest.TestCase):
                     SELECT scene_class, scene_instance, x, y, z FROM global_roles ORDER BY character_id
                 """).fetchall()
                 self.assertEqual([tuple(row) for row in rooms], [(SOURCE, 1, 1, 0, 0)] * 3)
+
+    def test_ready_window_can_expire_while_waiting_for_the_sqlite_writer(self):
+        """Refuse a late admission and allow a fresh ready check on the same sockets."""
+        roster = (1, 2, 3)
+        source = Scene(SOURCE, (0, 0, 0), phoenix_readiness=True, phoenix_admission_roles=roster)
+        target = 9210
+        copy = Scene(DESTINATION, (0, 0, 0), instance=37, exit_to=SOURCE,
+                     copy_progress=True, copy_deadline=1100, npcs=(SceneNpc(target, 9211, (1, 0, 0), 1, 2),))
+        combat = {"attacks": [{"profession": 1, "skill_id": 9212, "min_level": 1, "damage": 1,
+                               "radius": 3, "cooldown_ms": 1000}],
+                  "targets": [{"scene_class": DESTINATION, "server_id": target, "hp": 1, "shared_respawn_ms": 60_000}]}
+        accounts = fixture.ACCOUNTS | {"third": "third-synthetic-phoenix-ready-writer-key"}
+        run = partial(self.serve, source, accounts=accounts, extra_scenes=(copy,), combat=combat,
+                      starting_stats=fixture.LAB_STARTING_STATS,
+                      game_factory=partial(GlobalGameServer, scene_players=True))
+
+        with run() as (web, game), ExitStack() as stack:
+            now = 1000
+            web.clock = lambda: now
+            clients = []
+            for role, key in zip(roster, accounts.values(), strict=True):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                clients.append(client)
+                self.take(client, 10003)
+                self.assertEqual(self.create(client, f"ReadyWriter{role}"), role)
+                self.read_scene(client, role, class_id=SOURCE)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+            with closing(web.connect()) as database, database:
+                party = local_party.create(database, roster[0])
+                for role in roster[1:]:
+                    local_party.join(database, role, party)
+
+            def verify_round(states, *, assigned=False, members=roster):
+                """Check the ready states and assignments on each original connection."""
+                for client in clients:
+                    while packet := client.receive():
+                        opcode, body = packet
+                        if opcode == 11354:
+                            ready = list(scalar_fields(body))
+                            break
+                        self.assertNotEqual(opcode, 10954)
+                        if opcode == 1:
+                            client.send(2)
+                    else:
+                        self.fail("Disconnected before the ready view")
+                    self.assertEqual([value for field, value in ready if field == 1], list(members))
+                    self.assertEqual([value for field, value in ready if field == 2], states)
+                    rooms = [dict(scalar_fields(body)) for opcode, body in self.replies(client) if opcode == 10954]
+                    self.assertEqual([(fields[1], fields[2]) for fields in rooms],
+                                     [(DESTINATION, 37)] if assigned else [])
+
+            leader, member, last = clients
+            leader.send(OPEN, OPEN_PAYLOAD)
+            verify_round([1, 0, 0])
+            member.send(ANSWER, OPEN_PAYLOAD)
+            verify_round([1, 1, 0])
+            window_deadline = now + WINDOW_SECONDS
+            now = window_deadline - 1
+            waiting = Event()
+            persisting = local()
+            connect, persist = web.connect, game.persist_phoenix_admission
+
+            def traced_persist(*args, **kwargs):
+                """Distinguish the admission connection from background work."""
+                persisting.active = True
+                try:
+                    return persist(*args, **kwargs)
+                finally:
+                    persisting.active = False
+
+            def trace(statement):
+                """Signal the exact point where admission attempts the locked write."""
+                if statement == "BEGIN IMMEDIATE":
+                    waiting.set()
+
+            def traced_connect():
+                """Attach the trace only to the transaction for the final ready answer."""
+                database = connect()
+                if getattr(persisting, "active", False):
+                    database.set_trace_callback(trace)
+                return database
+
+            with closing(connect()) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                with (patch.object(web, "connect", side_effect=traced_connect),
+                      patch.object(game, "persist_phoenix_admission", side_effect=traced_persist)):
+                    try:
+                        last.send(ANSWER, OPEN_PAYLOAD)
+                        self.assertTrue(waiting.wait(3))
+                        now = window_deadline
+                    finally:
+                        writer.rollback()
+                    verify_round([4, 4, 4])
+
+            with closing(web.connect()) as database:
+                rooms = database.execute("SELECT scene_class FROM global_roles ORDER BY character_id").fetchall()
+                self.assertEqual([row[0] for row in rooms], [SOURCE] * len(roster))
+            last.send(ANSWER, OPEN_PAYLOAD)
+            for client in clients:
+                self.assertTrue({10954, 11354}.isdisjoint(dict(self.replies(client))))
+
+            leader.send(CHANGE_LEADER, integer(1, 2))
+            self.replies(leader)
+            with closing(web.connect()) as database:
+                self.assertEqual(local_party.party_for(database, 1)["leader_id"], 2)
+
+            now = window_deadline + RETRY_BUFFER_SECONDS
+            leader.send(OPEN, OPEN_PAYLOAD)
+            for client in clients:
+                self.assertTrue({10954, 11354}.isdisjoint(dict(self.replies(client))))
+            new_roster = (2, 1, 3)
+            member.send(OPEN, OPEN_PAYLOAD)
+            verify_round([1, 0, 0], members=new_roster)
+            leader.send(ANSWER, OPEN_PAYLOAD)
+            verify_round([1, 1, 0], members=new_roster)
+            last.send(ANSWER, OPEN_PAYLOAD)
+            verify_round([4, 4, 4], assigned=True, members=new_roster)

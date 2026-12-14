@@ -52,7 +52,7 @@ class CujuRoundRoutingTest(unittest.TestCase):
             for index, account in enumerate(accounts, 1)
         }
 
-    def connect_roles(self, web, game, roles, stack, accounts=ACCOUNTS):
+    def connect_roles(self, web, game, roles, stack, accounts=ACCOUNTS, *, enter_world=True):
         """Select each account's role in the lobby and return its credentials and socket."""
         connected = {}
         for account, role_id in roles.items():
@@ -66,8 +66,9 @@ class CujuRoundRoutingTest(unittest.TestCase):
             self.take(client, 12507)
             client.send(10276, integer(1, 1))
             self.replies(client)
-            self.assertEqual(request(web.server_port, "POST", "/world/enter", token,
-                                     {"character_id": role_id, "locale": "EN"})[0], 200)
+            if enter_world:
+                self.assertEqual(request(web.server_port, "POST", "/world/enter", token,
+                                         {"character_id": role_id, "locale": "EN"})[0], 200)
             connected[account] = {"token": token, "client": client}
         return connected
 
@@ -111,15 +112,23 @@ class CujuRoundRoutingTest(unittest.TestCase):
         web, game = stack.enter_context(self.serve(lobby, accounts=accounts, extra_scenes=(arena,), game_factory=factory))
         web.clock = lambda: 1_000
         roles = self.create_roles(game, accounts)
-        connected = self.connect_roles(web, game, roles, stack, accounts)
+        connected = self.connect_roles(web, game, roles, stack, accounts, enter_world=False)
         self.listener_token = connected["second"]["token"]
         players = [entry["client"] for entry in connected.values()]
         ids = list(roles.values())
-        with closing(web.connect()) as database, database:
-            for start in (0, 3):
-                team = local_party.create(database, ids[start])
-                for member in ids[start + 1:start + 3]:
-                    local_party.join(database, member, team)
+        for start in (0, 3):
+            leader = players[start]
+            for index in (start + 1, start + 2):
+                member = players[index]
+                leader.send(11649, integer(1, ids[index]) + integer(2, 2**64 - 1))
+                self.replies(leader)
+                invite = dict(scalar_fields(dict(self.replies(member))[11422]))
+                member.send(12720, integer(1, 1) + integer(3, ids[start]) + integer(5, invite[3]))
+                roster = dict(self.replies(member))[11665]
+                self.assertEqual([value for field, value in scalar_fields(roster) if field == 5],
+                                 ids[start:index + 1])
+                for peer in players[start:index]:
+                    self.assertIn(11665, dict(self.replies(peer)))
         return web, game, ids, players
 
     def test_leaders_match_two_complete_trios_without_a_prearranged_round(self):
@@ -212,6 +221,8 @@ class CujuRoundRoutingTest(unittest.TestCase):
         entry = dict(scalar_fields(dict(self.replies(client))[10954]))
         client.send(10276, integer(1, 1))
         self.replies(client)
+        self.assertEqual(request(web.server_port, "POST", "/world/enter", self.listener_token,
+                                 {"character_id": ids[1], "locale": "EN"})[0], 200)
         status, response = request(web.server_port, "POST", "/world/round", self.listener_token,
                                    {"action": "leave", "round_id": entry[2]})
         self.assertEqual(status, 200, response)

@@ -19,6 +19,7 @@ JOIN_REQUEST_PROMPT = 11993
 ACCEPT_JOIN_REQUEST = 12994
 JOIN_APPLICANT_STATE = 12563
 AUTO_TEAM_REQUEST = 10628
+CONVERT_TO_GROUP = 12485
 JOIN_REQUEST_SECONDS = 30
 JOIN_REQUEST_QUEUE_SIZE = 16
 INVITE_SECONDS = 30
@@ -47,6 +48,17 @@ def invite_target(payload):
     if target == UINT64_MAX:
         return NO_TARGET
     return target if 0 < target <= INT32_MAX else None
+
+
+def requests_group_conversion(payload):
+    """Recognize the no-target group conversion with ordered level bounds."""
+    try:
+        fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 3: 0}))
+    except (IndexError, ValueError):
+        return False
+    values = dict(fields)
+    return (len(fields) == 3 and values.get(1) == UINT64_MAX
+            and 0 < values.get(2, 0) <= values.get(3, 0) <= INT32_MAX)
 
 
 def member_target(payload):
@@ -172,7 +184,7 @@ def invite_message(inviter, sign, room):
 def team_members(database, team_id):
     """Read Global character details in the roster order expected by the client."""
     return database.execute("""
-        SELECT c.id, c.name, g.sex, g.profession, g.scene_class, g.x, g.y, g.z,
+        SELECT p.is_group, c.id, c.name, g.sex, g.profession, g.scene_class, g.x, g.y, g.z,
                COALESCE(s.level, 1) AS level, COALESCE(s.hp, 1) AS hp, COALESCE(s.max_hp, 1) AS max_hp
         FROM party_members m JOIN parties p ON m.party_id = p.id
         JOIN characters c ON m.character_id = c.id
@@ -183,7 +195,7 @@ def team_members(database, team_id):
     """, (team_id,)).fetchall()
 
 
-def membership_attributes(role_id, team_id=NO_TEAM, *, leader=False):
+def membership_attributes(role_id, team_id=NO_TEAM, *, leader=False, group=False):
     """Encode a character's ordinary team state for GC_BROADCAST_ATTR.
 
     The team panel uses the roster. Actions such as divorce use the actor's
@@ -193,11 +205,15 @@ def membership_attributes(role_id, team_id=NO_TEAM, *, leader=False):
         role_id: Object ID of the character whose state changed.
         team_id: Committed team ID or the client sentinel for no team.
         leader: Whether this character leads that team.
+        group: Include group membership or explicitly clear it when leaving.
 
     Returns:
         The character ID, team ID, and explicit leader flag on the wire.
     """
-    return integer(1, role_id) + integer(21, team_id) + integer(32, leader)
+    attributes = integer(1, role_id) + integer(21, team_id) + integer(32, leader)
+    if group:
+        attributes += integer(40, team_id) + integer(41, leader)
+    return attributes
 
 
 def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_guids=()):
@@ -228,8 +244,12 @@ def roster_message(team_id, members, rooms, scenes, default_scene, *, partner_gu
                  + real(13, member["x"]) + real(14, member["y"]) + real(15, member["z"])
                  + integer(16, 0 if active_room else 2) + integer(17, member["sex"])
                  + integer(20, 0))
+    army_id = NO_ARMY
+    if members and members[0]["is_group"]:
+        army_id = team_id
+        body += integer(25, 0) * len(members)
     partners = b"".join(integer(40, guid) for guid in partner_guids)
-    return body + TEAM_ORIENTATIONS + integer(26, NO_ARMY) + partners
+    return body + TEAM_ORIENTATIONS + integer(26, army_id) + partners
 
 
 def inviting_team(database, inviter_id, invitee_id):

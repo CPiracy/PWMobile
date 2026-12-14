@@ -1516,15 +1516,19 @@ def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None
         attributes += real(10, scene.move_speed)
     title = integer(8, title_id) if title_id is not None else b""
     team_id = membership["id"] if membership is not None else global_party.NO_TEAM
+    army_id = team_id if membership is not None and membership["is_group"] else global_party.NO_ARMY
     team = integer(22, NO_TEAM_BIND_PARENT) + integer(35, team_id)
     if membership is not None:
-        team += integer(36, membership["leader_id"] == role["id"])
+        leader = membership["leader_id"] == role["id"]
+        team += integer(36, leader)
+        if membership["is_group"]:
+            team += integer(53, leader)
     return (
         blob(1, attributes) + integer(2, scene.instance) + integer(3, scene.class_id)
         + integer(4, role["id"]) + integer(5, role["profession"]) + title + integer(10, role["sex"])
         + integer(11, body) + integer(12, weapon_visual) + integer(13, face) + integer(29, hair)
         + team + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
-        + integer(46, NO_TRANSFORMATION) + integer(52, global_party.NO_ARMY)
+        + integer(46, NO_TRANSFORMATION) + integer(52, army_id)
         + b"".join(integer(44, value) for value in appearance_values(role))
         + mount_appearance(mount_skin)
         + (integer(global_costumes.CREATE_BODY_FASHION_VISUAL, costume_visual) if costume_visual is not None else b"")
@@ -2783,7 +2787,7 @@ class GameHandler(BaseRequestHandler):
             return
         if (message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE, global_party.KICK_MEMBER,
                         global_party.CHANGE_LEADER, global_party.REQUEST_JOIN, global_party.ACCEPT_JOIN_REQUEST,
-                        global_party.AUTO_TEAM_REQUEST)
+                        global_party.AUTO_TEAM_REQUEST, global_party.CONVERT_TO_GROUP)
                 and self.server.scene_players):
             self.server.update_team(self, message, transform(body, self.nonce))
             return
@@ -10253,8 +10257,9 @@ class GlobalGameServer(ThreadingTCPServer):
         for member in members:
             role_id = member["id"]
             updates.append((role_id, global_party.SYNC_TEAM, body))
-            if include_attributes:
-                attributes = global_party.membership_attributes(role_id, team_id, leader=role_id == leader_id)
+            if include_attributes or member["is_group"]:
+                attributes = global_party.membership_attributes(
+                    role_id, team_id, leader=role_id == leader_id, group=member["is_group"])
                 updates.append((role_id, BROADCAST_ATTRIBUTES, attributes))
         return updates
 
@@ -10650,6 +10655,14 @@ class GlobalGameServer(ThreadingTCPServer):
                        recipients=sorted({recipient for recipient, _, _ in updates}))
 
     def apply_team_request(self, database, role_id, message, payload, peers):
+        if message == global_party.CONVERT_TO_GROUP:
+            membership = local_party.party_for(database, role_id)
+            if (membership is None or membership["leader_id"] != role_id
+                    or not global_party.requests_group_conversion(payload)):
+                return []
+            team_id = membership["id"]
+            database.execute("UPDATE parties SET is_group = 1 WHERE id = ?", (team_id,))
+            return self.team_updates(database, team_id, peers)
         if message == global_party.INVITE:
             membership = local_party.party_for(database, role_id)
             team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
@@ -10665,7 +10678,8 @@ class GlobalGameServer(ThreadingTCPServer):
             team_id = local_party.kick_member(database, role_id, target_id)
             local_campaign.clear_party_follow(database, (member[0] for member in team_members), target_id)
             return [(target_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
-                    (target_id, BROADCAST_ATTRIBUTES, global_party.membership_attributes(target_id)),
+                    (target_id, BROADCAST_ATTRIBUTES,
+                     global_party.membership_attributes(target_id, group=membership["is_group"])),
                     *self.team_updates(database, team_id, peers)]
         if message == global_party.CHANGE_LEADER:
             target_id = global_party.member_target(payload)
@@ -10678,7 +10692,8 @@ class GlobalGameServer(ThreadingTCPServer):
             team_id = membership["id"]
             local_party.leave(database, role_id, team_id, membership["membership_id"])
             return [(role_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
-                    (role_id, BROADCAST_ATTRIBUTES, global_party.membership_attributes(role_id)),
+                    (role_id, BROADCAST_ATTRIBUTES,
+                     global_party.membership_attributes(role_id, group=membership["is_group"])),
                     *self.team_updates(database, team_id, peers)]
         return []
 

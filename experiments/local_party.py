@@ -44,7 +44,8 @@ def initialize(database):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             leader_id INTEGER NOT NULL REFERENCES characters (id),
             match_destination TEXT,
-            leadership_revision INTEGER NOT NULL DEFAULT 0
+            leadership_revision INTEGER NOT NULL DEFAULT 0,
+            is_group INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS party_members (
             character_id INTEGER PRIMARY KEY REFERENCES characters (id),
@@ -90,6 +91,8 @@ def initialize(database):
             database.execute("ALTER TABLE parties ADD COLUMN match_destination TEXT")
         if "leadership_revision" not in party_columns:
             database.execute("ALTER TABLE parties ADD COLUMN leadership_revision INTEGER NOT NULL DEFAULT 0")
+        if "is_group" not in party_columns:
+            database.execute("ALTER TABLE parties ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0")
 
 
 def party_for(database, character_id):
@@ -103,7 +106,7 @@ def party_for(database, character_id):
     """
     return database.execute("""
         SELECT parties.id, parties.leader_id, party_members.membership_id, parties.match_destination,
-               parties.leadership_revision
+               parties.leadership_revision, parties.is_group
         FROM party_members JOIN parties ON parties.id = party_members.party_id
         WHERE party_members.character_id = ?
     """, (character_id,)).fetchone()
@@ -144,6 +147,7 @@ def snapshot(database, character_id, now):
         result["membership_id"] = party.pop("membership_id")
         destination = party.pop("match_destination")
         party.pop("leadership_revision")
+        party.pop("is_group")
         if destination is not None:
             party["destination"] = destination
         result["party"] = {**party, "members": [dict(row) for row in members(database, party["id"])]}

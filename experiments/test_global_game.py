@@ -244,7 +244,7 @@ class GlobalGameTest(unittest.TestCase):
         client.send(1)
         self.assertEqual(self.take(client, 2), {})
 
-    def take_team_and_scene_update(self, client, scene_message, peer_id):
+    def take_team_and_scene_update(self, client, scene_message, peer_id, *, group_id=None):
         """Check the peer's appearance or departure and return the new roster.
 
         The game queues scene visibility and party presence separately, so
@@ -254,12 +254,16 @@ class GlobalGameTest(unittest.TestCase):
             client: The party member who remains in the scene.
             scene_message: Packet ID for the peer joining or leaving the scene.
             peer_id: Expected identity of the peer in the scene update.
+            group_id: Expected group ID when the roster includes a group update.
 
         Returns:
             Decoded fields of the team roster.
         """
         updates = {}
-        while len(updates) < 2:
+        expected = {scene_message, 11665}
+        if group_id is not None:
+            expected.add(10716)
+        while updates.keys() != expected:
             try:
                 packet = client.receive()
             except TimeoutError:
@@ -271,8 +275,10 @@ class GlobalGameTest(unittest.TestCase):
                 continue
             if message == 10716 and tuple(field for field, _ in scalar_fields(body)) == (1, 21, 32):
                 continue
-            self.assertIn(message, {scene_message, 11665} - updates.keys())
+            self.assertIn(message, expected - updates.keys())
             updates[message] = list(scalar_fields(body))
+        if group_id is not None:
+            self.assertEqual(dict(updates[10716])[40], group_id)
         peer_field = 1 if scene_message == 10528 else 4
         self.assertEqual(dict(updates[scene_message])[peer_field], peer_id)
         return updates[11665]
@@ -28666,6 +28672,67 @@ class GlobalGameTest(unittest.TestCase):
                         self.assertEqual(tuple(database.execute("""
                             SELECT hp, experience FROM global_role_stats WHERE character_id = ?
                         """, (role,)).fetchone()), (49, 0))
+
+    def test_native_party_leader_converts_existing_party_to_one_group(self):
+        """Keep the original party together through promotion and roster refresh."""
+        factory = partial(GlobalGameServer, scene_players=True)
+        request = integer(1, 2**64 - 1) + integer(2, 1) + integer(3, 259)
+        with self.serve(game_factory=factory) as (web, game), ExitStack() as stack:
+            clients = []
+            roles = []
+            for key, name in ((TEST_KEY, "GroupLead"), (OTHER_KEY, "GroupPeer")):
+                _, ticket = self.ticket(web, key)
+                client = stack.enter_context(self.connect(game, ticket))
+                self.take(client, 10003)
+                roles.append(self.create(client, name))
+                self.read_scene(client, roles[-1])
+                client.send(10276, integer(1, 1))
+                if clients:
+                    self.assertEqual(self.take(client, 12507)[4], roles[0])
+                    self.assertEqual(self.take(clients[0], 12507)[4], roles[1])
+                self.flush_commands(client)
+                clients.append(client)
+            leader, member = clients
+            with closing(web.connect()) as database, database:
+                party_id = local_party.create(database, roles[0])
+                local_party.join(database, roles[1], party_id)
+            for sender, invalid in ((member, request), (leader, b""), (leader, request + integer(1, 2**64 - 1)),
+                                    (leader, integer(1, 2**64 - 1) + integer(2, 55) + integer(3, 1))):
+                sender.send(12485, invalid)
+                self.flush_commands(sender)
+            game.refresh_team(roles[0])
+            for client in clients:
+                roster = self.take(client, 11665, repeated=True)
+                self.assertEqual(dict(roster)[26], 2**64 - 1)
+                self.assertEqual([v for k, v in roster if k == 5], roles)
+            leader.send(12485, request)
+            for refresh in (False, True):
+                if refresh:
+                    game.refresh_team(roles[1])
+                for client in clients:
+                    roster = self.take(client, 11665, repeated=True)
+                    self.assertEqual(dict(roster)[26], party_id)
+                    self.assertEqual([v for k, v in roster if k == 5], roles)
+                    self.assertEqual([v for k, v in roster if k == 25], [0, 0])
+                    attributes = self.take(client, 10716)
+                    self.assertEqual((attributes[40], attributes[41]), (party_id, int(client is leader)))
+            member.send(11386, integer(1, 2))
+            self.assertEqual(self.take(member, 12737), {1: 2})
+            self.take_team_and_scene_update(leader, 10528, roles[1], group_id=party_id)
+            member.send(11271, integer(1, roles[1]))
+            self.take(member, 12354)
+            self.read_scene(member, roles[1])
+            member.send(10276, integer(1, 1))
+            peer = self.take(member, 12507)
+            self.assertEqual((peer[4], peer[52], peer[53]), (roles[0], party_id, 1))
+            self.assertEqual(dict(self.take(member, 11665, repeated=True))[26], party_id)
+            self.take(member, 10716)
+            self.take_team_and_scene_update(leader, 12507, roles[1], group_id=party_id)
+            member.send(10775, b"")
+            self.assertEqual(dict(self.take(member, 11665, repeated=True))[26], 2**64 - 1)
+            cleared = self.take(member, 10716)
+            self.assertEqual((cleared[40], cleared[41]), (2**64 - 1, 0))
+            self.assertEqual(dict(self.take(leader, 11665, repeated=True))[26], party_id)
 
     def test_native_leader_kick_removes_only_member_and_stops_team_chat(self):
         """Keep kick authorization, roster clearing, and team chat scoped to membership."""

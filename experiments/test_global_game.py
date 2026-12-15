@@ -11762,7 +11762,7 @@ class GlobalGameTest(unittest.TestCase):
                     b"", sort_request[:-1], integer(1, 10) + integer(2, 1) + no_auto_sell,
                     integer(1, 0) + integer(2, 2) + no_auto_sell,
                     integer(1, 0) + integer(2, 1) + integer(4, 1),
-                    integer(1, 0) + integer(2, 1) + integer(3, 2) + integer(4, 0),
+                    integer(1, 0) + integer(2, 1) + integer(3, 4) + integer(4, 0),
                     sort_request + integer(3, 1) * 2, sort_request + integer(5, role),
                     sort_request + integer(1, 0),
                 ):
@@ -11825,14 +11825,19 @@ class GlobalGameTest(unittest.TestCase):
                         for _ in before:
                             self.take(client, 10408)
                         client.send(10562, sort_request)
-                        reply = client.receive_before_disconnect()
-
-                    with closing(web.connect()) as database:
-                        rows = database.execute("""
-                            SELECT slot, item_id, guid, bound, quantity FROM global_bag
-                            WHERE character_id = ? ORDER BY slot
-                        """, (role,))
-                        self.assertEqual((tuple(map(tuple, rows)), reply), (before, None))
+                        self.flush_commands(client)
+                        with closing(web.connect()) as database:
+                            rows = database.execute("""
+                                SELECT slot, item_id, guid, bound, quantity FROM global_bag
+                                WHERE character_id = ? ORDER BY slot
+                            """, (role,))
+                            self.assertEqual(tuple(map(tuple, rows)), before)
+                            database.execute("DROP TRIGGER reject_sort")
+                        client.send(10562, sort_request)
+                        updates = [self.take(client, 10408) for _ in range(4)]
+                        self.assertEqual([update[2] for update in updates], [0, 1, 2, 4])
+                        self.assertEqual([dict(scalar_fields(update[3]))[2] for update in updates[:2]], [32, 31])
+                        self.flush_commands(client)
 
     def test_table_backpack_uses_source_amount_stack_cooldown_and_level(self):
         from global_item_data import backpack_from_tables
@@ -11906,6 +11911,60 @@ class GlobalGameTest(unittest.TestCase):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
         return backpack_from_tables(self.directory, {"slots": 8, "items": {str(item): {"bound": True}
                                                                           for item, _, _ in items}})
+
+    def test_sort_redeems_only_selected_spirit_pills_and_rolls_back_both_balances(self):
+        """Use table categories and script IDs together, preserving ineligible stacks."""
+        from global_item_data import backpack_from_tables
+
+        items = ((802, 233, 1, 0, 10000), (863, 4025, 2, 5000, 0),
+                 (917, 4025, -1, 1000, 0), (6800, 4753, 2, 1000, 0))
+        common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
+                  "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
+                  + "".join(f"{row[0]}\t9999\t1\t1\t999\t-1\t0\t-1\t-1\t1\n" for row in items))
+        uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
+                + "".join(f"{key}\t{script}\t0\t1\t{a}\t{b}\t-1\t{category}\n"
+                          for key, script, category, a, b in items))
+        for table, content in (("CommonItem", common), ("UsableItem", uses)):
+            (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
+        bag = backpack_from_tables(self.directory, {"slots": 4, "items": {str(r[0]): {"bound": True} for r in items}})
+        request = example_body(10562, "sort_silver_and_spirit")
+        with self.serve(bag=bag) as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            role = self.create(client, "SpiritSort")
+            self.read_scene(client, role)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+            for key, count in ((802, 1), (863, 2), (917, 1), (6800, 1)):
+                self.assertTrue(game.grant_item("local", role, key, count))
+                stack = dict(scalar_fields(self.take(client, 10408)[3]))
+                if key == 917:
+                    manual_guid = stack[2]
+            with closing(web.connect()) as db:
+                db.execute("UPDATE global_roles SET skill_soul = 2147483647")
+                db.commit()
+                client.send(10562, request)
+                self.flush_commands(client)
+                db.execute("UPDATE global_roles SET skill_soul = 5")
+                db.execute("""CREATE TRIGGER skip_spirit BEFORE UPDATE OF skill_soul ON global_roles
+                              BEGIN SELECT RAISE(IGNORE); END""")
+                db.commit()
+                client.send(10562, request)
+                self.flush_commands(client)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM global_bag").fetchone()[0], 4)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM global_wallet").fetchone()[0], 0)
+                db.execute("DROP TRIGGER skip_spirit")
+                client.send(10562, request)
+                self.assertEqual([self.take(client, 10408)[2] for _ in range(4)], [0, 1, 2, 3])
+                self.assertEqual(self.take_body(client, 12432), example_body(12432, "sort_silver_and_spirit"))
+                client.send(10562, request)
+                self.flush_commands(client)
+                self.assertEqual([r[0] for r in db.execute("SELECT item_id FROM global_bag ORDER BY slot")],
+                                 [917, 6800])
+                client.send(10894, integer(1, 0) + integer(2, manual_guid) + integer(3, 1))
+                self.take(client, 10408)
+                self.assertEqual(self.take(client, 12432), {1: role, 15: 11005})
+                self.assertEqual(db.execute("SELECT skill_soul FROM global_roles").fetchone()[0], 11005)
 
     def test_sort_uses_only_selected_silver_stacks_and_commits_before_reply(self):
         """Keep gold in the bag and never grant silver twice after retrying a sort."""

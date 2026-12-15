@@ -293,6 +293,10 @@
         "body_hex": ["08 00 10 01 18 0d 18 01 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [13, 1], "auto_sell_type": 0}
       },
+      "sort_silver_and_spirit": {
+        "body_hex": ["08 00 10 01 18 01 18 02 20 00"],
+        "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [1, 2], "auto_sell_type": 0}
+      },
       "sort_silver_and_contribution": {
         "body_hex": ["08 00 10 01 18 01 18 03 20 00"],
         "fields": {"pack_type": 0, "op_type": 1, "auto_use_item_type": [1, 3], "auto_sell_type": 0}
@@ -626,6 +630,10 @@
       "sort_silver_and_ingots": {
         "body_hex": ["08 01 50 a0 9c 01 68 a6 02"],
         "fields": {"object_id": 1, "silver_coin": 20000, "silver_ingots": 294}
+      },
+      "sort_silver_and_spirit": {
+        "body_hex": ["08 01 50 90 4e 78 95 4e"],
+        "fields": {"object_id": 1, "silver_coin": 10000, "skill_soul": 10005}
       },
       "sort_contribution_cap": {
         "body_hex": ["08 01 50 97 4e 80 02 ff ff ff ff 07"],

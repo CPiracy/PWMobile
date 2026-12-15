@@ -130,7 +130,7 @@ from global_homestead import (
     requested_home, requested_home_function, settle_home, workshop_home_stats,
 )
 from global_inventory import (
-    AUTO_USE_CONTRIBUTION, AUTO_USE_INGOTS, AUTO_USE_SILVER,
+    AUTO_USE_CONTRIBUTION, AUTO_USE_INGOTS, AUTO_USE_SILVER, AUTO_USE_SPIRIT,
     BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT, EXCHANGE_REWARD_BOX, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
     MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, OPEN_REWARD_BOX, RESIZE_BAG, SORT_BAG,
@@ -3782,10 +3782,7 @@ class GameHandler(BaseRequestHandler):
         remaining = balance - upgrade.silver_cost
         save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
         if upgrade.spirit_cost:
-            saved = database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
-                                     (spirit, self.role_id))
-            if saved.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save practice skill Spirit cost")
+            self.server.save_skill_soul(database, self.role_id, spirit)
         save_practice_skill_rank(database, self.role_id, skill)
         attributes = {1: self.role_id, WALLET_FIELDS[SILVER_COIN]: remaining}
         if upgrade.spirit_cost:
@@ -4857,17 +4854,20 @@ class GameHandler(BaseRequestHandler):
         self.reply(lab_test_recharges.SYNC_WEEKLY_REWARD, lab_test_recharges.weekly_packet(snapshot))
         self.weekly_recharge_start = week
 
-    def publish_wallet(self, balances, *, contribution=None):
+    def publish_wallet(self, balances, *, contribution=None, skill_soul=None):
         """Publish the role's current wallet and optional Contribution balance.
 
         Args:
             balances: Current amounts keyed by the wallet currency type.
             contribution: Optional shared Contribution amount.
+            skill_soul: Optional updated Spirit balance.
         """
         fields = {ZHENBAO_COIN_FIELD if currency == ZHENBAO_COIN else WALLET_FIELDS[currency]: balance
                   for currency, balance in balances.items()}
         if contribution is not None:
             fields[GUILD_CONTRIBUTION_FIELD] = contribution
+        if skill_soul is not None:
+            fields[SKILL_SOUL_FIELD] = skill_soul
         self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
 
     def publish_market_stall(self, market):
@@ -6371,7 +6371,7 @@ class GameHandler(BaseRequestHandler):
         """Apply selected currency items and compact the remaining backpack atomically."""
         slots = {}
         balances = {}
-        contribution = None
+        contribution = skill_soul = None
         try:
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
@@ -6379,14 +6379,14 @@ class GameHandler(BaseRequestHandler):
                 if role is None:
                     return
                 if categories:
-                    slots, balances, contribution = self.use_sort_currencies(database, role, categories)
+                    slots, balances, contribution, skill_soul = self.use_sort_currencies(database, role, categories)
                 slots.update(sort_bag(database, self.role_id))
         except sqlite3.Error as error:
             record("game_bag_sort_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         self.publish_bag_slots(slots)
-        if balances or contribution is not None:
-            self.publish_wallet(balances, contribution=contribution)
+        if balances or contribution is not None or skill_soul is not None:
+            self.publish_wallet(balances, contribution=contribution, skill_soul=skill_soul)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
 
     def use_sort_currencies(self, database, role, categories):
@@ -6398,7 +6398,7 @@ class GameHandler(BaseRequestHandler):
             categories: Validated automatic use selections.
 
         Returns:
-            Cleared slots, updated wallet balances and optional Contribution.
+            Cleared slots, wallet balances, Contribution and Spirit.
 
         Raises:
             sqlite3.IntegrityError: A credit would exceed the balance limit.
@@ -6407,18 +6407,25 @@ class GameHandler(BaseRequestHandler):
         selected = {mapping[key] for key in categories if key in mapping}
         slots = {}
         balances = {}
-        contribution = None
+        contribution = skill_soul = None
         for slot, stack in load_bag(database, role["id"]).items():
             item = self.server.bag.items.get(stack.item_id)
-            if not item:
+            if not item or (item.auto_use_category is not None and item.auto_use_category not in categories):
                 continue
             is_contribution = (item.restore_resource == "contribution" and AUTO_USE_CONTRIBUTION in categories
                                and self.server.starting_contribution is not None)
-            if not is_contribution and (not item.wallet_credit or item.wallet_credit[0] not in selected):
+            is_spirit = item.restore_resource == "skill_soul" and AUTO_USE_SPIRIT in categories
+            if not is_spirit and not is_contribution and (not item.wallet_credit or item.wallet_credit[0] not in selected):
                 continue
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
                 continue
-            if is_contribution:
+            if is_spirit:
+                if skill_soul is None:
+                    skill_soul = role["skill_soul"] or 0
+                skill_soul += item.restore_amount * stack.quantity
+                if skill_soul > MAX_ITEM_INTEGER:
+                    raise sqlite3.IntegrityError("Sorted Spirit exceeds the role limit")
+            elif is_contribution:
                 if contribution is None:
                     contribution = contribution_balance(database, role["id"], self.server.starting_contribution)
                 contribution += item.restore_amount * stack.quantity
@@ -6437,7 +6444,9 @@ class GameHandler(BaseRequestHandler):
             save_wallet_balance(database, role["id"], currency, balance)
         if contribution is not None:
             save_craft_contribution(database, role["id"], contribution)
-        return slots, balances, contribution
+        if skill_soul is not None:
+            self.server.save_skill_soul(database, role["id"], skill_soul)
+        return slots, balances, contribution, skill_soul
 
     def merge_bag_item(self, payload):
         """Merge the selected stack with a compatible stack owned by this role.
@@ -6896,6 +6905,8 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(slots)
         if resource == "vigor":
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: role[resource]}))
+        elif resource == "skill_soul":
+            self.publish_wallet({}, skill_soul=role[resource])
         elif resource == "contribution":
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, GUILD_CONTRIBUTION_FIELD: role[resource]}))
         else:
@@ -14503,6 +14514,13 @@ class GlobalGameServer(ThreadingTCPServer):
         except sqlite3.Error:
             return None
 
+    @staticmethod
+    def save_skill_soul(database, role_id, amount):
+        """Require one durable Spirit update within the item transaction."""
+        saved = database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?", (amount, role_id))
+        if saved.rowcount != 1:
+            raise sqlite3.IntegrityError("Could not save Spirit")
+
     def use_inventory_item(self, account_id, role_id, guid, count=1):
         """Commit a consumable's effect, stack and any cooldown together.
 
@@ -14600,6 +14618,13 @@ class GlobalGameServer(ThreadingTCPServer):
                     role = dict(role, mount_charm_value=sum(owned.charm_value
                                                            for owned in load_mount_skins(database, role_id, now=now)))
                 return role, consume_item_stack(database, role_id, slot, stack, count), item, {}
+            if item.restore_resource == "skill_soul":
+                amount = (role["skill_soul"] or 0) + item.restore_amount * count
+                if amount > MAX_ITEM_INTEGER:
+                    return None
+                slots = consume_item_stack(database, role_id, slot, stack, count)
+                self.save_skill_soul(database, role_id, amount)
+                return dict(role, skill_soul=amount), slots, item, {}
             if item.wallet_credit is not None:
                 currency, amount = item.wallet_credit
                 balance = wallet_balance(database, role_id, currency, self.wallet_defaults[currency]) + amount * count

@@ -12,6 +12,7 @@ from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_
 AP_POTION_SCRIPT = "283"
 CONTRIBUTION_SCRIPT = "232"
 CURRENCY_ITEM_SCRIPT = "233"
+SPIRIT_PILL_SCRIPT = "4025"
 FASHION_ITEM_SCRIPT = "221"
 ITEM_WALLET_CURRENCIES = {"0", "1", "2", "3", "4"}
 
@@ -84,7 +85,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     require_rows("CommonItem", common, items.keys())
     use_fields = ("ScriptId", "IsSkillUse", "ConsumeFlag", "UseParamA", "UseParamB", "CoolDownId")
     uses = read_selected_rows(directory, "UsableItem", use_fields, items,
-                              optional_blank=("UseParamC", "UseParamD", "UseParamE", "UseParamF"))
+                              optional_blank=("UseParamC", "UseParamD", "UseParamE", "UseParamF", "NeatenAutoUseType"))
     restore_fields = {"1": "restore_hp", "2": "restore_mp"}
     usable = {
         key: use for key, use in uses.items()
@@ -144,6 +145,14 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                         min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
         elif key == frame_key:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+        elif (key in usable and usable[key]["ScriptId"] == SPIRIT_PILL_SCRIPT
+              and usable[key]["CoolDownId"] == "-1"):
+            amount = int(usable[key]["UseParamA"])
+            if not positive_item_integer(amount):
+                raise ValueError("Invalid Spirit Pill amount")
+            item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
+            table_effects[int(key)] = {"restore_resource": "skill_soul", "restore_amount": amount,
+                                       "can_batch_use": row.get("IsCanBatchUse") == "1"}
         elif key in currency_items:
             use = currency_items[key]
             amount = int(use["UseParamB"])
@@ -181,6 +190,9 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
                 }
     profile = parse_bag({key: value for key, value in selection.items()
                          if key not in {"equipment_set", "physical_attack_base"}} | {"items": result})
+    for key, use in usable.items():
+        if "NeatenAutoUseType" in use:
+            table_effects.setdefault(int(key), {})["auto_use_category"] = int(use["NeatenAutoUseType"] or -1)
     pickup_binding = {"0": False, "1": True}
     bound_items = {
         item_id: replace(item, pickup_bound=pickup_binding.get(common[str(item_id)].get("BindType")),

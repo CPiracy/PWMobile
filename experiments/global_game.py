@@ -8330,6 +8330,8 @@ class GameHandler(BaseRequestHandler):
             with closing(self.server.world.connect()) as database, database:
                 database.execute("BEGIN IMMEDIATE")
                 role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if destination.copy_deadline is not None and self.server.world.clock() >= destination.copy_deadline:
+                    return
                 if not self.floor_cleared(database, role):
                     return
                 role = self.server.save_copy_position(database, self.account.id, role, destination)

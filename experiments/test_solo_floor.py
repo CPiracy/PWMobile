@@ -25,7 +25,7 @@ class SoloFloorTest(unittest.TestCase):
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice.GlobalPracticeTest.replies
 
-    def floor_server(self):
+    def floor_server(self, *, first_door_deadline=None):
         """Configure two different destinations with identical spawn coordinates."""
         point = fixture.SPAWN
         doors = [{"scene_class": scene, "object_id": obj, "data_id": obj + 100, "position": list(point)}
@@ -33,7 +33,8 @@ class SoloFloorTest(unittest.TestCase):
         first = Scene(3551, point, exit_to=6, instance=37, copy_deadline=1100,
                       solo_floor={"layer": 1, "region": 1, "boss_id": 7001, "doors": doors},
                       npcs=(SceneNpc(7001, 702, point, 1, 2),))
-        after = [Scene(key, point, instance=key, exit_to=6, solo_floor={"layer": 2, "region": region})
+        after = [Scene(key, point, instance=key, exit_to=6, solo_floor={"layer": 2, "region": region},
+                       copy_deadline=first_door_deadline if key == 3552 else None)
                  for key, region in ((3552, 2), (3557, 7))]
         combat = {"attacks": [{"profession": 1, "skill_id": 7002, "min_level": 1,
                                "damage": 1, "radius": 3, "cooldown_ms": 1000}],
@@ -227,6 +228,29 @@ class SoloFloorTest(unittest.TestCase):
                         self.acknowledge(client, 2, 7)
                     client.send(10449)
                     self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
+
+    def test_expired_destination_leaves_the_other_door_available(self):
+        """Keep a cleared floor when the selected destination closes before the click."""
+        with (self.floor_server(first_door_deadline=1050) as (web, game),
+              self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client):
+            web.clock = lambda: 1049
+            self.take(client, 10003)
+            role = self.create(client, "Crosswind")
+            self.read_scene(client, role, class_id=3551)
+            self.acknowledge(client, 1, 1)
+            client.send(12890, integer(1, 7002) + integer(2, 7001))
+            self.assertIn(10358, dict(self.replies(client)))
+            web.clock = lambda: 1050
+            client.send(12933, example_body(12933, "first_door_reordered"))
+            self.assertNotIn(10954, dict(self.replies(client)))
+            saved = game.role("local", role)
+            self.assertEqual((saved["scene_class"], saved["scene_instance"]), (3551, 37))
+            client.send(12933, example_body(12933, "second_door_packed_reordered"))
+            entry = dict(scalar_fields(dict(self.replies(client))[10954]))
+            self.assertEqual((entry[1], entry[2], entry[5]), (3557, 3557, role))
+            self.acknowledge(client, 2, 7)
+            client.send(10449)
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10954]))[1], 6)
 
     def test_expired_floor_does_not_open_for_a_late_defeat(self):
         """Refuse the hit at the deadline before damage is saved."""

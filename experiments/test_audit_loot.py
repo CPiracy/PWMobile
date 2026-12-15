@@ -708,6 +708,25 @@ class AuditLootTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "defeat objective"):
                 report(combat, manifest, output, start_scene=scene, bag=bag, activeness=activity)
 
+    def test_start_route_must_reach_mission_npc_and_turn_in(self):
+        scene = Scene(11, (0, 0, 0))
+        mission = {"scene_class": 11, "mission_id": 701,
+                   "action": {"position": [2, 0, 0], "radius": 1},
+                   "npc": {"data_id": 12, "position": [2, 0, 0], "radius": 1},
+                   "turn_in_npc": {"data_id": 13, "position": [4, 0, 0], "radius": 1},
+                   "items": [{"item_id": 42, "quantity": 1}]}
+        manifest = {"catalog": {"42": "Reward"}, "profession": 1, "available_missions": [701]}
+        bag = BagProfile(4, {42: BagItem(99, True)})
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            for route, expected in (([], 1), ([[[1, 0, 0]]], 1), ([[[1, 0, 0], [2, 0, 0], [3, 0, 0]]], 0)):
+                with self.subTest(route=route):
+                    manifest["walk_routes"] = route
+                    self.assertEqual(report({"targets": []}, manifest, output, start_scene=scene,
+                                            bag=bag, missions=mission), expected)
+            mission["turn_in_npc"]["scene_class"] = 12
+            self.assertEqual(report({"targets": []}, manifest, output, start_scene=scene,
+                                    bag=bag, missions=mission), 1)
     def test_loot_quest_needs_enough_personal_victories_and_only_grants_turn_in_reward(self):
         scene = Scene(11, (0, 0, 0), npcs=tuple(
             SceneNpc(i, 6191, (i - 6000, 0, 0), 1, 2) for i in range(6001, 6005)))

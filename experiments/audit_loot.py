@@ -256,7 +256,7 @@ def _calendar_sources(manifest, bag, calendar, gift, daily, event, drops, vendor
                     yield {"name": f"{track} inventory: {route['name']}", "item_id": route["item_id"]}
 
 
-def _profile_sources(manifest, bag, missions, victories, daily):
+def _profile_sources(manifest, bag, missions, victories, daily, scene, positions):
     if bag and bag.reward_box:
         box = bag.reward_box
         for item in box.choices:
@@ -279,6 +279,15 @@ def _profile_sources(manifest, bag, missions, victories, daily):
                      and (not mission.start_professions or role["profession"] in mission.start_professions)
                      and (not mission.client_accept or mission.client_accept.admits(role))
                      and (not copy or (role["level"] >= copy.min_level and role["profession"] == copy.profession)))
+        if available and scene is not None:
+            areas = [npc for npc in (mission.npc, mission.turn_in_npc) if npc is not None]
+            available = all(npc.scene_class == scene.class_id and any(npc.area.contains(p) for p in positions)
+                            for npc in areas)
+            if mission.action and not mission.copy_scene:
+                available = available and mission.scene_class == scene.class_id and any(
+                    mission.action.contains(p) for p in positions)
+            if not available:
+                name += " (mission locations out of reach)"
         if available and victories is not None and mission.loot:
             key = mission.scene_class, mission.loot.npc_data_id
             count = victories[key, None] + victories[key, mission.mission_id]
@@ -520,7 +529,7 @@ def report(combat, manifest, output, *, bag=None, missions=None, shop=None, craf
     calendar = parse_daily_sign_in(daily_sign_in, bag)
     gift = NewServerGift.parse(new_server_gift, bag) if new_server_gift is not None else None
     event = parse_token_shop(token_shop, bag)
-    sources.extend(_profile_sources(manifest, bag, missions, victories, daily))
+    sources.extend(_profile_sources(manifest, bag, missions, victories, daily, start_scene, positions))
     vendor = parse_shop(shop, bag) if shop is not None else None
     if vendor:
         nearby = start_scene is None or any(vendor.nearby(start_scene, point) for point in positions)

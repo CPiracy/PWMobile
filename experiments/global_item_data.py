@@ -5,8 +5,9 @@ from dataclasses import replace
 
 from global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
 from global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
-from global_inventory import MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer
-from global_pneuma import SNOWFOX, SNOWFOX_SHARD
+from global_inventory import (
+    AUTO_USE_LOW_GRADE_SHARDS, MAX_ITEM_INTEGER, EquipmentRule, EquipmentSetRule, parse_bag, positive_item_integer,
+)
 from global_mount_skins import FASHION_COLOR_SLOTS, MountSkin, parse_mount_skin_profile
 
 
@@ -123,6 +124,17 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
     require_rows("CoolDownTimeInfo", cooldowns, cooldown_ids)
 
     result = {}
+    shards = {
+        key: row["UseParamA"] for key, row in usable.items()
+        if row.get("NeatenAutoUseType") == str(AUTO_USE_LOW_GRADE_SHARDS) and row["ScriptId"] == "292"
+        and row["UseParamB"] == "1" and row["CoolDownId"] == "-1"
+        and positive_item_integer(int(row["UseParamA"]))
+    }
+    scrolls = {
+        key for key, row in usable.items()
+        if row["ScriptId"] == "291" and row["UseParamA"] in shards.values()
+        and row["UseParamB"] == "1" and row["CoolDownId"] == "-1"
+    }
     table_effects = {}
     for key, entry in items.items():
         if "strength_bonus" in entry and not positive_item_integer(entry["strength_bonus"]):
@@ -154,12 +166,13 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
             table_effects[int(key)] = {"restore_resource": "skill_soul", "restore_amount": amount,
                                        "can_batch_use": row.get("IsCanBatchUse") == "1"}
-        elif (key == str(SNOWFOX_SHARD) and key in usable
-              and (usable[key]["ScriptId"], usable[key]["UseParamA"], usable[key]["UseParamB"],
-                   usable[key]["CoolDownId"]) == ("292", str(SNOWFOX), "1", "-1")):
+        elif key in shards or key in scrolls:
             item.update(min_level=int(row["MinLevelRequire"]), max_level=int(row["MaxLevelRequire"]))
-            table_effects[int(key)] = {"restore_resource": "snowfox_shards", "restore_amount": 1,
-                                       "can_batch_use": row.get("IsCanBatchUse") == "1"}
+            table_effects[int(key)] = {
+                "pneuma_card": int(usable[key]["UseParamA"]),
+                "restore_resource": "pneuma_shards" if key in shards else "pneuma_scroll",
+                "can_batch_use": key in shards and row.get("IsCanBatchUse") == "1",
+            }
         elif key in currency_items:
             use = currency_items[key]
             amount = int(use["UseParamB"])

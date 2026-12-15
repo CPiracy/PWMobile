@@ -29,20 +29,28 @@ class SnowfoxTest(unittest.TestCase):
     create = fixture.GlobalGameTest.create
     read_scene = fixture.GlobalGameTest.read_scene
 
-    def test_sort_uses_owned_snowfox_shards_without_consuming_other_cards(self):
-        """Apply selected shards once, retaining the bag on a failed card write."""
+    def low_grade_bag(self):
+        """Prepare two ordinary cards, a higher grade and a shard without a specific card."""
+        keys = (13000, 13012, 13020, 13032, 13072, 14954)
         common = ("Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\tIsSeasonLimit\t"
                   "ProfessionRequire\tSexReq\tIsCanBatchUse\n"
                   + "".join(f"{key}\t999\t1\t40\t999\t-1\t0\t-1\t-1\t{int(key != 13000)}\n"
-                            for key in (13000, 13012, 13072)))
+                            for key in keys))
         uses = ("Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\tNeatenAutoUseType\n"
                 "13000\t291\t0\t1\t1\t1\t-1\t-1\n"
                 "13012\t292\t0\t1\t1\t1\t-1\t6\n"
+                "13020\t291\t0\t1\t2\t1\t-1\t-1\n"
+                "13032\t292\t0\t1\t2\t1\t-1\t6\n"
+                "14954\t292\t0\t1\t-1\t3\t-1\t6\n"
                 "13072\t292\t0\t1\t4\t1\t-1\t14\n")
         for table, content in (("CommonItem", common), ("UsableItem", uses)):
             (self.directory / f"{table}_JD.txt").write_text(content, encoding="utf-8-sig")
-        items = {str(k): {"bound": True} for k in (13000, 13012, 13072)}
-        bag = backpack_from_tables(self.directory, {"slots": 3, "items": items})
+        items = {str(k): {"bound": True} for k in keys}
+        return backpack_from_tables(self.directory, {"slots": 6, "items": items})
+
+    def test_sort_updates_only_owned_low_grade_cards_and_restores_both(self):
+        """Apply selected shards once, retaining the bag on a failed card write."""
+        bag = self.low_grade_bag()
         serve = partial(self.serve, Scene(41, (0, 0, 0)), bag=bag, quest=QUEST,
                         starting_stats=fixture.LAB_STARTING_STATS)
         request = example_body(10562, "sort_low_grade_shards")
@@ -90,8 +98,39 @@ class SnowfoxTest(unittest.TestCase):
                 self.assertEqual(updates(client), [])
                 self.assertEqual([tuple(r) for r in db.execute("SELECT item_id, quantity FROM global_bag")],
                                  [(13072, 2)])
-        with serve() as (web, game), closing(web.connect()) as db:
-            self.assertEqual(db.execute("SELECT shards FROM global_pneuma WHERE character_id=?", (role,)).fetchone()[0], 4)
+                for key, quantity in ((13012, 3), (13020, 2), (14954, 2)):
+                    self.assertTrue(game.grant_item("local", role, key, quantity))
+                scroll = db.execute("SELECT guid FROM global_bag WHERE item_id=13020").fetchone()[0]
+                for count, expected in ((2, None), (1, 0), (1, 50)):
+                    client.send(USE_ITEM, integer(1, 0) + integer(2, scroll) + integer(3, count))
+                    packets = updates(client)
+                    if expected is None:
+                        self.assertFalse(packets)
+                    else:
+                        self.assertEqual(len(packets), 1)
+                        card = dict(scalar_fields(dict(scalar_fields(packets[0]))[1]))
+                        self.assertEqual((card[1], card[4]), (2, expected))
+                self.assertTrue(game.grant_item("local", role, 13032, 6))
+                db.execute("""CREATE TRIGGER reject_second_card BEFORE UPDATE ON global_pneuma
+                              WHEN NEW.card_id=2 BEGIN SELECT RAISE(ABORT, 'card unavailable'); END""")
+                client.send(10562, request)
+                self.assertEqual(updates(client), [])
+                self.assertEqual(dict(db.execute("SELECT card_id, shards FROM global_pneuma")), {1: 4, 2: 50})
+                db.execute("DROP TRIGGER reject_second_card")
+                client.send(10562, request)
+                changed = [dict(scalar_fields(dict(scalar_fields(body))[1])) for body in updates(client)]
+                self.assertCountEqual([(card[1], card[4]) for card in changed], [(1, 7), (2, 56)])
+                self.assertEqual(dict(db.execute("SELECT item_id, quantity FROM global_bag")), {13072: 2, 14954: 2})
+        with serve() as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.take(client, 12354)
+            self.read_scene(client, role, 40, class_id=41, config={587: 0, 1445: 1})
+            client.send(10276, integer(1, 1))
+            snapshot, = updates(client)
+            self.assertEqual(snapshot, example_body(11109, "two_cards_restored"))
+            cards = [dict(scalar_fields(body)) for tag, body in scalar_fields(snapshot) if tag == 1]
+            self.assertEqual([(card[1], card[4]) for card in cards], [(1, 7), (2, 56)])
 
     def test_snowfox_use_and_restore(self):
         def drain(client):

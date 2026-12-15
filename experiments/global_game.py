@@ -1835,7 +1835,7 @@ class BackpackSort:
     balances: dict = field(default_factory=dict)
     contribution: int | None = None
     skill_soul: int | None = None
-    pneuma: bytes | None = None
+    pneuma: dict[int, bytes] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -3508,7 +3508,7 @@ class GameHandler(BaseRequestHandler):
                 self.sync_mission_function_unlocks(role, snapshot=True)
                 if self.server.pneuma:
                     with closing(self.server.world.connect()) as database:
-                        if update := global_pneuma.snowfox_update(database, role):
+                        if update := global_pneuma.card_update(database, role):
                             self.reply(global_pneuma.SYNC_PNEUMA, update)
             if first_ack and role is not None:
                 if self.server.scene_players:
@@ -6451,8 +6451,8 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(result.slots)
         if result.balances or result.contribution is not None or result.skill_soul is not None:
             self.publish_wallet(result.balances, contribution=result.contribution, skill_soul=result.skill_soul)
-        if result.pneuma is not None:
-            self.reply(global_pneuma.SYNC_PNEUMA, result.pneuma)
+        for update in result.pneuma.values():
+            self.reply(global_pneuma.SYNC_PNEUMA, update)
         record("game_bag_sorted", role_id=self.role_id, slots=sorted(result.slots))
 
     def apply_sort_items(self, database, role, categories, result):
@@ -6478,7 +6478,7 @@ class GameHandler(BaseRequestHandler):
             is_contribution = (item.restore_resource == "contribution" and AUTO_USE_CONTRIBUTION in categories
                                and self.server.starting_contribution is not None)
             is_spirit = item.restore_resource == "skill_soul" and AUTO_USE_SPIRIT in categories
-            is_shard = (self.server.pneuma and item.restore_resource == "snowfox_shards"
+            is_shard = (self.server.pneuma and item.restore_resource == "pneuma_shards"
                         and AUTO_USE_LOW_GRADE_SHARDS in categories)
             if not (is_shard or is_spirit or is_contribution
                     or (item.wallet_credit and item.wallet_credit[0] in selected)):
@@ -6486,10 +6486,10 @@ class GameHandler(BaseRequestHandler):
             if not item_for_use(database, role, self.server.bag, stack.guid, stack.quantity):
                 continue
             if is_shard:
-                update = global_pneuma.snowfox_update(database, role, add_shards=stack.quantity)
+                update = global_pneuma.card_update(database, role, item.pneuma_card, add_shards=stack.quantity)
                 if update is None:
                     continue
-                result.pneuma = update
+                result.pneuma[item.pneuma_card] = update
             elif is_spirit:
                 if skill_soul is None:
                     skill_soul = role["skill_soul"] or 0
@@ -14636,13 +14636,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 if stack.quantity == 1:
                     return dict(role, reward_box_guid=guid), {}, item, {}
                 return None
-            scroll = self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM
-            if scroll or item.restore_resource == "snowfox_shards":
-                if not self.pneuma:
+            intro_scroll = self.pneuma and stack.item_id == global_pneuma.SNOWFOX_ITEM
+            scroll = intro_scroll or item.restore_resource == "pneuma_scroll"
+            if scroll or item.restore_resource == "pneuma_shards":
+                if not self.pneuma or (scroll and count != 1):
                     return None
+                card_id = global_pneuma.SNOWFOX if intro_scroll else item.pneuma_card
                 try:
-                    update = global_pneuma.snowfox_update(database, role, acquire=scroll,
-                                                           add_shards=0 if scroll else count)
+                    update = global_pneuma.card_update(database, role, card_id, acquire=scroll,
+                                                       add_shards=0 if scroll else count)
                     if update is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)

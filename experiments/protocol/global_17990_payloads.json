@@ -1795,6 +1795,23 @@
     "message": "PneumaSync",
     "direction": "server_to_client",
     "cases": {
+      "two_cards_restored": {
+        "body_hex": [
+          "0a 22 08 01 10 01 18 01 20 07 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01",
+          "0a 22 08 02 10 01 18 01 20 38 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",
+          "01 48 ff ff ff ff ff ff ff ff ff 01 18 00"
+        ],
+        "fields": {
+          "cards": [
+            {"card_id": 1, "stars": 1, "level": 1, "shards": 7, "experience": 0,
+             "slot": -1, "active": true, "formation": -1},
+            {"card_id": 2, "stars": 1, "level": 1, "shards": 56, "experience": 0,
+             "slot": -1, "active": true, "formation": -1}
+          ],
+          "sync_type": 0
+        }
+      },
       "activated": {
         "body_hex": [
           "0a 22 08 01 10 01 18 01 20 00 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",

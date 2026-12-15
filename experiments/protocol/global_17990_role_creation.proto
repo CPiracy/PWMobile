@@ -3,7 +3,6 @@ syntax = "proto2";
 package pwmobile.global17990;
 
 // Reconstructed from the Global AppGallery 17990 client serializers.
-// Covers the fields used by the local character creation flow.
 // CG_CREATE_ROLE (10004), client to server.
 message CreateRole {
   optional string name = 1;
@@ -13,6 +12,8 @@ message CreateRole {
   optional int32 default_face_visual = 5;
   optional int32 default_body_visual = 6;
   repeated uint32 nie_ren_value = 7 [packed = false];
+  optional bool is_user_precreate = 8;
+  optional int32 relat_friend_num = 9;
 }
 
 // GC_CREATE_ROLE_RET (10005), server to client.
@@ -26,5 +27,6 @@ message CreateRoleResult {
   optional int32 hair_visual = 6;
   optional int32 face_visual = 7;
   optional int32 body_visual = 8;
+  optional int64 create_role_time = 9;
   repeated uint32 nie_ren_value = 10 [packed = false];
 }

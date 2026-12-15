@@ -51,8 +51,21 @@ class Global17990ProtocolTest(unittest.TestCase):
         ]
         self.assertEqual(list(field_counts(self.pool, rows)), [
             (11541, "QuickDepotRequest", 0, 0), (10562, "BagSort", 4, 5),
-            (10004, "CreateRole", 7, None),
+            (10004, "CreateRole", 9, None),
         ])
+
+    def test_optional_fields_preserve_presence_repeats_and_long_time(self):
+        for name, body, fields in (
+            ("SoloFloorSnapshot", "38 01 38 02 40 00", {"pa_list": [1, 2], "coin": 0}),
+            ("GuildWarStart", "68 00", {"is_bwgw": False}),
+            ("CreateRole", "40 00 48 83 01", {"is_user_precreate": False, "relat_friend_num": 131}),
+            ("CreateRoleResult", "48 80 80 80 80 10", {"create_role_time": 1 << 32}),
+        ):
+            with self.subTest(message=name):
+                descriptor = self.pool.FindMessageTypeByName(f"pwmobile.global17990.{name}")
+                message = message_factory.GetMessageClass(descriptor).FromString(bytes.fromhex(body))
+                self.assertEqual({field.name: value for field, value in message.ListFields()}, fields)
+                self.assertEqual(message.SerializeToString(), bytes.fromhex(body))
 
     def test_invalid_payloads_do_not_decode(self):
         """Reject truncated values and incomplete submessages in the standard codec."""

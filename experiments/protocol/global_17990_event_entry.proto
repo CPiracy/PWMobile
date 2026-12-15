@@ -40,6 +40,8 @@ message SoloFloorSnapshot {
   optional int32 season_id = 4;
   optional int32 rank_group = 5;
   optional int32 max_layer_reward = 6;
+  repeated int32 pa_list = 7 [packed = false];
+  optional int32 coin = 8;
 }
 
 // GC_DARKSHADOW_DOOR (10358).
@@ -74,7 +76,7 @@ message GuildWarScore {
   optional int32 score_b = 4;
 }
 
-// GC_GUILDWAR_BATTLE_START (11155), fields sent by the local arena.
+// GC_GUILDWAR_BATTLE_START (11155).
 message GuildWarStart {
   optional int32 army_a = 1;
   optional int32 army_b = 2;
@@ -88,6 +90,7 @@ message GuildWarStart {
   optional float home_b_x = 10;
   optional float home_b_y = 11;
   optional float home_b_z = 12;
+  optional bool is_bwgw = 13;
 }
 
 // GC_GUILDWAR_MEMBER_BATTLE_INFO (12487).

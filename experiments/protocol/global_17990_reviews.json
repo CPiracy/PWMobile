@@ -1,4 +1,22 @@
 {
+  "11866": {
+    "criteria": ["24.1", "24.2", "24.3"],
+    "cases": {"visit": "local"},
+    "client_observations": {"visit": "homestead.md#штатный-вход-гостя-и-повторный-вход"}
+  },
+  "12289": {
+    "criteria": ["24.1", "24.2"],
+    "cases": {"begin": "local", "end": "local"},
+    "client_observations": {"begin": "homestead.md#штатный-редактор-и-запрос-первой-установки-мебели"}
+  },
+  "12712": {
+    "criteria": ["24.1", "24.2", "24.3"],
+    "cases": {"place_lamp": "local", "move_lamp": "local", "off_grid": "rejected"},
+    "client_observations": {
+      "place_lamp": "homestead.md#сохранение-stone-lamp-и-повторный-вход",
+      "move_lamp": "homestead.md#живое-перемещение-stone-lamp-и-повторный-вход"
+    }
+  },
   "10426": {
     "criteria": [
       "5.1"

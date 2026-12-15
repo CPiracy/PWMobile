@@ -8,12 +8,38 @@ message HomeFunction {
   optional int32 id = 2;
 }
 
-// GC_SYNC_HOME_DATA (12510), functional building fields only.
+// _HOME_ELEMENT in the scene layout.
+message HomeElement {
+  optional uint64 guid = 1;
+  optional int32 id = 2;
+  optional int32 direction = 3;
+  optional float x = 4;
+  optional float y = 5;
+  optional float z = 6;
+}
+
+// _HOME_FURNITURE includes placed items.
+message HomeFurniture {
+  optional int32 id = 1;
+  optional int32 count = 2;
+}
+
+// GC_SYNC_HOME_DATA (12510), partial personal binding and scene layout.
 message HomeFunctionSnapshot {
   optional int32 data_type = 1;
   optional uint64 home_guid = 2;
+  optional uint64 master_guid = 3;
+  optional string master_name = 4;
+  optional int32 home_level = 8;
+  optional int32 plant_value = 9;
+  optional int32 tame_value = 10;
+  optional int32 mining_value = 11;
+  repeated HomeElement elements = 20;
+  optional bool elements_changed = 48;
   repeated HomeFunction function_list = 64;
+  repeated HomeFurniture furniture = 65;
   optional bool function_list_changed = 66;
+  optional bool furniture_changed = 67;
 }
 
 // CG_LEVELUP_BUILDING (10984).
@@ -28,4 +54,50 @@ message HomeBuildingLevelupResult {
   optional uint64 home_guid = 2;
   optional uint64 old_function_guid = 3;
   optional uint64 new_function_guid = 4;
+}
+
+// CG_ENTER_HOME (11866).
+message EnterHome {
+  optional uint64 home_guid = 1;
+}
+
+// CG_REQ_HOME_FITMENT (12289).
+message HomeDecorationRequest {
+  optional uint64 home_guid = 1;
+  optional int32 begin = 2;
+  optional uint64 master_guid = 3;
+}
+
+// GC_RET_HOME_FITMENT (12738).
+message HomeDecorationResult {
+  optional uint64 home_guid = 1;
+  optional int32 success = 2;
+  optional int32 begin = 3;
+}
+
+// _OPERATE_BUILDING_DATA has a status field absent from _HOME_ELEMENT.
+message HomeBuildingOperation {
+  optional uint64 guid = 1;
+  optional int32 id = 2;
+  optional int32 status = 3;
+  optional int32 direction = 4;
+  optional float x = 5;
+  optional float y = 6;
+  optional float z = 7;
+}
+
+// CG_OPERATE_SCENE_BUILDING (12712).
+message HomeBuildingRequest {
+  optional uint64 home_guid = 1;
+  optional uint64 master_guid = 2;
+  optional int32 operation = 3;
+  optional HomeBuildingOperation building = 4;
+}
+
+// GC_OPERATE_SCENE_BUILDING (10971).
+message HomeBuildingUpdate {
+  optional bool result = 1;
+  optional uint64 home_guid = 2;
+  optional int32 operation = 3;
+  optional HomeBuildingOperation building = 4;
 }

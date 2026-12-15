@@ -34,6 +34,18 @@ class AuthoredHomeTest(unittest.TestCase):
     create = game_tests.GlobalGameTest.create
     flush_commands = game_tests.GlobalGameTest.flush_commands
 
+    def test_home_binding_and_layout_keep_the_owner_and_scene_values(self):
+        """Check the wire layout including a zero balance and the owner's UTF-8 name."""
+        home, owner = 4294967297, 4294967298
+        self.assertEqual(global_homestead.personal_home_message(home, owner), example_body(12510, "personal_home"))
+        campaign = local_campaign.Campaign(0)
+        campaign.data["plot"] = {"objects": [{"kind": "waypost", "cell": [1, 1], "level": 2}]}
+        layout = global_homestead.home_layout_message(
+            home, owner, campaign, HOME.spawn, home_stats=global_homestead.HomeStats(1, 66, 32, 0), master_name="Лис",
+        )
+        layout += global_homestead.home_furniture_ownership({247: 1})
+        self.assertEqual(layout, example_body(12510, "waypost"))
+
     def test_home_stats_are_optional_and_reject_invalid_values(self):
         """Keep the default home snapshot unchanged and validate UI fixture values."""
         payload = global_homestead.home_layout_message(
@@ -542,7 +554,7 @@ class AuthoredHomeTest(unittest.TestCase):
                 self.expect_scene(visitor, guest, START)
                 self.acknowledge(visitor)
                 for peer, role in ((client, owner), (visitor, guest)):
-                    peer.send(11866, integer(1, home))
+                    peer.send(11866, example_body(11866, "visit"))
                     self.expect_scene(peer, role, decoration, instance=owner, position=HOME_WORLD_POSITION)
                     peer.send(10276, integer(1, 1))
                     self.assertEqual(scene_snapshot(peer, home, owner, owned=1 if role == owner else None), [])
@@ -557,9 +569,9 @@ class AuthoredHomeTest(unittest.TestCase):
                     peer.send(message, rejected)
                     self.flush_commands(peer)
 
-                client.send(12289, edit_mode(home, owner))
-                self.assertEqual(self.take(client, 12738), {1: home, 2: 1, 3: 1})
-                client.send(12289, edit_mode(home, owner, begin=False))
+                client.send(12289, example_body(12289, "begin"))
+                self.assertEqual(self.take_body(client, 12738), example_body(12738, "opened"))
+                client.send(12289, example_body(12289, "end"))
                 self.flush_commands(client)
                 client.send(12712, request)
                 self.flush_commands(client)
@@ -584,7 +596,7 @@ class AuthoredHomeTest(unittest.TestCase):
                     self.assertEqual(local_campaign.load(database, owner, 0).data, before)
                     database.execute("DROP TRIGGER reject_furniture_write")
 
-                client.send(12712, request)
+                client.send(12712, example_body(12712, "place_lamp"))
                 building, = scene_snapshot(client, home, owner, owned=1)
                 self.assertEqual(scene_snapshot(visitor, home, owner, owned=None), [building])
                 values = dict(scalar_fields(building))
@@ -887,17 +899,18 @@ class AuthoredHomeTest(unittest.TestCase):
                             + real(5, x) + real(6, y) + real(7, z))
                     return integer(1, home) + integer(2, owner) + integer(3, 2) + blob(4, item)
 
-                for refused in (move(item_id=248), move(y=299.98), move(x=241.02), move(x=float("nan"))):
+                for refused in (move(item_id=248), move(y=299.98), move(x=float("nan"))):
                     client.send(12712, refused)
                     self.flush_commands(client)
                     self.flush_commands(visitor)
 
-                request = move()
-                client.send(12712, request)
-                building = dict(scalar_fields(request))[4]
-                expected_update = [(2, home), (3, 2), (4, building)]
-                self.assertEqual(self.take(client, 10971, repeated=True), expected_update)
-                self.assertEqual(self.take(visitor, 10971, repeated=True), expected_update)
+                client.send(12712, example_body(12712, "off_grid"))
+                self.flush_commands(client)
+                self.flush_commands(visitor)
+                self.assertEqual(move(), example_body(12712, "move_lamp"))
+                client.send(12712, example_body(12712, "move_lamp"))
+                self.assertEqual(self.take_body(client, 10971), example_body(10971, "lamp_moved"))
+                self.assertEqual(self.take_body(visitor, 10971), example_body(10971, "lamp_moved"))
 
             with closing(game.world.connect()) as database:
                 saved = local_campaign.load(database, owner, 0).data["plot"]["objects"]
